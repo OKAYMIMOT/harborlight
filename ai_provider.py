@@ -51,7 +51,8 @@ def extract_intake(text: str) -> dict[str, Any]:
             json={
                 "model": model,
                 "max_tokens": 700,
-                "system": system_prompt,\n                "messages": [{"role": "user", "content": text}],
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": text}],
             },
             timeout=20.0,
         )
