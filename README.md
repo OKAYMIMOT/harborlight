@@ -117,6 +117,14 @@ The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in,
 7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
 
+## Claude-assisted intake (opt-in, not enabled by default)
+
+- The `/api/ai/intake-extract` endpoint can request a structured extraction from Claude for staff review. It does not create or modify an assistance request.
+- External processing is blocked unless both `CLAUDE_INTAKE_ENABLED=true` and `CLAUDE_EXTERNAL_DATA_APPROVED=true` are explicitly set, and `ANTHROPIC_API_KEY` is supplied through the deployment secret store. The model can be selected with `ANTHROPIC_MODEL`.
+- The provider uses a fixed, low-temperature prompt, bounds the input and returned fields, rejects malformed output, and marks every result as requiring staff verification. It must never determine eligibility or promise services.
+- API keys must never be committed, pasted into issue comments, or included in logs. Do not enable external processing until the nonprofit has approved the data categories, Anthropic's applicable terms/retention controls, privacy notice, and vendor review. Keep both flags false for development and all tests.
+- Automated tests mock the provider; they do not call Anthropic or prove a live account is configured.
+
 ## AI and data safeguards
 
 - AI mode defaults to local deterministic rules/templates. The current implementation does not send beneficiary text to a remote AI provider.
