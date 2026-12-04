@@ -17,6 +17,9 @@ class S3Tests(unittest.TestCase):
   c=self.client(); result=upload_verified(self.file,c,"private","harborlight/database","kms-arn")
   self.assertEqual(result["version_id"],"v1")
   self.assertEqual(c.upload_file.call_args.kwargs["ExtraArgs"]["ServerSideEncryption"],"aws:kms")
+ def test_failed_or_interrupted_upload_propagates(self):
+  c=self.client(); c.upload_file.side_effect=TimeoutError("simulated interrupted multipart transfer")
+  with self.assertRaises(TimeoutError): upload_verified(self.file,c,"private","prefix","kms-arn")
  def test_versioning_required(self):
   c=self.client(); c.get_bucket_versioning.return_value={}
   with self.assertRaises(RuntimeError): upload_verified(self.file,c,"private","prefix","kms-arn")
