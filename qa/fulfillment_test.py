@@ -22,6 +22,13 @@ with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
     assert request.status_code == 200, request.text
     rid = request.json()["id"]
 
+    assigned = client.patch(f"/api/requests/{rid}", json={
+        "assigned_to": "QA Caseworker", "status": "In review"
+    })
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["assigned_to"] == "QA Caseworker"
+
+
     item = client.post("/api/inventory", json={
         "name": "QA pantry box", "category": "Food", "quantity": 8,
         "unit": "boxes", "reorder_at": 1, "location": "QA shelf"
@@ -89,8 +96,8 @@ with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
     assert detail.json()["request"]["status"] == "Fulfilled"
     assert detail.json()["reservations"][0]["status"] == "Consumed"
     assert [event["event_type"] for event in detail.json()["events"]] == [
-        "intake_created", "resources_reserved", "delivery_scheduled",
-        "delivery_in_progress", "delivery_completed"
+        "intake_created", "request_updated", "resources_reserved",
+        "delivery_scheduled", "delivery_in_progress", "delivery_completed"
     ]
     movements = client.get(f"/api/inventory/{iid}/movements").json()
     assert sum(row["delta"] for row in movements if row["delta"] < 0) == -8
