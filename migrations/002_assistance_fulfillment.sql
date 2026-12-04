@@ -1,5 +1,5 @@
 -- Harborlight PostgreSQL schema, migration 002: assistance fulfillment.
--- Forward-only migration; existing records remain unchanged.
+-- Forward-only migration. Existing records remain unchanged.
 CREATE TABLE IF NOT EXISTS resource_reservations (
     id BIGSERIAL PRIMARY KEY,
     request_id BIGINT NOT NULL REFERENCES requests(id),
