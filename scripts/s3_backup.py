@@ -1,5 +1,6 @@
 from __future__ import annotations
-import argparse, hashlib, io, logging, os, tempfile
+import argparse, hashlib, logging, os, tempfile, uuid
+from datetime import datetime, timezone
 from pathlib import Path
 import boto3
 from botocore.config import Config
@@ -10,12 +11,15 @@ except ModuleNotFoundError:
     from backup_db import create_backup
 load_dotenv()
 LOG=logging.getLogger("harborlight.backup")
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: str):
     path=path.expanduser().resolve(strict=True)
     if not path.is_file(): raise ValueError("Backup path must be a regular file")
     if client.get_bucket_versioning(Bucket=bucket).get("Status")!="Enabled":
         raise RuntimeError("S3 bucket versioning must be Enabled")
-    digest=hashlib.sha256(path.read_bytes()).hexdigest()
+    digest=file_sha256(path)
     key=f"{prefix.strip('/')}/{path.name}".lstrip("/")
     extra={"ServerSideEncryption":"aws:kms","SSEKMSKeyId":kms_key_arn,
            "Metadata":{"sha256":digest,"backup-format":"harborlight-fernet-v1"}}
@@ -25,9 +29,11 @@ def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: s
     if head.get("ServerSideEncryption")!="aws:kms": raise RuntimeError("S3 object is not SSE-KMS encrypted")
     if head.get("SSEKMSKeyId")!=kms_key_arn: raise RuntimeError("S3 object uses unexpected KMS key")
     if head.get("Metadata",{}).get("sha256")!=digest: raise RuntimeError("S3 metadata checksum mismatch")
-    remote=io.BytesIO()
-    client.download_fileobj(bucket,key,remote,ExtraArgs={})
-    if hashlib.sha256(remote.getvalue()).hexdigest()!=digest: raise RuntimeError("S3 read-back integrity verification failed")
+    with tempfile.TemporaryFile(mode="w+b") as remote:
+        client.download_fileobj(bucket,key,remote,ExtraArgs={})
+        remote.seek(0)
+        remote_digest=hashlib.file_digest(remote,"sha256").hexdigest()
+    if remote_digest!=digest: raise RuntimeError("S3 read-back integrity verification failed")
     version=head.get("VersionId")
     if not version or version=="null": raise RuntimeError("S3 version ID missing; versioning is not active")
     LOG.info("BACKUP_SUCCESS bucket=%s key=%s version=%s sha256=%s",bucket,key,version,digest)
@@ -45,7 +51,8 @@ def main():
             upload_verified(path,client,bucket,prefix,kms)
         else:
             with tempfile.TemporaryDirectory(prefix="harborlight-backup-") as tmp:
-                path=Path(tmp)/"harborlight.enc"
+                stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                path=Path(tmp)/f"harborlight-{stamp}-{uuid.uuid4().hex[:8]}.enc"
                 create_backup(Path(os.environ["DATABASE_PATH"]),path)
                 upload_verified(path,client,bucket,prefix,kms)
     except Exception:
