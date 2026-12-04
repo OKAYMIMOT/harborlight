@@ -44,7 +44,7 @@ class ClaudeProviderTests(unittest.TestCase):
             "staff_summary": "Fictional family requests food.",
             "suggested_next_step": "Staff should confirm details.",
         }
-        response = httpx.Response(200, json={
+        response = httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"), json={
             "content": [{"type": "text", "text": json.dumps(result)}]
         })
         with patch("ai_provider.httpx.post", return_value=response) as post:
