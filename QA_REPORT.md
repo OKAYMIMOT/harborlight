@@ -1,29 +1,52 @@
-# QA report — committed repository state
+# QA report — current committed repository
 
-**Verified commit:** `d7dac1276ed22c3b95695f5f3116d0b3c0e5346e`  
-**GitHub Actions run:** [Harborlight CI #?](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47389556068) — **SUCCESS**
+**Verified commit:** `656d70d8c23a8e9f5797097c7f6338b29b4628d5`  
+**GitHub Actions run:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47398867401)
 
-## Checks completed in GitHub Actions
+## Verified checks
 
 | Check | Result |
 |---|---|
-| Dependency installation | Passed |
-| `pip-audit -r requirements.txt` | Passed; no known vulnerabilities reported for pinned runtime dependencies |
+| Runtime dependency installation | Passed |
+| `pip-audit -r requirements.txt` | Passed |
 | Python compilation | Passed |
 | JavaScript syntax | Passed |
-| API regression suite | Passed; 7 API regression test methods plus a production-startup guard test covering core workflows |
-| Overall workflow | Passed |
+| API regression suite | Passed |
+| Production configuration guard tests | Passed |
+| Authentication / authorization integration | Passed |
+| Encrypted backup / restore integration | Passed |
+| Concurrent inventory movement test | Passed |
+| Authenticated Chromium browser E2E | Passed |
+| Overall GitHub Actions workflow | **Passed** |
 
-API regression coverage includes health and static assets, assistance request creation/status update, inventory movements and negative-stock prevention, people and shifts, donor records, reporting, local triage/draft, message approval records, and CSV export. Tests use temporary SQLite storage and fictional records.
+### Functional coverage
 
-## Known limitations and release decision
+- Intake creation, workflow updates, validation, and CSV export.
+- Inventory creation, stock receipts/distributions, ledger integrity, nonnegative stock, and concurrent decrements.
+- Volunteer/staff records, shift creation, and overlapping-shift rejection.
+- Donor records and aggregate reporting.
+- Local triage and message drafting/approval records.
+- Live database-backed staff assistant and weekly operational summary.
+- Admin bootstrap, sign-in, session revocation, password changes, CSRF enforcement, staff/admin role restrictions, and audit events.
+- Fernet-encrypted database backup, authenticated decryption, schema/integrity checks, restore, rollback handling, and wrong-key rejection.
+- Chromium sign-in, navigation, staff assistant, weekly brief, and sign-out.
 
-**Development prototype only — not production-ready.**
+All test data is fictional and all database tests use temporary SQLite files.
 
-- Authentication, authorization, CSRF protection, and comprehensive audit controls are not implemented in the current reconstructed source. Production startup is deliberately blocked in `main.py`.
-- The message approval endpoint records approval; it does not send email or SMS.
-- Encrypted backup/restore is not present in the currently committed source set.
-- Browser E2E is not verified. Playwright navigation to localhost was blocked by the execution environment with `ERR_BLOCKED_BY_ADMINISTRATOR`.
-- Passing CI validates the current development build's regression surface; it does not establish production security, privacy, accessibility, or organizational approval.
+## Remaining release limitations
 
-Use fictional data only. Do not expose the development server publicly or process real beneficiary/donor information until all production blockers are resolved and independently reviewed.
+**Development/pilot prototype only — not approved for real beneficiary or donor data.**
+
+- The original recovered V2 archive has not been restored byte-for-byte. The repository contains a reconstructed application implementation with the principal workflows and controls described above. Original archive UI/assets and code still need a deliberate reconciliation pass.
+- Login throttling is process-local; it is not a durable distributed rate limiter.
+- No MFA or self-service account recovery.
+- Audit events are stored in the same SQLite database; the log is not tamper-evident or independently replicated.
+- SQLite is single-instance/local-first; managed PostgreSQL and organization-level tenant isolation are required before multi-organization or scaled deployment.
+- No actual email/SMS delivery provider. Message approval is a recorded human approval, not a transmission.
+- Staff assistant and weekly brief use deterministic local logic; no external AI provider is enabled by default.
+- Browser E2E covers the principal login/report workflow, not full accessibility, mobile, cross-browser, or all CRUD screens.
+- Independent security, privacy, legal, accessibility, and operational reviews remain outstanding.
+
+## Release decision
+
+CI is green for the tested commit. This is evidence of regression stability for the covered workflows, not a production security certification or permission to process real beneficiary information. Continue using fictional data until the outstanding review and operational controls are completed.
