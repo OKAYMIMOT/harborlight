@@ -26,7 +26,7 @@ def extract_intake(text: str) -> dict[str, Any]:
     if not api_key:
         raise AIUnavailable("Claude intake is enabled but ANTHROPIC_API_KEY is not configured.")
 
-    model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest").strip()
+    model = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5").strip()
     if not model or len(model) > 120:
         raise AIUnavailable("ANTHROPIC_MODEL configuration is invalid.")
 
@@ -52,7 +52,6 @@ def extract_intake(text: str) -> dict[str, Any]:
             json={
                 "model": model,
                 "max_tokens": 700,
-                "temperature": 0,
                 "messages": [{"role": "user", "content": prompt}],
             },
             timeout=20.0,
