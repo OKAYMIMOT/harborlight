@@ -1,7 +1,7 @@
 # QA report — current committed repository
 
 **Latest tested application commit:** `f8a25e93391f4a31f6fcf8109a704f4271e500fd`  
-**GitHub Actions run #149:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47427645556)  
+**GitHub Actions run #149:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47430247390)  
 **Note:** This is the application commit tested by CI. Later documentation-only edits do not change the tested application code.
 
 ## Verified checks
