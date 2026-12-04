@@ -413,6 +413,7 @@ def staff_assistant(payload:dict):
     # No applicant names, contact details, free-text notes, or individual records
     # are sent to the external model.
     statuses=query("SELECT status,COUNT(*) AS count FROM requests GROUP BY status ORDER BY status")
+    urgent_open=one("SELECT COUNT(*) AS count FROM requests WHERE urgency='Urgent' AND status NOT IN ('Fulfilled','Cancelled')")
     low_stock=query(
         "SELECT name,quantity,unit,reorder_at FROM inventory "
         "WHERE quantity<=reorder_at ORDER BY quantity,name LIMIT 25"
@@ -438,6 +439,7 @@ def staff_assistant(payload:dict):
     context={
         "generated_at":stamp(),
         "request_status_counts":statuses,
+        "urgent_open_request_count":urgent_open["count"],
         "low_stock_items":low_stock,
         "upcoming_shift_counts_by_day":upcoming_shifts,
         "upcoming_delivery_counts_by_day":upcoming_deliveries,
@@ -462,8 +464,7 @@ def staff_assistant(payload:dict):
         elif "delivery" in q:
             answer=str(sum(x["count"] for x in upcoming_deliveries))+" upcoming active deliveries are scheduled."
         elif "urgent" in q or "priority" in q:
-            urgent_count=next((x["count"] for x in statuses if x["status"]=="Urgent"),0)
-            answer="Urgency is stored as a request field, but an aggregate urgent-open count is not available in this assistant context. Review the urgent queue in the Requests screen."
+            answer=str(urgent_open["count"])+" urgent requests remain open. Review the Requests screen for case-level details."
         else:
             total=sum(x["count"] for x in statuses)
             fulfilled=next((x["count"] for x in statuses if x["status"]=="Fulfilled"),0)
