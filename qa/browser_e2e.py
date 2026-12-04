@@ -33,9 +33,9 @@ try:
         page.locator("#staffAssistantForm").wait_for()
         page.locator("#staffQuestion").fill("How many urgent requests are open?")
         page.locator("#staffAssistantForm button").click()
-        page.wait_for_function("document.querySelector('#staffAnswer').textContent.length > 0")
+        page.wait_for_function("document.querySelector('#staffAnswer') && document.querySelector('#staffAnswer').textContent.length > 0")
         page.locator("#weeklyBriefButton").click()
-        page.wait_for_function("document.querySelector('#weeklyBriefText').textContent.length > 0")
+        page.wait_for_function("document.querySelector('#weeklyBriefText') && document.querySelector('#weeklyBriefText').textContent.length > 0")
         assert not errors,errors
         page.locator("#hl-logout").click()
         page.locator("#hl-login-form").wait_for(timeout=5000)
