@@ -1,7 +1,10 @@
 """End-to-end fulfillment workflow regression using a disposable SQLite database."""
 import os
 import tempfile
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
