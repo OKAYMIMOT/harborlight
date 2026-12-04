@@ -1,7 +1,8 @@
 # QA report — current committed repository
 
-**Verified commit:** `0ebe6d6522ea24b2ac5d27324493e6ef714312f1`  
-**GitHub Actions run:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47399821510)
+**Latest tested application commit:** `06f98a3dfc6032219cd458795149d8541049f760`  
+**GitHub Actions run #135:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47427645556)  
+**Note:** This is the application commit tested by CI. Later documentation-only edits do not change the tested application code.
 
 ## Verified checks
 
@@ -31,7 +32,7 @@
 - Fernet-encrypted database backup, authenticated decryption, schema/integrity checks, restore, rollback handling, and wrong-key rejection.
 - Chromium sign-in, navigation, staff assistant, weekly brief, and sign-out.
 
-All test data is fictional and all database tests use temporary SQLite files.
+All test data is fictional. CI uses disposable temporary SQLite databases and a disposable PostgreSQL 16 service; no production database is used.
 
 ## Remaining release limitations
 
@@ -46,6 +47,20 @@ All test data is fictional and all database tests use temporary SQLite files.
 - Staff assistant and weekly brief use deterministic local logic; no external AI provider is enabled by default.
 - Browser E2E covers the principal login/report workflow, not full accessibility, mobile, cross-browser, or all CRUD screens.
 - Independent security, privacy, legal, accessibility, and operational reviews remain outstanding.
+
+## Assistance fulfillment workflow — PR #11
+
+- Added request event history beginning at intake and recording staff assignment/triage, resource reservations, delivery scheduling, delivery progress, completion, and cancellation.
+- Added reservation records that distinguish on-hand stock from reserved/available stock. Inventory adjustments cannot consume stock already reserved for an open request.
+- Added transactional resource reservation with SQLite write serialization and PostgreSQL row locks; concurrent requests cannot reserve more stock than is available.
+- Added delivery assignment and scheduling with conflict checks against other deliveries and volunteer/staff shifts. Assignment checks lock the team-member row in PostgreSQL.
+- Completing a delivery atomically consumes active reservations, writes inventory ledger movements, records the outcome, and marks the request Fulfilled. Direct request edits cannot bypass this completion step.
+- Cancelling a request releases its reservations and cancels active deliveries. Failed deliveries remain open for follow-up.
+- Added browser controls for staff assignment, resource reservation, delivery scheduling, and delivery outcome updates.
+- Added SQLite end-to-end workflow regression and PostgreSQL integration coverage for the fulfillment lifecycle.
+- GitHub Actions run #135 (ID 47427645556): **SUCCESS**. The end-to-end fulfillment test, PostgreSQL migration/application/fulfillment integration, API regression, authentication, backup/restore, inventory concurrency, Terraform validation, dependency audit, syntax checks, and authenticated Chromium browser E2E all passed.
+
+PR #11 remains draft and is based on PR #10's PostgreSQL branch. PR #10 in turn depends on PR #9. The changes are tested in CI but are not merged into main or deployed. Continue using fictional data only.
 
 ## Release decision
 
