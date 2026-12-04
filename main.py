@@ -246,6 +246,7 @@ def add_shift(x:Shift):
     except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
     if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
+    if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>?",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
     sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location))
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
 @app.get("/api/donors")
