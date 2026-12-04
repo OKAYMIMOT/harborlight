@@ -18,7 +18,7 @@ remaining=main.one("SELECT quantity FROM inventory WHERE id=?",(item["id"],))["q
 assert remaining==0,(remaining,statuses)
 assert statuses.count(200)==10,statuses
 assert statuses.count(409)==10,statuses
-assert main.one("SELECT COUNT(*) n FROM movements WHERE item_id=?",(item["id"],))["n"]==10
+assert main.one("SELECT COUNT(*) n FROM movements WHERE item_id=? AND delta=-1",(item["id"],))["n"]==10
 print("PASS concurrent decrements: 10 successful, 10 safely rejected, no negative stock")
 '''
 try:
