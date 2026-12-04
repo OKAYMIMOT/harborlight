@@ -13,8 +13,8 @@ APP_ENV=os.getenv("APP_ENV","development").lower()
 DB=os.getenv("DATABASE_PATH","./harborlight.db")
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
-if APP_ENV=="production" and (AUTH_DISABLED or not COOKIE_SECURE):
-    raise RuntimeError("Production requires authentication and secure cookies.")
+if APP_ENV=="production":
+    raise RuntimeError("This reconstructed build is development-only. Production startup is blocked until authentication, authorization, CSRF protection, and audit controls are implemented and tested.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
