@@ -297,9 +297,26 @@ def update_request(rid:int,payload:dict):
     allowed={"status","assigned_to","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
-    if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
-    changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
-    run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+    if "status" in changes:
+        valid={"New","In review","Ready","Resources Reserved","Scheduled","In Progress","Needs Follow-up","Fulfilled","Cancelled"}
+        if changes["status"] not in valid:raise HTTPException(400,"Unrecognized request status.")
+        if changes["status"]=="Fulfilled":raise HTTPException(409,"A request can only be marked Fulfilled by completing its delivery.")
+    if changes.get("status")=="Cancelled":
+        with connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            req=c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            if not req:raise HTTPException(404,"Request not found.")
+            c.execute("UPDATE resource_reservations SET status='Released',released_at=? WHERE request_id=? AND status='Reserved'",(stamp(),rid))
+            changes["updated_at"]=stamp()
+            sql=",".join(f"{k}=?" for k in changes)
+            c.execute(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+            c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+                (rid,"request_cancelled","Request cancelled; active resource reservations released.",str(_current_user_id.get() or "system"),stamp()))
+            c.commit()
+    else:
+        if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
+        changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
+        run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.get("/api/inventory")
 def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS reserved_quantity,i.quantity-COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS available_quantity FROM inventory i ORDER BY i.name")
