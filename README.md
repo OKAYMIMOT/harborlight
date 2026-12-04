@@ -1,152 +1,75 @@
-# Harborlight — Community Pantry Operations (Version 2)
+# Harborlight — Community Pantry Operations
 
-Harborlight is a local-first operations workspace for a small community food pantry. It supports assistance intake, pantry inventory, volunteer scheduling, donor records, operational reporting, and optional AI-assisted drafting. The system is designed to keep human staff responsible for every service decision.
+Harborlight is an early-stage, local-first operations prototype for a small community pantry. The current committed build contains a FastAPI/SQLite backend and a browser interface for assistance intake, inventory, volunteer/staff records, donor records, message drafting/approval records, and operational reporting.
 
-## Version 2 changes
+## Important status: development prototype only
 
-- Email/password sign-in with PBKDF2-HMAC-SHA256 password hashing.
-- HttpOnly, SameSite=Strict session cookie; server-side session expiry and revocation.
-- CSRF token validation on authenticated write operations.
-- Login throttling (8 failed attempts per source IP per 15 minutes).
-- Admin/staff accounts; administrators can create and deactivate accounts.
-- Password change with session revocation.
-- Activity-linked audit records and an administrator audit endpoint.
-- Encrypted SQLite backup and schema-validated restore scripts.
-- Production startup fails closed if authentication is disabled or secure cookies are not enabled.
-- Security response headers, API no-store cache policy, and production-disabled API docs.
-- Dockerfile and Render deployment blueprint with persistent disk configuration.
-- AI remains local by default; no API tokens are consumed unless remote mode is explicitly enabled.
+**This repository is not approved for production or real beneficiary/donor data.** The currently committed application source is a reconstructed implementation and does not yet contain the authentication, role enforcement, session management, CSRF protection, audit coverage, or encrypted backup/restore controls described in earlier Harborlight V2 design documents. Those features must not be assumed to exist merely because earlier draft documentation mentioned them.
 
-## Local setup
+To prevent accidental deployment, the current backend is configured to refuse startup when `APP_ENV=production`. Do not remove this guard until authentication and authorization are implemented and independently tested.
 
-Requires Python 3.10+.
+Use fictional records only. Do not expose the development server to the public internet.
+
+## Current features
+
+- Assistance intake: create requests, view the queue, and update workflow status/assignment.
+- Inventory: create stock records, record positive/negative movements, preserve a movement ledger, and prevent stock from becoming negative.
+- Team operations: create staff/volunteer records and schedule shifts.
+- Donor directory: create and view donor records.
+- Communications: generate a local template draft, save it, and record staff approval. The application does **not** send email or SMS; approval is a record, not a transmission.
+- Impact reporting: request status counts, fulfillment totals/rate, need categories, inventory snapshot, and CSV export.
+- Local rule-based triage suggestions. Suggestions are not eligibility, urgency, or service decisions.
+
+## Local development
+
+Requires Python 3.10+ and Node.js only for JavaScript syntax checks.
 
 ```bash
 python -m venv .venv
-# macOS/Linux
-source .venv/bin/activate
+# macOS/Linux: source .venv/bin/activate
 # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-cp .env.example .env   # Windows: Copy-Item .env.example .env
-```
-
-Set a unique administrator email and password in `.env`. The password must be at least 12 characters. Then run:
-
-```bash
 uvicorn main:app --reload
 ```
 
-Open `http://127.0.0.1:8000`. On the first start, Harborlight creates the administrator account and prints the initial credentials to the server console if `ADMIN_PASSWORD` was not configured. Change the password after first sign-in. The first development start seeds fictional demo records into the SQLite database. Set `SEED_DEMO_DATA=false` to start with an empty workspace; production mode defaults to no demo seeding. Do not use sample records as real beneficiary records.
+Open `http://127.0.0.1:8000`. The app uses SQLite and creates fictional sample inventory on first run. Set `DATABASE_PATH` to a disposable local path when testing. Do not commit database files or secrets.
 
-## Team access
-
-Sign in as the administrator and open **Reports & insights → Team access**. Create staff or administrator accounts with temporary passwords of at least 12 characters. Share credentials securely and have each person change their password after signing in. Disable access from the same panel when a team member leaves. Staff can operate the pantry workflows but cannot administer accounts or view the admin audit endpoint.
-
-Password changes revoke all active sessions for that account. Sessions expire after 12 hours by default; change `SESSION_HOURS` to adjust this.
-
-## Deploy to Render
-
-The included `render.yaml` defines a small Python web service and a persistent disk mounted at `/var/data`. To deploy:
-
-1. Put this project in a private GitHub repository.
-2. In Render, create a new Blueprint and connect that repository.
-3. Set `ADMIN_EMAIL` to the nonprofit's administrator email when prompted. Render generates `ADMIN_PASSWORD`.
-4. Deploy, then inspect the service logs once for the initial administrator password if one was generated by the app. Sign in and change it immediately.
-5. Confirm the service uses HTTPS and `COOKIE_SECURE=true` before entering any data.
-6. Confirm the persistent disk is attached and test backup/restore before any operational use.
-
-A persistent SQLite disk is suitable only for a small, single-instance pilot. Do not scale this deployment horizontally. For a larger organization, multiple concurrent operators, or multi-location/multi-tenant operation, migrate to managed PostgreSQL, add organization scoping to every record, and use managed encrypted backups. The current app is single-organization; it does not provide tenant isolation.
-
-The Dockerfile is provided for container-based hosting. Mount a durable volume at `/var/data` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `COOKIE_SECURE=true`, and `APP_ENV=production`.
-
-## Encrypted database backups
-
-Install the project requirements, then generate a Fernet encryption key once:
+## Tests
 
 ```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python -m py_compile main.py qa/test_committed_app.py
+node --check static/app.js
+python -m unittest discover -s qa -p 'test_*.py' -v
+pip-audit -r requirements.txt
 ```
 
-Store the key in a secure secret manager as `BACKUP_ENCRYPTION_KEY`; never commit it or keep it beside the encrypted backups. Create a consistent encrypted backup:
+GitHub Actions runs the same syntax and API regression checks plus the dependency audit on pushes to `main` and pull requests. The API tests use temporary SQLite storage and fictional records. Browser automation is not currently a passing CI gate: the previous Playwright attempt in this execution environment was blocked by browser policy when navigating to localhost. It must be rerun in a normal browser/CI environment before release.
 
-```bash
-python scripts/backup_db.py --output /secure-backup-location/harborlight-2026-12-03.enc
-```
+## Production blockers
 
-Restore only after taking a current backup of the destination database:
+The following are required before this can be treated as an operational nonprofit product:
 
-```bash
-python scripts/restore_db.py --input /secure-backup-location/harborlight-2026-12-03.enc --destination /var/data/harborlight.db --confirm
-```
+1. Implement and test authentication, secure session lifecycle, CSRF protection, role-based authorization, and admin account recovery.
+2. Enforce authorization on every record endpoint, including donors, requests, inventory, exports, reports, and message approval.
+3. Add comprehensive, tamper-resistant audit coverage for reads, writes, exports, approvals, and failed access.
+4. Add encrypted backup/restore and prove recovery with scheduled restore drills.
+5. Define privacy notice, lawful basis/consent, data minimization, retention, deletion/export, incident response, and vendor review with the nonprofit.
+6. Add an actual outbound communications integration with approval gates, recipient validation, delivery logs, and opt-out handling; until then, messages remain drafts only.
+7. Complete browser accessibility/device testing, independent security review, dependency remediation, and concurrency/load testing.
+8. Replace single-instance SQLite with managed PostgreSQL and organization-level tenant isolation before multi-operator scale or multi-organization use.
+9. Establish monitoring, backup ownership, operational support, and deployment/release controls.
 
-If a destination database exists, restore preserves it as `.pre-restore` and refuses to overwrite an existing rollback file. The script validates the decrypted SQLite integrity and Harborlight table schema before replacement. This provides encrypted backup/restore mechanics, not offsite backup automation: the organization must securely transfer and retain encrypted copies separately and run documented restore drills.
+## Data and AI safeguards
 
-## AI and privacy
+- Use fictional data only in this prototype.
+- The current triage/draft behavior is local and rule/template-based; do not assume a remote AI provider is configured.
+- Human staff must independently verify all suggestions.
+- No automated decision may approve eligibility, promise services, or communicate a service commitment.
+- Do not use this application as the authoritative record system until the blockers above are resolved and approved.
 
-`AI_MODE=local` is the default. Local triage uses explicit keyword rules and message drafting/reporting use deterministic templates. No remote AI request is made and no model tokens are used.
+## Repository layout
 
-Remote Claude use requires both `AI_MODE=remote` and a valid `ANTHROPIC_API_KEY`. This is intentionally opt-in. Do not send personally identifiable or sensitive beneficiary information to an external model without written organizational approval, appropriate contractual/privacy review, and a clear data-minimization process. AI suggestions never approve eligibility, assign priority automatically, promise services, or send messages.
-
-## Test suite
-
-Install the runtime requirements plus Playwright and a Playwright browser for full browser tests:
-
-```bash
-pip install playwright
-playwright install chromium
-python qa/smoke_test.py
-python qa/auth_test.py
-python qa/production_config_test.py
-python qa/backup_test.py
-python qa/browser_e2e.py
-```
-
-- `smoke_test.py`: 47 API and regression checks (test mode only disables auth in-process).
-- `auth_test.py`: authentication, CSRF, admin/staff authorization, audit, logout, and password lifecycle checks.
-- `production_config_test.py`: no-demo-data behavior and production fail-closed configuration.
-- `backup_test.py`: encrypted backup, decryption, schema validation, and restore.
-- `browser_e2e.py`: Chromium workflow test covering sign-in, request creation, inventory, people, donors, insights, mobile viewport, and sign-out.
-
-The CI workflow also runs `pip-audit` against the pinned runtime dependencies and Dependabot checks weekly. The browser test requires Chromium and permission for the browser to reach the local test server. In restricted execution environments, browser navigation can be blocked by host policy even when the server is healthy; this should be rerun in a normal developer environment or CI browser runner.
-
-## API surface
-
-- `GET /api/health` — public health check only.
-- `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/change-password`.
-- `GET/POST /api/admin/users`, `PATCH /api/admin/users/{id}/active`, `GET /api/admin/audit` (admin only).
-- Assistance: `GET/POST /api/requests`, `PATCH /api/requests/{id}`, `GET /api/summary`.
-- Inventory: `GET/POST /api/inventory`, `POST /api/inventory/{id}/movement`, `GET /api/inventory/{id}/movements`.
-- Team: `GET/POST /api/people`, `GET/POST /api/shifts`.
-- Donors: `GET/POST /api/donors`.
-- Reporting/export: `GET /api/report`, `GET /api/export/requests`.
-- AI: `POST /api/ai/triage`, `POST /api/ai/draft`, `POST /api/ai/weekly-report`.
-
-Interactive API docs are enabled in development at `/docs` and disabled when `APP_ENV=production`.
-
-## Data model and safeguards
-
-- Request workflow: `New → In review → Ready → Fulfilled`.
-- Inventory movements are ledgered and cannot reduce stock below zero.
-- CSV export neutralizes formula-leading cell values.
-- User-entered text is escaped in the UI.
-- AI suggestions remain suggestions and must be reviewed by staff.
-- Sample data are fictional and should be replaced before a pilot.
-
-## Deployment readiness: what is and is not solved
-
-Version 2 is a substantially hardened pilot candidate, **not a certified production case-management system**. Authentication, basic roles, session controls, CSRF checks, and audit events are implemented, but a nonprofit should not place real beneficiary data into it until its leadership and privacy/security owner approve the system and the remaining controls below are completed.
-
-Remaining work before a real-data pilot:
-
-1. Independent security review and penetration test.
-2. Formal privacy notice, consent/legal basis, retention schedule, and tested deletion/export process for all record types.
-3. Encrypted backup configuration, offsite retention, and a demonstrated restore drill.
-4. Managed PostgreSQL migration for concurrent usage; tenant/org isolation before serving multiple organizations.
-5. Audit coverage review (including read access, exports, failed access, and changes to all record types); immutable/centralized audit retention.
-6. Account recovery and administrator succession procedure; optional MFA/SSO.
-7. Accessibility testing with keyboard and screen reader, plus browser/device coverage.
-8. Load/concurrency testing, dependency vulnerability scanning, and CI deployment gates.
-9. Operational incident response, monitoring, uptime, and support ownership.
-10. Nonprofit-specific review of donor data, beneficiary records, local regulations, and vendor agreements.
-
-Do not expose a development server, do not disable authentication, do not use the sample administrator credentials in a public deployment, and do not treat a passing test suite as a substitute for organizational approval.
+- `main.py` — FastAPI backend and SQLite persistence.
+- `static/` — browser application assets.
+- `qa/test_committed_app.py` — API regression tests.
+- `.github/workflows/ci.yml` — syntax, API, and dependency CI.
