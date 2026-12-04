@@ -2,7 +2,7 @@
 Local-first pilot application. Use fictional data until security/privacy review.
 """
 import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
@@ -272,6 +272,31 @@ def report():
     received=sum(x["delta"] for x in movements if x["delta"]>0)
     urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at")
     return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
+@app.post("/api/assistant")
+def staff_assistant(payload:dict):
+    question=str(payload.get("question","")).strip()
+    if not question or len(question)>1000: raise HTTPException(400,"Enter a question of 1,000 characters or fewer.")
+    d=report()
+    q=question.lower()
+    low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
+    if "inventory" in q or "stock" in q or "reorder" in q:
+        answer=str(len(low))+" inventory items are at or below reorder level: "+", ".join(x["name"] for x in low[:8])
+    elif "urgent" in q or "priority" in q:
+        answer=str(d["urgent_open_requests"])+" urgent requests remain open."
+    elif "shift" in q or "volunteer" in q or "staff" in q:
+        shifts=query("SELECT s.shift_date,s.start_time,s.end_time,s.title,p.name person FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(date.today().isoformat(),))
+        answer=str(len(shifts))+" upcoming shifts are scheduled."
+    else:
+        answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
+    return {"answer":answer,"generated_at":d["generated_at"],"source":"live Harborlight database","requires_staff_verification":True}
+
+@app.post("/api/ai/weekly-report")
+def weekly_report():
+    d=report()
+    low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
+    report_text="Weekly operations snapshot: "+str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days; "+str(d["urgent_open_requests"])+" urgent open requests. Restock watch: "+(", ".join(x["name"] for x in low) if low else "none")+". Review urgent requests, replenishment, and shift coverage. This summary reflects entered records, not independently verified impact."
+    return {"report":report_text,"source":"local database summary","data":d}
+
 @app.post("/api/ai/triage")
 def triage(payload:dict):
     text=str(payload.get("text","")).strip()
