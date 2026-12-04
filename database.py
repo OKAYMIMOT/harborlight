@@ -1,0 +1,133 @@
+"""Harborlight database adapter and versioned schema bootstrap.
+
+SQLite remains the zero-configuration local/test backend. Set DATABASE_URL to
+PostgreSQL for persistent multi-worker deployments.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
+TABLES = (
+    "requests", "inventory", "movements", "people", "shifts",
+    "donors", "messages", "users", "sessions", "audit_log",
+)
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
+CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
+CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,email TEXT DEFAULT '',phone TEXT DEFAULT '',availability TEXT DEFAULT '',status TEXT DEFAULT 'Active',skills TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
+CREATE TABLE IF NOT EXISTS donors(id INTEGER PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount REAL DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
+"""
+POSTGRES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests(id BIGSERIAL PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS inventory(id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
+CREATE TABLE IF NOT EXISTS movements(id BIGSERIAL PRIMARY KEY,item_id BIGINT,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
+CREATE TABLE IF NOT EXISTS people(id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,email TEXT DEFAULT '',phone TEXT DEFAULT '',availability TEXT DEFAULT '',status TEXT DEFAULT 'Active',skills TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS shifts(id BIGSERIAL PRIMARY KEY,person_id BIGINT,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
+CREATE TABLE IF NOT EXISTS donors(id BIGSERIAL PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount DOUBLE PRECISION DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS messages(id BIGSERIAL PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
+CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id BIGINT,expires DOUBLE PRECISION,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS audit_log(id BIGSERIAL PRIMARY KEY,user_id BIGINT,action TEXT,detail TEXT,created_at TEXT);
+"""
+
+class ConnectionAdapter:
+    def __init__(self, raw: Any, postgres: bool):
+        self.raw, self.postgres = raw, postgres
+
+    def execute(self, sql: str, args: Iterable[Any] = ()):
+        if self.postgres:
+            sql = sql.replace("BEGIN IMMEDIATE", "BEGIN")
+            sql = sql.replace("?", "%s")
+        return self.raw.execute(sql, tuple(args))
+
+    def executemany(self, sql: str, rows):
+        if self.postgres:
+            sql = sql.replace("?", "%s")
+        return self.raw.executemany(sql, rows)
+
+    def commit(self): return self.raw.commit()
+    def rollback(self): return self.raw.rollback()
+    def close(self): return self.raw.close()
+    def __enter__(self):
+        self.raw.__enter__()
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        return self.raw.__exit__(exc_type, exc, tb)
+
+@contextmanager
+def connect():
+    if IS_POSTGRES:
+        import psycopg
+        from psycopg.rows import dict_row
+        raw = psycopg.connect(DATABASE_URL, connect_timeout=10, row_factory=dict_row)
+    else:
+        path = os.getenv("DATABASE_PATH", "./harborlight.db")
+        raw = sqlite3.connect(path, timeout=15)
+        raw.row_factory = sqlite3.Row
+        raw.execute("PRAGMA foreign_keys=ON")
+        raw.execute("PRAGMA busy_timeout=15000")
+    adapter = ConnectionAdapter(raw, IS_POSTGRES)
+    try:
+        yield adapter
+        raw.commit()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()
+
+def query(sql: str, args=()):
+    with connect() as c:
+        return [dict(row) for row in c.execute(sql, args).fetchall()]
+
+def one(sql: str, args=()):
+    with connect() as c:
+        row = c.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+def run(sql: str, args=()):
+    with connect() as c:
+        if IS_POSTGRES and re.match(r"\s*INSERT\s+INTO\s+(requests|inventory|movements|people|shifts|donors|messages|users|audit_log)\b", sql, re.I):
+            cursor = c.execute(sql.rstrip().rstrip(";") + " RETURNING id", args)
+            row = cursor.fetchone()
+            return row["id"] if row else None
+        cursor = c.execute(sql, args)
+        return getattr(cursor, "lastrowid", None)
+
+def init():
+    with connect() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+        statements = POSTGRES_SCHEMA if IS_POSTGRES else SQLITE_SCHEMA
+        for statement in statements.split(";"):
+            if statement.strip():
+                c.execute(statement)
+        c.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)"
+            if not IS_POSTGRES else
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?) ON CONFLICT (version) DO NOTHING",
+            ("001_initial_schema", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()),
+        )
+        if not IS_POSTGRES:
+            c.execute("PRAGMA foreign_keys=ON")
+
+if IS_POSTGRES:
+    import psycopg
+    DB_INTEGRITY_ERRORS = (psycopg.IntegrityError,)
+else:
+    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,)
