@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from ai_provider import extract_intake, AIUnavailable
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
@@ -419,6 +420,17 @@ def staff_assistant(payload:dict):
     else:
         answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
     return {"answer":answer,"generated_at":d["generated_at"],"source":"live Harborlight database","requires_staff_verification":True}
+
+@app.post("/api/ai/intake-extract")
+def ai_intake_extract(payload:dict):
+    applicant_text=str(payload.get("text","")).strip()
+    if not applicant_text or len(applicant_text)>5000:
+        raise HTTPException(400,"Provide applicant text up to 5,000 characters.")
+    try:
+        return extract_intake(applicant_text)
+    except AIUnavailable as exc:
+        raise HTTPException(503,str(exc))
+
 
 @app.post("/api/ai/weekly-report")
 def weekly_report():
