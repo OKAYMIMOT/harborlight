@@ -13,6 +13,7 @@ class ClaudeProviderTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "CLAUDE_INTAKE_ENABLED": "true",
+            "CLAUDE_ASSISTANT_ENABLED": "true",
             "CLAUDE_EXTERNAL_DATA_APPROVED": "true",
             "ANTHROPIC_API_KEY": "test-key",
             "ANTHROPIC_MODEL": "claude-test-model",
@@ -59,7 +60,7 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"]["messages"][0]["content"], "Fictional household of three needs food today.")
 
     def test_invalid_model_fields_are_safely_normalized(self):
-        response = httpx.Response(200, json={
+        response = httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"), json={
             "content": [{"type": "text", "text": json.dumps({
                 "need": "x" * 2000, "urgency": "Guaranteed", "household_size": 999,
                 "missing_information": ["y" * 300], "staff_summary": "ok",
