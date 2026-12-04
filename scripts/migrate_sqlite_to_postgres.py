@@ -12,7 +12,9 @@ import argparse
 import os
 import sqlite3
 from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database import TABLES, connect, init, IS_POSTGRES
 
 def migrate(source: Path) -> dict[str, int]:
