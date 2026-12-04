@@ -17,11 +17,13 @@ jobs:
         with:
           node-version: "22"
       - name: Install runtime and audit tools
-        run: python -m pip install -r requirements.txt pip-audit
+        run: python -m pip install -r requirements.txt pip-audit playwright
+      - name: Install Chromium for browser tests
+        run: python -m playwright install --with-deps chromium
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
-        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/backup_test.py qa/concurrency_test.py
+        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py
       - name: Frontend syntax
         run: node --check static/app.js
       - name: API regression suite
@@ -32,3 +34,5 @@ jobs:
         run: python qa/backup_test.py
       - name: Inventory concurrency integration
         run: python qa/concurrency_test.py
+      - name: Authenticated Chromium browser E2E
+        run: python qa/browser_e2e.py
