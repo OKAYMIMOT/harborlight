@@ -4,7 +4,10 @@ from pathlib import Path
 import boto3
 from botocore.config import Config
 from dotenv import load_dotenv
-from restore_db import restore_backup
+try:
+    from scripts.restore_db import restore_backup
+except ModuleNotFoundError:
+    from restore_db import restore_backup
 load_dotenv()
 LOG=logging.getLogger("harborlight.restore")
 def download_verified(client,bucket,key,destination,version_id=None):
