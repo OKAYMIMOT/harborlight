@@ -89,7 +89,8 @@ with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
     assert detail.json()["request"]["status"] == "Fulfilled"
     assert detail.json()["reservations"][0]["status"] == "Consumed"
     assert [event["event_type"] for event in detail.json()["events"]] == [
-        "resources_reserved", "delivery_scheduled", "delivery_in_progress", "delivery_completed"
+        "intake_created", "resources_reserved", "delivery_scheduled",
+        "delivery_in_progress", "delivery_completed"
     ]
     movements = client.get(f"/api/inventory/{iid}/movements").json()
     assert sum(row["delta"] for row in movements if row["delta"] < 0) == -8
