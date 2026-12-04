@@ -6,7 +6,7 @@ Harborlight is an early-stage, local-first operations prototype for a small comm
 
 The current repository includes working authentication, session cookies, CSRF checks, admin/staff roles, encrypted backup/restore scripts, and regression tests. These are meaningful baseline controls, not a security certification. Do not process real beneficiary or donor personal information until an independent security/privacy review and the nonprofit's own approval are complete.
 
-The codebase is a reconstructed implementation based on the recovered V2 project requirements. It is not yet a byte-for-byte restoration of every original archive asset. Browser end-to-end testing remains outstanding.
+The codebase is a reconstructed implementation based on the recovered V2 project requirements. It is not yet a byte-for-byte restoration of every original archive asset. The GitHub Actions pipeline now runs an authenticated Chromium end-to-end test covering sign-in, navigation, live staff assistant, weekly brief generation, and sign-out. This validates the tested browser path, not every UI workflow.
 
 ## Current application workflows
 
