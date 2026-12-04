@@ -1,51 +1,30 @@
-# Harborlight V2 — Deployment Gate
+# Deployment checklist — CURRENTLY BLOCKED
 
-This checklist distinguishes a successful software deployment from authorization to process real beneficiary records.
+Harborlight's current committed reconstruction is a local development prototype. Production startup is intentionally blocked until security controls are implemented.
 
-## Before creating the service
+## Verified for development
+- [x] Source code and static interface are committed to the private GitHub repository.
+- [x] GitHub Actions CI installs dependencies.
+- [x] Dependency audit passes for the pinned runtime dependencies.
+- [x] Python and JavaScript syntax checks pass.
+- [x] API regression suite passes.
+- [ ] Browser E2E verified in a normal browser/CI environment (local browser navigation was blocked by execution policy).
 
-- [ ] A named nonprofit owner accepts responsibility for the workspace.
-- [ ] The organization approves the purpose, data fields, access list, retention period, and staff process.
-- [ ] A privacy/security reviewer approves the data collection and hosting arrangement.
-- [ ] A private source repository is used; `.env`, database files, exports, and credentials are not committed.
-- [ ] Hosting region and vendor terms are acceptable to the organization.
+## Mandatory before any deployment
+- [ ] Implement authentication, session security, CSRF protection, role-based authorization, and account recovery.
+- [ ] Enforce authorization on all API routes and exports.
+- [ ] Add comprehensive audit logging and review coverage.
+- [ ] Implement encrypted backup/restore and demonstrate a restore drill.
+- [ ] Complete privacy/legal review, retention/deletion/export policies, incident response, and nonprofit approval.
+- [ ] Add real outbound communications integration only with explicit approval gates and delivery/opt-out controls.
+- [ ] Complete accessibility, browser, security, and concurrency/load testing.
+- [ ] Migrate to managed PostgreSQL and add tenant isolation before multi-organization operation.
+- [ ] Establish monitoring, operational ownership, and deployment rollback procedures.
 
-## Initial deployment
+## Explicit restrictions
+- Do not enter real beneficiary or donor data.
+- Do not deploy the current build to Render or another public host.
+- Do not bypass the production startup guard.
+- Render account/browser functionality is not part of the current test scope.
 
-- [ ] `APP_ENV=production`.
-- [ ] `AUTH_DISABLED=false`.
-- [ ] `COOKIE_SECURE=true` behind HTTPS.
-- [ ] `SEED_DEMO_DATA=false`.
-- [ ] `AI_MODE=local` until remote processing is explicitly approved.
-- [ ] `ADMIN_EMAIL` is a controlled organizational account.
-- [ ] A unique generated or managed `ADMIN_PASSWORD` is used; do not reuse the sample/test password.
-- [ ] Persistent disk is attached at `/var/data` and `DATABASE_PATH=/var/data/harborlight.db`.
-- [ ] `/api/health` returns healthy status without exposing secrets.
-- [ ] Administrator signs in and changes the initial password.
-- [ ] Only named staff accounts are created; staff access is disabled promptly when no longer needed.
-- [ ] API docs are disabled in production.
-
-## Before any real data
-
-- [ ] Playwright browser E2E test passes on the deployed build.
-- [ ] Keyboard-only, screen-reader, contrast, and mobile tests pass.
-- [ ] A security review and penetration test are completed.
-- [ ] `BACKUP_ENCRYPTION_KEY` is stored in a separate secret manager and encrypted backups are created.
-- [ ] Encrypted backups are copied offsite with retention controls.
-- [ ] A restore drill is completed and documented.
-- [ ] Retention, deletion, and subject-access/export procedures are implemented and tested.
-- [ ] Audit log coverage and retention are reviewed; access to logs is restricted.
-- [ ] Incident response and account recovery/succession procedures are documented.
-- [ ] Concurrency/load expectations are validated; migrate to PostgreSQL before scaling beyond a small single-instance pilot.
-- [ ] Organization-specific legal/privacy/vendor review is signed off.
-- [ ] A staff training and support owner is named.
-
-## Pilot controls
-
-- [ ] Begin with fictional data and a small staff usability pilot.
-- [ ] Do not use the demo data to make service decisions.
-- [ ] Staff independently verify requests and inventory before action.
-- [ ] AI suggestions are reviewed; no automated eligibility or allocation decisions are permitted.
-- [ ] Review error reports, access logs, workflow fit, and staff feedback before expanding.
-
-**Stop condition:** If any security, privacy, backup, recovery, or ownership control is unclear, keep the deployment on fictional data only.
+The Dockerfile and Render blueprint are retained only as historical scaffolding and must not be treated as deployable configuration for this build.
