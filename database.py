@@ -20,6 +20,7 @@ if DATABASE_URL.startswith("postgres://"):
 TABLES = (
     "requests", "inventory", "movements", "people", "shifts",
     "donors", "messages", "users", "sessions", "audit_log",
+    "resource_reservations", "deliveries", "request_events",
 )
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
