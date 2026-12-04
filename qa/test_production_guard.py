@@ -1,15 +1,20 @@
-"""Verify that the development reconstruction cannot start in production mode."""
-import os, subprocess, sys, unittest
+"""Verify production mode fails closed on insecure configuration."""
+import os, subprocess, sys, unittest, tempfile
 from pathlib import Path
-
 ROOT=Path(__file__).resolve().parents[1]
-
 class ProductionGuardTests(unittest.TestCase):
-    def test_production_startup_fails_closed(self):
-        env=os.environ.copy()
-        env.update({"APP_ENV":"production","DATABASE_PATH":str(ROOT/"qa"/"must-not-create.db"),"AUTH_DISABLED":"false","COOKIE_SECURE":"true"})
-        result=subprocess.run([sys.executable,"-c","import main"],cwd=ROOT,env=env,text=True,capture_output=True)
-        self.assertNotEqual(result.returncode,0)
-        self.assertIn("development-only",result.stderr)
-
-if __name__=="__main__": unittest.main(verbosity=2)
+    def run_import(self,extra):
+        env=os.environ.copy();db=Path(tempfile.gettempdir())/"harborlight-guard-must-not-create.db"
+        env.update({"APP_ENV":"production","DATABASE_PATH":str(db),"AUTH_DISABLED":"false","COOKIE_SECURE":"true","ADMIN_PASSWORD":"Strong-Production-Password-2026"})
+        env.update(extra)
+        return subprocess.run([sys.executable,"-c","import main"],cwd=ROOT,env=env,text=True,capture_output=True)
+    def test_missing_admin_password_fails(self):
+        r=self.run_import({"ADMIN_PASSWORD":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("ADMIN_PASSWORD",r.stderr)
+    def test_disabled_auth_fails(self):
+        r=self.run_import({"AUTH_DISABLED":"true"})
+        self.assertNotEqual(r.returncode,0);self.assertIn("AUTH_DISABLED",r.stderr)
+    def test_insecure_cookie_fails(self):
+        r=self.run_import({"COOKIE_SECURE":"false"})
+        self.assertNotEqual(r.returncode,0);self.assertIn("COOKIE_SECURE",r.stderr)
+if __name__=="__main__":unittest.main(verbosity=2)
