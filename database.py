@@ -111,20 +111,27 @@ def run(sql: str, args=()):
         return getattr(cursor, "lastrowid", None)
 
 def init():
+    from datetime import datetime, timezone
     with connect() as c:
         c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
-        statements = POSTGRES_SCHEMA if IS_POSTGRES else SQLITE_SCHEMA
-        for statement in statements.split(";"):
-            if statement.strip():
-                c.execute(statement)
-        c.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)"
-            if not IS_POSTGRES else
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?) ON CONFLICT (version) DO NOTHING",
-            ("001_initial_schema", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()),
-        )
-        if not IS_POSTGRES:
-            c.execute("PRAGMA foreign_keys=ON")
+        if IS_POSTGRES:
+            migration_dir = Path(__file__).resolve().parent / "migrations"
+            for migration in sorted(migration_dir.glob("[0-9][0-9][0-9]_*.sql")):
+                version = migration.stem
+                applied = c.execute("SELECT version FROM schema_migrations WHERE version=?", (version,)).fetchone()
+                if applied:
+                    continue
+                for statement in migration.read_text(encoding="utf-8").split(";"):
+                    if statement.strip():
+                        c.execute(statement)
+                c.execute("INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                          (version, datetime.now(timezone.utc).isoformat()))
+        else:
+            for statement in SQLITE_SCHEMA.split(";"):
+                if statement.strip():
+                    c.execute(statement)
+            c.execute("INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?) ON CONFLICT(version) DO NOTHING",
+                      ("001_initial_schema", datetime.now(timezone.utc).isoformat()))
 
 if IS_POSTGRES:
     import psycopg
