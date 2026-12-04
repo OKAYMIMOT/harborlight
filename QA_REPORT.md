@@ -1,24 +1,29 @@
 # QA report — committed repository state
 
-## Scope
+**Verified commit:** `b76d105f873819f2ec54ffd103d02ac964ca64d7`  
+**GitHub Actions run:** [Harborlight CI #?](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47389317792) — **SUCCESS**
 
-This report describes the reconstructed source currently committed to `main`, not the earlier archived Harborlight V2 build. The implementation has core local workflows but is a development prototype.
+## Checks completed in GitHub Actions
 
-## Checks added
+| Check | Result |
+|---|---|
+| Dependency installation | Passed |
+| `pip-audit -r requirements.txt` | Passed; no known vulnerabilities reported for pinned runtime dependencies |
+| Python compilation | Passed |
+| JavaScript syntax | Passed |
+| API regression suite | Passed; 7 test methods covering core workflows |
+| Overall workflow | Passed |
 
-- Python bytecode compilation.
-- JavaScript syntax validation.
-- API regression tests covering health/UI asset delivery, assistance intake lifecycle, inventory ledger and negative-stock rejection, people and shift creation, donor creation, reporting, local triage/drafting, message approval records, and CSV export.
-- Dependency vulnerability audit with pip-audit.
+API regression coverage includes health and static assets, assistance request creation/status update, inventory movements and negative-stock prevention, people and shifts, donor records, reporting, local triage/draft, message approval records, and CSV export. Tests use temporary SQLite storage and fictional records.
 
-## Known limitations
+## Known limitations and release decision
 
-- Authentication and authorization are not implemented in this committed reconstruction. The backend therefore refuses to start in production mode.
-- No email/SMS provider is connected; approval records do not send messages.
-- No encrypted backup/restore workflow is included in this committed source set.
-- Browser E2E was not verified here. The Playwright attempt was blocked by the execution environment with `ERR_BLOCKED_BY_ADMINISTRATOR` on localhost navigation.
-- CI results must be checked in the GitHub Actions run after the workflow commit. A workflow definition is not evidence of a passing run.
+**Development prototype only — not production-ready.**
 
-## Release decision
+- Authentication, authorization, CSRF protection, and comprehensive audit controls are not implemented in the current reconstructed source. Production startup is deliberately blocked in `main.py`.
+- The message approval endpoint records approval; it does not send email or SMS.
+- Encrypted backup/restore is not present in the currently committed source set.
+- Browser E2E is not verified. Playwright navigation to localhost was blocked by the execution environment with `ERR_BLOCKED_BY_ADMINISTRATOR`.
+- Passing CI validates the current development build's regression surface; it does not establish production security, privacy, accessibility, or organizational approval.
 
-**Not production-ready.** Use fictional test data only. Do not process real beneficiary or donor records until security, privacy, legal, operational, and independent testing requirements are completed.
+Use fictional data only. Do not expose the development server publicly or process real beneficiary/donor information until all production blockers are resolved and independently reviewed.
