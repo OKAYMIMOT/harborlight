@@ -89,9 +89,11 @@ async def security_auth_audit(request:Request,call_next):
     ctx=_current_user_id.set(user["uid"] if user else None)
     try:
         response=await call_next(request)
-        if user and request.method in ("POST","PUT","PATCH","DELETE") and response.status_code<400:
+        audited_read = request.method=="GET" and path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests")
+        audited_write = request.method in ("POST","PUT","PATCH","DELETE")
+        if user and response.status_code<400 and (audited_read or audited_write):
             with connect() as c:
-                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at) VALUES(?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API mutation; request payload excluded.",stamp())); c.commit()
+                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at) VALUES(?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp())); c.commit()
     finally:_current_user_id.reset(ctx)
     response.headers["X-Content-Type-Options"]="nosniff"; response.headers["X-Frame-Options"]="DENY"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
