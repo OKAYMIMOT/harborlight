@@ -229,7 +229,7 @@ def schedule_delivery(rid:int,x:DeliveryInput):
         if not req:raise HTTPException(404,"Request not found.")
         if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be scheduled.")
         if x.assigned_person_id:
-            person=c.execute("SELECT id,status FROM people WHERE id=?",(x.assigned_person_id,)).fetchone()
+            person=c.execute("SELECT id,status FROM people WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(x.assigned_person_id,)).fetchone()
             if not person:raise HTTPException(404,"Assigned team member not found.")
             if person["status"]!="Active":raise HTTPException(409,"Only active team members can be assigned.")
             overlap=c.execute("SELECT id FROM deliveries WHERE assigned_person_id=? AND scheduled_date=? AND status IN ('Scheduled','In Progress') AND start_time<? AND end_time>? LIMIT 1",
@@ -354,9 +354,21 @@ def add_shift(x:Shift):
         date.fromisoformat(x.shift_date); a=datetime.strptime(x.start_time,"%H:%M"); b=datetime.strptime(x.end_time,"%H:%M")
     except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
-    if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
-    if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>?",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
-    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location))
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if x.person_id:
+            person=c.execute("SELECT id FROM people WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(x.person_id,)).fetchone()
+            if not person:raise HTTPException(404,"Person not found.")
+            overlap=c.execute("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND status='Scheduled' AND start_time<? AND end_time>? LIMIT 1",(x.person_id,x.shift_date,x.end_time,x.start_time)).fetchone()
+            delivery_overlap=c.execute("SELECT id FROM deliveries WHERE assigned_person_id=? AND scheduled_date=? AND status IN ('Scheduled','In Progress') AND start_time<? AND end_time>? LIMIT 1",(x.person_id,x.shift_date,x.end_time,x.start_time)).fetchone()
+            if overlap or delivery_overlap:raise HTTPException(409,"This team member already has an overlapping shift or delivery.")
+        sql="INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)"
+        args=(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location)
+        if IS_POSTGRES:
+            sid=c.execute(sql+" RETURNING id",args).fetchone()["id"]
+        else:
+            sid=c.execute(sql,args).lastrowid
+        c.commit()
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
 @app.get("/api/donors")
 def get_donors():return query("SELECT * FROM donors ORDER BY last_gift DESC")
