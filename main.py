@@ -30,7 +30,7 @@ from database import connect, query, one, run, init, DB_INTEGRITY_ERRORS, IS_POS
 
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 init()
-if os.getenv("SEED_DEMO_DATA","true").lower()=="true" and one("SELECT COUNT(*) AS n FROM inventory")["n"]==0:
+if os.getenv("SEED_DEMO_DATA","false" if APP_ENV=="production" else "true").lower()=="true" and one("SELECT COUNT(*) AS n FROM inventory")["n"]==0:
     with connect() as c:
         c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),
