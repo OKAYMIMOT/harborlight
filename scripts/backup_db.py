@@ -77,7 +77,7 @@ def create_backup(source: Path, destination: Path, overwrite: bool = False) -> N
     try:
         # SQLite's online backup API captures a consistent snapshot, including
         # committed transactions held in the WAL, without copying live DB files.
-        with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=30) as src:
+        with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30) as src:
             with sqlite3.connect(db_tmp_name, timeout=30) as target:
                 src.backup(target, pages=256, sleep=0.05)
                 target.commit()
