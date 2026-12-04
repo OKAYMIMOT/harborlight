@@ -10,8 +10,9 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 
 ## Current application workflows
 
-- **Assistance intake:** create and review requests, search records, update workflow status and assignments, and export CSV.
-- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with serialized transactions (SQLite write transactions locally; PostgreSQL row locks in deployments).
+- **Assistance intake:** create and review requests, search records, assign staff, update workflow status, and export CSV.
+- **End-to-end fulfillment (new):** reserve stock against a request, view available versus reserved quantities, assign an active volunteer/staff member, schedule a delivery, record the outcome, deduct inventory only on completed delivery, release reservations on cancellation, and retain a request event history. Delivery completion is the only supported route to the Fulfilled state.
+- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative or over-committed stock with serialized transactions (SQLite write transactions locally; PostgreSQL row locks in deployments). Active reservations reduce available stock without reducing on-hand stock until delivery completion.
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
 - **Communications:** draft and save messages, then record staff approval. The application does not send email or SMS. Approval is not transmission.
@@ -57,7 +58,7 @@ Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Us
 - Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL. The application applies numbered SQL migrations from `migrations/` and records applied versions in `schema_migrations`.
 - The initial PostgreSQL schema is `migrations/001_initial_schema.sql`. Future schema changes must be added as new, forward-only numbered migration files; never edit an already-applied migration.
 - `DATABASE_URL` takes precedence over `DATABASE_PATH`. Supply it through the deployment secret store/environment, not source control.
-- The migration utility copies all ten application tables from a validated SQLite source into an empty PostgreSQL destination, preserves primary keys and relationships, resets PostgreSQL sequences, and leaves the SQLite source untouched:
+- The migration utility copies the ten core application tables plus the three fulfillment tables when present (13 total), from a validated SQLite source into an empty PostgreSQL destination, preserves primary keys and relationships, resets PostgreSQL sequences, and leaves the SQLite source untouched:
 
 ```bash
 DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DBNAME' \\
@@ -97,10 +98,11 @@ python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
 python qa/backup_test.py
 python qa/concurrency_test.py
+python qa/fulfillment_test.py
 pip-audit -r requirements.txt
 ```
 
-GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, and concurrent inventory movement tests.
+GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, concurrent inventory movement tests, end-to-end fulfillment workflow tests, and PostgreSQL migration/fulfillment integration tests.
 
 The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in, navigation, staff assistant, weekly brief generation, and sign-out. This is a focused smoke test; it does not replace broader accessibility, mobile, cross-browser, or full-workflow testing.
 
