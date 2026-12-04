@@ -132,7 +132,7 @@ def init():
                 applied = c.execute("SELECT version FROM schema_migrations WHERE version=?", (version,)).fetchone()
                 if applied:
                     continue
-                sql_text = re.sub(r"(?m)^\\s*--.*$", "", migration.read_text(encoding="utf-8"))
+                sql_text = re.sub(r"(?m)^\s*--.*$", "", migration.read_text(encoding="utf-8"))
                 for statement in sql_text.split(";"):
                     if statement.strip():
                         c.execute(statement)
