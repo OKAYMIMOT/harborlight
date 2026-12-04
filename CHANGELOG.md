@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.0.0 — 2026-12-03
+## 2.0.1 — 2026-12-04
+- Added API regression coverage for the committed reconstructed application.
+- Reconciled README and QA documentation with the actual source currently in the repository.
+- Added a production startup fail-closed guard because the current reconstruction does not yet implement authentication and authorization.
+- Replaced vulnerable dependency pins and aligned FastAPI, Starlette, OpenTelemetry API, python-dotenv, and cryptography versions.
+- Added GitHub Actions checks for dependency auditing, Python compilation, JavaScript syntax, and API regression tests.
+- Verified GitHub Actions run 47389317792 successfully.
 
-- Added authenticated sessions, CSRF validation, login throttling, account roles, account administration, password change, and audit records.
-- Added production fail-closed checks for authentication and secure cookies.
-- Disabled fictional demo-data seeding by default in production.
-- Made stock movements atomic to prevent race-condition over-distribution.
-- Added encrypted SQLite backup/restore scripts, Render and Docker deployment configuration, CI workflow with dependency auditing, Dependabot updates, QA scripts, and deployment gate checklist.
-- Production startup now fails closed if authentication is disabled or secure cookies are not enabled.
-- Kept AI local by default with remote use opt-in.
-- Browser E2E test added; execution in the current sandbox was blocked by Chromium administrator policy and remains to be run in a standard browser runner.
+## 2.0.0 — Initial repository scaffolding
+- Added the first application source, interface assets, and project documentation.
