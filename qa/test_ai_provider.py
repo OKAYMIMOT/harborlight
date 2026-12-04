@@ -54,7 +54,7 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertTrue(output["requires_staff_verification"])
         self.assertFalse(output["eligibility_decision"])
         self.assertEqual(post.call_args.kwargs["headers"]["x-api-key"], "test-key")
-        self.assertEqual(post.call_args.kwargs["json"]["temperature"], 0)
+        self.assertNotIn("temperature", post.call_args.kwargs["json"])
 
     def test_invalid_model_fields_are_safely_normalized(self):
         response = httpx.Response(200, json={
