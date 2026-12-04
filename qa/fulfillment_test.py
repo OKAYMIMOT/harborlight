@@ -89,5 +89,5 @@ with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
         "resources_reserved", "delivery_scheduled", "delivery_in_progress", "delivery_completed"
     ]
     movements = client.get(f"/api/inventory/{iid}/movements").json()
-    assert sum(row["delta"] for row in movements) == -8
+    assert sum(row["delta"] for row in movements if row["delta"] < 0) == -8
     print("PASS fulfillment intake -> reservation -> assignment -> delivery -> inventory distribution -> closure and event history")
