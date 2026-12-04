@@ -3,7 +3,7 @@ Run in CI after installing Playwright and Chromium. Uses fictional records and a
 """
 import os,sys,tempfile,subprocess,time,urllib.request,shutil
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 td=Path(tempfile.mkdtemp(prefix="harborlight-browser-"));db=td/"browser.db"
@@ -33,9 +33,9 @@ try:
         page.locator("#staffAssistantForm").wait_for()
         page.locator("#staffQuestion").fill("How many urgent requests are open?")
         page.locator("#staffAssistantForm button").click()
-        page.wait_for_function("document.querySelector('#staffAnswer') && document.querySelector('#staffAnswer').textContent.length > 0")
+        expect(page.locator("#staffAnswer")).to_contain_text("urgent",timeout=10000)
         page.locator("#weeklyBriefButton").click()
-        page.wait_for_function("document.querySelector('#weeklyBriefText') && document.querySelector('#weeklyBriefText').textContent.length > 0")
+        expect(page.locator("#weeklyBriefText")).to_contain_text("Weekly operations snapshot",timeout=10000)
         assert not errors,errors
         page.locator("#hl-logout").click()
         page.locator("#hl-login-form").wait_for(timeout=5000)
