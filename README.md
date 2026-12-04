@@ -102,7 +102,7 @@ pip-audit -r requirements.txt
 
 GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, and concurrent inventory movement tests.
 
-Browser E2E has not yet been verified. The previous Playwright attempt in the execution environment was blocked by browser policy during localhost navigation. Passing API tests does not substitute for browser testing.
+The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in, navigation, staff assistant, weekly brief generation, and sign-out. This is a focused smoke test; it does not replace broader accessibility, mobile, cross-browser, or full-workflow testing.
 
 ## Remaining production blockers
 
