@@ -33,7 +33,6 @@ try:
         page.locator("#staffAssistantForm").wait_for()
         page.locator("#staffQuestion").fill("How many urgent requests are open?")
         page.locator("#staffAssistantForm button").click()
-        page.locator("#staffAnswer").wait_for()
         page.wait_for_function("document.querySelector('#staffAnswer').textContent.length > 0")
         page.locator("#weeklyBriefButton").click()
         page.wait_for_function("document.querySelector('#weeklyBriefText').textContent.length > 0")
