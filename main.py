@@ -220,7 +220,9 @@ def add_item(x:Item):
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.post("/api/inventory/{iid}/movement")
 def movement(iid:int,x:Movement):
+    if x.delta==0:raise HTTPException(400,"Stock movement must be non-zero.")
     with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
         item=c.execute("SELECT quantity FROM inventory WHERE id=?",(iid,)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
         if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
