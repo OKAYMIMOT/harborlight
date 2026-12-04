@@ -93,4 +93,48 @@ with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
     ]
     movements = client.get(f"/api/inventory/{iid}/movements").json()
     assert sum(row["delta"] for row in movements if row["delta"] < 0) == -8
+
+    # Fulfillment closure cannot be bypassed through the generic request editor.
+    bypass = client.patch(f"/api/requests/{rid}", json={"status": "Fulfilled"})
+    assert bypass.status_code == 409, bypass.text
+
+    # Cancellation releases reservations without falsely recording a distribution.
+    second_request = client.post("/api/requests", json={
+        "name": "Fictional cancellation QA", "need": "Hygiene supplies"
+    })
+    second_item = client.post("/api/inventory", json={
+        "name": "QA hygiene kit", "category": "Hygiene", "quantity": 4,
+        "unit": "kits", "reorder_at": 0, "location": "QA shelf"
+    })
+    second_rid, second_iid = second_request.json()["id"], second_item.json()["id"]
+    held = client.post(f"/api/requests/{second_rid}/fulfillment/reservations", json={
+        "inventory_item_id": second_iid, "quantity": 2
+    })
+    assert held.status_code == 200, held.text
+    cancelled = client.patch(f"/api/requests/{second_rid}", json={"status": "Cancelled"})
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "Cancelled"
+    cancelled_detail = client.get(f"/api/requests/{second_rid}/fulfillment").json()
+    assert cancelled_detail["reservations"][0]["status"] == "Released"
+    assert next(x for x in client.get("/api/inventory").json() if x["id"] == second_iid)["available_quantity"] == 4
+
+    # Concurrent reservations for the same stock cannot oversubscribe inventory.
+    from concurrent.futures import ThreadPoolExecutor
+    race_item = client.post("/api/inventory", json={
+        "name": "QA concurrency packs", "category": "Food", "quantity": 5,
+        "unit": "packs", "reorder_at": 0, "location": "QA shelf"
+    }).json()
+    race_requests = [
+        client.post("/api/requests", json={"name": "Fictional race A", "need": "Food"}).json()["id"],
+        client.post("/api/requests", json={"name": "Fictional race B", "need": "Food"}).json()["id"],
+    ]
+    def attempt_reservation(request_id):
+        return client.post(f"/api/requests/{request_id}/fulfillment/reservations", json={
+            "inventory_item_id": race_item["id"], "quantity": 4
+        }).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        race_results = list(pool.map(attempt_reservation, race_requests))
+    assert sorted(race_results) == [200, 409], race_results
+    race_inventory = next(x for x in client.get("/api/inventory").json() if x["id"] == race_item["id"])
+    assert race_inventory["reserved_quantity"] == 4 and race_inventory["available_quantity"] == 1, race_inventory
+
     print("PASS fulfillment intake -> reservation -> assignment -> delivery -> inventory distribution -> closure and event history")
