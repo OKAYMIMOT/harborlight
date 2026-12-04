@@ -1,7 +1,7 @@
 # QA report — current committed repository
 
-**Latest tested application commit:** `06f98a3dfc6032219cd458795149d8541049f760`  
-**GitHub Actions run #135:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47427645556)  
+**Latest tested application commit:** `f8a25e93391f4a31f6fcf8109a704f4271e500fd`  
+**GitHub Actions run #149:** [Harborlight CI — SUCCESS](https://github.com/OKAYMIMOT/harborlight-nonprofit-ops/actions/runs/47427645556)  
 **Note:** This is the application commit tested by CI. Later documentation-only edits do not change the tested application code.
 
 ## Verified checks
@@ -45,7 +45,7 @@ All test data is fictional. CI uses disposable temporary SQLite databases and a 
 - SQLite is single-instance/local-first; managed PostgreSQL and organization-level tenant isolation are required before multi-organization or scaled deployment.
 - No actual email/SMS delivery provider. Message approval is a recorded human approval, not a transmission.
 - Staff assistant and weekly brief use deterministic local logic; no external AI provider is enabled by default.
-- Browser E2E covers the principal login/report workflow, not full accessibility, mobile, cross-browser, or all CRUD screens.
+- Browser E2E now covers sign-in, navigation, staff assistant, weekly brief, volunteer creation, assistance intake, resource reservation, delivery scheduling, delivery completion, request closure, and sign-out. Accessibility, mobile, cross-browser, and broader CRUD coverage remain outstanding.
 - Independent security, privacy, legal, accessibility, and operational reviews remain outstanding.
 
 ## Assistance fulfillment workflow — PR #11
@@ -58,7 +58,7 @@ All test data is fictional. CI uses disposable temporary SQLite databases and a 
 - Cancelling a request releases its reservations and cancels active deliveries. Failed deliveries remain open for follow-up.
 - Added browser controls for staff assignment, resource reservation, delivery scheduling, and delivery outcome updates.
 - Added SQLite end-to-end workflow regression and PostgreSQL integration coverage for the fulfillment lifecycle.
-- GitHub Actions run #135 (ID 47427645556): **SUCCESS**. The end-to-end fulfillment test, PostgreSQL migration/application/fulfillment integration, API regression, authentication, backup/restore, inventory concurrency, Terraform validation, dependency audit, syntax checks, and authenticated Chromium browser E2E all passed.
+- GitHub Actions run #149 (ID 47430247390): **SUCCESS**. The end-to-end fulfillment test, PostgreSQL migration/application/fulfillment integration, API regression, authentication, backup/restore, inventory concurrency, Terraform validation, dependency audit, syntax checks, and authenticated Chromium browser E2E, including the full fulfillment journey, all passed.
 
 PR #11 remains draft and is based on PR #10's PostgreSQL branch. PR #10 in turn depends on PR #9. The changes are tested in CI but are not merged into main or deployed. Continue using fictional data only.
 
