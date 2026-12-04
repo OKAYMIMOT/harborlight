@@ -104,7 +104,7 @@ pip-audit -r requirements.txt
 
 GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, concurrent inventory movement tests, end-to-end fulfillment workflow tests, and PostgreSQL migration/fulfillment integration tests.
 
-The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in, navigation, staff assistant, weekly brief generation, and sign-out. This is a focused smoke test; it does not replace broader accessibility, mobile, cross-browser, or full-workflow testing.
+The CI pipeline runs an authenticated Chromium journey covering sign-in, navigation, staff assistant, weekly brief generation, volunteer creation, assistance intake, resource reservation, delivery scheduling, delivery completion, request closure, and sign-out. This verifies the primary fulfillment path in a browser; broader accessibility, mobile, cross-browser, and CRUD coverage remain outstanding.
 
 ## Remaining production blockers
 
