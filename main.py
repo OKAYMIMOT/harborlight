@@ -259,6 +259,7 @@ def update_delivery(delivery_id:int,payload:dict):
         if not delivery:raise HTTPException(404,"Delivery not found.")
         if delivery["status"] not in ("Scheduled","In Progress"):raise HTTPException(409,"This delivery is already closed.")
         rid=delivery["request_id"]
+        c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
         if status=="Completed":
             reservations=c.execute("SELECT * FROM resource_reservations WHERE request_id=? AND status='Reserved' ORDER BY id",(rid,)).fetchall()
             for reservation in reservations:
