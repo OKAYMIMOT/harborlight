@@ -1,34 +1,140 @@
-"""Create a transactionally consistent encrypted SQLite backup.
-Set DATABASE_PATH and BACKUP_ENCRYPTION_KEY in the environment.
-Generate a key with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+"""Create an encrypted, consistent SQLite backup of Harborlight.
+
+Required environment:
+  DATABASE_PATH             SQLite database path (default ./harborlight.db)
+  BACKUP_ENCRYPTION_KEY     Fernet key; keep it separate from backup files
+
+Generate a key:
+  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+Example:
+  python scripts/backup_db.py --output backups/harborlight-2026-12-04.enc
 """
-import argparse, os, sqlite3, tempfile
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
-from cryptography.fernet import Fernet
+
+from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
+
 load_dotenv()
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output",required=True)
-    a=p.parse_args()
-    source=Path(os.getenv("DATABASE_PATH","./harborlight.db"))
-    key=os.getenv("BACKUP_ENCRYPTION_KEY","").strip().encode()
-    if not key:raise SystemExit("BACKUP_ENCRYPTION_KEY is required.")
-    if not source.exists():raise SystemExit(f"Database not found: {source}")
-    cipher=Fernet(key);dest=Path(a.output);dest.parent.mkdir(parents=True,exist_ok=True)
-    fd,tmp=tempfile.mkstemp(prefix="harborlight-backup-",suffix=".sqlite");os.close(fd)
+MAGIC = b"HARBORLIGHT-SQLITE-BACKUP-V1\n"
+REQUIRED_TABLES = {
+    "requests", "inventory", "movements", "people", "shifts",
+    "donors", "messages", "users", "sessions", "audit_log",
+}
+
+
+def encryption_key() -> bytes:
+    value = os.getenv("BACKUP_ENCRYPTION_KEY", "").strip().encode("ascii", "ignore")
+    if not value:
+        raise ValueError("BACKUP_ENCRYPTION_KEY is required.")
     try:
-        with sqlite3.connect(source) as src,sqlite3.connect(tmp) as dst:src.backup(dst)
-        encrypted=cipher.encrypt(Path(tmp).read_bytes())
-        fd,out=tempfile.mkstemp(prefix="harborlight-",suffix=".enc",dir=dest.parent);os.close(fd)
+        Fernet(value)
+    except (ValueError, TypeError):
+        raise ValueError("BACKUP_ENCRYPTION_KEY is not a valid Fernet key.") from None
+    return value
+
+
+def validate_database(path: Path) -> None:
+    with sqlite3.connect(path, timeout=30) as db:
+        result = db.execute("PRAGMA integrity_check").fetchone()
+        if not result or result[0] != "ok":
+            raise RuntimeError(f"SQLite integrity check failed: {result[0] if result else 'no result'}")
+        tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        missing = REQUIRED_TABLES - tables
+        if missing:
+            raise RuntimeError("Database schema is incomplete; missing: " + ", ".join(sorted(missing)))
+
+
+def create_backup(source: Path, destination: Path, overwrite: bool = False) -> None:
+    key = encryption_key()
+    source = source.expanduser().resolve(strict=True)
+    destination = destination.expanduser().resolve()
+    if not source.is_file():
+        raise ValueError(f"Database path is not a regular file: {source}")
+    if source == destination:
+        raise ValueError("Backup output must not be the live database path.")
+    if destination.exists() and not overwrite:
+        raise FileExistsError(f"Backup already exists: {destination}. Use --overwrite to replace it.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    db_fd, db_tmp_name = tempfile.mkstemp(prefix=".harborlight-db-", suffix=".sqlite", dir=destination.parent)
+    os.close(db_fd)
+    out_tmp_name = None
+    try:
+        # SQLite's online backup API captures a consistent snapshot, including
+        # committed transactions held in the WAL, without copying live DB files.
+        with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=30) as src:
+            with sqlite3.connect(db_tmp_name, timeout=30) as target:
+                src.backup(target, pages=256, sleep=0.05)
+                target.commit()
+
+        validate_database(Path(db_tmp_name))
+        database_bytes = Path(db_tmp_name).read_bytes()
+        metadata = {
+            "format": "harborlight-sqlite-backup",
+            "version": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "database_sha256": hashlib.sha256(database_bytes).hexdigest(),
+            "database_bytes": len(database_bytes),
+        }
+        payload = MAGIC + json.dumps(metadata, sort_keys=True).encode("utf-8") + b"\n" + database_bytes
+        encrypted = Fernet(key).encrypt(payload)
+
+        out_fd, out_tmp_name = tempfile.mkstemp(prefix=".harborlight-encrypted-", suffix=".tmp", dir=destination.parent)
+        with os.fdopen(out_fd, "wb") as output:
+            output.write(encrypted)
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(out_tmp_name, 0o600)
+        if destination.exists() and not overwrite:
+            raise FileExistsError(f"Backup already exists: {destination}. Use --overwrite to replace it.")
+        os.replace(out_tmp_name, destination)
+        out_tmp_name = None
+        # Persist the directory entry where the platform supports directory fsync.
         try:
-            Path(out).write_bytes(encrypted);os.chmod(out,0o600);os.replace(out,dest)
-        finally:
-            try:os.unlink(out)
-            except OSError:pass
-        print(f"Encrypted backup written: {dest}")
+            dir_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+        print(f"Encrypted backup created: {destination}")
+        print(f"Created (UTC): {metadata['created_at']}")
+        print(f"Database size: {metadata['database_bytes']} bytes")
+        print(f"Encrypted file size: {destination.stat().st_size} bytes")
     finally:
-        try:os.unlink(tmp)
-        except OSError:pass
-if __name__=="__main__":main()
+        Path(db_tmp_name).unlink(missing_ok=True)
+        if out_tmp_name:
+            Path(out_tmp_name).unlink(missing_ok=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, help="Destination .enc file")
+    parser.add_argument("--overwrite", action="store_true", help="Replace an existing backup file")
+    args = parser.parse_args()
+    source = Path(os.getenv("DATABASE_PATH", "./harborlight.db"))
+    try:
+        create_backup(source, Path(args.output), overwrite=args.overwrite)
+    except (ValueError, FileExistsError, OSError, sqlite3.Error, RuntimeError, InvalidToken) as exc:
+        parser.exit(2, f"Backup failed: {exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
