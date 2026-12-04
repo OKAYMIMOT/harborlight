@@ -59,6 +59,9 @@ class ConnectionAdapter:
     def executemany(self, sql: str, rows):
         if self.postgres:
             sql = sql.replace("?", "%s")
+            cursor = self.raw.cursor()
+            cursor.executemany(sql, rows)
+            return cursor
         return self.raw.executemany(sql, rows)
 
     def commit(self): return self.raw.commit()
