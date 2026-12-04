@@ -6,7 +6,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,8 +21,14 @@ jobs:
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
-        run: python -m py_compile main.py qa/test_committed_app.py
+        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/backup_test.py qa/concurrency_test.py
       - name: Frontend syntax
         run: node --check static/app.js
       - name: API regression suite
         run: python -m unittest discover -s qa -p 'test_*.py' -v
+      - name: Authentication and authorization integration
+        run: python qa/auth_test.py
+      - name: Encrypted backup and restore integration
+        run: python qa/backup_test.py
+      - name: Inventory concurrency integration
+        run: python qa/concurrency_test.py
