@@ -1,30 +1,38 @@
-# Deployment checklist — CURRENTLY BLOCKED
+# Deployment checklist — release approval blocked
 
-Harborlight's current committed reconstruction is a local development prototype. Production startup is intentionally blocked until security controls are implemented.
+The current committed build has baseline authentication, CSRF protection, admin/staff roles, audit events, encrypted backup/restore tooling, and passing API/security/browser CI. It remains a development/pilot prototype. A green CI run does not authorize production processing of real beneficiary or donor information.
 
-## Verified for development
-- [x] Source code and static interface are committed to the private GitHub repository.
-- [x] GitHub Actions CI installs dependencies.
-- [x] Dependency audit passes for the pinned runtime dependencies.
+## Verified in GitHub Actions
+- [x] Application source and static UI committed.
+- [x] Dependency vulnerability audit passes.
 - [x] Python and JavaScript syntax checks pass.
 - [x] API regression suite passes.
-- [ ] Browser E2E verified in a normal browser/CI environment (local browser navigation was blocked by execution policy).
+- [x] Authentication, session revocation, CSRF, role restrictions, and production configuration tests pass.
+- [x] Encrypted backup/restore, schema/integrity validation, wrong-key rejection, and restore safety tests pass.
+- [x] Concurrent inventory movements preserve nonnegative stock.
+- [x] Authenticated Chromium E2E covers login, navigation, staff assistant, weekly brief, and sign-out.
+- [x] Documentation reflects the current committed source.
 
-## Mandatory before any deployment
-- [ ] Implement authentication, session security, CSRF protection, role-based authorization, and account recovery.
-- [ ] Enforce authorization on all API routes and exports.
-- [ ] Add comprehensive audit logging and review coverage.
-- [ ] Implement encrypted backup/restore and demonstrate a restore drill.
-- [ ] Complete privacy/legal review, retention/deletion/export policies, incident response, and nonprofit approval.
-- [ ] Add real outbound communications integration only with explicit approval gates and delivery/opt-out controls.
-- [ ] Complete accessibility, browser, security, and concurrency/load testing.
-- [ ] Migrate to managed PostgreSQL and add tenant isolation before multi-organization operation.
-- [ ] Establish monitoring, operational ownership, and deployment rollback procedures.
+## Mandatory before real-data use or production release
+- [ ] Independent threat model, security review, penetration test, and remediation.
+- [ ] Add MFA and secure administrator account recovery.
+- [ ] Replace process-local login throttling with a durable distributed rate limiter and alerting.
+- [ ] Make audit retention tamper-evident and replicate logs off-host.
+- [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
+- [ ] Migrate to managed PostgreSQL and implement organization/tenant isolation before multi-operator or multi-organization use.
+- [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
+- [ ] Add outbound email/SMS provider only with recipient verification, explicit human approval, delivery logging, and opt-out handling. Current approval records do not send messages.
+- [ ] Establish monitoring, backup scheduling, offsite key management, restore drills, operational ownership, and rollback procedures.
+- [ ] Reconcile the recovered original V2 archive against the reconstructed committed source and document any intentional differences.
 
-## Explicit restrictions
-- Do not enter real beneficiary or donor data.
-- Do not deploy the current build to Render or another public host.
-- Do not bypass the production startup guard.
-- Render account/browser functionality is not part of the current test scope.
+## Deployment constraints
+- Render account and browser provisioning functionality are not part of this task.
+- Do not use real beneficiary/donor records during testing.
+- Do not expose a local development server publicly.
+- Keep `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and a unique `ADMIN_PASSWORD` (16+ characters) in production configuration.
+- Store `BACKUP_ENCRYPTION_KEY` separately from database and backup storage.
+- Do not enable remote AI processing of personal information without explicit organizational approval and vendor/privacy review.
 
-The Render blueprint has been removed to prevent accidental provisioning. The Dockerfile remains as packaging scaffolding, but its production-mode startup is expected to fail closed. Do not use it to deploy this build.
+## Current decision
+
+**Not approved for production.** The current branch has a passing automated test pipeline, but production authorization depends on the unchecked security, privacy, scale, and operational requirements above.
