@@ -261,7 +261,12 @@ def report():
     needs=query("SELECT need,count(*) count FROM requests GROUP BY need ORDER BY count DESC")
     inv=query("SELECT name,quantity,unit,reorder_at FROM inventory ORDER BY quantity")
     total=sum(x["count"] for x in status); done=sum(x["count"] for x in status if x["status"]=="Fulfilled")
-    return {"generated_at":stamp(),"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1)}
+    since=(date.today()-timedelta(days=6)).isoformat()
+    movements=query("SELECT m.delta,m.reason,m.created_at,i.name item_name,i.unit FROM movements m JOIN inventory i ON i.id=m.item_id WHERE substr(m.created_at,1,10)>=? ORDER BY m.id DESC",(since,))
+    distributed=sum(abs(x["delta"]) for x in movements if x["delta"]<0)
+    received=sum(x["delta"] for x in movements if x["delta"]>0)
+    urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at")
+    return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
 @app.post("/api/ai/triage")
 def triage(payload:dict):
     text=str(payload.get("text","")).strip()
