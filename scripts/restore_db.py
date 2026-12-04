@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -45,7 +46,7 @@ def read_backup(path: Path, key: bytes) -> bytes:
         if metadata.get("database_bytes") != len(database_bytes):
             raise ValueError("Backup size validation failed.")
         digest = hashlib.sha256(database_bytes).hexdigest()
-        if not hashlib.compare_digest(digest, str(metadata.get("database_sha256", ""))):
+        if not hmac.compare_digest(digest, str(metadata.get("database_sha256", ""))):
             raise ValueError("Backup checksum validation failed.")
         return database_bytes
     # Backward compatibility with earlier Fernet-encrypted raw SQLite backups.
