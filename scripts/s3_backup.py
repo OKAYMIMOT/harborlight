@@ -4,7 +4,10 @@ from pathlib import Path
 import boto3
 from botocore.config import Config
 from dotenv import load_dotenv
-from backup_db import create_backup
+try:
+    from scripts.backup_db import create_backup
+except ModuleNotFoundError:
+    from backup_db import create_backup
 load_dotenv()
 LOG=logging.getLogger("harborlight.backup")
 def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: str):
