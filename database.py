@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient T
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
+CREATE TABLE IF NOT EXISTS resource_reservations(id INTEGER PRIMARY KEY,request_id INTEGER NOT NULL,inventory_item_id INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity>0),status TEXT NOT NULL DEFAULT 'Reserved',reserved_by TEXT DEFAULT '',created_at TEXT,released_at TEXT,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(inventory_item_id) REFERENCES inventory(id));
+CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY,request_id INTEGER NOT NULL,assigned_person_id INTEGER,scheduled_date TEXT NOT NULL,start_time TEXT NOT NULL,end_time TEXT NOT NULL,location TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'Scheduled',outcome TEXT DEFAULT '',created_at TEXT,updated_at TEXT,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(assigned_person_id) REFERENCES people(id));
+CREATE TABLE IF NOT EXISTS request_events(id INTEGER PRIMARY KEY,request_id INTEGER NOT NULL,event_type TEXT NOT NULL,detail TEXT DEFAULT '',actor TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(request_id) REFERENCES requests(id));
+CREATE INDEX IF NOT EXISTS idx_reservations_item_status ON resource_reservations(inventory_item_id,status);
+CREATE INDEX IF NOT EXISTS idx_reservations_request ON resource_reservations(request_id,status);
+CREATE INDEX IF NOT EXISTS idx_deliveries_assignee_schedule ON deliveries(assigned_person_id,scheduled_date,status);
+CREATE INDEX IF NOT EXISTS idx_request_events_request ON request_events(request_id,id);
 """
 POSTGRES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests(id BIGSERIAL PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
@@ -106,7 +113,7 @@ def one(sql: str, args=()):
 
 def run(sql: str, args=()):
     with connect() as c:
-        if IS_POSTGRES and re.match(r"\s*INSERT\s+INTO\s+(requests|inventory|movements|people|shifts|donors|messages|users|audit_log)\b", sql, re.I):
+        if IS_POSTGRES and re.match(r"\s*INSERT\s+INTO\s+(requests|inventory|movements|people|shifts|donors|messages|users|audit_log|resource_reservations|deliveries|request_events)\b", sql, re.I):
             cursor = c.execute(sql.rstrip().rstrip(";") + " RETURNING id", args)
             row = cursor.fetchone()
             return row["id"] if row else None
