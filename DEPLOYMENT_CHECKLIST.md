@@ -27,4 +27,4 @@ Harborlight's current committed reconstruction is a local development prototype.
 - Do not bypass the production startup guard.
 - Render account/browser functionality is not part of the current test scope.
 
-The Dockerfile and Render blueprint are retained only as historical scaffolding and must not be treated as deployable configuration for this build.
+The Render blueprint has been removed to prevent accidental provisioning. The Dockerfile remains as packaging scaffolding, but its production-mode startup is expected to fail closed. Do not use it to deploy this build.
