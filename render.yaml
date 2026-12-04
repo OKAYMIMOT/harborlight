@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: harborlight-pantry-ops
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    disk:
+      name: harborlight-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_NAME
+        value: Harborlight
+      - key: DATABASE_PATH
+        value: /var/data/harborlight.db
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: AUTH_DISABLED
+        value: "false"
+      - key: AI_MODE
+        value: local
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        generateValue: true
