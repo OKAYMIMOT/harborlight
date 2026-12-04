@@ -26,37 +26,9 @@ app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
 
-def connect():
-    c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
-    c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
-    return c
-def query(sql,args=()):
-    with connect() as c:return [dict(x) for x in c.execute(sql,args).fetchall()]
-def one(sql,args=()):
-    with connect() as c:
-        x=c.execute(sql,args).fetchone(); return dict(x) if x else None
-def run(sql,args=()):
-    with connect() as c:
-        cur=c.execute(sql,args); c.commit(); return cur.lastrowid
+from database import connect, query, one, run, init, DB_INTEGRITY_ERRORS, IS_POSTGRES
+
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
-def init():
-    with connect() as c:
-        c.executescript("""
-        CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
-        CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
-        CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
-        CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,email TEXT DEFAULT '',phone TEXT DEFAULT '',availability TEXT DEFAULT '',status TEXT DEFAULT 'Active',skills TEXT DEFAULT '');
-        CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
-        CREATE TABLE IF NOT EXISTS donors(id INTEGER PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount REAL DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
-        CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
-        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
-        CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
-        CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
-        """)
-        if c.execute("SELECT count(*) FROM inventory").fetchone()[0]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
-            c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",[
-            ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp()),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp())])
-        c.commit()
 init()
 
 def password_hash(password):
@@ -153,7 +125,7 @@ def admin_create_user(payload:dict,request:Request):
     if not 12<=len(pw)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
     if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
     try:uid=run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(email,password_hash(pw),role))
-    except sqlite3.IntegrityError:raise HTTPException(409,"Account already exists.")
+    except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
 @app.patch("/api/admin/users/{uid}/active")
 def admin_set_active(uid:int,payload:dict,request:Request):
@@ -196,7 +168,7 @@ def home():
     p=Path("static/index.html")
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
 @app.get("/api/health")
-def health():return {"status":"ok","database":"SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
+def health():return {"status":"ok","database":"PostgreSQL" if IS_POSTGRES else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/requests")
 def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC")
 @app.post("/api/requests")
@@ -225,7 +197,7 @@ def movement(iid:int,x:Movement):
     if x.delta==0:raise HTTPException(400,"Stock movement must be non-zero.")
     with connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        item=c.execute("SELECT quantity FROM inventory WHERE id=?",(iid,)).fetchone()
+        item=c.execute("SELECT quantity FROM inventory WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(iid,)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
         if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
