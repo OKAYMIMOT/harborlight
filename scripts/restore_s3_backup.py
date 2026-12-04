@@ -18,16 +18,21 @@ def download_verified(client,bucket,key,destination,version_id=None):
     expected=response.get("Metadata",{}).get("sha256")
     if not expected: raise RuntimeError("Refusing restore: SHA-256 metadata missing")
     digest=hashlib.sha256(); destination.parent.mkdir(parents=True,exist_ok=True)
-    with destination.open("wb") as out:
-        body=response["Body"]
-        while True:
-            chunk=body.read(1024*1024)
-            if not chunk: break
-            digest.update(chunk); out.write(chunk)
-        out.flush(); os.fsync(out.fileno())
-    if digest.hexdigest()!=expected:
+    body=response["Body"]
+    try:
+        with destination.open("wb") as out:
+            while True:
+                chunk=body.read(1024*1024)
+                if not chunk: break
+                digest.update(chunk); out.write(chunk)
+            out.flush(); os.fsync(out.fileno())
+        if digest.hexdigest()!=expected:
+            raise RuntimeError("Downloaded S3 backup failed SHA-256 integrity verification")
+    except Exception:
         destination.unlink(missing_ok=True)
-        raise RuntimeError("Downloaded S3 backup failed SHA-256 integrity verification")
+        raise
+    finally:
+        body.close()
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--key",required=True); p.add_argument("--version-id")
     p.add_argument("--destination",default=os.getenv("DATABASE_PATH","./harborlight.db"))
