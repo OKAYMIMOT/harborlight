@@ -302,7 +302,7 @@ def update_request(rid:int,payload:dict):
     run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.get("/api/inventory")
-def get_inventory():return query("SELECT * FROM inventory ORDER BY name")
+def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS reserved_quantity,i.quantity-COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS available_quantity FROM inventory i ORDER BY i.name")
 @app.post("/api/inventory")
 def add_item(x:Item):
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp()))
