@@ -7,7 +7,9 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database import IS_POSTGRES, SQLITE_SCHEMA
 if not IS_POSTGRES:
     raise SystemExit("DATABASE_URL must point to PostgreSQL for this integration test.")
