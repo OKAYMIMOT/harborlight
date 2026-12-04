@@ -1,3 +1,4 @@
+# Packaging scaffold only. Current application intentionally refuses APP_ENV=production until access controls are implemented.
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_ENV=production DATABASE_PATH=/var/data/harborlight.db COOKIE_SECURE=true AUTH_DISABLED=false AI_MODE=local
 WORKDIR /app
