@@ -24,7 +24,7 @@ jobs:
         with:
           terraform_version: 1.9.8
       - name: Terraform formatting
-        run: terraform fmt -check -recursive infra/aws/terraform
+        run: terraform fmt -check -diff -recursive infra/aws/terraform
       - name: Terraform validation
         working-directory: infra/aws/terraform
         run: terraform init -backend=false && terraform validate
