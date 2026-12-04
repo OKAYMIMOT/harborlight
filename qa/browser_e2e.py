@@ -39,6 +39,8 @@ try:
         expect(page.locator("#weeklyBriefText")).to_contain_text("Weekly operations snapshot",timeout=10000)
         # Browser-level fulfillment journey using fictional records.
         page.locator('[data-view="people"]').click()
+        expect(page.locator("#page-title")).to_have_text("People & shifts",timeout=10000)
+        page.locator("#add").wait_for(timeout=10000)
         page.locator("#add").click()
         page.locator('#entry input[name="name"]').fill("Browser QA Volunteer")
         page.locator('#entry input[name="role"]').fill("Volunteer")
@@ -49,6 +51,8 @@ try:
         expect(page.get_by_text("Browser QA Volunteer")).to_be_visible(timeout=10000)
 
         page.locator('[data-view="requests"]').click()
+        expect(page.locator("#page-title")).to_have_text("Assistance intake",timeout=10000)
+        page.locator("#add").wait_for(timeout=10000)
         page.locator("#add").click()
         page.locator('#entry input[name="name"]').fill("Browser QA Household")
         page.locator('#entry input[name="need"]').fill("Food assistance")
