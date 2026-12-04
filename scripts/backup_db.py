@@ -100,9 +100,13 @@ def create_backup(source: Path, destination: Path, overwrite: bool = False) -> N
             output.flush()
             os.fsync(output.fileno())
         os.chmod(out_tmp_name, 0o600)
-        if destination.exists() and not overwrite:
-            raise FileExistsError(f"Backup already exists: {destination}. Use --overwrite to replace it.")
-        os.replace(out_tmp_name, destination)
+        if overwrite:
+            os.replace(out_tmp_name, destination)
+        else:
+            # link() publishes the completed temp file atomically and fails if
+            # another process has already created the destination (no clobber).
+            os.link(out_tmp_name, destination)
+            os.unlink(out_tmp_name)
         out_tmp_name = None
         # Persist the directory entry where the platform supports directory fsync.
         try:
