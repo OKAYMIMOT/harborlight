@@ -54,6 +54,8 @@ class HarborlightAPITests(unittest.TestCase):
         s=self.client.post("/api/shifts",json={"person_id":sid,"title":"Packing","shift_date":"2026-12-10","start_time":"09:00","end_time":"12:00","location":"Pantry"})
         self.assertEqual(s.status_code,200,s.text)
         self.assertEqual(self.client.get("/api/shifts").status_code,200)
+        overlap=self.client.post("/api/shifts",json={"person_id":sid,"title":"Conflicting shift","shift_date":"2026-12-10","start_time":"11:00","end_time":"13:00"})
+        self.assertEqual(overlap.status_code,409,overlap.text)
 
     def test_donor_and_reporting(self):
         d=self.client.post("/api/donors",json={"name":"QA Donor","donor_type":"Individual","contribution":"Food","amount":25,"last_gift":"2026-12-01"})
@@ -76,6 +78,15 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertEqual(approved.status_code,200,approved.text)
         self.assertEqual(approved.json()["status"],"Approved")
         self.assertEqual(self.client.get("/api/messages").status_code,200)
+
+    def test_live_staff_assistant_and_weekly_metrics(self):
+        a=self.client.post("/api/assistant",json={"question":"How many urgent requests are open?"})
+        self.assertEqual(a.status_code,200,a.text)
+        self.assertEqual(a.json()["source"],"live Harborlight database")
+        w=self.client.post("/api/ai/weekly-report",json={})
+        self.assertEqual(w.status_code,200,w.text)
+        self.assertIn("resources_distributed_7d",w.json()["data"])
+        self.assertIn("urgent_open_requests",w.json()["data"])
 
     def test_csv_export(self):
         r=self.client.get("/api/export/requests")
