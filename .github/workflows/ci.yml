@@ -50,6 +50,8 @@ jobs:
         run: node --check static/app.js
       - name: API regression suite
         run: python -m unittest discover -s qa -p 'test_*.py' -v
+      - name: End-to-end fulfillment workflow regression
+        run: python qa/fulfillment_test.py
       - name: PostgreSQL migration and application integration
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-only@localhost:5432/harborlight_test
