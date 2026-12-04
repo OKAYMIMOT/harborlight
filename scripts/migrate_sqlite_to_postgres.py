@@ -48,7 +48,7 @@ def migrate(source: Path) -> dict[str, int]:
                     placeholders = ", ".join(["%s"] * len(columns))
                     column_sql = ", ".join(columns)
                     sql = f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})"
-                    dst.raw.executemany(sql, [tuple(row[column] for column in columns) for row in rows])
+                    dst.executemany(sql, [tuple(row[column] for column in columns) for row in rows])
                 counts[table] = len(rows)
             for table in ("requests", "inventory", "movements", "people", "shifts", "donors", "messages", "users", "audit_log"):
                 dst.raw.execute(
