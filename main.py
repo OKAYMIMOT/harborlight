@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars
+import os, secrets, hashlib, hmac, time, csv, io, contextvars
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -10,7 +10,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
-DB=os.getenv("DATABASE_PATH","./harborlight.db")
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
@@ -22,6 +21,7 @@ if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
+    if os.getenv("SEED_DEMO_DATA","false").lower()=="true": raise RuntimeError("SEED_DEMO_DATA must be false in production.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
