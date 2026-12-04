@@ -305,8 +305,9 @@ def update_request(rid:int,payload:dict):
     if changes.get("status")=="Cancelled":
         with connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            req=c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
             if not req:raise HTTPException(404,"Request not found.")
+            if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be changed.")
             c.execute("UPDATE resource_reservations SET status='Released',released_at=? WHERE request_id=? AND status='Reserved'",(stamp(),rid))
             c.execute("UPDATE deliveries SET status='Cancelled',outcome='Request cancelled',updated_at=? WHERE request_id=? AND status IN ('Scheduled','In Progress')",(stamp(),rid))
             changes["updated_at"]=stamp()
@@ -318,8 +319,9 @@ def update_request(rid:int,payload:dict):
     else:
         with connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            req=c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
             if not req:raise HTTPException(404,"Request not found.")
+            if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be changed.")
             changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
             c.execute(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
             event_fields=", ".join(k for k in changes if k!="updated_at")
