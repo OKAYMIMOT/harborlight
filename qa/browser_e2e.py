@@ -27,10 +27,11 @@ try:
         page.locator('input[name="email"]').fill("browser-admin@test.local")
         page.locator('input[name="password"]').fill("Browser-Test-Password-2026")
         page.locator('#hl-login-form button[type="submit"]').click()
-        page.locator("#page-title").wait_for()
+        expect(page.get_by_role("heading",name="Recent assistance requests")).to_be_visible(timeout=10000)
         assert page.locator("#page-title").inner_text()=="Overview"
         page.locator('[data-view="reports"]').click()
-        page.locator("#staffAssistantForm").wait_for()
+        expect(page.locator("#page-title")).to_have_text("Impact reports",timeout=10000)
+        page.locator("#staffAssistantForm").wait_for(timeout=10000)
         page.locator("#staffQuestion").fill("How many urgent requests are open?")
         page.locator("#staffAssistantForm button").click()
         expect(page.locator("#staffAnswer")).to_contain_text("urgent",timeout=10000)
