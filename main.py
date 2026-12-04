@@ -291,6 +291,7 @@ def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC
 def add_request(x:Intake):
     ref="HL-"+secrets.token_hex(3).upper(); t=stamp()
     rid=run("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,t,t))
+    fulfillment_event(rid,"intake_created","Assistance request submitted.")
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.patch("/api/requests/{rid}")
 def update_request(rid:int,payload:dict):
@@ -315,9 +316,16 @@ def update_request(rid:int,payload:dict):
                 (rid,"request_cancelled","Request cancelled; active resource reservations released.",str(_current_user_id.get() or "system"),stamp()))
             c.commit()
     else:
-        if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
-        changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
-        run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+        with connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            req=c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            if not req:raise HTTPException(404,"Request not found.")
+            changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
+            c.execute(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+            event_fields=", ".join(k for k in changes if k!="updated_at")
+            c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+                (rid,"request_updated","Updated request fields: "+event_fields,str(_current_user_id.get() or "system"),stamp()))
+            c.commit()
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.get("/api/inventory")
 def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS reserved_quantity,i.quantity-COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS available_quantity FROM inventory i ORDER BY i.name")
