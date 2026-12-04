@@ -31,15 +31,25 @@ class S3Tests(unittest.TestCase):
   c=self.client(); c.head_object.return_value["SSEKMSKeyId"]="other"
   with self.assertRaisesRegex(RuntimeError,"KMS"): upload_verified(self.file,c,"private","prefix","kms-arn")
  def test_restore_version_checksum(self):
-  c=Mock(); c.get_object.return_value={"ServerSideEncryption":"aws:kms","Metadata":{"sha256":self.digest},"Body":io.BytesIO(self.file.read_bytes())}
+  c=Mock(); body=io.BytesIO(self.file.read_bytes())
+  c.get_object.return_value={"ServerSideEncryption":"aws:kms","Metadata":{"sha256":self.digest},"Body":body}
   dest=Path(self.tmp.name)/"restore.enc"; download_verified(c,"private","key",dest,"v1")
-  self.assertEqual(dest.read_bytes(),self.file.read_bytes())
+  self.assertEqual(dest.read_bytes(),self.file.read_bytes()); self.assertTrue(body.closed)
   c.get_object.assert_called_once_with(Bucket="private",Key="key",VersionId="v1")
  def test_corrupt_restore_deleted(self):
   c=Mock(); c.get_object.return_value={"ServerSideEncryption":"aws:kms","Metadata":{"sha256":self.digest},"Body":io.BytesIO(b"bad")}
   dest=Path(self.tmp.name)/"bad.enc"
   with self.assertRaisesRegex(RuntimeError,"SHA-256"): download_verified(c,"private","key",dest)
   self.assertFalse(dest.exists())
+ def test_interrupted_restore_removes_partial_file(self):
+  class BrokenBody:
+   def read(self,size): raise OSError("simulated interrupted download")
+   def close(self): self.closed=True
+  body=BrokenBody(); c=Mock()
+  c.get_object.return_value={"ServerSideEncryption":"aws:kms","Metadata":{"sha256":self.digest},"Body":body}
+  dest=Path(self.tmp.name)/"partial.enc"
+  with self.assertRaisesRegex(OSError,"interrupted"): download_verified(c,"private","key",dest)
+  self.assertFalse(dest.exists()); self.assertTrue(body.closed)
  def test_restore_requires_kms_and_checksum(self):
   c=Mock(); c.get_object.return_value={"ServerSideEncryption":"AES256","Metadata":{},"Body":io.BytesIO(b"x")}
   with self.assertRaises(RuntimeError): download_verified(c,"private","key",Path(self.tmp.name)/"x")
