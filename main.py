@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars
 from datetime import datetime, date
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -13,8 +13,15 @@ APP_ENV=os.getenv("APP_ENV","development").lower()
 DB=os.getenv("DATABASE_PATH","./harborlight.db")
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
+ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
+ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
+SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
+_current_user_id=contextvars.ContextVar("current_user_id",default=None)
+_login_attempts={}
 if APP_ENV=="production":
-    raise RuntimeError("This reconstructed build is development-only. Production startup is blocked until authentication, authorization, CSRF protection, and audit controls are implemented and tested.")
+    if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
+    if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
+    if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -51,6 +58,122 @@ def init():
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp()),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp())])
         c.commit()
 init()
+
+def password_hash(password):
+    salt=secrets.token_bytes(16)
+    return salt.hex()+"$"+hashlib.pbkdf2_hmac("sha256",password.encode(),salt,310000).hex()
+def password_ok(password,encoded):
+    try:
+        salt,digest=encoded.split("$",1)
+        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
+    except Exception:return False
+
+if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
+    initial=ADMIN_PASSWORD or secrets.token_urlsafe(20)
+    run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(ADMIN_EMAIL,password_hash(initial),"admin"))
+    print(f"Harborlight initial admin: {ADMIN_EMAIL}; temporary password: {initial}. Set ADMIN_PASSWORD and restart.")
+
+@app.middleware("http")
+async def security_auth_audit(request:Request,call_next):
+    path=request.url.path; user=None
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me"):
+        raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
+        session=one("SELECT s.*,u.email,u.role,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        if not session or not session["active"] or session["expires"]<time.time():
+            return JSONResponse({"detail":"Authentication required"},401,headers={"Cache-Control":"no-store"})
+        if request.method in ("POST","PUT","PATCH","DELETE"):
+            csrf=request.headers.get("X-CSRF-Token","")
+            if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
+                return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
+        user={"uid":session["user_id"],"email":session["email"],"role":session["role"]}; request.state.user=user
+    ctx=_current_user_id.set(user["uid"] if user else None)
+    try:
+        response=await call_next(request)
+        if user and request.method in ("POST","PUT","PATCH","DELETE") and response.status_code<400:
+            with connect() as c:
+                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at) VALUES(?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API mutation; request payload excluded.",stamp())); c.commit()
+    finally:_current_user_id.reset(ctx)
+    response.headers["X-Content-Type-Options"]="nosniff"; response.headers["X-Frame-Options"]="DENY"
+    response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    if path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
+    return response
+
+@app.post("/api/auth/login")
+def auth_login(payload:dict,request:Request):
+    email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
+    ip=request.client.host if request.client else "unknown"
+    attempts=[x for x in _login_attempts.get(ip,[]) if time.time()-x<900]
+    if len(attempts)>=8:raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
+    user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
+    if not user or not password_ok(password,user["password_hash"]):
+        attempts.append(time.time());_login_attempts[ip]=attempts; raise HTTPException(401,"Email or password is incorrect.")
+    _login_attempts.pop(ip,None); token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+    run("INSERT INTO sessions(token_hash,user_id,expires,csrf) VALUES(?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf))
+    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf})
+    response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    return response
+@app.get("/api/auth/me")
+def auth_me(request:Request):
+    if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
+    raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
+    u=one("SELECT s.csrf,s.expires,u.email,u.role,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    if not u or not u["active"] or u["expires"]<time.time():return {"authenticated":False}
+    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
+@app.post("/api/auth/logout")
+def auth_logout(request:Request):
+    raw=request.cookies.get("hl_session","")
+    if raw:run("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(raw.encode()).hexdigest(),))
+    r=JSONResponse({"ok":True});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.post("/api/auth/change-password")
+def auth_change_password(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT password_hash FROM users WHERE id=?",(u["uid"],))
+    if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
+    new=str(payload.get("new_password",""))
+    if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
+    run("UPDATE users SET password_hash=? WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.get("/api/admin/users")
+def admin_users(request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    return query("SELECT id,email,role,active FROM users ORDER BY id")
+@app.post("/api/admin/users")
+def admin_create_user(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    email=str(payload.get("email","")).strip().lower();pw=str(payload.get("password",""));role=str(payload.get("role","staff"))
+    if "@" not in email or len(email)>254:raise HTTPException(400,"Valid email required.")
+    if not 12<=len(pw)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
+    if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
+    try:uid=run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(email,password_hash(pw),role))
+    except sqlite3.IntegrityError:raise HTTPException(409,"Account already exists.")
+    return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
+@app.patch("/api/admin/users/{uid}/active")
+def admin_set_active(uid:int,payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    active=payload.get("active")
+    if not isinstance(active,bool):raise HTTPException(400,"active must be boolean.")
+    if u and uid==u["uid"]:raise HTTPException(400,"Cannot disable your own account.")
+    with connect() as c:
+        target=c.execute("SELECT id,role,active FROM users WHERE id=?",(uid,)).fetchone()
+        if not target:raise HTTPException(404,"User not found.")
+        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]<=1:raise HTTPException(400,"At least one active administrator must remain.")
+        c.execute("UPDATE users SET active=? WHERE id=?",(int(active),uid))
+        if not active:c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+        c.commit()
+    return {"ok":True}
+@app.get("/api/admin/audit")
+def admin_audit(request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    return query("SELECT a.*,u.email FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 500")
+
 
 class Intake(BaseModel):
     name:str=Field(min_length=1,max_length=160); need:str=Field(min_length=1,max_length=200)
