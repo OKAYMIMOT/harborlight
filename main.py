@@ -144,7 +144,7 @@ def admin_set_active(uid:int,payload:dict,request:Request):
     with connect() as c:
         target=c.execute("SELECT id,role,active FROM users WHERE id=?",(uid,)).fetchone()
         if not target:raise HTTPException(404,"User not found.")
-        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]<=1:raise HTTPException(400,"At least one active administrator must remain.")
+        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1").fetchone()["n"]<=1:raise HTTPException(400,"At least one active administrator must remain.")
         c.execute("UPDATE users SET active=? WHERE id=?",(int(active),uid))
         if not active:c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
         c.commit()
