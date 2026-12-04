@@ -33,4 +33,4 @@ content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener
 }catch(e){content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+e.message+'</p></section>'}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>openForm("Record inventory movement",field("delta","Quantity change (+ receive, − distribute)","number")+field("reason","Reason")+field("note","Note"),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
-document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");view=b.dataset.view;render()}));initAuth();
+document.addEventListener("click",event=>{const b=event.target.closest("[data-view]");if(!b)return;document.querySelectorAll("[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");view=b.dataset.view;render()});initAuth();
