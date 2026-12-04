@@ -135,8 +135,8 @@ data "aws_iam_policy_document" "bucket_security" {
 }
 
 resource "aws_s3_bucket_policy" "backup" {
-  bucket = aws_s3_bucket.backup.id
-  policy = data.aws_iam_policy_document.bucket_security.json
+  bucket     = aws_s3_bucket.backup.id
+  policy     = data.aws_iam_policy_document.bucket_security.json
   depends_on = [aws_s3_bucket_public_access_block.backup]
 }
 
