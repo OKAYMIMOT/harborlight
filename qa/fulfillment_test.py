@@ -5,9 +5,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 with tempfile.TemporaryDirectory(prefix="harborlight-fulfillment-") as temp:
     os.environ["DATABASE_PATH"] = str(Path(temp) / "fulfillment.sqlite")
