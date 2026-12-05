@@ -1,0 +1,1 @@
+{"Rules":[{"ID":"HarborlightBackupRetention","Status":"Enabled","Filter":{"Prefix":"harborlight/database/"},"Expiration":{"Days":365},"NoncurrentVersionExpiration":{"NoncurrentDays":90},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}

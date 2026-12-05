@@ -1,0 +1,13 @@
+aws_region  = "REPLACE_WITH_YOUR_SELECTED_REGION"
+bucket_name = "REPLACE_WITH_GLOBALLY_UNIQUE_BUCKET_NAME"
+
+# Review retention requirements before applying.
+current_version_retention_days    = 365
+noncurrent_version_retention_days = 90
+
+tags = {
+  Application = "Harborlight"
+  Environment = "staging"
+  Purpose     = "EncryptedDatabaseBackups"
+  ManagedBy   = "Terraform"
+}
