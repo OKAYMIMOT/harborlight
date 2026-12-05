@@ -52,7 +52,14 @@ try:
 
         page.locator('[data-view="requests"]').click()
         expect(page.locator("#page-title")).to_have_text("Assistance intake",timeout=10000)
-        page.get_by_role("button", name="New intake").wait_for(timeout=10000)
+        try:
+            page.get_by_role("button", name="New intake").wait_for(timeout=10000)
+        except Exception:
+            print("DEBUG page_errors:", errors)
+            print("DEBUG toast:", page.locator("#toast").inner_text())
+            print("DEBUG page_title:", page.locator("#page-title").inner_text())
+            print("DEBUG content_html:", page.locator("#content").inner_html()[:500])
+            raise
         page.get_by_role("button", name="New intake").click()
         page.locator('#entry input[name="name"]').fill("Browser QA Household")
         page.locator('#entry input[name="need"]').fill("Food assistance")
