@@ -6,7 +6,21 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: harborlight
+          POSTGRES_PASSWORD: harborlight-ci-only
+          POSTGRES_DB: harborlight_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U harborlight -d harborlight_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,11 +45,17 @@ jobs:
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
-        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py
+        run: python -m py_compile main.py database.py scripts/migrate_sqlite_to_postgres.py scripts/backup_db.py scripts/restore_db.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py
       - name: Frontend syntax
         run: node --check static/app.js
       - name: API regression suite
         run: python -m unittest discover -s qa -p 'test_*.py' -v
+      - name: PostgreSQL migration and application integration
+        env:
+          DATABASE_URL: postgresql://harborlight:harborlight-ci-only@localhost:5432/harborlight_test
+          AUTH_DISABLED: "true"
+          SEED_DEMO_DATA: "false"
+        run: python qa/postgres_integration_test.py
       - name: Authentication and authorization integration
         run: python qa/auth_test.py
       - name: Encrypted backup and restore integration

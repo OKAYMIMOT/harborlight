@@ -1,6 +1,6 @@
 # Harborlight — Community Pantry Operations
 
-Harborlight is an early-stage, local-first operations prototype for a small community pantry. It provides a FastAPI/SQLite backend and browser interface for assistance intake, inventory movements, volunteer/staff records, donor records, message drafting and approval records, operational reporting, staff account administration, and a database-grounded staff assistant.
+Harborlight is an early-stage, local-first operations prototype for a small community pantry. It provides a FastAPI backend with SQLite for local development/tests and PostgreSQL support for persistent deployments, plus a browser interface for assistance intake, inventory movements, volunteer/staff records, donor records, message drafting and approval records, operational reporting, staff account administration, and a database-grounded staff assistant.
 
 ## Status: development/pilot prototype — not approved for real beneficiary data
 
@@ -11,7 +11,7 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 ## Current application workflows
 
 - **Assistance intake:** create and review requests, search records, update workflow status and assignments, and export CSV.
-- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with serialized SQLite transactions.
+- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with serialized transactions (SQLite write transactions locally; PostgreSQL row locks in deployments).
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
 - **Communications:** draft and save messages, then record staff approval. The application does not send email or SMS. Approval is not transmission.
@@ -51,6 +51,21 @@ Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Us
 - The audit log is stored in the same SQLite database and is not tamper-proof or externally replicated.
 - No MFA, self-service account recovery, organization/tenant isolation, or external identity provider is included.
 
+## Database backends and migrations
+
+- SQLite remains the default for local development and automated regression tests.
+- Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL. The application applies numbered SQL migrations from `migrations/` and records applied versions in `schema_migrations`.
+- The initial PostgreSQL schema is `migrations/001_initial_schema.sql`. Future schema changes must be added as new, forward-only numbered migration files; never edit an already-applied migration.
+- `DATABASE_URL` takes precedence over `DATABASE_PATH`. Supply it through the deployment secret store/environment, not source control.
+- The migration utility copies all ten application tables from a validated SQLite source into an empty PostgreSQL destination, preserves primary keys and relationships, resets PostgreSQL sequences, and leaves the SQLite source untouched:
+
+```bash
+DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DBNAME' \\
+  python scripts/migrate_sqlite_to_postgres.py --source ./harborlight.db
+```
+
+Use a verified copy of the source database and a dedicated empty destination first. Do not run a migration against production until a maintenance window, pre-migration backup, restore rehearsal, row-count comparison, and application smoke test have been completed. The migration intentionally refuses a non-empty destination.
+
 ## Encrypted backup and restore
 
 Generate a Fernet key and store it separately from the database and backup files:
@@ -87,7 +102,7 @@ pip-audit -r requirements.txt
 
 GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, and concurrent inventory movement tests.
 
-Browser E2E has not yet been verified. The previous Playwright attempt in the execution environment was blocked by browser policy during localhost navigation. Passing API tests does not substitute for browser testing.
+The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in, navigation, staff assistant, weekly brief generation, and sign-out. This is a focused smoke test; it does not replace broader accessibility, mobile, cross-browser, or full-workflow testing.
 
 ## Remaining production blockers
 
@@ -95,7 +110,7 @@ Browser E2E has not yet been verified. The previous Playwright attempt in the ex
 2. Durable/distributed login throttling, MFA, secure account recovery, session cleanup, and operational alerting.
 3. Tamper-evident off-host audit retention and tested incident response.
 4. Privacy/legal review: notice, consent/lawful basis, data minimization, retention, deletion/export, breach response, and vendor review.
-5. Managed PostgreSQL, organization-level tenant isolation, migration/rollback, and load/concurrency validation before multi-operator scale.
+5. Production PostgreSQL operations: managed backups/point-in-time recovery, migration rollback plan, connection-pool sizing, and load/concurrency validation before multi-operator scale. Existing encrypted SQLite backup scripts do not yet back up PostgreSQL.
 6. Browser E2E, accessibility, mobile/responsive, and cross-browser testing.
 7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
@@ -110,7 +125,7 @@ Browser E2E has not yet been verified. The previous Playwright attempt in the ex
 
 ## Repository layout
 
-- `main.py` — FastAPI API, SQLite persistence, authentication, session/CSRF middleware, admin controls, audit trail, staff assistant, reporting.
+- `main.py` — FastAPI API, authentication, session/CSRF middleware, admin controls, audit trail, staff assistant, reporting.\n- `database.py` — SQLite/PostgreSQL connection adapter and schema migration runner.\n- `migrations/` — numbered PostgreSQL schema migrations.\n- `scripts/migrate_sqlite_to_postgres.py` — guarded, non-destructive data migration utility.
 - `static/` — browser application.
 - `scripts/backup_db.py`, `scripts/restore_db.py` — encrypted backup/restore.
 - `qa/` — API, auth, production guard, backup, and concurrency tests.
