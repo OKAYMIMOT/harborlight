@@ -74,7 +74,7 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertEqual(len(output["missing_information"][0]), 160)
 
     def test_invalid_json_is_rejected(self):
-        response = httpx.Response(200, json={"content": [{"type": "text", "text": "not json"}]})
+        response = httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"), json={"content": [{"type": "text", "text": "not json"}]})
         with patch("ai_provider.httpx.post", return_value=response):
             with self.assertRaises(AIUnavailable):
                 extract_intake("Fictional test text.")
