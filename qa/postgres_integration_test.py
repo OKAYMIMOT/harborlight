@@ -48,4 +48,34 @@ movement = client.post(f"/api/inventory/{item['id']}/movement", json={"delta": -
 assert movement.status_code == 200, movement.text
 assert movement.json()["quantity"] == 10
 assert client.get(f"/api/inventory/{item['id']}/movements").status_code == 200
+
+# Exercise fulfillment tables and atomic stock consumption on PostgreSQL.
+request_id = next(x["id"] for x in requests.json() if x["ref"] == "HL-PGTEST")
+reservation = client.post(
+    f"/api/requests/{request_id}/fulfillment/reservations",
+    json={"inventory_item_id": item["id"], "quantity": 3},
+)
+assert reservation.status_code == 200, reservation.text
+person = client.post("/api/people", json={"name": "PG QA Volunteer", "role": "Volunteer"})
+assert person.status_code == 200, person.text
+delivery = client.post(
+    f"/api/requests/{request_id}/fulfillment/delivery",
+    json={"assigned_person_id": person.json()["id"], "scheduled_date": "2026-12-05",
+          "start_time": "10:00", "end_time": "11:00", "location": "QA route"},
+)
+assert delivery.status_code == 200, delivery.text
+completed = client.patch(
+    f"/api/fulfillment/deliveries/{delivery.json()['id']}",
+    json={"status": "Completed", "outcome": "Fictional PostgreSQL QA delivery"},
+)
+assert completed.status_code == 200, completed.text
+assert completed.json()["status"] == "Completed"
+fulfillment = client.get(f"/api/requests/{request_id}/fulfillment")
+assert fulfillment.status_code == 200
+assert fulfillment.json()["request"]["status"] == "Fulfilled"
+assert fulfillment.json()["reservations"][0]["status"] == "Consumed"
+remaining = client.get("/api/inventory").json()
+assert next(x for x in remaining if x["id"] == item["id"])["quantity"] == 7
+print("PASS PostgreSQL fulfillment reservation, scheduling, delivery, inventory deduction and closure")
+
 print("PASS PostgreSQL schema migration, data preservation, FastAPI reads/writes, inventory transaction and health reporting")

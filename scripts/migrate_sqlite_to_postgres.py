@@ -32,7 +32,7 @@ def migrate(source: Path) -> dict[str, int]:
         if integrity != "ok":
             raise RuntimeError(f"Source SQLite integrity check failed: {integrity}")
         source_tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        missing = set(TABLES) - source_tables
+        missing = set(TABLES[:10]) - source_tables
         if missing:
             raise RuntimeError("Source schema missing required tables: " + ", ".join(sorted(missing)))
 
@@ -42,6 +42,9 @@ def migrate(source: Path) -> dict[str, int]:
                 if existing:
                     raise RuntimeError(f"Destination table {table} is not empty; refusing to merge or overwrite data.")
             for table in TABLES:
+                if table not in source_tables:
+                    counts[table] = 0
+                    continue
                 rows = src.execute(f"SELECT * FROM {table}").fetchall()
                 columns = [column[1] for column in src.execute(f"PRAGMA table_info({table})")]
                 if rows:
@@ -50,7 +53,7 @@ def migrate(source: Path) -> dict[str, int]:
                     sql = f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})"
                     dst.executemany(sql, [tuple(row[column] for column in columns) for row in rows])
                 counts[table] = len(rows)
-            for table in ("requests", "inventory", "movements", "people", "shifts", "donors", "messages", "users", "audit_log"):
+            for table in ("requests", "inventory", "movements", "people", "shifts", "donors", "messages", "users", "audit_log", "resource_reservations", "deliveries", "request_events"):
                 dst.raw.execute(
                     f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
                     f"COALESCE((SELECT MAX(id) FROM {table}), 1), "

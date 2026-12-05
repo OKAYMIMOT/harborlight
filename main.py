@@ -163,6 +163,10 @@ class Item(BaseModel):
     name:str; category:str; quantity:int=Field(ge=0); unit:str="items"; reorder_at:int=Field(default=10,ge=0); location:str="Pantry"
 class Movement(BaseModel):
     delta:int; reason:str=Field(min_length=1,max_length=100); note:str=""
+class ReservationInput(BaseModel):
+    inventory_item_id:int=Field(gt=0); quantity:int=Field(gt=0,le=100000)
+class DeliveryInput(BaseModel):
+    assigned_person_id:int|None=None; scheduled_date:str; start_time:str="09:00"; end_time:str="12:00"; location:str="Main pantry"
 class Person(BaseModel):
     name:str; role:str; email:str=""; phone:str=""; availability:str=""; skills:str=""
 class Shift(BaseModel):
@@ -176,24 +180,157 @@ def home():
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if IS_POSTGRES else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
+
+def fulfillment_event(request_id:int,event_type:str,detail:str):
+    actor=_current_user_id.get()
+    run("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+        (request_id,event_type,detail,str(actor) if actor is not None else "system",stamp()))
+
+@app.get("/api/requests/{rid}/fulfillment")
+def get_fulfillment(rid:int):
+    if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
+    return {
+        "request":one("SELECT id,ref,status,assigned_to,updated_at FROM requests WHERE id=?",(rid,)),
+        "reservations":query("SELECT rr.*,i.name item_name,i.unit,i.location FROM resource_reservations rr JOIN inventory i ON i.id=rr.inventory_item_id WHERE rr.request_id=? ORDER BY rr.id",(rid,)),
+        "deliveries":query("SELECT d.*,p.name assigned_person_name FROM deliveries d LEFT JOIN people p ON p.id=d.assigned_person_id WHERE d.request_id=? ORDER BY d.id DESC",(rid,)),
+        "events":query("SELECT * FROM request_events WHERE request_id=? ORDER BY id",(rid,))
+    }
+
+@app.post("/api/requests/{rid}/fulfillment/reservations")
+def reserve_resources(rid:int,x:ReservationInput):
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+        if not req:raise HTTPException(404,"Request not found.")
+        if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot reserve resources.")
+        item=c.execute("SELECT id,name,quantity,unit FROM inventory WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(x.inventory_item_id,)).fetchone()
+        if not item:raise HTTPException(404,"Inventory item not found.")
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS n FROM resource_reservations WHERE inventory_item_id=? AND status='Reserved'",(x.inventory_item_id,)).fetchone()["n"]
+        available=item["quantity"]-reserved
+        if x.quantity>available:raise HTTPException(409,f"Only {available} {item['unit']} are available to reserve.")
+        c.execute("INSERT INTO resource_reservations(request_id,inventory_item_id,quantity,status,reserved_by,created_at) VALUES(?,?,?,'Reserved',?,?)",
+                  (rid,x.inventory_item_id,x.quantity,str(_current_user_id.get() or "system"),stamp()))
+        c.execute("UPDATE requests SET status='Resources Reserved',updated_at=? WHERE id=?",(stamp(),rid))
+        c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+                  (rid,"resources_reserved",f"Reserved {x.quantity} {item['unit']} of {item['name']}.",str(_current_user_id.get() or "system"),stamp()))
+        c.commit()
+    return query("SELECT * FROM resource_reservations WHERE request_id=? AND inventory_item_id=? AND status='Reserved' ORDER BY id DESC LIMIT 1",(rid,x.inventory_item_id))[0]
+
+@app.post("/api/requests/{rid}/fulfillment/delivery")
+def schedule_delivery(rid:int,x:DeliveryInput):
+    try:
+        date.fromisoformat(x.scheduled_date)
+        start=datetime.strptime(x.start_time,"%H:%M"); end=datetime.strptime(x.end_time,"%H:%M")
+    except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
+    if end<=start:raise HTTPException(400,"Delivery end must follow delivery start.")
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+        if not req:raise HTTPException(404,"Request not found.")
+        if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be scheduled.")
+        if x.assigned_person_id:
+            person=c.execute("SELECT id,status FROM people WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(x.assigned_person_id,)).fetchone()
+            if not person:raise HTTPException(404,"Assigned team member not found.")
+            if person["status"]!="Active":raise HTTPException(409,"Only active team members can be assigned.")
+            overlap=c.execute("SELECT id FROM deliveries WHERE assigned_person_id=? AND scheduled_date=? AND status IN ('Scheduled','In Progress') AND start_time<? AND end_time>? LIMIT 1",
+                (x.assigned_person_id,x.scheduled_date,x.end_time,x.start_time)).fetchone()
+            shift_overlap=c.execute("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND status='Scheduled' AND start_time<? AND end_time>? LIMIT 1",
+                (x.assigned_person_id,x.scheduled_date,x.end_time,x.start_time)).fetchone()
+            if overlap or shift_overlap:raise HTTPException(409,"The assigned team member has an overlapping delivery or shift.")
+        active=c.execute("SELECT id FROM deliveries WHERE request_id=? AND status IN ('Scheduled','In Progress') LIMIT 1",(rid,)).fetchone()
+        if active:raise HTTPException(409,"This request already has an active delivery.")
+        c.execute("INSERT INTO deliveries(request_id,assigned_person_id,scheduled_date,start_time,end_time,location,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'Scheduled',?,?)",
+            (rid,x.assigned_person_id,x.scheduled_date,x.start_time,x.end_time,x.location,stamp(),stamp()))
+        c.execute("UPDATE requests SET status='Scheduled',updated_at=? WHERE id=?",(stamp(),rid))
+        c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+            (rid,"delivery_scheduled",f"Delivery scheduled for {x.scheduled_date} {x.start_time}-{x.end_time}.",str(_current_user_id.get() or "system"),stamp()))
+        c.commit()
+    return query("SELECT * FROM deliveries WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))[0]
+
+@app.patch("/api/fulfillment/deliveries/{delivery_id}")
+def update_delivery(delivery_id:int,payload:dict):
+    status=payload.get("status")
+    if status not in ("In Progress","Completed","Failed","Cancelled"):raise HTTPException(400,"Status must be In Progress, Completed, Failed, or Cancelled.")
+    outcome=str(payload.get("outcome","")).strip()
+    if len(outcome)>2000:raise HTTPException(400,"Outcome must be 2,000 characters or fewer.")
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        delivery=c.execute("SELECT * FROM deliveries WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(delivery_id,)).fetchone()
+        if not delivery:raise HTTPException(404,"Delivery not found.")
+        if delivery["status"] not in ("Scheduled","In Progress"):raise HTTPException(409,"This delivery is already closed.")
+        rid=delivery["request_id"]
+        c.execute("SELECT id FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+        if status=="Completed":
+            reservations=c.execute("SELECT * FROM resource_reservations WHERE request_id=? AND status='Reserved' ORDER BY id",(rid,)).fetchall()
+            for reservation in reservations:
+                item=c.execute("SELECT id,name,quantity,unit FROM inventory WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(reservation["inventory_item_id"],)).fetchone()
+                if not item or item["quantity"]<reservation["quantity"]:
+                    raise HTTPException(409,"Reserved stock is no longer available; resolve inventory discrepancy before completing delivery.")
+                c.execute("UPDATE inventory SET quantity=quantity-?,updated_at=? WHERE id=?",(reservation["quantity"],stamp(),item["id"]))
+                c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at) VALUES(?,?,?,?,?)",
+                    (item["id"],-reservation["quantity"],"Fulfillment distribution",f"Request #{rid}; delivery #{delivery_id}",stamp()))
+                c.execute("UPDATE resource_reservations SET status='Consumed',released_at=? WHERE id=?",(stamp(),reservation["id"]))
+            request_status="Fulfilled"
+        elif status=="Cancelled":
+            c.execute("UPDATE resource_reservations SET status='Released',released_at=? WHERE request_id=? AND status='Reserved'",(stamp(),rid))
+            request_status="Needs Follow-up"
+        elif status=="Failed":
+            request_status="Needs Follow-up"
+        else:
+            request_status="In Progress"
+        c.execute("UPDATE deliveries SET status=?,outcome=?,updated_at=? WHERE id=?",(status,outcome,stamp(),delivery_id))
+        c.execute("UPDATE requests SET status=?,updated_at=? WHERE id=?",(request_status,stamp(),rid))
+        c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+            (rid,"delivery_"+status.lower().replace(" ","_"),outcome or f"Delivery marked {status}.",str(_current_user_id.get() or "system"),stamp()))
+        c.commit()
+    return one("SELECT * FROM deliveries WHERE id=?",(delivery_id,))
+
 @app.get("/api/requests")
 def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC")
 @app.post("/api/requests")
 def add_request(x:Intake):
     ref="HL-"+secrets.token_hex(3).upper(); t=stamp()
     rid=run("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,t,t))
+    fulfillment_event(rid,"intake_created","Assistance request submitted.")
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.patch("/api/requests/{rid}")
 def update_request(rid:int,payload:dict):
     allowed={"status","assigned_to","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
-    if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
-    changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
-    run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+    if "status" in changes:
+        valid={"New","In review","Ready","Resources Reserved","Scheduled","In Progress","Needs Follow-up","Fulfilled","Cancelled"}
+        if changes["status"] not in valid:raise HTTPException(400,"Unrecognized request status.")
+        if changes["status"]=="Fulfilled":raise HTTPException(409,"A request can only be marked Fulfilled by completing its delivery.")
+    if changes.get("status")=="Cancelled":
+        with connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            if not req:raise HTTPException(404,"Request not found.")
+            if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be changed.")
+            c.execute("UPDATE resource_reservations SET status='Released',released_at=? WHERE request_id=? AND status='Reserved'",(stamp(),rid))
+            c.execute("UPDATE deliveries SET status='Cancelled',outcome='Request cancelled',updated_at=? WHERE request_id=? AND status IN ('Scheduled','In Progress')",(stamp(),rid))
+            changes["updated_at"]=stamp()
+            sql=",".join(f"{k}=?" for k in changes)
+            c.execute(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+            c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+                (rid,"request_cancelled","Request cancelled; active resource reservations released.",str(_current_user_id.get() or "system"),stamp()))
+            c.commit()
+    else:
+        with connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            req=c.execute("SELECT id,status FROM requests WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(rid,)).fetchone()
+            if not req:raise HTTPException(404,"Request not found.")
+            if req["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be changed.")
+            changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
+            c.execute(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+            event_fields=", ".join(k for k in changes if k!="updated_at")
+            c.execute("INSERT INTO request_events(request_id,event_type,detail,actor,created_at) VALUES(?,?,?,?,?)",
+                (rid,"request_updated","Updated request fields: "+event_fields,str(_current_user_id.get() or "system"),stamp()))
+            c.commit()
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.get("/api/inventory")
-def get_inventory():return query("SELECT * FROM inventory ORDER BY name")
+def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS reserved_quantity,i.quantity-COALESCE((SELECT SUM(rr.quantity) FROM resource_reservations rr WHERE rr.inventory_item_id=i.id AND rr.status='Reserved'),0) AS available_quantity FROM inventory i ORDER BY i.name")
 @app.post("/api/inventory")
 def add_item(x:Item):
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp()))
@@ -206,6 +343,8 @@ def movement(iid:int,x:Movement):
         c.execute("BEGIN IMMEDIATE")
         item=c.execute("SELECT quantity FROM inventory WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(iid,)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS n FROM resource_reservations WHERE inventory_item_id=? AND status='Reserved'",(iid,)).fetchone()["n"]
+        if item["quantity"]+x.delta<reserved:raise HTTPException(409,f"Movement would consume stock reserved for active assistance requests ({reserved} units).")
         if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
         c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at) VALUES(?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp())); c.commit()
@@ -226,9 +365,21 @@ def add_shift(x:Shift):
         date.fromisoformat(x.shift_date); a=datetime.strptime(x.start_time,"%H:%M"); b=datetime.strptime(x.end_time,"%H:%M")
     except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
-    if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
-    if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>?",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
-    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location))
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if x.person_id:
+            person=c.execute("SELECT id FROM people WHERE id=?" + (" FOR UPDATE" if IS_POSTGRES else ""),(x.person_id,)).fetchone()
+            if not person:raise HTTPException(404,"Person not found.")
+            overlap=c.execute("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND status='Scheduled' AND start_time<? AND end_time>? LIMIT 1",(x.person_id,x.shift_date,x.end_time,x.start_time)).fetchone()
+            delivery_overlap=c.execute("SELECT id FROM deliveries WHERE assigned_person_id=? AND scheduled_date=? AND status IN ('Scheduled','In Progress') AND start_time<? AND end_time>? LIMIT 1",(x.person_id,x.shift_date,x.end_time,x.start_time)).fetchone()
+            if overlap or delivery_overlap:raise HTTPException(409,"This team member already has an overlapping shift or delivery.")
+        sql="INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)"
+        args=(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location)
+        if IS_POSTGRES:
+            sid=c.execute(sql+" RETURNING id",args).fetchone()["id"]
+        else:
+            sid=c.execute(sql,args).lastrowid
+        c.commit()
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
 @app.get("/api/donors")
 def get_donors():return query("SELECT * FROM donors ORDER BY last_gift DESC")
