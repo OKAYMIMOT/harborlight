@@ -83,6 +83,7 @@ try:
         page.locator('[data-delivery][data-status="Completed"]').click()
         expect(page.locator("#modal-content")).to_contain_text("Status: Fulfilled",timeout=10000)
         expect(page.locator("#modal-content")).to_contain_text("delivery completed",timeout=10000)
+        page.locator("#modal").evaluate("(dialog) => dialog.close()")
         assert not errors,errors
         page.keyboard.press("Escape")
         page.locator("#hl-logout").click()
