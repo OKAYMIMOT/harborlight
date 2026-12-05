@@ -6,8 +6,10 @@ from botocore.config import Config
 from dotenv import load_dotenv
 try:
     from scripts.restore_db import restore_backup
+    from scripts.pg_restore import restore_pg_backup
 except ModuleNotFoundError:
     from restore_db import restore_backup
+    from pg_restore import restore_pg_backup
 load_dotenv()
 LOG=logging.getLogger("harborlight.restore")
 def download_verified(client,bucket,key,destination,version_id=None):
@@ -43,7 +45,11 @@ def main():
         with tempfile.TemporaryDirectory(prefix="harborlight-restore-") as tmp:
             encrypted=Path(tmp)/"backup.enc"
             download_verified(client,os.environ["S3_BACKUP_BUCKET"],a.key,encrypted,a.version_id)
-            restore_backup(encrypted,Path(a.destination),confirm=a.confirm)
+            db_url=os.getenv("DATABASE_URL","").strip()
+            if db_url.startswith(("postgresql://","postgres://")):
+                restore_pg_backup(encrypted,db_url,confirm=a.confirm)
+            else:
+                restore_backup(encrypted,Path(a.destination),confirm=a.confirm)
         LOG.info("RESTORE_SUCCESS key=%s version=%s",a.key,a.version_id or "current")
     except Exception:
         LOG.exception("RESTORE_FAILURE"); return 2

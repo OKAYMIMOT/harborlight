@@ -7,8 +7,10 @@ from botocore.config import Config
 from dotenv import load_dotenv
 try:
     from scripts.backup_db import create_backup
+    from scripts.pg_backup import create_pg_backup
 except ModuleNotFoundError:
     from backup_db import create_backup
+    from pg_backup import create_pg_backup
 load_dotenv()
 LOG=logging.getLogger("harborlight.backup")
 def file_sha256(path: Path) -> str:
@@ -45,15 +47,21 @@ def main():
         bucket=os.environ["S3_BACKUP_BUCKET"]; region=os.environ["AWS_REGION"]
         kms=os.environ["S3_BACKUP_KMS_KEY_ARN"]; prefix=os.getenv("S3_BACKUP_PREFIX","harborlight/database")
         client=boto3.client("s3",region_name=region,config=Config(retries={"max_attempts":8,"mode":"standard"}))
+        db_url=os.getenv("DATABASE_URL","").strip()
+        def _run_backup(target: Path):
+            if db_url.startswith(("postgresql://","postgres://")):
+                create_pg_backup(db_url,target)
+            else:
+                create_backup(Path(os.environ["DATABASE_PATH"]),target)
         if a.output:
             path=Path(a.output)
-            if not path.exists(): create_backup(Path(os.environ["DATABASE_PATH"]),path)
+            if not path.exists(): _run_backup(path)
             upload_verified(path,client,bucket,prefix,kms)
         else:
             with tempfile.TemporaryDirectory(prefix="harborlight-backup-") as tmp:
                 stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
                 path=Path(tmp)/f"harborlight-{stamp}-{uuid.uuid4().hex[:8]}.enc"
-                create_backup(Path(os.environ["DATABASE_PATH"]),path)
+                _run_backup(path)
                 upload_verified(path,client,bucket,prefix,kms)
     except Exception:
         LOG.exception("BACKUP_FAILURE"); return 2
