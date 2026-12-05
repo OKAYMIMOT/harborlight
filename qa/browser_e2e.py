@@ -52,13 +52,7 @@ try:
 
         page.locator('[data-view="requests"]').click()
         expect(page.locator("#page-title")).to_have_text("Assistance intake",timeout=10000)
-        try:
-            page.get_by_role("button", name="New intake").wait_for(timeout=10000)
-        except Exception as exc:
-            print("DIAGNOSTIC errors:", errors)
-            print("DIAGNOSTIC toast:", page.locator("#toast").inner_text())
-            print("DIAGNOSTIC content:", page.locator("#content").inner_html()[:500])
-            raise exc
+        page.get_by_role("button", name="New intake").wait_for(timeout=10000)
         page.get_by_role("button", name="New intake").click()
         page.locator('#entry input[name="name"]').fill("Browser QA Household")
         page.locator('#entry input[name="need"]').fill("Food assistance")
