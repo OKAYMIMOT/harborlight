@@ -120,6 +120,7 @@ The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in,
 ## Claude-assisted intake (opt-in, not enabled by default)
 
 - The `/api/ai/intake-extract` endpoint can request a structured extraction from Claude for staff review. It does not create or modify an assistance request.
+- The `/api/assistant` endpoint can use Claude to answer staff questions using server-built aggregate operational context only. It does not pass applicant names, contact details, free-text case notes, or individual case records to Claude. `CLAUDE_ASSISTANT_ENABLED=true` is a separate opt-in switch; if disabled, the endpoint returns a limited local database summary.
 - External processing is blocked unless both `CLAUDE_INTAKE_ENABLED=true` and `CLAUDE_EXTERNAL_DATA_APPROVED=true` are explicitly set, and `ANTHROPIC_API_KEY` is supplied through the deployment secret store. The model can be selected with `ANTHROPIC_MODEL`.
 - The provider uses a fixed system prompt with bounded input and applicant text treated as untrusted data, bounds the input and returned fields, rejects malformed output, and marks every result as requiring staff verification. It must never determine eligibility or promise services.
 - API keys must never be committed, pasted into issue comments, or included in logs. Do not enable external processing until the nonprofit has approved the data categories, Anthropic's applicable terms/retention controls, privacy notice, and vendor review. Keep both flags false for development and all tests.
@@ -127,7 +128,7 @@ The CI pipeline runs an authenticated Chromium end-to-end path covering sign-in,
 
 ## AI and data safeguards
 
-- AI mode defaults to local deterministic rules/templates. The current implementation does not send beneficiary text to a remote AI provider.
+- Claude intake and staff-assistant features are disabled by default. The local deterministic triage and message templates remain available when external AI is disabled.
 - Do not enable any external AI processing of personal information without the nonprofit's documented approval, vendor review, and appropriate privacy safeguards.
 - Triage is assistive only. Staff must verify details; the system must not decide eligibility or guarantee services.
 - The weekly report is an operational summary of entered records, not independently verified impact.

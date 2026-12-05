@@ -6,13 +6,14 @@ from unittest.mock import patch
 
 import httpx
 
-from ai_provider import AIUnavailable, extract_intake
+from ai_provider import AIUnavailable, answer_staff_question, extract_intake
 
 
 class ClaudeProviderTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "CLAUDE_INTAKE_ENABLED": "true",
+            "CLAUDE_ASSISTANT_ENABLED": "true",
             "CLAUDE_EXTERNAL_DATA_APPROVED": "true",
             "ANTHROPIC_API_KEY": "test-key",
             "ANTHROPIC_MODEL": "claude-test-model",
@@ -79,6 +80,31 @@ class ClaudeProviderTests(unittest.TestCase):
             with self.assertRaises(AIUnavailable):
                 extract_intake("Fictional test text.")
 
+
+
+    def test_staff_assistant_requires_separate_feature_flag(self):
+        with patch.dict(os.environ, {"CLAUDE_ASSISTANT_ENABLED": "false"}):
+            with patch("ai_provider.httpx.post") as post:
+                with self.assertRaises(AIUnavailable):
+                    answer_staff_question("What needs restocking?", {"low_stock_items": []})
+                post.assert_not_called()
+
+    def test_staff_assistant_uses_only_supplied_aggregate_context(self):
+        response = httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"), json={
+            "content": [{"type": "text", "text": "Two inventory categories need attention."}]
+        })
+        context = {
+            "request_status_counts": [{"status": "New", "count": 4}],
+            "low_stock_items": [{"name": "Rice", "quantity": 2, "reorder_at": 5}],
+        }
+        with patch("ai_provider.httpx.post", return_value=response) as post:
+            result = answer_staff_question("What needs restocking?", context)
+        self.assertIn("Two inventory categories", result["answer"])
+        self.assertTrue(result["requires_staff_verification"])
+        self.assertFalse(result["personal_records_shared"])
+        sent = post.call_args.kwargs["json"]
+        self.assertIn(json.dumps(context), sent["messages"][0]["content"])
+        self.assertNotIn("applicant@example.com", sent["messages"][0]["content"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -82,7 +82,7 @@ class HarborlightAPITests(unittest.TestCase):
     def test_live_staff_assistant_and_weekly_metrics(self):
         a=self.client.post("/api/assistant",json={"question":"How many urgent requests are open?"})
         self.assertEqual(a.status_code,200,a.text)
-        self.assertEqual(a.json()["source"],"live Harborlight database")
+        self.assertEqual(a.json()["source"],"local database aggregates; Claude disabled or unavailable")
         w=self.client.post("/api/ai/weekly-report",json={})
         self.assertEqual(w.status_code,200,w.text)
         self.assertIn("resources_distributed_7d",w.json()["data"])
