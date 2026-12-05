@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from ai_provider import extract_intake, answer_staff_question, AIUnavailable
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
@@ -405,20 +406,88 @@ def report():
 @app.post("/api/assistant")
 def staff_assistant(payload:dict):
     question=str(payload.get("question","")).strip()
-    if not question or len(question)>1000: raise HTTPException(400,"Enter a question of 1,000 characters or fewer.")
-    d=report()
-    q=question.lower()
-    low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
-    if "inventory" in q or "stock" in q or "reorder" in q:
-        answer=str(len(low))+" inventory items are at or below reorder level: "+", ".join(x["name"] for x in low[:8])
-    elif "urgent" in q or "priority" in q:
-        answer=str(d["urgent_open_requests"])+" urgent requests remain open."
-    elif "shift" in q or "volunteer" in q or "staff" in q:
-        shifts=query("SELECT s.shift_date,s.start_time,s.end_time,s.title,p.name person FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(date.today().isoformat(),))
-        answer=str(len(shifts))+" upcoming shifts are scheduled."
-    else:
-        answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
-    return {"answer":answer,"generated_at":d["generated_at"],"source":"live Harborlight database","requires_staff_verification":True}
+    if not question or len(question)>1000:
+        raise HTTPException(400,"Enter a question of 1,000 characters or fewer.")
+
+    # Construct a strictly allowlisted, aggregate-only context server-side.
+    # No applicant names, contact details, free-text notes, or individual records
+    # are sent to the external model.
+    statuses=query("SELECT status,COUNT(*) AS count FROM requests GROUP BY status ORDER BY status")
+    urgent_open=one("SELECT COUNT(*) AS count FROM requests WHERE urgency='Urgent' AND status NOT IN ('Fulfilled','Cancelled')")
+    low_stock=query(
+        "SELECT name,quantity,unit,reorder_at FROM inventory "
+        "WHERE quantity<=reorder_at ORDER BY quantity,name LIMIT 25"
+    )
+    upcoming_shifts=query(
+        "SELECT shift_date,COUNT(*) AS count FROM shifts "
+        "WHERE status='Scheduled' AND shift_date>=? GROUP BY shift_date ORDER BY shift_date LIMIT 14",
+        (date.today().isoformat(),)
+    )
+    upcoming_deliveries=query(
+        "SELECT scheduled_date,COUNT(*) AS count FROM deliveries "
+        "WHERE status IN ('Scheduled','In Progress') AND scheduled_date>=? "
+        "GROUP BY scheduled_date ORDER BY scheduled_date LIMIT 14",
+        (date.today().isoformat(),)
+    )
+    movement_since=(date.today()-timedelta(days=6)).isoformat()
+    movement=query(
+        "SELECT COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS distributed, "
+        "COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS received "
+        "FROM movements WHERE substr(created_at,1,10)>=?",
+        (movement_since,)
+    )[0]
+    context={
+        "generated_at":stamp(),
+        "request_status_counts":statuses,
+        "urgent_open_request_count":urgent_open["count"],
+        "low_stock_items":low_stock,
+        "upcoming_shift_counts_by_day":upcoming_shifts,
+        "upcoming_delivery_counts_by_day":upcoming_deliveries,
+        "last_7_days_resource_units":{"distributed":movement["distributed"],"received":movement["received"]},
+        "data_limitations":[
+            "Counts reflect records entered into this application.",
+            "No applicant identity, contact details, case notes, or individual records are included.",
+            "Low-stock item names are operational inventory labels, not beneficiary data."
+        ]
+    }
+    try:
+        result=answer_staff_question(question,context)
+        result["generated_at"]=context["generated_at"]
+        return result
+    except AIUnavailable as exc:
+        # Retain a transparent local summary when the external AI feature is off.
+        q=question.lower()
+        if any(word in q for word in ("inventory","stock","reorder")):
+            answer=str(len(low_stock))+" inventory items are at or below reorder level: "+", ".join(x["name"] for x in low_stock[:8])
+        elif "shift" in q or "volunteer" in q:
+            answer=str(sum(x["count"] for x in upcoming_shifts))+" upcoming scheduled shifts are recorded."
+        elif "delivery" in q:
+            answer=str(sum(x["count"] for x in upcoming_deliveries))+" upcoming active deliveries are scheduled."
+        elif "urgent" in q or "priority" in q:
+            answer=str(urgent_open["count"])+" urgent requests remain open. Review the Requests screen for case-level details."
+        else:
+            total=sum(x["count"] for x in statuses)
+            fulfilled=next((x["count"] for x in statuses if x["status"]=="Fulfilled"),0)
+            answer=f"{total} total requests; {total-fulfilled} not marked fulfilled; {fulfilled} fulfilled. {movement['distributed']} resource units distributed in the last 7 days."
+        return {
+            "answer":answer,
+            "generated_at":context["generated_at"],
+            "source":"local database aggregates; Claude disabled or unavailable",
+            "requires_staff_verification":True,
+            "ai_status":str(exc)
+        }
+
+
+@app.post("/api/ai/intake-extract")
+def ai_intake_extract(payload:dict):
+    applicant_text=str(payload.get("text","")).strip()
+    if not applicant_text or len(applicant_text)>5000:
+        raise HTTPException(400,"Provide applicant text up to 5,000 characters.")
+    try:
+        return extract_intake(applicant_text)
+    except AIUnavailable as exc:
+        raise HTTPException(503,str(exc))
+
 
 @app.post("/api/ai/weekly-report")
 def weekly_report():

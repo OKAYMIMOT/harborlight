@@ -52,8 +52,8 @@ try:
 
         page.locator('[data-view="requests"]').click()
         expect(page.locator("#page-title")).to_have_text("Assistance intake",timeout=10000)
-        page.locator("#add").wait_for(timeout=10000)
-        page.locator("#add").click()
+        page.get_by_role("button", name="New intake").wait_for(timeout=10000)
+        page.get_by_role("button", name="New intake").click()
         page.locator('#entry input[name="name"]').fill("Browser QA Household")
         page.locator('#entry input[name="need"]').fill("Food assistance")
         page.locator('#entry input[name="household"]').fill("2")
@@ -85,6 +85,7 @@ try:
         expect(page.locator("#modal-content")).to_contain_text("delivery completed",timeout=10000)
         page.locator("#modal").evaluate("(dialog) => dialog.close()")
         assert not errors,errors
+        page.keyboard.press("Escape")
         page.locator("#hl-logout").click()
         page.locator("#hl-login-form").wait_for(timeout=5000)
         browser.close()
