@@ -63,6 +63,11 @@ def validate_encrypted_backup(path: Path):
                 check=db.execute("PRAGMA integrity_check").fetchone()
                 if not check or check[0]!="ok":
                     raise ValueError("Refusing S3 upload: SQLite integrity check failed.")
+                tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                required={"organizations","requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log"}
+                missing=required-tables
+                if missing:
+                    raise ValueError("Refusing S3 upload: SQLite schema is incomplete; missing "+", ".join(sorted(missing)))
     return {"format":backup_format,"decrypted_bytes":len(raw)}
 
 def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: str):
