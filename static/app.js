@@ -20,11 +20,13 @@ $("#modal-content").innerHTML='<h2>Account security</h2><p>Multi-factor authenti
 $("#modal").showModal();
 $("#mfa-disable-form").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));try{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify(data)});csrfToken="";$("#modal").close();showLogin()}catch(err){toast(err.message)}};
 }else{
-$("#modal-content").innerHTML='<h2>Account security</h2><p>MFA is currently disabled. Set up an authenticator app to add a second sign-in factor. Save the recovery codes securely when they are shown.</p><p>Session limits: '+state.session_hours+' hours maximum, '+state.session_idle_minutes+' minutes idle.</p><button id="mfa-setup-start">Set up authenticator</button>';
+$("#modal-content").innerHTML='<h2>Account security</h2><p>MFA is currently disabled. Set up an authenticator app to add a second sign-in factor. Save the recovery codes securely when they are shown.</p><p>Session limits: '+state.session_hours+' hours maximum, '+state.session_idle_minutes+' minutes idle.</p><form id="mfa-setup-form" class="fields"><label>Confirm current password<input name="current_password" type="password" required autocomplete="current-password"></label><div class="wide actions"><button type="submit">Set up authenticator</button></div></form>';
 $("#modal").showModal();
-$("#mfa-setup-start").onclick=async()=>{
+$("#mfa-setup-form").onsubmit=async ev=>{
+ev.preventDefault();
 try{
-const setup=await api("/auth/mfa/setup",{method:"POST",body:"{}"});
+const data=Object.fromEntries(new FormData(ev.target));
+const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify(data)});
 $("#modal-content").innerHTML='<h2>Connect your authenticator</h2><p>In your authenticator app, add a time-based one-time password account using this secret.</p><p><strong>Secret</strong><br><code>'+esc(setup.secret)+'</code></p><label>Provisioning URI<textarea readonly rows="3">'+esc(setup.provisioning_uri)+'</textarea></label><form id="mfa-enable-form" class="fields"><label>Six-digit authenticator code<input name="otp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><div class="wide actions"><button type="submit">Verify and enable MFA</button></div></form>';
 $("#mfa-enable-form").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));try{const result=await api("/auth/mfa/enable",{method:"POST",body:JSON.stringify(data)});$("#modal-content").innerHTML='<h2>Save your recovery codes</h2><p>Each code works once. Store these somewhere separate from your authenticator. They will not be shown again.</p><ol>'+result.recovery_codes.map(code=>'<li><code>'+esc(code)+'</code></li>').join("")+'</ol><button id="mfa-done">I saved these codes</button>';$("#mfa-done").onclick=()=>{$("#modal").close();toast("MFA enabled")}}catch(err){toast(err.message)}};
 }catch(err){toast(err.message)}
