@@ -30,7 +30,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Independent threat model validation, security review, penetration test, and remediation by a qualified external reviewer.
 - [x] Enforce TOTP MFA enrollment for every administrator in production before access to operational APIs; retain encrypted authenticator-secret storage and one-time hashed recovery codes.
 - [x] Build email password recovery with non-enumerating responses, hashed 20-minute single-use tokens, account/IP throttling, session revocation, and transaction audit events.
-- [ ] Define an offline organizational recovery procedure for lost MFA devices; email password recovery does not bypass or disable MFA.
+- [x] Implement a controlled offline administrator MFA recovery command with session revocation, audit-chain verification, and mandatory re-enrollment; PostgreSQL integration tests exercise the flow. See `docs/ADMIN_MFA_RECOVERY.md`.
+- [ ] Approve the organization's identity-verification method, assign two distinct recovery approvers and backups, and rehearse the offline MFA recovery procedure before production.
 - [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
 - [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
 - [ ] Configure Uvicorn `FORWARDED_ALLOW_IPS` with only the hosting provider's verified ingress proxy ranges; test spoofed forwarded headers and prevent direct public access to the app service. See `docs/PROXY_AND_EDGE_SECURITY.md`.
