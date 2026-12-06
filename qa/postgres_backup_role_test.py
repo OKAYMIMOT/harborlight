@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
 import psycopg
 from psycopg import errors
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from scripts.pg_backup import validate_backup_role
 
 MIGRATION_URL = os.environ["SCHEMA_MIGRATION_DATABASE_URL"]
