@@ -49,6 +49,8 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
     )
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA foreign_keys=ON")
+        # Simulate a database created before email-recovery support existed.
+        db.execute("DROP TABLE IF EXISTS password_reset_tokens")
         db.execute(
             "INSERT INTO users(id,email,password_hash,role,active) VALUES(41,?,?,?,?)",
             ("migration-qa@example.invalid", "test-only-password-hash", "admin", 1),
@@ -194,12 +196,13 @@ def main() -> None:
             source_db.execute("UPDATE requests SET name='Migration Test Household' WHERE id=42")
         validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
         dry_run = migrate_sqlite_to_postgres(source, url, dry_run=True)
-        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == len(TABLES), dry_run
+        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == sum(dry_run["tables"].values()), dry_run
+        assert dry_run["tables"]["password_reset_tokens"] == 0
         manifest = temp / "migration-manifest.json"
         result = migrate_sqlite_to_postgres(source, url, manifest_path=manifest)
-        assert result["total_rows"] == len(TABLES), result
+        assert result["total_rows"] == sum(result["tables"].values()), result
         assert manifest.is_file()
-        assert counts(url) == {table: 1 for table in TABLES}
+        assert counts(url) == {table: (0 if table == "password_reset_tokens" else 1) for table in TABLES}
         with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
             db.execute("SELECT set_config('app.current_org_id','1',true)")
             assert db.execute("SELECT name FROM requests WHERE id=42").fetchone()["name"] == "Migration Test Household"
@@ -212,7 +215,7 @@ def main() -> None:
             raise AssertionError("A second migration into a non-empty target must be refused.")
         except ValueError as exc:
             assert "not empty" in str(exc)
-        assert sum(counts(url).values()) == len(TABLES) + 1
+        assert sum(counts(url).values()) == sum(0 if table == "password_reset_tokens" else 1 for table in TABLES) + 1
         verify_backup_restore(url, temp)
 
     print("PASS PostgreSQL migration/recovery: dry-run, source integrity, atomic rollback, all-table copy, relationships, sequence reset, non-empty target protection, encrypted pg_dump/pg_restore round-trip")
