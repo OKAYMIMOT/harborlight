@@ -162,7 +162,8 @@ def init():
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,email TEXT DEFAULT '',phone TEXT DEFAULT '',availability TEXT DEFAULT '',status TEXT DEFAULT 'Active',skills TEXT DEFAULT '');
-        CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
+        CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',capacity INTEGER DEFAULT 1,required_skills TEXT DEFAULT '',FOREIGN KEY(person_id) REFERENCES people(id));
+        CREATE TABLE IF NOT EXISTS volunteer_shift_assignments(id INTEGER PRIMARY KEY,shift_id BIGINT NOT NULL,person_id BIGINT NOT NULL,status TEXT NOT NULL DEFAULT 'Assigned' CHECK(status IN ('Assigned','Confirmed','Checked in','Completed','No-show','Cancelled')),check_in_at TEXT,check_out_at TEXT,notes TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(shift_id,person_id),FOREIGN KEY(shift_id) REFERENCES shifts(id),FOREIGN KEY(person_id) REFERENCES people(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS donors(id INTEGER PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount REAL DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS donations(id INTEGER PRIMARY KEY,donor_id BIGINT NOT NULL,receipt_ref TEXT NOT NULL UNIQUE,donation_type TEXT NOT NULL CHECK(donation_type IN ('Monetary','In-kind')),amount NUMERIC(14,2) NOT NULL DEFAULT 0,currency TEXT NOT NULL DEFAULT 'USD',payment_method TEXT DEFAULT '',received_at TEXT NOT NULL,restricted_purpose TEXT DEFAULT '',in_kind_description TEXT DEFAULT '',acknowledgement_status TEXT NOT NULL DEFAULT 'Pending' CHECK(acknowledgement_status IN ('Pending','Acknowledged','Not requested')),acknowledgement_note TEXT DEFAULT '',acknowledged_at TEXT,notes TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(donor_id) REFERENCES donors(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
@@ -217,7 +218,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
+        tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
@@ -241,6 +242,11 @@ def init():
             if DATABASE_URL:
                 c.execute("ALTER TABLE "+table+" ALTER COLUMN org_id SET NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_"+table+"_org_id ON "+table+"(org_id)")
+        shift_columns={item[0] for item in c.execute("SELECT * FROM shifts LIMIT 0").description}
+        if "capacity" not in shift_columns:c.execute("ALTER TABLE shifts ADD COLUMN capacity INTEGER DEFAULT 1")
+        if "required_skills" not in shift_columns:c.execute("ALTER TABLE shifts ADD COLUMN required_skills TEXT DEFAULT ''")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_volunteer_shift_assignments_shift ON volunteer_shift_assignments(org_id,shift_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_volunteer_shift_assignments_person ON volunteer_shift_assignments(org_id,person_id,status)")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" ENABLE ROW LEVEL SECURITY")
@@ -758,7 +764,7 @@ class Movement(BaseModel):
 class Person(BaseModel):
     name:str; role:str; email:str=""; phone:str=""; availability:str=""; skills:str=""
 class Shift(BaseModel):
-    person_id:int|None=None; title:str; shift_date:str; start_time:str="09:00"; end_time:str="12:00"; location:str="Main pantry"
+    person_id:int|None=None; title:str; shift_date:str; start_time:str="09:00"; end_time:str="12:00"; location:str="Main pantry"; capacity:int=Field(default=1,ge=1,le=100); required_skills:str=Field(default="",max_length=300)
 class Draft(BaseModel):
     kind:str="General"; recipient:str=""; subject:str=""; body:str=Field(min_length=1,max_length=10000)
 
@@ -1075,7 +1081,11 @@ def add_person(x:Person):
     pid=run("INSERT INTO people(name,role,email,phone,availability,skills,org_id) VALUES(?,?,?,?,?,?,?)",(x.name,x.role,x.email,x.phone,x.availability,x.skills,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM people WHERE id=?",(pid,))
 @app.get("/api/shifts")
-def get_shifts():return query("SELECT s.*,p.name person_name FROM shifts s LEFT JOIN people p ON p.id=s.person_id ORDER BY shift_date,start_time")
+def get_shifts():
+    return query("""SELECT s.*,p.name person_name,
+        (SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status NOT IN ('Cancelled','No-show'))+
+        CASE WHEN s.person_id IS NOT NULL THEN 1 ELSE 0 END AS assigned_count
+        FROM shifts s LEFT JOIN people p ON p.id=s.person_id ORDER BY shift_date,start_time""")
 @app.post("/api/shifts")
 def add_shift(x:Shift):
     try:
@@ -1083,9 +1093,68 @@ def add_shift(x:Shift):
     except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
     if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
-    if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>?",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
-    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,org_id) VALUES(?,?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,_current_org_id.get() or DEFAULT_ORG_ID))
+    if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>? AND status='Scheduled'",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
+    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,capacity,required_skills,org_id) VALUES(?,?,?,?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,x.capacity,x.required_skills,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
+
+@app.get("/api/shifts/{shift_id}/assignments")
+def get_shift_assignments(shift_id:int):
+    shift=one("SELECT id FROM shifts WHERE id=?",(shift_id,))
+    if not shift:raise HTTPException(404,"Shift not found.")
+    return query("""SELECT a.*,p.name person_name,p.role person_role,p.skills
+        FROM volunteer_shift_assignments a JOIN people p ON p.id=a.person_id
+        WHERE a.shift_id=? ORDER BY a.created_at,a.id""",(shift_id,))
+
+@app.post("/api/shifts/{shift_id}/assignments")
+def assign_volunteer(shift_id:int,payload:dict,request:Request):
+    shift=one("SELECT * FROM shifts WHERE id=?",(shift_id,))
+    if not shift:raise HTTPException(404,"Shift not found.")
+    if shift["status"]!="Scheduled":raise HTTPException(409,"Only scheduled shifts can accept assignments.")
+    try:person_id=int(payload.get("person_id"))
+    except (TypeError,ValueError):raise HTTPException(422,"Select a team member.")
+    person=one("SELECT id,name,status FROM people WHERE id=?",(person_id,))
+    if not person or person["status"]!="Active":raise HTTPException(404,"Active team member not found.")
+    if one("SELECT id FROM volunteer_shift_assignments WHERE shift_id=? AND person_id=?",(shift_id,person_id)):
+        raise HTTPException(409,"This person already has an assignment for the shift.")
+    assigned=query("SELECT COUNT(*) AS total FROM volunteer_shift_assignments WHERE shift_id=? AND status NOT IN ('Cancelled','No-show')",(shift_id,))[0]["total"]+(1 if shift["person_id"] else 0)
+    if assigned>=shift["capacity"]:raise HTTPException(409,"This shift has reached its volunteer capacity.")
+    overlap=one("""SELECT a.id FROM volunteer_shift_assignments a JOIN shifts s ON s.id=a.shift_id
+        WHERE a.person_id=? AND a.status NOT IN ('Cancelled','No-show') AND s.status='Scheduled'
+        AND s.shift_date=? AND s.start_time<? AND s.end_time>? LIMIT 1""",
+        (person_id,shift["shift_date"],shift["end_time"],shift["start_time"]))
+    legacy_overlap=one("""SELECT id FROM shifts WHERE person_id=? AND id<>? AND status='Scheduled'
+        AND shift_date=? AND start_time<? AND end_time>? LIMIT 1""",
+        (person_id,shift_id,shift["shift_date"],shift["end_time"],shift["start_time"]))
+    if overlap or legacy_overlap:raise HTTPException(409,"This team member already has an overlapping shift.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    aid=run("""INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,created_by,created_at,org_id)
+        VALUES(?,?,'Assigned',?,?,?)""",(shift_id,person_id,actor,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
+    return one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(aid,))
+
+@app.patch("/api/shift-assignments/{assignment_id}")
+def update_shift_assignment(assignment_id:int,payload:dict):
+    assignment=one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(assignment_id,))
+    if not assignment:raise HTTPException(404,"Assignment not found.")
+    target=payload.get("status")
+    transitions={"Assigned":("Confirmed","Cancelled"),"Confirmed":("Checked in","No-show","Cancelled"),"Checked in":("Completed",),"Completed":(),"No-show":(),"Cancelled":()}
+    if target not in transitions.get(assignment["status"],()):
+        raise HTTPException(409,"This volunteer assignment transition is not permitted.")
+    note=str(payload.get("notes","")).strip()
+    check_in=stamp() if target=="Checked in" else assignment["check_in_at"]
+    check_out=stamp() if target=="Completed" else assignment["check_out_at"]
+    run("UPDATE volunteer_shift_assignments SET status=?,check_in_at=?,check_out_at=?,notes=? WHERE id=?",
+        (target,check_in,check_out,note,assignment_id))
+    return one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(assignment_id,))
+
+@app.patch("/api/shifts/{shift_id}")
+def update_shift(shift_id:int,payload:dict):
+    shift=one("SELECT * FROM shifts WHERE id=?",(shift_id,))
+    if not shift:raise HTTPException(404,"Shift not found.")
+    target=payload.get("status")
+    if target!="Cancelled" or shift["status"]!="Scheduled":raise HTTPException(400,"Only scheduled shifts can be cancelled.")
+    run("UPDATE shifts SET status='Cancelled' WHERE id=?",(shift_id,))
+    return one("SELECT * FROM shifts WHERE id=?",(shift_id,))
+
 @app.get("/api/donors")
 def get_donors():
     return query("""SELECT d.*,d.amount+COALESCE(SUM(g.amount),0) AS lifetime_amount,
