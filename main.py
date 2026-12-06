@@ -115,6 +115,7 @@ def init():
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" ENABLE ROW LEVEL SECURITY")
+                c.execute("ALTER TABLE "+table+" FORCE ROW LEVEL SECURITY")
                 policy="tenant_scope_"+table
                 c.execute("DROP POLICY IF EXISTS "+policy+" ON "+table)
                 if table in ("users","sessions"):
