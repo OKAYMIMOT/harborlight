@@ -368,9 +368,13 @@ def auth_revoke_sessions(request:Request):
 def auth_mfa_setup(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
     if not u:raise HTTPException(401,"Authentication required.")
+    verify_bucket=_login_bucket("mfa-setup",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA setup attempts. Wait before trying again.")
     row=one("SELECT password_hash,mfa_enabled FROM users WHERE id=?",(u["uid"],))
     if not row or not password_ok(str(payload.get("password","")),row["password_hash"]):
+        _record_login_failure(verify_bucket,5)
         raise HTTPException(400,"Current password is incorrect.")
+    _clear_login_buckets(verify_bucket)
     if row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is already enabled.")
     secret=_new_totp_secret()
     label=(u["email"] or "account").replace(" ","%20")
@@ -385,9 +389,13 @@ def auth_mfa_confirm(payload:dict,request:Request):
     row=one("SELECT mfa_secret,mfa_enabled FROM users WHERE id=?",(u["uid"],))
     if not row or not row["mfa_secret"]:raise HTTPException(400,"Start multi-factor setup first.")
     if row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is already enabled.")
+    verify_bucket=_login_bucket("mfa-enrollment",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
     if not _verify_totp(_decrypt_mfa_secret(row["mfa_secret"]),payload.get("totp_code")):
+        _record_login_failure(verify_bucket,5)
         raise HTTPException(400,"Verification code is invalid or expired.")
-    recovery=[secrets.token_hex(5).upper() for _ in range(10)]
+    _clear_login_buckets(verify_bucket)
+    recovery=[secrets.token_hex(16).upper() for _ in range(10)]
     hashes=[_recovery_hash(code) for code in recovery]
     run("UPDATE users SET mfa_enabled=1,mfa_recovery_codes=? WHERE id=?",(json.dumps(hashes),u["uid"]))
     return {"enabled":True,"recovery_codes":recovery,"warning":"Save these recovery codes securely. They are shown only once."}
@@ -400,8 +408,12 @@ def auth_mfa_disable(payload:dict,request:Request):
     if not row or not password_ok(str(payload.get("password","")),row["password_hash"]):
         raise HTTPException(400,"Current password is incorrect.")
     if not row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is not enabled.")
+    verify_bucket=_login_bucket("mfa-disable",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
     if not _consume_mfa_code(u["uid"],u["org_id"],_decrypt_mfa_secret(row["mfa_secret"]),row["mfa_recovery_codes"],payload.get("totp_code")):
+        _record_login_failure(verify_bucket,5)
         raise HTTPException(400,"Verification code is invalid.")
+    _clear_login_buckets(verify_bucket)
     run("UPDATE users SET mfa_secret=NULL,mfa_enabled=0,mfa_recovery_codes='[]',session_version=session_version+1 WHERE id=?",(u["uid"],))
     run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
     response=JSONResponse({"disabled":True,"message":"Multi-factor authentication disabled. Sign in again."})
