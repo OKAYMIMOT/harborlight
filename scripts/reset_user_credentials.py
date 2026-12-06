@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import os
 import secrets
 from datetime import datetime, timezone
@@ -56,6 +57,9 @@ def main() -> int:
             (password_hash(password), user["id"]),
         )
         db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
+        rate_secret=(os.getenv("LOGIN_RATE_LIMIT_SECRET") or os.getenv("ADMIN_PASSWORD") or "harborlight-development-rate-limit-key").encode("utf-8")
+        account_bucket=hmac.new(rate_secret,("account\\\\0"+email).encode("utf-8"),hashlib.sha256).hexdigest()
+        db.execute("DELETE FROM login_rate_limits WHERE bucket_hash=%s",(account_bucket,))
         db.execute(
             """INSERT INTO audit_log(user_id,action,detail,created_at,org_id)
                VALUES(NULL,%s,%s,%s,%s)""",
