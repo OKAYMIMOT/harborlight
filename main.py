@@ -831,8 +831,10 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
     if not email and not phone:raise HTTPException(422,"Provide at least one way for staff to contact you.")
     if payload.urgency not in ("Standard","Urgent"):raise HTTPException(422,"Select a valid urgency.")
     ip=request.client.host if request.client else "unknown"
-    rate_secret=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET") or os.getenv("APP_SECRET") or "harborlight-public-intake-rate-limit"
-    bucket=hashlib.sha256((rate_secret+":"+str(organization["id"])+":"+ip).encode()).hexdigest()
+    rate_secret=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET") or os.getenv("APP_SECRET")
+    if not rate_secret and APP_ENV=="production":raise HTTPException(503,"Public intake rate limiting is not configured.")
+    rate_secret=rate_secret or "harborlight-development-only"
+    bucket=hmac.new(rate_secret.encode(),(str(organization["id"])+":"+ip).encode(),hashlib.sha256).hexdigest()
     now=time.time()
     org_token=_current_org_id.set(organization["id"])
     try:
