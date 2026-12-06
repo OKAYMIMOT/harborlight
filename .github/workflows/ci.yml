@@ -95,6 +95,7 @@ jobs:
           COOKIE_SECURE: 'false'
           ADMIN_EMAIL: admin@postgres-qa.local
           ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
+          MFA_ENCRYPTION_KEY: 98NxjpQeiZi4MuBjN-2dxwaHHdqVGE0SAoRbEIbc7no=
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_runtime_test.py
       - name: Grant backup role access to initialized PostgreSQL schema
