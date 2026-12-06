@@ -21,8 +21,8 @@
     event.preventDefault();
     if(!form.reportValidity())return;
     const data=Object.fromEntries(new FormData(form));
-    if(!data.acknowledge){status.textContent="Please confirm that you have read the notice.";return}
-    delete data.acknowledge;
+    data.privacy_acknowledged=Boolean(data.privacy_acknowledged);
+    data.website=String(data.website||"");
     data.household=Number(data.household);
     const button=form.querySelector("button[type=submit]");
     button.disabled=true;status.textContent="Submitting your request…";
