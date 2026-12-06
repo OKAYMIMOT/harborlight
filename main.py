@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct, smtplib, ssl
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -9,6 +9,8 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet
+from email.message import EmailMessage
+from urllib.parse import quote
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
 DATABASE_URL=os.getenv("DATABASE_URL","").strip()
@@ -35,6 +37,14 @@ LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET_CONFIGURED=os.getenv("LOGIN_RATE_LIMIT_SECRET","")
 MFA_ENCRYPTION_KEY_CONFIGURED=os.getenv("MFA_ENCRYPTION_KEY","").strip()
+SMTP_HOST=os.getenv("SMTP_HOST","").strip()
+SMTP_PORT=int(os.getenv("SMTP_PORT","587"))
+SMTP_USERNAME=os.getenv("SMTP_USERNAME","").strip()
+SMTP_PASSWORD=os.getenv("SMTP_PASSWORD","")
+SMTP_FROM=os.getenv("SMTP_FROM","").strip()
+SMTP_USE_SSL=os.getenv("SMTP_USE_SSL","false").lower()=="true"
+SMTP_TIMEOUT_SECONDS=max(3,min(30,int(os.getenv("SMTP_TIMEOUT_SECONDS","10"))))
+APP_BASE_URL=os.getenv("APP_BASE_URL","").strip().rstrip("/")
 MFA_FERNET=Fernet(MFA_ENCRYPTION_KEY_CONFIGURED.encode("ascii")) if MFA_ENCRYPTION_KEY_CONFIGURED else None
 LOGIN_RATE_LIMIT_SECRET=(LOGIN_RATE_LIMIT_SECRET_CONFIGURED or ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
@@ -48,6 +58,8 @@ if APP_ENV=="production":
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
     if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
     if MFA_FERNET is None: raise RuntimeError("Production requires a dedicated MFA_ENCRYPTION_KEY (Fernet key).")
+    if not SMTP_HOST or not SMTP_FROM or not APP_BASE_URL.startswith("https://"): raise RuntimeError("Production requires SMTP_HOST, SMTP_FROM, and an HTTPS APP_BASE_URL for account recovery.")
+    if bool(SMTP_USERNAME)!=bool(SMTP_PASSWORD): raise RuntimeError("SMTP_USERNAME and SMTP_PASSWORD must be configured together.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -139,6 +151,7 @@ def init():
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
+        CREATE TABLE IF NOT EXISTS password_reset_tokens(id INTEGER PRIMARY KEY,user_id BIGINT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at DOUBLE PRECISION NOT NULL,used_at DOUBLE PRECISION,created_at DOUBLE PRECISION NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         """
         if DATABASE_URL:
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
@@ -177,7 +190,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" NO FORCE ROW LEVEL SECURITY")
@@ -196,7 +209,7 @@ def init():
                 c.execute("ALTER TABLE "+table+" FORCE ROW LEVEL SECURITY")
                 policy="tenant_scope_"+table
                 c.execute("DROP POLICY IF EXISTS "+policy+" ON "+table)
-                if table in ("users","sessions"):
+                if table in ("users","sessions","password_reset_tokens"):
                     expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.auth_lookup', true) = 'true')"
                 else:
                     expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
@@ -356,7 +369,7 @@ if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me"):
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
         try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -511,6 +524,108 @@ def auth_mfa_disable(payload:dict,request:Request):
     run("UPDATE users SET mfa_secret=NULL,mfa_enabled=0,mfa_recovery_codes='[]',session_version=session_version+1 WHERE id=?",(u["uid"],))
     run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
     response=JSONResponse({"disabled":True,"message":"Multi-factor authentication disabled. Sign in again."})
+    response.delete_cookie("hl_session",path="/");response.delete_cookie("hl_csrf",path="/")
+    return response
+
+def _password_reset_smtp_configured():
+    return bool(SMTP_HOST and SMTP_FROM and (not SMTP_USERNAME or SMTP_PASSWORD))
+
+def send_password_reset_email(recipient,reset_url):
+    if not _password_reset_smtp_configured():
+        raise RuntimeError("Transactional email is not configured.")
+    message=EmailMessage()
+    message["Subject"]="Reset your Harborlight password"
+    message["From"]=SMTP_FROM
+    message["To"]=recipient
+    message.set_content(
+        "A password reset was requested for your Harborlight account.\n\n"
+        "Use this single-use link within 20 minutes:\n"+reset_url+
+        "\n\nIf you did not request this change, ignore this message. "
+        "Your password will not change unless the link is used.\n"
+    )
+    context=ssl.create_default_context()
+    if SMTP_USE_SSL:
+        with smtplib.SMTP_SSL(SMTP_HOST,SMTP_PORT,context=context,timeout=SMTP_TIMEOUT_SECONDS) as client:
+            if SMTP_USERNAME:client.login(SMTP_USERNAME,SMTP_PASSWORD)
+            client.send_message(message)
+    else:
+        with smtplib.SMTP(SMTP_HOST,SMTP_PORT,timeout=SMTP_TIMEOUT_SECONDS) as client:
+            client.ehlo()
+            client.starttls(context=context)
+            client.ehlo()
+            if SMTP_USERNAME:client.login(SMTP_USERNAME,SMTP_PASSWORD)
+            client.send_message(message)
+
+@app.post("/api/auth/password-reset/request")
+def auth_password_reset_request(payload:dict,request:Request):
+    email=str(payload.get("email","")).strip().lower()
+    if len(email)>254:email=""
+    ip=request.client.host if request.client else "unknown"
+    ip_bucket=_login_bucket("password-reset-ip",ip)
+    account_bucket=_login_bucket("password-reset-account",email or "invalid")
+    blocked=_login_blocked(ip_bucket) or _login_blocked(account_bucket)
+    if not blocked:
+        _record_login_failure(ip_bucket,10)
+        _record_login_failure(account_bucket,3)
+        lookup_token=_auth_lookup.set(True)
+        try:user=one("SELECT id,email,org_id FROM users WHERE email=? AND active=1",(email,)) if email else None
+        finally:_auth_lookup.reset(lookup_token)
+        if user and _password_reset_smtp_configured():
+            raw_token=secrets.token_urlsafe(32)
+            token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            now=time.time()
+            org_token=_current_org_id.set(user["org_id"])
+            try:
+                with connect() as c:
+                    c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(now,user["id"]))
+                    c.execute("INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,used_at,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                              (user["id"],token_hash,now+1200,None,now,user["org_id"]))
+            finally:_current_org_id.reset(org_token)
+            reset_url=(APP_BASE_URL or str(request.base_url).rstrip("/"))+"/?reset_token="+quote(raw_token,safe="")
+            try:
+                send_password_reset_email(user["email"],reset_url)
+            except Exception:
+                org_token=_current_org_id.set(user["org_id"])
+                try:run("UPDATE password_reset_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL",(time.time(),token_hash))
+                finally:_current_org_id.reset(org_token)
+    return JSONResponse({"ok":True,"message":"If an active account matches that address, recovery instructions will be sent."},202)
+
+@app.post("/api/auth/password-reset/confirm")
+def auth_password_reset_confirm(payload:dict,request:Request):
+    raw_token=str(payload.get("token","")).strip()
+    new_password=str(payload.get("new_password",""))
+    ip=request.client.host if request.client else "unknown"
+    bucket=_login_bucket("password-reset-confirm-ip",ip)
+    if _login_blocked(bucket):raise HTTPException(429,"Too many recovery attempts. Wait before trying again.")
+    if not 12<=len(new_password)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
+    if not 20<=len(raw_token)<=200:
+        _record_login_failure(bucket,5)
+        raise HTTPException(400,"Recovery link is invalid or expired.")
+    token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    lookup_token=_auth_lookup.set(True)
+    try:
+        candidate=one("SELECT t.user_id,t.org_id,u.active FROM password_reset_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.used_at IS NULL AND t.expires_at>?",(token_hash,time.time()))
+    finally:_auth_lookup.reset(lookup_token)
+    if not candidate or not candidate["active"]:
+        _record_login_failure(bucket,5)
+        raise HTTPException(400,"Recovery link is invalid or expired.")
+    org_token=_current_org_id.set(candidate["org_id"])
+    try:
+        now=time.time()
+        with connect() as c:
+            consumed=c.execute("UPDATE password_reset_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? RETURNING user_id,org_id",(now,token_hash,now)).fetchone()
+            if not consumed:
+                _record_login_failure(bucket,5)
+                raise HTTPException(400,"Recovery link is invalid or expired.")
+            updated=c.execute("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=? AND org_id=? AND active=1",
+                              (password_hash(new_password),consumed["user_id"],consumed["org_id"]))
+            if updated.rowcount!=1:raise HTTPException(400,"Recovery link is invalid or expired.")
+            c.execute("DELETE FROM sessions WHERE user_id=? AND org_id=?",(consumed["user_id"],consumed["org_id"]))
+            c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(now,consumed["user_id"]))
+            append_audit_event(c,consumed["user_id"],"PASSWORD_RESET","Password reset using a single-use email recovery token.",stamp(),consumed["org_id"])
+    finally:_current_org_id.reset(org_token)
+    _clear_login_buckets(bucket)
+    response=JSONResponse({"ok":True,"message":"Password updated. Sign in with your new password."})
     response.delete_cookie("hl_session",path="/");response.delete_cookie("hl_csrf",path="/")
     return response
 
