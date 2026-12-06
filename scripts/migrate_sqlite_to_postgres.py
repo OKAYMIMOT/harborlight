@@ -27,9 +27,15 @@ TABLES = (
     "inventory",
     "people",
     "donors",
+    "providers",
     "messages",
+    "donations",
     "movements",
     "shifts",
+    "volunteer_shift_assignments",
+    "referrals",
+    "provider_followup_tasks",
+    "provider_communication_logs",
     "sessions",
     "password_reset_tokens",
     "request_assessments",
@@ -39,7 +45,12 @@ TABLES = (
     "message_delivery_attempts",
     "audit_log",
 )
-OPTIONAL_TABLES = {"password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts"}
+OPTIONAL_TABLES = {
+    "donations","providers","volunteer_shift_assignments","referrals",
+    "provider_followup_tasks","provider_communication_logs",
+    "password_reset_tokens","request_assessments","fulfillment_allocations",
+    "fulfillment_events","communication_consents","message_delivery_attempts"
+}
 BATCH_SIZE = 500
 
 

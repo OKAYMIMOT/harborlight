@@ -18,7 +18,7 @@ assert health.status_code==200 and health.json()["database"]=="PostgreSQL"
 # Confirm the integration runtime is not a superuser/BYPASSRLS role and every
 # tenant-owned table has forced RLS plus a non-null organization foreign key.
 import psycopg
-tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts")
+tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     role=db.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
     assert role==(False,False),role
@@ -105,6 +105,47 @@ assert client.get(f"/api/requests/{request_b_id}/workflow").status_code==404
 assert all(row["name"]!="Tenant B private stock" for row in client.get("/api/inventory").json())
 donor_b=tenant_b.post("/api/donors",headers=headers_b,json={"name":"Tenant B Private Donor","amount":25})
 assert donor_b.status_code==200,donor_b.text
+donation_b=tenant_b.post(f"/api/donors/{donor_b.json()['id']}/donations",headers=headers_b,json={
+    "donation_type":"Monetary","amount":42.50,"currency":"USD",
+    "payment_method":"Check","received_at":"2026-12-06",
+})
+assert donation_b.status_code==200,donation_b.text
+assert client.get(f"/api/donors/{donor_b.json()['id']}/donations").status_code==404
+public_tenant_b=TestClient(main.app)
+public_submission=public_tenant_b.post("/api/public/intake/tenant-b-qa",json={
+    "name":"Tenant B Public Applicant","need":"Food assistance","phone":"555-0109",
+})
+assert public_submission.status_code==200,public_submission.text
+assert any(row["ref"]==public_submission.json()["reference"] for row in tenant_b.get("/api/requests").json())
+assert all(row["ref"]!=public_submission.json()["reference"] for row in client.get("/api/requests").json())
+shift_roster_b=tenant_b.post("/api/shifts",headers=headers_b,json={
+    "title":"Tenant B roster shift","shift_date":"2026-12-12","start_time":"09:00",
+    "end_time":"11:00","capacity":1,
+})
+assert shift_roster_b.status_code==200,shift_roster_b.text
+assignment_b=tenant_b.post(f"/api/shifts/{shift_roster_b.json()['id']}/assignments",headers=headers_b,json={
+    "person_id":person_b.json()["id"],
+})
+assert assignment_b.status_code==200,assignment_b.text
+assert client.get(f"/api/shifts/{shift_roster_b.json()['id']}/assignments").status_code==404
+provider_b=tenant_b.post("/api/providers",headers=headers_b,json={
+    "name":"Tenant B Private Provider","contact_email":"provider-b@example.test",
+    "services":"Food assistance pantry",
+})
+assert provider_b.status_code==200,provider_b.text
+referral_b=tenant_b.post(f"/api/requests/{request_b_id}/referrals",headers=headers_b,json={
+    "provider_id":provider_b.json()["id"],"follow_up_at":"2026-12-12",
+})
+assert referral_b.status_code==200,referral_b.text
+assert tenant_b.patch(f"/api/referrals/{referral_b.json()['id']}",headers=headers_b,json={
+    "status":"Sent","referral_method":"Phone",
+}).status_code==200
+followup_b=tenant_b.post(f"/api/referrals/{referral_b.json()['id']}/follow-ups",headers=headers_b,json={
+    "follow_up_at":"2026-12-12","channel":"Phone",
+})
+assert followup_b.status_code==200,followup_b.text
+assert any(row["id"]==followup_b.json()["id"] for row in tenant_b.get("/api/provider-followups").json())
+assert all(row["id"]!=followup_b.json()["id"] for row in client.get("/api/provider-followups").json())
 message_b=tenant_b.post("/api/messages/drafts",headers=headers_b,json={
     "kind":"Email","recipient":"fictional@example.invalid","subject":"Tenant B private","body":"Fictional test only",
 })

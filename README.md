@@ -17,8 +17,8 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 - **Assistance fulfillment:** record intake, move cases through review and assessment, assign active staff/volunteers, reserve available resources, complete inventory or service-only fulfillment, cancel and release reservations, and inspect a case activity timeline.
 - **Intake decision support:** suggest need and urgency categories from staff-entered descriptions, identify missing intake details, and rank relevant inventory by available stock. Suggestions are local rules only and always require staff review.
 - **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, track on-hand/reserved/available quantities, prevent manual depletion of reserved stock, and consume reservations atomically during fulfillment with PostgreSQL row-level locking (SQLite remains supported for local development).
-- **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
-- **Donors:** maintain donor records.
+- **People and shifts:** maintain staff/volunteer records, schedule shifts with capacity, assign multiple volunteers, prevent overbooking and overlapping assignments, and record confirmation, check-in, check-out, cancellation, and no-show states.
+- **Donors:** maintain donor records and transaction-level monetary/in-kind donation history, restricted purposes, receipt references, lifetime totals, and staff-recorded acknowledgements.
 - **External providers and referrals:** maintain an organization-scoped directory of outside service providers, service areas, eligibility notes, contact channels, and referral instructions; rank possible providers by simple keyword overlap with a request's stated need; create and track manual referrals through Draft, Sent, Accepted, Declined, Completed, or Cancelled; schedule follow-ups; and append referral lifecycle events to the original request timeline. Completion requires staff to explicitly verify assistance receipt. The application does not transmit beneficiary data to providers, verify provider eligibility, or guarantee service availability.
 - **Communications:** draft and approve messages, record hashed recipient consent/opt-out preferences, and send email only when an administrator explicitly invokes delivery and the feature is enabled. SMTP acceptance is logged separately from confirmed delivery; SMS is not supported.
 - **Operations:** expose database readiness and administrator-only audit/backup configuration status; provide a daily S3 backup workflow and manual restore drill, both gated until AWS OIDC, secrets, and infrastructure are configured.
@@ -138,6 +138,10 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 - Assignment lifecycle: Assigned → Confirmed → Checked in → Completed, with permitted cancellation and No-show paths.
 - Check-in and check-out timestamps are recorded; cancelled shifts and assignment history remain available.
 - This is an internal staff scheduling workflow, not a public volunteer self-signup portal or automated notification service.
+
+## End-to-end operational validation
+
+CI now covers anonymous public intake through staff review and fulfillment, external provider referral and follow-up, privacy-safe provider communication drafts, donor gift accounting, volunteer attendance, case event history, and PostgreSQL tenant isolation for the newly added operational tables. Chromium browser tests cover public form submission and staff workspace navigation. These tests validate scripted scenarios, not a full accessibility audit, penetration test, or production-readiness certification.
 
 ## AI and data safeguards
 
