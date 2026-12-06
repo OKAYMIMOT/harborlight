@@ -110,7 +110,7 @@ def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 
 def _normalize_email_recipient(value):
     address=str(value or "").strip().lower()
-    if len(address)>254 or not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",address):
+    if len(address)>254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",address):
         raise HTTPException(400,"A valid email recipient is required.")
     return address
 
