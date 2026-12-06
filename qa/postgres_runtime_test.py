@@ -142,6 +142,25 @@ donor=client.post("/api/donors",headers=headers,json={"name":"PostgreSQL QA Dono
 assert donor.status_code==200,donor.text
 assert client.get("/api/report").status_code==200
 assert client.get("/api/admin/audit").status_code==200
+
+# Idle timeout and per-user session version are enforced in PostgreSQL.
+import hashlib
+session_hash=hashlib.sha256(client.cookies.get("hl_session").encode()).hexdigest()
+main.run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",
+         (main.time.time()-main.SESSION_IDLE_MINUTES*60-1,session_hash))
+assert client.get("/api/requests").status_code==401
+login_again=client.post("/api/auth/login",json={
+    "email":os.environ["ADMIN_EMAIL"],"password":os.environ["ADMIN_PASSWORD"],
+})
+assert login_again.status_code==200,login_again.text
+main.run("UPDATE users SET session_version=session_version+1 WHERE email=?",
+         (os.environ["ADMIN_EMAIL"],))
+assert client.get("/api/requests").status_code==401
+login_again=client.post("/api/auth/login",json={
+    "email":os.environ["ADMIN_EMAIL"],"password":os.environ["ADMIN_PASSWORD"],
+})
+assert login_again.status_code==200,login_again.text
+
 # PostgreSQL-backed account/IP throttling must work across application processes.
 locked_email="postgres-lockout@example.test"
 for _ in range(main.LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS):
