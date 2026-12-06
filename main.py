@@ -894,7 +894,7 @@ def fulfill_request(rid:int,payload:dict,request:Request):
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 
 @app.get("/api/inventory")
-def get_inventory():return query("SELECT * FROM inventory ORDER BY name")
+def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i ORDER BY i.name")
 @app.post("/api/inventory")
 def add_item(x:Item):
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
@@ -908,7 +908,8 @@ def movement(iid:int,x:Movement):
         lock_sql="SELECT quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else "")
         item=c.execute(lock_sql,(iid,)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
-        if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(iid,)).fetchone()["total"]
+        if item["quantity"]+x.delta<reserved:raise HTTPException(409,"Movement would consume stock already reserved for an open request.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
         c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),_current_org_id.get() or DEFAULT_ORG_ID)); c.commit()
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
