@@ -178,10 +178,12 @@ mfa_login=tenant_b.post("/api/auth/login",json={
     "otp_code":main._totp_code(tenant_b_secret),
 })
 assert mfa_login.status_code==200,mfa_login.text
+wrong_mfa_code=next(code for code in ("000000","000001","999999","123456")
+    if not any(main._verify_totp(tenant_b_secret,code,main.time.time()+offset*30) for offset in (-1,0,1)))
 for _ in range(main.LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS):
     invalid_factor=tenant_b.post("/api/auth/login",json={
         "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
-        "otp_code":"000000" if main._totp_code(tenant_b_secret)!="000000" else "000001",
+        "otp_code":wrong_mfa_code,
     })
     assert invalid_factor.status_code==401,invalid_factor.text
 locked=tenant_b.post("/api/auth/login",json={
