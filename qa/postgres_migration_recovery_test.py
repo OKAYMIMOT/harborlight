@@ -106,7 +106,12 @@ def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
         set_rls(db, False)
         for table in reversed(TABLES):
-            db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
+            if table == "audit_log":
+                # Audit rows are append-only; TRUNCATE is reserved for this
+                # disposable integration database reset, not application code.
+                db.execute("TRUNCATE TABLE audit_log RESTART IDENTITY")
+            else:
+                db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
         set_rls(db, True)
 
 
