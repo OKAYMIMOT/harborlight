@@ -142,6 +142,24 @@ donor=client.post("/api/donors",headers=headers,json={"name":"PostgreSQL QA Dono
 assert donor.status_code==200,donor.text
 assert client.get("/api/report").status_code==200
 assert client.get("/api/admin/audit").status_code==200
+audit_check=client.get("/api/admin/audit/verify")
+assert audit_check.status_code==200,audit_check.text
+assert audit_check.json()["valid"] is True
+audit_rows=client.get("/api/admin/audit").json()
+assert audit_rows and all(row["entry_hash"] and len(row["entry_hash"])==64 for row in audit_rows)
+# Database triggers must reject direct UPDATE and DELETE attempts.
+audit_id=audit_rows[0]["id"]
+for statement,args in (
+    ("UPDATE audit_log SET detail=? WHERE id=?",("tampered",audit_id)),
+    ("DELETE FROM audit_log WHERE id=?",(audit_id,)),
+):
+    blocked=False
+    try:
+        main.run(statement,args)
+    except main.psycopg.Error:
+        blocked=True
+    assert blocked,"PostgreSQL audit mutation unexpectedly succeeded"
+assert main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"] is True
 
 # Idle timeout and per-user session version are enforced in PostgreSQL.
 import hashlib
