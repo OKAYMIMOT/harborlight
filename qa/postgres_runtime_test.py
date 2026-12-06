@@ -181,6 +181,7 @@ assert mfa_login.status_code==200,mfa_login.text
 recovery_env=os.environ.copy()
 recovery_env["RESET_USER_EMAIL"]="tenant-b-admin@postgres-qa.local"
 recovery_env["RESET_USER_PASSWORD"]="Operator-Recovery-Password-2026"
+recovery_env["MFA_ENCRYPTION_KEY"]=""  # recovery utility must work even if the MFA key was lost
 subprocess.run([sys.executable,"scripts/reset_user_credentials.py","--confirm"],
     cwd=Path(__file__).resolve().parents[1],env=recovery_env,check=True,capture_output=True,text=True)
 assert tenant_b.get("/api/requests").status_code==401
