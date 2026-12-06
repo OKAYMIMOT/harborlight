@@ -23,7 +23,7 @@ Content-Type: application/json
 }
 \`\`\`
 
-An opt-out is recorded with \`status: "opted_out"\`. Opt-outs block delivery. Unknown recipients and unverified opt-ins are blocked. The consent table stores a SHA-256 hash of the normalized recipient rather than duplicating the email address, along with the status, source, verification timestamp, updating administrator, and organization.
+An opt-out is recorded with \`status: "opted_out"\`. Opt-outs block delivery. Unknown recipients and unverified opt-ins are blocked. The consent table stores a SHA-256 hash of the normalized recipient rather than duplicating the email address, along with the status, source, verification timestamp, updating administrator, and organization. This hash is pseudonymous, not anonymous: email addresses are guessable, so treat the hash as sensitive personal data. Keep the evidence-source field free of beneficiary names and other direct identifiers; use a non-sensitive reference to the organization's separate evidence record.
 
 Consent must be collected and verified through the nonprofit's approved process. An administrator setting \`verified: true\` is an attestation by that operator, not an independent verification performed by Harborlight. The organization must retain its source evidence in its approved records system.
 
