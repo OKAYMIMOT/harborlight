@@ -47,7 +47,8 @@ assert row["mfa_pending_secret"] and row["mfa_pending_secret"]!=secret
 assert main._decrypt_mfa_secret(row["mfa_pending_secret"])==secret
 
 # Invalid setup codes must not enable MFA.
-wrong_code="000000" if main._totp_code(secret)!="000000" else "000001"
+wrong_code=next(code for code in ("000000","000001","999999","123456")
+    if not any(main._verify_totp(secret,code,main.time.time()+offset*30) for offset in (-1,0,1)))
 assert client.post("/api/auth/mfa/enable",headers=headers,json={"otp_code":wrong_code}).status_code==400
 enable=client.post("/api/auth/mfa/enable",headers=headers,json={"otp_code":main._totp_code(secret)})
 assert enable.status_code==200,enable.text
