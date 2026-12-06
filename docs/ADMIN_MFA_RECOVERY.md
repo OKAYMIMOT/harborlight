@@ -33,7 +33,7 @@ The repository command checks that two different approver identifiers and a tick
 - Verifies the organization's existing audit hash chain before changing the account.
 - Clears only that account's MFA secret, enabled flag, counter, and recovery codes.
 - Increments the account's session version and deletes all active sessions.
-- Appends an `ADMIN_MFA_OFFLINE_RECOVERY` event to the organization's audit chain in the same database transaction.
+- Appends an `ADMIN_MFA_OFFLINE_RECOVERY` event to the organization's audit chain in the same database transaction, including the target user ID, ticket reference, approver identifiers, and non-sensitive reason.
 - Does not change the password, disable the production MFA requirement, or create a privileged session.
 
 After recovery, the administrator may sign in with their existing password or use the normal email password-reset flow if needed. Production middleware restricts an administrator without MFA to the MFA setup/confirmation and logout paths until a new authenticator is enrolled.
