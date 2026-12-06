@@ -15,6 +15,19 @@ client=TestClient(main.app)
 health=client.get("/api/health")
 assert health.status_code==200 and health.json()["database"]=="PostgreSQL"
 
+# Confirm the integration runtime is not a superuser/BYPASSRLS role and every
+# tenant-owned table has forced RLS plus a non-null organization foreign key.
+import psycopg
+tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    role=db.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
+    assert role==(False,False),role
+    for table in tenant_tables:
+        flags=db.execute("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",(table,)).fetchone()
+        assert flags==(True,True),(table,flags)
+        nullable=db.execute("SELECT is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s AND column_name='org_id'",(table,)).fetchone()
+        assert nullable==("NO",),(table,nullable)
+
 # Restart initialization must preserve all tenants and reapply RLS without reseeding.
 import subprocess
 subprocess.run([sys.executable,"-c","import main"],env=os.environ.copy(),check=True,capture_output=True,text=True),health.text
