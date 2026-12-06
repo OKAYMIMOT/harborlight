@@ -2,6 +2,10 @@
 
 Harborlight is an early-stage, local-first operations prototype for a small community pantry. It provides a FastAPI backend (SQLite by default, with PostgreSQL runtime support through `DATABASE_URL`) and browser interface for assistance intake, inventory movements, volunteer/staff records, donor records, message drafting and approval records, operational reporting, staff account administration, and a database-grounded staff assistant.
 
+## Security defaults
+
+Production/staging aliases are normalized to strict production mode; unsupported APP_ENV values fail closed. Production responses include HSTS, CSP, anti-framing, MIME-sniffing, referrer, permissions, and cross-origin headers. API responses use no-store/no-cache headers, including early authentication and CSRF failures.
+
 ## Audit integrity
 
 New audit events are linked into a per-organization SHA-256 hash chain. Database triggers reject audit-row updates and deletes, legacy rows are chained during startup migration, and administrators can verify the chain through `GET /api/admin/audit/verify`. This is tamper-evident within the application database, not independent immutable storage: a database owner could still rewrite the database and recompute the chain. Off-host replication, immutable retention, alerting, and independent key/control separation remain release requirements.
