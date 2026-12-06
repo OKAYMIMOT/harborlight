@@ -18,7 +18,8 @@ from cryptography.fernet import Fernet
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.migrate_sqlite_to_postgres import TABLES, migrate_sqlite_to_postgres
+from scripts.backup_db import create_backup
+from scripts.migrate_sqlite_to_postgres import TABLES, migrate_sqlite_to_postgres, validate_encrypted_source_backup
 from scripts.pg_backup import create_pg_backup
 from scripts.pg_restore import restore_pg_backup
 
@@ -157,6 +158,21 @@ def main() -> None:
 
         source = temp / "source.sqlite"
         create_source(source)
+        backup_key = Fernet.generate_key()
+        os.environ["BACKUP_ENCRYPTION_KEY"] = backup_key.decode("ascii")
+        encrypted_source_backup = temp / "source-pre-migration.enc"
+        create_backup(source, encrypted_source_backup)
+        validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
+        with sqlite3.connect(source) as source_db:
+            source_db.execute("UPDATE requests SET name='Tampered fixture' WHERE id=42")
+        try:
+            validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
+            raise AssertionError("A same-count backup with different source content must be rejected.")
+        except ValueError as exc:
+            assert "content differs" in str(exc)
+        with sqlite3.connect(source) as source_db:
+            source_db.execute("UPDATE requests SET name='Migration Test Household' WHERE id=42")
+        validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
         dry_run = migrate_sqlite_to_postgres(source, url, dry_run=True)
         assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == 10, dry_run
         manifest = temp / "migration-manifest.json"
