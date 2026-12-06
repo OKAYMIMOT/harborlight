@@ -18,7 +18,7 @@ assert health.status_code==200 and health.json()["database"]=="PostgreSQL"
 # Confirm the integration runtime is not a superuser/BYPASSRLS role and every
 # tenant-owned table has forced RLS plus a non-null organization foreign key.
 import psycopg
-tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","request_assessments","fulfillment_allocations","fulfillment_events")
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     role=db.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
     assert role==(False,False),role
