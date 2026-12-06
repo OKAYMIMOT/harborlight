@@ -35,6 +35,8 @@ timeline=client.get(f"/api/requests/{rid}/workflow").json()
 assert timeline["events"] and timeline["events"][-1]["event_type"]=="Intake received"
 bypass=client.patch(f"/api/requests/{rid}",headers=headers,json={"status":"Ready"})
 assert bypass.status_code==409,"A request reached Ready without an approved assessment."
+null_status=client.patch(f"/api/requests/{rid}",headers=headers,json={"status":None})
+assert null_status.status_code==400,"A null status bypassed workflow validation."
 review=client.patch(f"/api/requests/{rid}",headers=headers,json={"status":"In review"})
 assert review.status_code==200,review.text
 assessment=client.post(f"/api/requests/{rid}/assessment",headers=headers,json={"result":"Approved","notes":"Eligibility verified using fictional QA data."})
