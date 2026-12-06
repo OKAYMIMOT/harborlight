@@ -93,6 +93,14 @@ jobs:
           ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_runtime_test.py
+      - name: Grant backup role access to initialized PostgreSQL schema
+        env:
+          PGPASSWORD: harborlight-postgres-ci-password
+        run: |
+          psql -h localhost -U postgres -d harborlight_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO harborlight_backup;
+          GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO harborlight_backup;
+          SQL
       - name: SQLite migration and PostgreSQL backup/restore recovery
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
