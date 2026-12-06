@@ -40,7 +40,7 @@ def validate_backup_role(database_url: str) -> None:
     with psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10) as db:
         role = db.execute(
             """
-            SELECT r.rolcanlogin, r.rolsuper, r.rolbypassrls, r.rolcreatedb,
+            SELECT current_user AS role_name, r.rolcanlogin, r.rolsuper, r.rolbypassrls, r.rolcreatedb,
                    r.rolcreaterole, r.rolreplication, r.rolinherit,
                    pg_get_userbyid(d.datdba) AS database_owner,
                    has_database_privilege(current_user, current_database(), 'CREATE') AS database_create,
@@ -63,7 +63,7 @@ def validate_backup_role(database_url: str) -> None:
                 "Refusing PostgreSQL backup: connection must use a dedicated LOGIN BYPASSRLS "
                 "NOSUPERUSER NOINHERIT role without database/schema CREATE privileges."
             )
-        if role["database_owner"] == db.execute("SELECT current_user").fetchone()["current_user"]:
+        if role["database_owner"] == role["role_name"]:
             raise RuntimeError("Refusing PostgreSQL backup: backup role must not own the database.")
         if not role["schema_name"] or not role["schema_usage"]:
             raise RuntimeError("Refusing PostgreSQL backup: backup role must have schema USAGE.")
@@ -100,7 +100,13 @@ def validate_backup_role(database_url: str) -> None:
                    END AS can_delete,
                    CASE WHEN c.relkind = 'S' THEN false
                         ELSE has_table_privilege(current_user, c.oid, 'TRUNCATE')
-                   END AS can_truncate
+                   END AS can_truncate,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'REFERENCES')
+                   END AS can_references,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'TRIGGER')
+                   END AS can_trigger
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'S')
@@ -111,11 +117,14 @@ def validate_backup_role(database_url: str) -> None:
         if not objects:
             raise RuntimeError("Refusing PostgreSQL backup: no application tables or sequences found.")
         for obj in objects:
-            if obj["owner"] == db.execute("SELECT current_user").fetchone()["current_user"]:
+            if obj["owner"] == role["role_name"]:
                 raise RuntimeError(f"Refusing PostgreSQL backup: backup role owns database object {obj['relname']}.")
             if not obj["can_select"]:
                 raise RuntimeError(f"Refusing PostgreSQL backup: SELECT is missing on {obj['relname']}.")
-            if any(obj[name] for name in ("can_write_a", "can_write_b", "can_delete", "can_truncate")):
+            if any(obj[name] for name in (
+                "can_write_a", "can_write_b", "can_delete", "can_truncate",
+                "can_references", "can_trigger",
+            )):
                 raise RuntimeError(f"Refusing PostgreSQL backup: write privileges exist on {obj['relname']}.")
 
 
