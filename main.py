@@ -638,7 +638,10 @@ def auth_change_password(payload:dict,request:Request):
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
     new=str(payload.get("new_password",""))
     if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
-    run("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],));run("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),u["uid"]))
+    with connect() as c:
+        c.execute("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]))
+        c.execute("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+        c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),u["uid"]))
     r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
 @app.get("/api/admin/users")
 def admin_users(request:Request):
