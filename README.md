@@ -22,7 +22,7 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 - **Impact reporting:** request status and need summaries, fulfillment rate, recent inventory movements, received/distributed resource counts, urgent open requests, and restock watch.
 - **Staff assistant:** answer a limited set of operational questions using live database aggregates. It is deterministic and local; responses are informational and require staff verification.
 - **Weekly brief:** generates a local summary from recorded requests, inventory movement, urgent cases, and restock thresholds.
-- **Access administration:** admin bootstrap, sign-in, session expiry, password changes, staff/admin account creation, deactivation, session revocation, and admin-only audit access.
+- **Access administration:** admin bootstrap, sign-in, session expiry, password changes, staff/admin account creation, deactivation, session revocation, optional authenticator-app MFA, one-time recovery codes, and admin-only audit access.
 - **Audit trail:** successful authenticated API mutations and selected sensitive reads are recorded without copying request payloads or returned beneficiary records into the audit detail.
 
 ## Local setup
