@@ -746,6 +746,8 @@ class PublicIntake(BaseModel):
     email:str=Field(default="",max_length=254)
     urgency:str=Field(default="Standard",max_length=30)
     notes:str=Field(default="",max_length=2000)
+    privacy_acknowledged:bool
+    website:str=Field(default="",max_length=200)
 
 class Donation(BaseModel):
     donation_type:str=Field(default="Monetary",max_length=20)
@@ -842,6 +844,11 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
     email=payload.email.strip().lower()
     phone=payload.phone.strip()
     notes=payload.notes.strip()
+    if payload.website.strip():
+        return {"reference":"HL-"+secrets.token_hex(4).upper(),
+                "message":"Your request has been submitted. Keep this reference number for follow-up."}
+    if not payload.privacy_acknowledged:
+        raise HTTPException(422,"Please confirm that you have read the privacy notice.")
     if len(name)<2 or len(need)<2:raise HTTPException(422,"Name and assistance category are required.")
     if email and not re.fullmatch(r"[^@\s]+@[^\s]+\.[^\s]+",email):
         raise HTTPException(422,"Enter a valid email address or leave it blank.")
@@ -872,6 +879,9 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
                 VALUES(?,?,?,?,?,?,?,?,'New','',?,?, '',?) RETURNING id""",
                 (ref,name,phone,email,payload.household,need,payload.urgency,notes,created,created,organization["id"])).fetchone()
             _record_fulfillment_event(c,row["id"],"Public intake received","Applicant submitted the public assistance form.","Public intake",organization["id"])
+            _record_fulfillment_event(c,row["id"],"Public intake privacy notice acknowledged",
+                "Applicant confirmed they reviewed the intake privacy notice (notice version 1).",
+                "Public intake",organization["id"])
     finally:
         _current_org_id.reset(org_token)
     return {"reference":ref,"message":"Your request has been submitted. Keep this reference number for follow-up."}
