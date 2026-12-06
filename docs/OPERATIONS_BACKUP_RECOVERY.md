@@ -24,11 +24,11 @@ Use an authorized AWS administrator session and the Terraform instructions in \`
 - Do not commit Terraform state, plan files, credentials, or encryption keys.
 - The Terraform policy now includes version-list permission scoped to the backup prefix so the restore drill can select a specific object version.
 
-The Terraform module creates the storage foundation and IAM policy, not a GitHub Actions role or an application hosting identity.
+The Terraform module creates the storage foundation and separate IAM policies, not GitHub Actions roles or an application hosting identity.
 
 ### 2. Create a dedicated GitHub Actions OIDC role
 
-Create or use the AWS GitHub Actions OIDC provider. Create a dedicated role for this repository's backup workflow and attach the generated \`HarborlightS3BackupRuntime\` policy.
+Create or use the AWS GitHub Actions OIDC provider. Create two dedicated roles for this repository's workflows: attach the backup_workflow_iam_policy_arn output only to the backup role, and attach the restore_workflow_iam_policy_arn output only to the restore-drill role. The restore policy is read-only and cannot upload or delete backup objects.
 
 Restrict the trust policy to:
 
@@ -57,7 +57,8 @@ Keep \`BACKUP_AUTOMATION_ENABLED\` false until every prerequisite and a manual b
 
 | Secret | Purpose |
 |---|---|
-| \`AWS_BACKUP_ROLE_ARN\` | Dedicated OIDC role ARN |
+| \`AWS_BACKUP_ROLE_ARN\` | Dedicated OIDC role ARN for backup upload/read-back only |
+| \`AWS_RESTORE_ROLE_ARN\` | Separate read-only OIDC role ARN for isolated restore drills |
 | \`BACKUP_DATABASE_URL\` | PostgreSQL connection string for a dedicated read-only backup database role |
 | \`BACKUP_ENCRYPTION_KEY\` | Fernet key used to encrypt/decrypt the backup payload |
 
