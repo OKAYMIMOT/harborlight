@@ -142,4 +142,15 @@ donor=client.post("/api/donors",headers=headers,json={"name":"PostgreSQL QA Dono
 assert donor.status_code==200,donor.text
 assert client.get("/api/report").status_code==200
 assert client.get("/api/admin/audit").status_code==200
-print("PASS PostgreSQL runtime: auth, schema, inserts, joins, reports, constraints, row locking, and inventory concurrency")
+
+# Persistent rate limits are shared across independent application clients.
+for _ in range(8):
+    assert client.post("/api/auth/login",json={
+        "email":os.environ["ADMIN_EMAIL"],"password":"incorrect-password",
+    }).status_code==401
+independent_client=TestClient(main.app)
+blocked=independent_client.post("/api/auth/login",json={
+    "email":os.environ["ADMIN_EMAIL"],"password":os.environ["ADMIN_PASSWORD"],
+})
+assert blocked.status_code==429,blocked.text
+print("PASS PostgreSQL runtime: forced tenant RLS, cross-tenant denial, persistent shared login throttling, auth, schema, reporting, constraints, and concurrency")
