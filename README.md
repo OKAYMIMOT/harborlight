@@ -51,7 +51,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - Admin-only routes control account provisioning, activation, and audit access.
 - Deactivating a user revokes their sessions; the last active administrator cannot be deactivated.
 - Production startup requires `APP_ENV=production`, `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and an explicit `ADMIN_PASSWORD` of at least 16 characters.
-- Login failures are tracked in the database using keyed hashes of account/IP buckets, with separate account and IP thresholds; PostgreSQL supports shared throttling across application workers. Set a unique `LOGIN_RATE_LIMIT_SECRET` (at least 32 characters) in production. This does not replace edge/WAF controls or alerting.
+- Login failures are tracked in the database using keyed hashes of account/IP buckets, with separate account and IP thresholds, configurable rolling windows, and independent lockout duration; PostgreSQL supports shared throttling across application workers. Set a unique `LOGIN_RATE_LIMIT_SECRET` (at least 32 characters) in production. This does not replace edge/WAF controls or alerting.
 - The audit log is stored in the application database and is not tamper-proof or externally replicated.
 - PostgreSQL enforces tenant isolation using forced row-level security on users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records. Authenticated sessions are scoped to the organization assigned to the user. SQLite remains single-organization only.
 - Organization creation/onboarding is currently an operator provisioning task; there is not yet a self-service organization administration interface. Email addresses remain globally unique across organizations.
