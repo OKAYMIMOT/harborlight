@@ -315,10 +315,11 @@ def draft_provider_communication(referral_id: int, payload: dict, request: Reque
             "unless an approved secure channel is in place.\n\n"
             "Regards,\nHarborlight Team"
         )
-        message_id = run(
-            "INSERT INTO messages(kind,recipient,subject,body,status,created_at,org_id) VALUES(?,?,?,?,?,?,?)",
+        message_row = c.execute(
+            "INSERT INTO messages(kind,recipient,subject,body,status,created_at,org_id) VALUES(?,?,?,?,?,?,?) RETURNING id",
             ("email", address, subject, body, "Draft", stamp(), org)
-        )
+        ).fetchone()
+        message_id = message_row["id"]
         digest = _recipient_hash("email", address)
         c.execute(
             """INSERT INTO provider_communication_logs(referral_id,message_id,recipient_hash,
