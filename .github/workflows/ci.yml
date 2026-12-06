@@ -70,7 +70,7 @@ jobs:
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
-        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/login_rate_limit_test.py qa/mfa_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py
+        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/login_rate_limit_test.py qa/mfa_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py scripts/reset_user_credentials.py qa/postgres_migration_recovery_test.py
       - name: Frontend syntax
         run: node --check static/app.js
       - name: API regression suite
