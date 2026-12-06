@@ -49,8 +49,9 @@ def draft(recipient,subject):
     })
     assert r.status_code==200,r.text
     mid=r.json()["id"]
-    approved=client.post(f"/api/messages/{mid}/approve",headers=headers,json={"approved_by":"communications-admin@test.local"})
+    approved=client.post(f"/api/messages/{mid}/approve",headers=headers,json={"approved_by":"spoofed-approver@example.invalid"})
     assert approved.status_code==200,approved.text
+    assert approved.json()["approved_by"]=="communications-admin@test.local",approved.json()
     return mid
 
 first=draft("person@example.test","Approved test email")
