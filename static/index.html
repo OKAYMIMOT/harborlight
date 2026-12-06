@@ -1,5 +1,57 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Harborlight | Community Operations</title><link rel="stylesheet" href="/static/styles.css"></head>
-<body><aside class="sidebar"><div class="brand">Harborlight<span>COMMUNITY OPERATIONS</span></div><nav><a href="#overview" data-view="overview" class="active">Overview</a><a href="#requests" data-view="requests">Assistance intake</a><a href="#inventory" data-view="inventory">Inventory</a><a href="#people" data-view="people">People & shifts</a><a href="#donors" data-view="donors">Donors</a><a href="#messages" data-view="messages">Communications</a><a href="#reports" data-view="reports">Impact reports</a></nav><p class="side-note">Local-first nonprofit workspace</p></aside>
-<main><header><div><p class="eyebrow">OPERATIONS WORKSPACE</p><h1 id="page-title">Overview</h1></div><span class="status"><i></i> Local system</span></header><section id="content"><div class="loading">Loading workspace…</div></section></main>
-<dialog id="modal"><form method="dialog"><button class="close" aria-label="Close">×</button></form><div id="modal-content"></div></dialog><div id="toast" role="status"></div><script src="/static/app.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Harborlight community operations workspace">
+  <title>Harborlight | Community Operations</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to workspace</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#overview" aria-label="Harborlight home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-copy">harborlight<small>COMMUNITY OPERATIONS</small></span>
+      </a>
+      <div class="nav-caption">WORKSPACE</div>
+      <nav>
+        <a href="#overview" data-view="overview" class="active"><span class="nav-icon" aria-hidden="true">⌂</span>Overview</a>
+        <a href="#requests" data-view="requests"><span class="nav-icon" aria-hidden="true">＋</span>Assistance intake</a>
+        <a href="#inventory" data-view="inventory"><span class="nav-icon" aria-hidden="true">▦</span>Inventory</a>
+        <a href="#people" data-view="people"><span class="nav-icon" aria-hidden="true">♧</span>People &amp; shifts</a>
+        <a href="#donors" data-view="donors"><span class="nav-icon" aria-hidden="true">♡</span>Donors</a>
+        <a href="#messages" data-view="messages"><span class="nav-icon" aria-hidden="true">✉</span>Communications</a>
+        <a href="#reports" data-view="reports"><span class="nav-icon" aria-hidden="true">▤</span>Impact reports</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-note"><span class="note-mark" aria-hidden="true">✳</span><div><strong>People first.</strong><small>Tools that keep care moving.</small></div></div>
+        <div class="workspace-tag"><span class="workspace-dot"></span>Private workspace</div>
+      </div>
+    </aside>
+    <div class="main-column">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobile-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>
+        <div class="breadcrumb"><span>Harborlight</span><span class="crumb-separator">/</span><h1 id="page-title">Overview</h1></div>
+        <div class="topbar-right"><span class="status"><i></i>Workspace online</span><div class="topbar-divider"></div><div class="user-chip"><span class="user-avatar" aria-hidden="true">H</span><span class="user-label">Team workspace</span></div></div>
+      </header>
+      <main id="content" tabindex="-1"><div class="loading"><span class="loader"></span>Preparing your workspace…</div></main>
+      <footer class="app-footer"><span>Harborlight</span><span>Built for the work that matters.</span></footer>
+    </div>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"><form method="dialog"><button class="close" aria-label="Close dialog">×</button></form><div id="modal-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+  <script>
+    const menuButton=document.getElementById("mobile-menu");
+    const sidebar=document.getElementById("sidebar");
+    menuButton?.addEventListener("click",()=>{const open=sidebar.classList.toggle("is-open");menuButton.setAttribute("aria-expanded",String(open));menuButton.setAttribute("aria-label",open?"Close navigation":"Open navigation")});
+    sidebar?.querySelectorAll("nav a").forEach(link=>link.addEventListener("click",()=>{sidebar.classList.remove("is-open");menuButton?.setAttribute("aria-expanded","false")}));
+  </script>
+</body>
+</html>
