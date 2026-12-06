@@ -162,7 +162,7 @@ login_again=client.post("/api/auth/login",json={
 assert login_again.status_code==200,login_again.text
 
 # MFA is enforced in PostgreSQL and the operator recovery path clears lost MFA.
-mfa_setup=tenant_b.post("/api/auth/mfa/setup",headers=headers_b,json={})
+mfa_setup=tenant_b.post("/api/auth/mfa/setup",headers=headers_b,json={"current_password":"TenantB-Admin-Password-2026"})
 assert mfa_setup.status_code==200,mfa_setup.text
 tenant_b_secret=mfa_setup.json()["secret"]
 mfa_enabled=tenant_b.post("/api/auth/mfa/enable",headers=headers_b,json={
