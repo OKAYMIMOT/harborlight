@@ -1,6 +1,6 @@
 # Harborlight QA report
 
-**Verified implementation:** organization-scoped PostgreSQL runtime and SQLite migration updates (PR #20 in validation).  
+**Verified implementation:** organization-scoped PostgreSQL runtime (PR #20 merged), persistent login throttling and session lifecycle controls (PR #21 merged), with MFA and operator credential recovery in this PR.  
 **Test environment:** GitHub Actions, PostgreSQL 16 service, fictional records only.
 
 ## Coverage added in this milestone
@@ -29,6 +29,11 @@
 - Separate configurable account and IP thresholds are enforced with atomic upserts, so PostgreSQL workers share state.
 - Integration tests verify account lockout, IP password-spraying limits, and lockout persistence across process restart.
 - Production requires a unique `LOGIN_RATE_LIMIT_SECRET` of at least 32 characters. Edge/WAF protections and alerting remain separate operational requirements.
+- Sessions use an absolute expiry, configurable idle expiry, per-user session versions, hashed token/IP/user-agent fingerprints, and revoke-all/password-change invalidation.
+- TOTP MFA secrets are encrypted at rest with a stable Fernet `MFA_ENCRYPTION_KEY`; MFA login requires a current authenticator code or an unused high-entropy recovery code.
+- Recovery codes are stored as hashes and consumed once. The account security UI supports enrollment and disablement.
+- Operator credential recovery resets password and MFA, revokes every session, and writes an audit event without requiring the application MFA encryption key; delivery of the temporary password remains an out-of-band operator responsibility.
+- Production startup fails closed if the rate-limit secret or valid MFA Fernet key is missing.
 
 ## Operational boundaries
 
@@ -36,6 +41,6 @@
 - Organization creation and onboarding remain operator-managed; there is no self-service organization administration UI yet.
 - Email addresses are globally unique across organizations.
 - The migration command must run using a controlled PostgreSQL table-owner migration credential so it can disable RLS only inside its transaction. Runtime credentials must not be superuser or BYPASSRLS.
-- A production role-separation review, live multi-tenant penetration test, managed database provisioning, migration/cutover drill, and independent security/privacy review remain release gates.
+- A production role-separation review, live multi-tenant penetration test, managed database provisioning, migration/cutover drill, off-host audit integrity, operational monitoring, and independent security/privacy review remain release gates. Self-service email account recovery is not implemented; recovery is operator-managed.
 
 **Not approved for real beneficiary or donor data.** All automated tests use fictional records. Passing CI is not a security certification or production authorization.
