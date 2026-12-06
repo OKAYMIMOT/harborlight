@@ -759,7 +759,10 @@ def operations_status(request:Request):
         database={"connected":True,"engine":"PostgreSQL" if DATABASE_URL else "SQLite"}
     except Exception:
         database={"connected":False,"engine":"PostgreSQL" if DATABASE_URL else "SQLite"}
-    audit=verify_audit_chain(org_id)
+    try:
+        audit=verify_audit_chain(org_id)
+    except Exception:
+        audit={"valid":False,"checked":0,"failed_entry_id":None,"status":"unavailable"}
     s3_configured=all(os.getenv(key,"").strip() for key in ("AWS_REGION","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN"))
     encryption_key_configured=bool(os.getenv("BACKUP_ENCRYPTION_KEY","").strip())
     return {
