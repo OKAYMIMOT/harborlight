@@ -48,9 +48,7 @@ class PostgresConnection:
             if statement.strip(): self.execute(statement)
     def executemany(self,sql,rows): return self.raw.executemany(sql.replace('?', '%s'),rows)
     def commit(self): self.raw.commit()
-    def __enter__(self):
-        self.raw.execute('BEGIN')
-        return self
+    def __enter__(self): return self
     def __exit__(self,exc_type,exc,tb):
         try:
             if exc_type is None: self.raw.commit()
@@ -58,7 +56,7 @@ class PostgresConnection:
         finally: self.raw.close()
 
 def connect():
-    if DATABASE_URL: return PostgresConnection(psycopg.connect(DATABASE_URL,row_factory=dict_row,connect_timeout=10,autocommit=True))
+    if DATABASE_URL: return PostgresConnection(psycopg.connect(DATABASE_URL,row_factory=dict_row,connect_timeout=10))
     c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
     return c
