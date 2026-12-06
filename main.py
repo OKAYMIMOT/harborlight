@@ -1126,6 +1126,8 @@ def send_approved_message(mid:int,request:Request):
         raise HTTPException(503,"Outbound email is disabled. Enable OUTBOUND_EMAIL_ENABLED only after provider, consent, and privacy checks.")
     if not SMTP_HOST or not SMTP_FROM:
         raise HTTPException(503,"Outbound email SMTP host and sender are not configured.")
+    if bool(SMTP_USERNAME)!=bool(SMTP_PASSWORD):
+        raise HTTPException(503,"SMTP_USERNAME and SMTP_PASSWORD must be configured together.")
     org_id=(user or {}).get("org_id") or _current_org_id.get() or DEFAULT_ORG_ID
     actor=(user or {}).get("email","local-development")
     now=stamp()
@@ -1190,7 +1192,7 @@ def send_approved_message(mid:int,request:Request):
             "delivery_confirmed":False,"message":"The SMTP server accepted the message for processing. This does not confirm delivery to the recipient."}
 
 @app.get("/api/messages")
-def get_messages():return query("SELECT * FROM messages ORDER BY id DESC")
+def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m ORDER BY m.id DESC")
 @app.post("/api/messages/{mid}/approve")
 def approve_message(mid:int,payload:dict):
     if not payload.get("approved_by"):raise HTTPException(400,"Approver identity is required.")
