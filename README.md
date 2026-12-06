@@ -40,7 +40,7 @@ Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Us
 
 ### PostgreSQL runtime
 
-Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead of the default SQLite development database. The application creates its required tables on startup. PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. Never put database credentials in source control. The current PostgreSQL integration test runs against a real PostgreSQL 16 service in GitHub Actions. A guarded SQLite-to-PostgreSQL migration utility and runbook are available in docs/DATABASE_MIGRATION.md. The procedure requires an encrypted source backup, a dry run, an empty PostgreSQL target, and explicit confirmation.
+Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead of the default SQLite development database. The application creates its required tables on startup. PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. Never put database credentials in source control. The current PostgreSQL integration test runs against a real PostgreSQL 16 service in GitHub Actions. A guarded SQLite-to-PostgreSQL migration utility and runbook are available in docs/DATABASE_MIGRATION.md. The procedure requires an encrypted source backup, a dry run, an empty PostgreSQL target, and explicit confirmation. PostgreSQL enforces organization-level row security on tenant-owned records; SQLite remains a single-organization local-development mode.
 
 ## Authentication and security configuration
 
@@ -53,7 +53,9 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - Production startup requires `APP_ENV=production`, `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and an explicit `ADMIN_PASSWORD` of at least 16 characters.
 - The current login rate limiter is process-local. It is not sufficient as a distributed rate limiter behind multiple workers.
 - The audit log is stored in the application database and is not tamper-proof or externally replicated.
-- No MFA, self-service account recovery, organization/tenant isolation, or external identity provider is included.
+- PostgreSQL enforces tenant isolation using forced row-level security on users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records. Authenticated sessions are scoped to the organization assigned to the user. SQLite remains single-organization only.
+- Organization creation/onboarding is currently an operator provisioning task; there is not yet a self-service organization administration interface. Email addresses remain globally unique across organizations.
+- No MFA, self-service account recovery, or external identity provider is included.
 
 ## Encrypted backup and restore
 
@@ -86,7 +88,7 @@ python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
 python qa/backup_test.py
 python qa/concurrency_test.py
-python qa/postgres_runtime_test.py  # requires DATABASE_URL to a disposable PostgreSQL database
+python qa/postgres_runtime_test.py  # requires DATABASE_URL to a disposable PostgreSQL database; includes cross-tenant isolation checks
 HARBORLIGHT_ALLOW_TEST_DATABASE_RESET=true python qa/postgres_migration_recovery_test.py  # disposable test database only; also requires pg_dump/pg_restore
 pip-audit -r requirements.txt
 ```
