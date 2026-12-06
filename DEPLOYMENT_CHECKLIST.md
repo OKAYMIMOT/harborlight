@@ -21,7 +21,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 ## Mandatory before real-data use or production release
 - [ ] Independent threat model, security review, penetration test, and remediation.
 - [ ] Add MFA and secure administrator account recovery.
-- [ ] Replace process-local login throttling with a durable distributed rate limiter and alerting.
+- [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
+- [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
 - [ ] Make audit retention tamper-evident and replicate logs off-host.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.

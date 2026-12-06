@@ -27,15 +27,23 @@ COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
+SESSION_IDLE_MINUTES=max(5,min(1440,int(os.getenv("SESSION_IDLE_MINUTES","60"))))
+LOGIN_RATE_LIMIT_WINDOW_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS","900")))
+LOGIN_RATE_LIMIT_LOCKOUT_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_SECONDS","900")))
+LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
+LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
+LOGIN_RATE_LIMIT_SECRET_CONFIGURED=os.getenv("LOGIN_RATE_LIMIT_SECRET","")
+LOGIN_RATE_LIMIT_SECRET=(LOGIN_RATE_LIMIT_SECRET_CONFIGURED or ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
 _current_org_id=contextvars.ContextVar("current_org_id",default=None)
 _auth_lookup=contextvars.ContextVar("auth_lookup",default=False)
 DEFAULT_ORG_ID=None
-_login_attempts={}
+
 if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
+    if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -86,6 +94,7 @@ def init():
     with connect() as c:
         schema = """
         CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,created_at TEXT);
+        CREATE TABLE IF NOT EXISTS login_rate_limits(bucket_hash TEXT PRIMARY KEY,window_started REAL NOT NULL,attempts INTEGER NOT NULL,blocked_until REAL NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
@@ -97,8 +106,25 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
         """
-        if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
+        if DATABASE_URL:
+            schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
+            schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
         c.executescript(schema)
+        # Additive session-hardening migration: existing cookies expire and users re-authenticate.
+        user_columns={item[0] for item in c.execute("SELECT * FROM users LIMIT 0").description}
+        if "session_version" not in user_columns:
+            c.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        session_columns={item[0] for item in c.execute("SELECT * FROM sessions LIMIT 0").description}
+        session_time_type="DOUBLE PRECISION" if DATABASE_URL else "REAL"
+        for column,definition in (
+            ("created_at",session_time_type+" NOT NULL DEFAULT 0"),
+            ("last_seen_at",session_time_type+" NOT NULL DEFAULT 0"),
+            ("ip_hash","TEXT NOT NULL DEFAULT ''"),
+            ("user_agent_hash","TEXT NOT NULL DEFAULT ''"),
+            ("session_version","INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if column not in session_columns:
+                c.execute("ALTER TABLE sessions ADD COLUMN "+column+" "+definition)
         global DEFAULT_ORG_ID
         organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         if not organization:
@@ -146,6 +172,33 @@ def password_ok(password,encoded):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
     except Exception:return False
 
+def _login_bucket(kind,value):
+    digest=hmac.new(LOGIN_RATE_LIMIT_SECRET,(kind+"\\0"+value).encode("utf-8"),hashlib.sha256).hexdigest()
+    return digest
+
+def _login_blocked(bucket):
+    row=one("SELECT blocked_until FROM login_rate_limits WHERE bucket_hash=?",(bucket,))
+    return bool(row and row["blocked_until"]>time.time())
+
+def _record_login_failure(bucket,limit):
+    now=time.time()
+    with connect() as c:
+        row=c.execute("""INSERT INTO login_rate_limits(bucket_hash,window_started,attempts,blocked_until)
+            VALUES(?,?,1,0)
+            ON CONFLICT(bucket_hash) DO UPDATE SET
+              window_started=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN excluded.window_started ELSE login_rate_limits.window_started END,
+              attempts=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN 1 ELSE login_rate_limits.attempts+1 END,
+              blocked_until=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN 0 ELSE login_rate_limits.blocked_until END
+            RETURNING attempts""",(bucket,now,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS)).fetchone()
+        if row["attempts"]>=limit:
+            c.execute("UPDATE login_rate_limits SET blocked_until=? WHERE bucket_hash=?",(now+LOGIN_RATE_LIMIT_LOCKOUT_SECONDS,bucket))
+        c.execute("DELETE FROM login_rate_limits WHERE window_started<? AND blocked_until<?",(now-86400,now))
+
+def _clear_login_buckets(*buckets):
+    with connect() as c:
+        for bucket in buckets:
+            c.execute("DELETE FROM login_rate_limits WHERE bucket_hash=?",(bucket,))
+
 if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
     initial=ADMIN_PASSWORD or secrets.token_urlsafe(20)
     run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
@@ -157,14 +210,21 @@ async def security_auth_audit(request:Request,call_next):
     if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
-        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
         finally: _auth_lookup.reset(lookup_token)
-        if not session or not session["active"] or session["expires"]<time.time():
+        now=time.time()
+        if (not session or not session["active"] or session["expires"]<now
+                or session["session_version"]!=session["current_session_version"]
+                or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
             return JSONResponse({"detail":"Authentication required"},401,headers={"Cache-Control":"no-store"})
         if request.method in ("POST","PUT","PATCH","DELETE"):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
+        if now-session["last_seen_at"]>300:
+            touch_ctx=_current_org_id.set(session["org_id"])
+            try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
+            finally: _current_org_id.reset(touch_ctx)
         user={"uid":session["user_id"],"email":session["email"],"role":session["role"],"org_id":session["org_id"]}; request.state.user=user
     ctx=_current_user_id.set(user["uid"] if user else None)
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
@@ -189,16 +249,23 @@ async def security_auth_audit(request:Request,call_next):
 def auth_login(payload:dict,request:Request):
     email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
     ip=request.client.host if request.client else "unknown"
-    attempts=[x for x in _login_attempts.get(ip,[]) if time.time()-x<900]
-    if len(attempts)>=8:raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
+    ip_bucket=_login_bucket("ip",ip)
+    account_bucket=_login_bucket("account",email)
+    if _login_blocked(ip_bucket) or _login_blocked(account_bucket):
+        raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
     lookup_token=_auth_lookup.set(True)
     try: user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
     finally: _auth_lookup.reset(lookup_token)
     if not user or not password_ok(password,user["password_hash"]):
-        attempts.append(time.time());_login_attempts[ip]=attempts; raise HTTPException(401,"Email or password is incorrect.")
-    _login_attempts.pop(ip,None); token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+        _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
+        _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
+        raise HTTPException(401,"Email or password is incorrect.")
+    _clear_login_buckets(account_bucket)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
-    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id) VALUES(?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf,user["org_id"]))
+    now=time.time()
+    user_agent=request.headers.get("user-agent","")
+    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -209,15 +276,32 @@ def auth_me(request:Request):
     if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
-    try: u=one("SELECT s.csrf,s.expires,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    try: u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
     finally: _auth_lookup.reset(lookup_token)
-    if not u or not u["active"] or u["expires"]<time.time():return {"authenticated":False}
+    now=time.time()
+    if (not u or not u["active"] or u["expires"]<now
+            or u["session_version"]!=u["current_session_version"]
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False}
+    if now-u["last_seen_at"]>300:
+        touch_ctx=_current_org_id.set(u["org_id"])
+        try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
+        finally: _current_org_id.reset(touch_ctx)
     return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
     raw=request.cookies.get("hl_session","")
     if raw:run("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(raw.encode()).hexdigest(),))
     r=JSONResponse({"ok":True});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.post("/api/auth/sessions/revoke")
+def auth_revoke_sessions(request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    run("UPDATE users SET session_version=session_version+1 WHERE id=?",(u["uid"],))
+    run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    r=JSONResponse({"ok":True,"message":"All active sessions have been revoked. Sign in again."})
+    r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/")
+    return r
+
 @app.post("/api/auth/change-password")
 def auth_change_password(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
@@ -226,7 +310,7 @@ def auth_change_password(payload:dict,request:Request):
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
     new=str(payload.get("new_password",""))
     if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
-    run("UPDATE users SET password_hash=? WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    run("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
     r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
 @app.get("/api/admin/users")
 def admin_users(request:Request):
