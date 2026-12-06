@@ -1,24 +1,20 @@
 # Terraform: Harborlight AWS backup foundation
 
-This module provisions the dedicated backup storage foundation and two separate GitHub Actions IAM policies:
+This module provisions the dedicated backup storage foundation and two narrowly scoped GitHub Actions IAM roles:
 
 - Private S3 bucket with all four Block Public Access controls enabled.
 - Bucket-owner-enforced object ownership (ACLs disabled).
 - Versioning and SSE-KMS default encryption using a dedicated rotating customer-managed key.
 - TLS-only bucket policy and explicit rejection of uploads that omit SSE-KMS or specify another key.
 - Lifecycle retention for current and noncurrent versions plus incomplete multipart cleanup.
-- A backup-workflow policy that can upload and read back encrypted backup objects.
-- A separate restore-workflow policy that can list backup versions, read a selected version, and decrypt it; it cannot upload or delete objects.
+- A GitHub OIDC provider with the `sts.amazonaws.com` audience.
+- A backup role that can upload and read back encrypted backup objects.
+- A separate restore role that can list backup versions, read a selected version, and decrypt it; it cannot upload or delete objects.
+- Exact OIDC subject trust restricted to the configured repository and branch (defaults to `repo:OKAYMIMOT/harborlight:ref:refs/heads/main`).
 
-It does **not** create IAM roles because the correct trust relationship depends on the GitHub repository and workflow deployment configuration. Create two dedicated roles with the same narrowly scoped GitHub OIDC trust subject, then attach only the corresponding policy output:
-- backup_workflow_iam_policy_arn → role used by the scheduled backup workflow.
-- restore_workflow_iam_policy_arn → read-only role used by the isolated restore-drill workflow.
+The backup and restore roles receive only their corresponding IAM policy. The restore role does not receive backup permissions. The OIDC provider uses the root certificate fingerprint discovered from the live TLS certificate chain.
 
-For both roles, restrict the OIDC trust policy to:
-- Audience: sts.amazonaws.com
-- Subject: repo:OKAYMIMOT/harborlight:ref:refs/heads/main
-
-Do not use a wildcard repository, organization-wide trust, static AWS access keys, or the application runtime role. The restore role must not receive the backup policy. The backup role must not receive the restore policy unless a separately reviewed operational need requires it.
+If the AWS account already has a GitHub Actions OIDC provider for `https://token.actions.githubusercontent.com`, import that provider into this Terraform state before applying; AWS allows only one provider for a given URL per account. Do not create a duplicate.
 
 ## Apply
 
@@ -27,10 +23,10 @@ Use an authorized AWS administrator session with MFA and short-lived credentials
 1. Copy terraform.tfvars.example to terraform.tfvars and set the chosen AWS region and a globally unique bucket name.
 2. Review the plan and retention settings.
 3. Run terraform init, terraform fmt -check, terraform validate, and terraform plan.
-4. Have the AWS account owner review the plan, then run terraform apply.
-5. Create the two GitHub OIDC roles with the exact trust restrictions above; attach the matching policy output to each role.
-6. Configure the GitHub repository secrets AWS_BACKUP_ROLE_ARN and AWS_RESTORE_ROLE_ARN with the respective role ARNs.
-7. Configure the app environment with AWS_REGION, S3_BACKUP_BUCKET, S3_BACKUP_KMS_KEY_ARN, S3_BACKUP_PREFIX, and the separately managed BACKUP_ENCRYPTION_KEY.
+4. If the AWS account already has the GitHub OIDC provider, import it with `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com`. Do not attempt to create a duplicate provider.
+5. Have the AWS account owner review the plan, then run `terraform apply`. This creates the bucket, KMS key, OIDC provider (if not imported), and both least-privilege roles.
+6. Configure the GitHub repository secrets `AWS_BACKUP_ROLE_ARN` and `AWS_RESTORE_ROLE_ARN` using the `backup_workflow_role_arn` and `restore_workflow_role_arn` Terraform outputs.
+7. Configure the repository variables `AWS_REGION`, `S3_BACKUP_BUCKET`, `S3_BACKUP_KMS_KEY_ARN`, and `S3_BACKUP_PREFIX` using Terraform outputs and selected values. Store the separately managed `BACKUP_ENCRYPTION_KEY` and restricted `BACKUP_DATABASE_URL` as GitHub secrets.
 
 Do not commit terraform.tfvars, .terraform/, state files, plan files, credentials, or encryption keys. Terraform state can contain sensitive infrastructure metadata; store remote state in a separate restricted backend with encryption, versioning, and locking before team use.
 
