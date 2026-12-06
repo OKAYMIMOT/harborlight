@@ -1114,6 +1114,7 @@ def assign_volunteer(shift_id:int,payload:dict,request:Request):
     except (TypeError,ValueError):raise HTTPException(422,"Select a team member.")
     person=one("SELECT id,name,status FROM people WHERE id=?",(person_id,))
     if not person or person["status"]!="Active":raise HTTPException(404,"Active team member not found.")
+    if shift["person_id"]==person_id:raise HTTPException(409,"This person is already assigned to the shift.")
     if one("SELECT id FROM volunteer_shift_assignments WHERE shift_id=? AND person_id=?",(shift_id,person_id)):
         raise HTTPException(409,"This person already has an assignment for the shift.")
     assigned=query("SELECT COUNT(*) AS total FROM volunteer_shift_assignments WHERE shift_id=? AND status NOT IN ('Cancelled','No-show')",(shift_id,))[0]["total"]+(1 if shift["person_id"] else 0)
