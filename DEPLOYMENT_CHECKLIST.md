@@ -31,6 +31,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Replicate audit records off-host with independent retention/immutability controls; database-local hash chains do not protect against a privileged database owner rewriting the database and chain.
 - [x] Build the end-to-end request workflow: intake, review, recorded assessment, staff/volunteer assignment, stock reservation, fulfillment/service-only completion, cancellation release, and event timeline; automated API tests cover state and inventory invariants.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
+- [x] Production startup now fails closed unless a PostgreSQL DATABASE_URL is supplied, demo seeding is disabled, and a dedicated 32-character public-intake rate-limit secret is configured.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
 - [ ] Build and review organization provisioning/onboarding and lifecycle administration; the current first-organization bootstrap and additional organization setup are operator-managed.
 - [ ] Enforce least-privilege production database roles, with no superuser/BYPASSRLS privilege for the application runtime. Migration operator credentials must be separately controlled.
