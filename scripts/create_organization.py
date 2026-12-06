@@ -30,13 +30,13 @@ def main() -> int:
     parser.add_argument("--confirm", action="store_true", help="Confirm creation")
     args = parser.parse_args()
 
-    database_url = os.getenv("DATABASE_URL", "").strip()
+    database_url = os.getenv("SCHEMA_MIGRATION_DATABASE_URL", "").strip()
     password = os.getenv("ORGANIZATION_ADMIN_PASSWORD", "")
     email = args.admin_email.strip().lower()
     slug = args.slug.strip().lower()
 
     if not database_url.startswith(("postgresql://", "postgres://")):
-        parser.error("DATABASE_URL must point to the PostgreSQL application database.")
+        parser.error("SCHEMA_MIGRATION_DATABASE_URL must point to the PostgreSQL schema-migration database.")
     if not args.confirm:
         parser.error("Organization creation requires --confirm.")
     if not args.name.strip() or len(args.name) > 160:
