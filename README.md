@@ -116,6 +116,13 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
 
+## Public beneficiary intake
+
+- Each organization can publish an anonymous intake page at `/intake/{organization-slug}`; the default workspace uses `/intake/harborlight-default`.
+- Anonymous submissions enter the organization-scoped assistance queue and fulfillment timeline. The public response returns only a reference number, not the submitted record.
+- The form limits field lengths, validates contact details, avoids file uploads, and applies a database-backed per-IP submission limit. Configure `PUBLIC_INTAKE_RATE_LIMIT_SECRET` (or `APP_SECRET`) with a strong secret in production.
+- Public intake is not an emergency service and does not establish eligibility or guarantee assistance. Applicants are instructed not to submit highly sensitive identity, financial, or medical information.
+
 ## AI and data safeguards
 
 - AI mode defaults to local deterministic rules/templates. The current implementation does not send beneficiary text to a remote AI provider.
