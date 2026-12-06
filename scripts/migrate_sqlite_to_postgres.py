@@ -23,6 +23,7 @@ from psycopg.rows import dict_row
 TABLES = (
     "organizations",
     "users",
+    "password_reset_tokens",
     "requests",
     "inventory",
     "people",
@@ -33,6 +34,7 @@ TABLES = (
     "sessions",
     "audit_log",
 )
+OPTIONAL_TABLES = {"password_reset_tokens"}
 BATCH_SIZE = 500
 
 
@@ -76,10 +78,15 @@ def _source_metadata(source: sqlite3.Connection) -> tuple[dict[str, list[str]], 
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     }
-    missing = sorted(set(TABLES) - existing)
+    missing = sorted(set(TABLES) - existing - OPTIONAL_TABLES)
     if missing:
         raise ValueError("SQLite source is missing required application tables: " + ", ".join(missing))
     for table in TABLES:
+        if table not in existing and table in OPTIONAL_TABLES:
+            # Older application databases legitimately lack this optional table.
+            columns[table] = []
+            counts[table] = 0
+            continue
         info = source.execute(f'PRAGMA table_info("{table}")').fetchall()
         columns[table] = [row[1] for row in info]
         counts[table] = source.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
@@ -101,6 +108,8 @@ def validate_encrypted_source_backup(backup_path: str | Path, source_path: str |
             if source_columns != backup_columns or source_counts != backup_counts:
                 raise ValueError("Encrypted backup schema or row counts do not match the migration source.")
             for table in TABLES:
+                if not source_columns[table]:
+                    continue
                 source_rows = source.execute('SELECT * FROM "' + table + '" ORDER BY rowid')
                 backup_rows = backup.execute('SELECT * FROM "' + table + '" ORDER BY rowid')
                 source_digest = hashlib.sha256()
@@ -143,7 +152,9 @@ def migrate_sqlite_to_postgres(
                     (table,),
                 ).fetchall()
                 target_columns[table] = [row["column_name"] for row in result]
-                if target_columns[table] != source_columns[table]:
+                if table in OPTIONAL_TABLES and not source_columns[table]:
+                    pass
+                elif target_columns[table] != source_columns[table]:
                     raise ValueError(
                         f"Schema mismatch for {table}: SQLite={source_columns[table]}, "
                         f"PostgreSQL={target_columns[table]}"
@@ -175,6 +186,8 @@ def migrate_sqlite_to_postgres(
             default_org_id = default_org_row[0] if default_org_row else None
             for table in TABLES:
                 columns = source_columns[table]
+                if not columns:
+                    continue
                 org_index = columns.index("org_id") if "org_id" in columns else None
                 insert = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
                     sql.Identifier(table),
