@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Request assistance from your local community organization.">
+  <title>Request assistance | Harborlight</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <style>
+    body{background:#f5f7f4;color:#20313b;margin:0;font-family:Arial,sans-serif}
+    .public-shell{width:min(720px,calc(100% - 32px));margin:42px auto}
+    .public-card{background:#fff;border:1px solid #dfe7e0;border-radius:18px;padding:clamp(20px,5vw,42px);box-shadow:0 12px 40px #20313b0d}
+    .public-card h1{font-size:clamp(26px,5vw,36px);margin:0 0 8px}
+    .public-card p{line-height:1.6}
+    .public-fields{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+    .public-fields label{display:grid;gap:7px;font-weight:600;font-size:14px}
+    .public-fields input,.public-fields select,.public-fields textarea{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd7cf;border-radius:8px;font:inherit;background:white;color:#20313b}
+    .public-fields .wide{grid-column:1/-1}
+    .public-fields button{padding:13px 18px}
+    .notice{background:#f1f5f1;border-left:4px solid #567c68;padding:12px 16px;border-radius:6px}
+    #public-status{min-height:24px;margin-top:14px}
+    #public-success{display:none;background:#eef6ef;border:1px solid #b8d4bf;border-radius:10px;padding:18px;margin-top:18px}
+    #public-success strong{font-size:20px}
+    @media(max-width:560px){.public-shell{margin:16px auto}.public-fields{grid-template-columns:1fr}.public-fields .wide{grid-column:auto}}
+  </style>
+  <script src="/static/public-intake.js" defer></script>
+</head>
+<body>
+  <main class="public-shell">
+    <section class="public-card" aria-labelledby="public-title">
+      <p class="muted">HARBORLIGHT COMMUNITY SUPPORT</p>
+      <h1 id="public-title">Request assistance</h1>
+      <p id="organization-name">Loading organization information…</p>
+      <p class="notice" id="privacy-notice">Please share only the information needed to understand your request. Submitting this form does not guarantee assistance or establish eligibility. Do not include Social Security numbers, financial account details, passwords, or medical records.</p>
+      <form id="public-intake-form" class="public-fields" hidden>
+        <label class="wide">Your name<input name="name" autocomplete="name" maxlength="160" required></label>
+        <label>Type of assistance
+          <select name="need" id="need" required><option value="">Choose a category</option></select>
+        </label>
+        <label>Household size<input name="household" type="number" min="1" max="30" value="1" required></label>
+        <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
+        <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254"></label>
+        <label>How urgent is your request?
+          <select name="urgency"><option>Standard</option><option>Urgent</option></select>
+        </label>
+        <label class="wide">Tell us briefly what you need<textarea name="notes" rows="5" maxlength="2000" placeholder="Do not include sensitive financial, identity, or medical information."></textarea></label>
+        <p class="wide muted">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
+        <label class="wide"><span><input type="checkbox" name="acknowledge" required> I have read the notice above and understand that submitting a request does not guarantee assistance.</span></label>
+        <div class="wide"><button type="submit">Submit assistance request</button><p id="public-status" role="status" aria-live="polite"></p></div>
+      </form>
+      <div id="public-success" role="status" aria-live="polite">
+        <p><strong>Your request was submitted.</strong></p>
+        <p id="reference-number"></p>
+        <p>Keep this reference number if you contact the organization about this request.</p>
+      </div>
+    </section>
+    <p class="muted" style="text-align:center;font-size:12px">Powered by Harborlight community operations</p>
+  </main>
+</body>
+</html>
