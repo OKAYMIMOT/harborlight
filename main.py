@@ -1,13 +1,14 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from cryptography.fernet import Fernet
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
 DATABASE_URL=os.getenv("DATABASE_URL","").strip()
@@ -33,6 +34,8 @@ LOGIN_RATE_LIMIT_LOCKOUT_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_
 LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET_CONFIGURED=os.getenv("LOGIN_RATE_LIMIT_SECRET","")
+MFA_ENCRYPTION_KEY_CONFIGURED=os.getenv("MFA_ENCRYPTION_KEY","").strip()
+MFA_FERNET=Fernet(MFA_ENCRYPTION_KEY_CONFIGURED.encode("ascii")) if MFA_ENCRYPTION_KEY_CONFIGURED else None
 LOGIN_RATE_LIMIT_SECRET=(LOGIN_RATE_LIMIT_SECRET_CONFIGURED or ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
 _current_org_id=contextvars.ContextVar("current_org_id",default=None)
@@ -44,6 +47,7 @@ if APP_ENV=="production":
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
     if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
+    if MFA_FERNET is None: raise RuntimeError("Production requires a dedicated MFA_ENCRYPTION_KEY (Fernet key).")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -148,6 +152,14 @@ def init():
         user_columns={item[0] for item in c.execute("SELECT * FROM users LIMIT 0").description}
         if "session_version" not in user_columns:
             c.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        for column,definition in (
+            ("mfa_secret","TEXT"),
+            ("mfa_enabled","INTEGER NOT NULL DEFAULT 0"),
+            ("mfa_last_counter","INTEGER NOT NULL DEFAULT -1"),
+            ("mfa_recovery_codes","TEXT NOT NULL DEFAULT '[]'"),
+        ):
+            if column not in user_columns:
+                c.execute("ALTER TABLE users ADD COLUMN "+column+" "+definition)
         session_columns={item[0] for item in c.execute("SELECT * FROM sessions LIMIT 0").description}
         session_time_type="DOUBLE PRECISION" if DATABASE_URL else "REAL"
         for column,definition in (
@@ -241,6 +253,63 @@ def password_ok(password,encoded):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
     except Exception:return False
 
+def _encrypt_mfa_secret(secret):
+    if MFA_FERNET is None:raise HTTPException(503,"MFA_ENCRYPTION_KEY is not configured.")
+    return MFA_FERNET.encrypt(secret.encode("ascii")).decode("ascii")
+
+def _decrypt_mfa_secret(ciphertext):
+    if MFA_FERNET is None:raise RuntimeError("MFA_ENCRYPTION_KEY is not configured.")
+    return MFA_FERNET.decrypt(ciphertext.encode("ascii")).decode("ascii")
+
+def _new_totp_secret():
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+def _totp_code(secret,at=None):
+    key=base64.b32decode(secret+"="*((8-len(secret)%8)%8),casefold=True)
+    counter=int((time.time() if at is None else at)//30)
+    digest=hmac.new(key,struct.pack(">Q",counter),hashlib.sha1).digest()
+    offset=digest[-1]&15
+    value=(struct.unpack(">I",digest[offset:offset+4])[0]&0x7fffffff)%1000000
+    return f"{value:06d}"
+
+def _matching_totp_counter(secret,code):
+    candidate=str(code or "").strip()
+    if not candidate.isdigit() or len(candidate)!=6:return None
+    now=time.time()
+    for step in (-1,0,1):
+        counter=int(now//30)+step
+        if hmac.compare_digest(_totp_code(secret,counter*30),candidate):return counter
+    return None
+
+def _verify_totp(secret,code):
+    return _matching_totp_counter(secret,code) is not None
+
+def _recovery_hash(code):
+    return hashlib.sha256(str(code).strip().replace("-","").upper().encode()).hexdigest()
+
+def _consume_mfa_code(user_id,org_id,secret,recovery_json,code):
+    matched_counter=_matching_totp_counter(secret,code)
+    if matched_counter is not None:
+        org_token=_current_org_id.set(org_id)
+        try:
+            with connect() as c:
+                cur=c.execute("UPDATE users SET mfa_last_counter=? WHERE id=? AND mfa_last_counter<?",
+                              (matched_counter,user_id,matched_counter))
+                return cur.rowcount==1
+        finally:_current_org_id.reset(org_token)
+    candidate=_recovery_hash(code)
+    try:codes=json.loads(recovery_json or "[]")
+    except (TypeError,ValueError):codes=[]
+    if candidate not in codes:return False
+    remaining=[item for item in codes if item!=candidate]
+    org_token=_current_org_id.set(org_id)
+    try:
+        with connect() as c:
+            cur=c.execute("UPDATE users SET mfa_recovery_codes=? WHERE id=? AND mfa_recovery_codes=?",
+                          (json.dumps(remaining),user_id,recovery_json or "[]"))
+            return cur.rowcount==1
+    finally:_current_org_id.reset(org_token)
+
 def _login_bucket(kind,value):
     digest=hmac.new(LOGIN_RATE_LIMIT_SECRET,(kind+"\\0"+value).encode("utf-8"),hashlib.sha256).hexdigest()
     return digest
@@ -329,14 +398,21 @@ def auth_login(payload:dict,request:Request):
         _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
         _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
         raise HTTPException(401,"Email or password is incorrect.")
-    _clear_login_buckets(account_bucket)
+    if user.get("mfa_enabled"):
+        code=str(payload.get("totp_code","")).strip()
+        if not code:return JSONResponse({"mfa_required":True})
+        if not _consume_mfa_code(user["id"],user["org_id"],_decrypt_mfa_secret(user["mfa_secret"]),user.get("mfa_recovery_codes") or "[]",code):
+            _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
+            _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
+            raise HTTPException(401,"Email, password, or verification code is incorrect.")
+    _clear_login_buckets(ip_bucket,account_bucket)
     token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
     now=time.time()
     user_agent=request.headers.get("user-agent","")
     try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
-    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf})
+    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled"))})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
@@ -345,7 +421,7 @@ def auth_me(request:Request):
     if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
-    try: u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    try: u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
     finally: _auth_lookup.reset(lookup_token)
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
@@ -355,7 +431,7 @@ def auth_me(request:Request):
         touch_ctx=_current_org_id.set(u["org_id"])
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
-    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
+    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"],"mfa_enabled":bool(u["mfa_enabled"])}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
     raw=request.cookies.get("hl_session","")
@@ -370,6 +446,62 @@ def auth_revoke_sessions(request:Request):
     r=JSONResponse({"ok":True,"message":"All active sessions have been revoked. Sign in again."})
     r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/")
     return r
+
+@app.post("/api/auth/mfa/setup")
+def auth_mfa_setup(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    verify_bucket=_login_bucket("mfa-setup",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA setup attempts. Wait before trying again.")
+    row=one("SELECT password_hash,mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    if not row or not password_ok(str(payload.get("password","")),row["password_hash"]):
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"Current password is incorrect.")
+    if row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is already enabled.")
+    _clear_login_buckets(verify_bucket)
+    secret=_new_totp_secret()
+    label=(u["email"] or "account").replace(" ","%20")
+    uri=f"otpauth://totp/Harborlight:{label}?secret={secret}&issuer=Harborlight&algorithm=SHA1&digits=6&period=30"
+    run("UPDATE users SET mfa_secret=?,mfa_enabled=0,mfa_last_counter=-1,mfa_recovery_codes='[]' WHERE id=?",(_encrypt_mfa_secret(secret),u["uid"]))
+    return {"secret":secret,"otpauth_uri":uri,"message":"Add this account to an authenticator app, then confirm with its current six-digit code."}
+
+@app.post("/api/auth/mfa/confirm")
+def auth_mfa_confirm(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT mfa_secret,mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    if not row or not row["mfa_secret"]:raise HTTPException(400,"Start multi-factor setup first.")
+    if row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is already enabled.")
+    verify_bucket=_login_bucket("mfa-enrollment",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
+    if not _verify_totp(_decrypt_mfa_secret(row["mfa_secret"]),payload.get("totp_code")):
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"Verification code is invalid or expired.")
+    _clear_login_buckets(verify_bucket)
+    recovery=[secrets.token_hex(16).upper() for _ in range(10)]
+    hashes=[_recovery_hash(code) for code in recovery]
+    run("UPDATE users SET mfa_enabled=1,mfa_recovery_codes=? WHERE id=?",(json.dumps(hashes),u["uid"]))
+    return {"enabled":True,"recovery_codes":recovery,"warning":"Save these recovery codes securely. They are shown only once."}
+
+@app.post("/api/auth/mfa/disable")
+def auth_mfa_disable(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT password_hash,mfa_secret,mfa_enabled,mfa_recovery_codes FROM users WHERE id=?",(u["uid"],))
+    if not row or not password_ok(str(payload.get("password","")),row["password_hash"]):
+        raise HTTPException(400,"Current password is incorrect.")
+    if not row["mfa_enabled"]:raise HTTPException(409,"Multi-factor authentication is not enabled.")
+    verify_bucket=_login_bucket("mfa-disable",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
+    if not _consume_mfa_code(u["uid"],u["org_id"],_decrypt_mfa_secret(row["mfa_secret"]),row["mfa_recovery_codes"],payload.get("totp_code")):
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"Verification code is invalid.")
+    _clear_login_buckets(verify_bucket)
+    run("UPDATE users SET mfa_secret=NULL,mfa_enabled=0,mfa_recovery_codes='[]',session_version=session_version+1 WHERE id=?",(u["uid"],))
+    run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    response=JSONResponse({"disabled":True,"message":"Multi-factor authentication disabled. Sign in again."})
+    response.delete_cookie("hl_session",path="/");response.delete_cookie("hl_csrf",path="/")
+    return response
 
 @app.post("/api/auth/change-password")
 def auth_change_password(payload:dict,request:Request):
