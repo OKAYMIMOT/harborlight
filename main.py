@@ -1112,7 +1112,9 @@ def record_donation(donor_id:int,payload:Donation,request:Request):
     donor=one("SELECT id FROM donors WHERE id=?",(donor_id,))
     if not donor:raise HTTPException(404,"Donor not found.")
     kind=payload.donation_type
+    if kind not in ("Monetary","In-kind"):raise HTTPException(422,"Select Monetary or In-kind.")
     method=payload.payment_method.strip()
+    if kind=="In-kind":method="In-kind"
     if kind=="Monetary" and payload.amount<=0:raise HTTPException(422,"Monetary donations must have an amount greater than zero.")
     if kind=="In-kind" and not payload.in_kind_description.strip():raise HTTPException(422,"Describe the in-kind contribution.")
     if kind=="In-kind" and payload.amount<0:raise HTTPException(422,"Estimated value cannot be negative.")
@@ -1127,7 +1129,7 @@ def record_donation(donor_id:int,payload:Donation,request:Request):
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     did=run("""INSERT INTO donations(donor_id,receipt_ref,donation_type,amount,currency,payment_method,received_at,
         restricted_purpose,in_kind_description,acknowledgement_status,notes,created_by,created_at,org_id)
-        VALUES(?,?,?,?,?,?,?,?,?,'Pending',?,?,?,?,?)""",
+        VALUES(?,?,?,?,?,?,?,?,?,'Pending',?,?,?,?)""",
         (donor_id,receipt,kind,payload.amount,currency,method,received,payload.restricted_purpose.strip(),
          payload.in_kind_description.strip(),payload.notes.strip(),actor,created,org_id))
     run("UPDATE donors SET last_gift=? WHERE id=?",(received,donor_id))
