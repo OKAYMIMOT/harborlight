@@ -156,10 +156,11 @@ jobs:
           SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
           HARBORLIGHT_BACKUP_DB_ROLE: harborlight_backup
         run: python scripts/grant_backup_permissions.py
-      - name: Verify backup role default grants and write denial
+      - name: Verify backup role default grants, write denial, and runtime-role rejection
         env:
           SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
           BACKUP_DATABASE_URL: postgresql://harborlight_backup:harborlight-backup-password@localhost:5432/harborlight_test
+          RUNTIME_DATABASE_URL: postgresql://harborlight_runtime:harborlight-runtime-ci-password@localhost:5432/harborlight_test
         run: python qa/postgres_backup_role_test.py
       - name: SQLite migration and PostgreSQL backup/restore recovery
         env:
