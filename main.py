@@ -187,6 +187,50 @@ def password_ok(password,encoded):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
     except Exception:return False
 
+def _mfa_fernet():
+    if not MFA_ENCRYPTION_KEY:
+        raise HTTPException(503,"MFA encryption is not configured. Contact your workspace operator.")
+    try:return Fernet(MFA_ENCRYPTION_KEY)
+    except Exception as exc:raise HTTPException(503,"MFA encryption key is invalid.") from exc
+
+def _encrypt_mfa_secret(secret):
+    return _mfa_fernet().encrypt(secret.encode("ascii")).decode("ascii")
+
+def _decrypt_mfa_secret(encrypted):
+    if not encrypted:raise ValueError("MFA secret is not configured.")
+    try:return _mfa_fernet().decrypt(encrypted.encode("ascii")).decode("ascii")
+    except (InvalidToken,UnicodeError) as exc:raise ValueError("Stored MFA secret cannot be decrypted; verify MFA_ENCRYPTION_KEY.") from exc
+
+def _totp_code(secret,at=None):
+    key=base64.b32decode(secret+"="*((8-len(secret)%8)%8),casefold=True)
+    counter=int((time.time() if at is None else at)//30)
+    digest=hmac.new(key,struct.pack(">Q",counter),hashlib.sha1).digest()
+    offset=digest[-1]&0x0f
+    value=struct.unpack(">I",digest[offset:offset+4])[0]&0x7fffffff
+    return f"{value%1000000:06d}"
+
+def _verify_totp(secret,code,at=None):
+    candidate=str(code or "").strip().replace(" ","")
+    if len(candidate)!=6 or not candidate.isdigit():return False
+    now=time.time() if at is None else at
+    return any(hmac.compare_digest(_totp_code(secret,now+offset*30),candidate) for offset in (-1,0,1))
+
+def _recovery_code_hash(code):
+    normalized=str(code or "").strip().replace("-","").upper()
+    return hmac.new(LOGIN_RATE_LIMIT_SECRET,("mfa-recovery\\0"+normalized).encode("utf-8"),hashlib.sha256).hexdigest()
+
+def _consume_recovery_code(user,code):
+    candidate=_recovery_code_hash(code)
+    try:stored=json.loads(user.get("mfa_recovery_codes") or "[]")
+    except (TypeError,ValueError):stored=[]
+    matched=next((item for item in stored if hmac.compare_digest(item,candidate)),None)
+    if not matched:return False
+    remaining=[item for item in stored if not hmac.compare_digest(item,matched)]
+    org_ctx=_current_org_id.set(user["org_id"])
+    try:run("UPDATE users SET mfa_recovery_codes=? WHERE id=?",(json.dumps(remaining),user["id"]))
+    finally:_current_org_id.reset(org_ctx)
+    return True
+
 def _login_bucket(kind,value):
     digest=hmac.new(LOGIN_RATE_LIMIT_SECRET,(kind+"\\0"+value).encode("utf-8"),hashlib.sha256).hexdigest()
     return digest
