@@ -1,0 +1,129 @@
+name: Harborlight isolated backup restore drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_ephemeral_restore:
+        description: "Restore the selected S3 backup into a disposable PostgreSQL service only"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  restore-drill:
+    if: ${{ vars.BACKUP_AUTOMATION_ENABLED == 'true' && inputs.confirm_ephemeral_restore == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: restore-drill-only-password
+          POSTGRES_DB: harborlight_restore_drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d harborlight_restore_drill"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+      S3_BACKUP_PREFIX: ${{ vars.S3_BACKUP_PREFIX || 'harborlight/database' }}
+      BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+      AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+      DATABASE_URL: postgresql://postgres:restore-drill-only-password@localhost:5432/harborlight_restore_drill
+      APP_ENV: development
+      AUTH_DISABLED: "false"
+      COOKIE_SECURE: "false"
+      SEED_DEMO_DATA: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PostgreSQL client and application dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          pip install -r requirements.txt
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Select latest versioned backup
+        id: select-backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="${S3_BACKUP_PREFIX%/}/"
+          LATEST="$(aws s3api list-object-versions \
+            --bucket "$S3_BACKUP_BUCKET" \
+            --prefix "$PREFIX" \
+            --query 'Versions[?IsLatest].[Key,VersionId]' \
+            --output text | sort -r | head -n 1)"
+          if [ -z "$LATEST" ] || [ "$LATEST" = "None" ]; then
+            echo "::error::No versioned backup found under $PREFIX"
+            exit 1
+          fi
+          read -r BACKUP_KEY BACKUP_VERSION <<< "$LATEST"
+          echo "key=$BACKUP_KEY" >> "$GITHUB_OUTPUT"
+          echo "version=$BACKUP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Selected S3 object key: $BACKUP_KEY"
+          echo "Selected S3 version: $BACKUP_VERSION"
+
+      - name: Restore into disposable PostgreSQL
+        run: |
+          python scripts/restore_s3_backup.py \
+            --key "${{ steps.select-backup.outputs.key }}" \
+            --version-id "${{ steps.select-backup.outputs.version }}" \
+            --confirm
+
+      - name: Verify restored schema, data, and audit chains
+        run: |
+          python - <<'PY'
+          import main
+          with main.connect() as db:
+              organizations = db.execute("SELECT id FROM organizations ORDER BY id").fetchall()
+              requests = db.execute("SELECT COUNT(*) AS n FROM requests").fetchone()["n"]
+              inventory = db.execute("SELECT COUNT(*) AS n FROM inventory").fetchone()["n"]
+          if not organizations:
+              raise SystemExit("Restore validation failed: organizations table is empty.")
+          for organization in organizations:
+              org_id = organization["id"]
+              token = main._current_org_id.set(org_id)
+              try:
+                  result = main.verify_audit_chain(org_id)
+              finally:
+                  main._current_org_id.reset(token)
+              if not result["valid"]:
+                  raise SystemExit(f"Audit chain validation failed for organization {org_id}: {result}")
+          print(f"Restore verified: organizations={len(organizations)}, requests={requests}, inventory_items={inventory}")
+          print("All organization audit chains verified.")
+          PY
+
+      - name: Record restore drill summary
+        if: always()
+        run: |
+          {
+            echo "## Harborlight isolated restore drill"
+            echo "- Target: disposable PostgreSQL 16 service in this GitHub Actions job"
+            echo "- Production database: not connected or modified"
+            echo "- Workflow conclusion: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
