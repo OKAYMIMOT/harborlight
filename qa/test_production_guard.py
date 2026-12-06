@@ -17,4 +17,7 @@ class ProductionGuardTests(unittest.TestCase):
     def test_insecure_cookie_fails(self):
         r=self.run_import({"COOKIE_SECURE":"false"})
         self.assertNotEqual(r.returncode,0);self.assertIn("COOKIE_SECURE",r.stderr)
+    def test_missing_dedicated_rate_limit_secret_fails(self):
+        r=self.run_import({"LOGIN_RATE_LIMIT_SECRET":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("LOGIN_RATE_LIMIT_SECRET",r.stderr)
 if __name__=="__main__":unittest.main(verbosity=2)
