@@ -46,7 +46,8 @@
         </label>
         <label class="wide">Tell us briefly what you need<textarea name="notes" rows="5" maxlength="2000" placeholder="Do not include sensitive financial, identity, or medical information."></textarea></label>
         <p class="wide muted">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
-        <label class="wide"><span><input type="checkbox" name="acknowledge" required> I have read the notice above and understand that submitting a request does not guarantee assistance.</span></label>
+        <label class="wide"><span><input type="checkbox" name="privacy_acknowledged" required> I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></label>
+        <label class="wide" aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden"><span>Leave this field blank<input name="website" type="text" tabindex="-1" autocomplete="off"></span></label>
         <div class="wide"><button type="submit">Submit assistance request</button><p id="public-status" role="status" aria-live="polite"></p></div>
       </form>
       <div id="public-success" role="status" aria-live="polite">
