@@ -27,6 +27,8 @@ COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
+SESSION_IDLE_MINUTES=int(os.getenv("SESSION_IDLE_MINUTES","60"))
+RATE_LIMIT_SECRET=os.getenv("RATE_LIMIT_SECRET","").strip()
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
 _current_org_id=contextvars.ContextVar("current_org_id",default=None)
 _auth_lookup=contextvars.ContextVar("auth_lookup",default=False)
@@ -36,6 +38,7 @@ if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
+    if len(RATE_LIMIT_SECRET)<32: raise RuntimeError("Production requires RATE_LIMIT_SECRET with at least 32 characters for persistent login throttling.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -95,6 +98,7 @@ def init():
         CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
+        CREATE TABLE IF NOT EXISTS login_attempts(id INTEGER PRIMARY KEY,ip_hash TEXT NOT NULL,email_hash TEXT NOT NULL,attempted_at REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
         """
         if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
@@ -105,6 +109,22 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
+        # Authentication/session hardening columns are additive and safe for existing databases.
+        user_columns={item[0] for item in c.execute("SELECT * FROM users LIMIT 0").description}
+        if "session_version" not in user_columns:
+            c.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        session_columns={item[0] for item in c.execute("SELECT * FROM sessions LIMIT 0").description}
+        for column,definition in (
+            ("created_at","REAL NOT NULL DEFAULT 0"),
+            ("last_seen_at","REAL NOT NULL DEFAULT 0"),
+            ("ip_hash","TEXT NOT NULL DEFAULT ''"),
+            ("user_agent_hash","TEXT NOT NULL DEFAULT ''"),
+            ("session_version","INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if column not in session_columns:
+                c.execute("ALTER TABLE sessions ADD COLUMN "+column+" "+definition)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time ON login_attempts(ip_hash,attempted_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_login_attempts_email_time ON login_attempts(email_hash,attempted_at)")
         tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
         if DATABASE_URL:
             for table in tenant_tables:
