@@ -1,9 +1,10 @@
 from __future__ import annotations
-import argparse, hashlib, logging, os, tempfile, uuid
+import argparse, base64, hashlib, hmac, json, logging, os, sqlite3, tempfile, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 import boto3
 from botocore.config import Config
+from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
 try:
     from scripts.backup_db import create_backup
@@ -16,11 +17,67 @@ LOG=logging.getLogger("harborlight.backup")
 def file_sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+def validate_encrypted_backup(path: Path):
+    key=os.getenv("BACKUP_ENCRYPTION_KEY","").strip().encode("ascii","ignore")
+    if not key:
+        raise ValueError("BACKUP_ENCRYPTION_KEY is required to verify an upload.")
+    try:
+        decrypted=Fernet(key).decrypt(path.read_bytes())
+    except (InvalidToken,ValueError,TypeError):
+        raise ValueError("Refusing S3 upload: file is not a valid Fernet-encrypted Harborlight backup.") from None
+    sqlite_magic=b"HARBORLIGHT-SQLITE-BACKUP-V1\n"
+    if decrypted.startswith(sqlite_magic):
+        try:
+            metadata_bytes,database_bytes=decrypted[len(sqlite_magic):].split(b"\n",1)
+            metadata=json.loads(metadata_bytes.decode("utf-8"))
+        except (ValueError,UnicodeDecodeError,json.JSONDecodeError):
+            raise ValueError("Refusing S3 upload: SQLite backup metadata is malformed.") from None
+        if metadata.get("format")!="harborlight-sqlite-backup" or metadata.get("version")!=1:
+            raise ValueError("Refusing S3 upload: unsupported SQLite backup format.")
+        if metadata.get("database_bytes")!=len(database_bytes):
+            raise ValueError("Refusing S3 upload: SQLite backup size check failed.")
+        digest=hashlib.sha256(database_bytes).hexdigest()
+        if not hmac.compare_digest(digest,str(metadata.get("database_sha256",""))):
+            raise ValueError("Refusing S3 upload: SQLite backup checksum failed.")
+        raw=database_bytes
+        backup_format="sqlite"
+    elif decrypted.startswith(b"SQLite format 3\x00"):
+        raw=decrypted
+        backup_format="sqlite-legacy"
+    else:
+        try:
+            envelope=json.loads(decrypted.decode("utf-8"))
+            raw=base64.b64decode(envelope["payload_b64"],validate=True)
+        except (ValueError,KeyError,UnicodeDecodeError,json.JSONDecodeError):
+            raise ValueError("Refusing S3 upload: encrypted payload is not a supported Harborlight backup.") from None
+        if envelope.get("format")!="harborlight-pg-backup" or envelope.get("version")!=1 or not raw.startswith(b"PGDMP"):
+            raise ValueError("Refusing S3 upload: unsupported PostgreSQL backup format.")
+        digest=hashlib.sha256(raw).hexdigest()
+        if not hmac.compare_digest(digest,str(envelope.get("sha256",""))):
+            raise ValueError("Refusing S3 upload: PostgreSQL backup checksum failed.")
+        backup_format="postgresql"
+    if backup_format.startswith("sqlite"):
+        with tempfile.TemporaryDirectory(prefix="harborlight-s3-verify-") as tmp:
+            sqlite_path=Path(tmp)/"backup.sqlite"
+            sqlite_path.write_bytes(raw)
+            with sqlite3.connect(sqlite_path) as db:
+                check=db.execute("PRAGMA integrity_check").fetchone()
+                if not check or check[0]!="ok":
+                    raise ValueError("Refusing S3 upload: SQLite integrity check failed.")
+                tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                required={"organizations","requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log"}
+                missing=required-tables
+                if missing:
+                    raise ValueError("Refusing S3 upload: SQLite schema is incomplete; missing "+", ".join(sorted(missing)))
+    return {"format":backup_format,"decrypted_bytes":len(raw)}
+
 def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: str):
     path=path.expanduser().resolve(strict=True)
     if not path.is_file(): raise ValueError("Backup path must be a regular file")
     if client.get_bucket_versioning(Bucket=bucket).get("Status")!="Enabled":
         raise RuntimeError("S3 bucket versioning must be Enabled")
+    validation=validate_encrypted_backup(path)
+    LOG.info("Validated encrypted backup format=%s bytes=%d",validation["format"],validation["decrypted_bytes"])
     digest=file_sha256(path)
     key=f"{prefix.strip('/')}/{path.name}".lstrip("/")
     extra={"ServerSideEncryption":"aws:kms","SSEKMSKeyId":kms_key_arn,

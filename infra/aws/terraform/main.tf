@@ -147,6 +147,16 @@ data "aws_iam_policy_document" "runtime_backup" {
     resources = [aws_s3_bucket.backup.arn]
   }
   statement {
+    sid       = "ListBackupVersions"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.backup.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${var.backup_prefix}/*"]
+    }
+  }
+  statement {
     sid = "ReadWriteBackupPrefix"
     actions = [
       "s3:PutObject",

@@ -396,7 +396,7 @@ if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm"):
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
         try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -738,6 +738,46 @@ def home():
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
+@app.get("/api/health/ready")
+def readiness():
+    try:
+        with connect() as c:
+            row=c.execute("SELECT 1 AS ready").fetchone()
+            if not row or row["ready"]!=1:raise RuntimeError("Database readiness query returned an unexpected result.")
+    except Exception:
+        raise HTTPException(503,"Application database is not ready.")
+    return {"status":"ready"}
+
+@app.get("/api/admin/operations/status")
+def operations_status(request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not user or user.get("role")!="admin"):
+        raise HTTPException(403,"Administrator access required.")
+    org_id=(user or {}).get("org_id") or _current_org_id.get() or DEFAULT_ORG_ID
+    try:
+        with connect() as c:c.execute("SELECT 1").fetchone()
+        database={"connected":True,"engine":"PostgreSQL" if DATABASE_URL else "SQLite"}
+    except Exception:
+        database={"connected":False,"engine":"PostgreSQL" if DATABASE_URL else "SQLite"}
+    try:
+        audit=verify_audit_chain(org_id)
+    except Exception:
+        audit={"valid":False,"checked":0,"failed_entry_id":None,"status":"unavailable"}
+    s3_configured=all(os.getenv(key,"").strip() for key in ("AWS_REGION","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN"))
+    encryption_key_configured=bool(os.getenv("BACKUP_ENCRYPTION_KEY","").strip())
+    return {
+        "database":database,
+        "audit_chain":audit,
+        "backup":{
+            "s3_target_configured":s3_configured,
+            "application_encryption_key_configured":encryption_key_configured,
+            "automation_enabled":os.getenv("BACKUP_AUTOMATION_ENABLED","false").lower()=="true",
+            "note":"Configuration indicators only; they do not prove that a scheduled backup or restore drill has succeeded."
+        },
+        "outbound_email_enabled":OUTBOUND_EMAIL_ENABLED,
+        "environment":APP_ENV
+    }
+
 @app.get("/api/requests")
 def get_requests():
     return query("SELECT * FROM requests ORDER BY created_at DESC")

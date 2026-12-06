@@ -1,0 +1,84 @@
+name: Harborlight encrypted database backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harborlight-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: ${{ vars.BACKUP_AUTOMATION_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install application dependencies
+        run: pip install -r requirements.txt
+
+      - name: Validate backup configuration
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+        run: |
+          set -euo pipefail
+          for name in DATABASE_URL BACKUP_ENCRYPTION_KEY AWS_BACKUP_ROLE_ARN AWS_REGION S3_BACKUP_BUCKET S3_BACKUP_KMS_KEY_ARN; do
+            if [ -z "${!name}" ]; then echo "::error::${name} is required"; exit 1; fi
+          done
+          case "$DATABASE_URL" in
+            postgresql://*|postgres://*) ;;
+            *) echo "::error::BACKUP_DATABASE_URL must be a PostgreSQL connection string"; exit 1 ;;
+          esac
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Create, encrypt, upload, and verify backup
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+          S3_BACKUP_PREFIX: ${{ vars.S3_BACKUP_PREFIX || 'harborlight/database' }}
+        run: python scripts/s3_backup.py
+
+      - name: Record backup run summary
+        if: always()
+        run: |
+          {
+            echo "## Harborlight encrypted backup"
+            echo "- Schedule: daily at 03:17 UTC"
+            echo "- Workflow conclusion: ${{ job.status }}"
+            echo "- Backup automation enabled: repository variable BACKUP_AUTOMATION_ENABLED"
+            echo "- Upload script verifies S3 versioning, SSE-KMS key, object checksum, and read-back checksum."
+          } >> "$GITHUB_STEP_SUMMARY"
