@@ -6,7 +6,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -31,7 +31,10 @@ jobs:
         with:
           node-version: "22"
       - name: Install runtime and audit tools
-        run: python -m pip install -r requirements.txt pip-audit playwright
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python -m pip install -r requirements.txt pip-audit playwright
       - name: Install Chromium for browser tests
         run: python -m playwright install --with-deps chromium
       - uses: hashicorp/setup-terraform@v3
@@ -68,3 +71,12 @@ jobs:
           ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_runtime_test.py
+      - name: SQLite migration and PostgreSQL backup/restore recovery
+        env:
+          DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
+          APP_ENV: development
+          AUTH_DISABLED: 'true'
+          COOKIE_SECURE: 'false'
+          SEED_DEMO_DATA: 'false'
+          HARBORLIGHT_ALLOW_TEST_DATABASE_RESET: 'true'
+        run: python qa/postgres_migration_recovery_test.py
