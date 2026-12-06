@@ -142,4 +142,24 @@ donor=client.post("/api/donors",headers=headers,json={"name":"PostgreSQL QA Dono
 assert donor.status_code==200,donor.text
 assert client.get("/api/report").status_code==200
 assert client.get("/api/admin/audit").status_code==200
-print("PASS PostgreSQL runtime: auth, schema, inserts, joins, reports, constraints, row locking, and inventory concurrency")
+# PostgreSQL-backed account/IP throttling must work across application processes.
+locked_email="postgres-lockout@example.test"
+for _ in range(main.LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS):
+    response=client.post("/api/auth/login",json={"email":locked_email,"password":"invalid"})
+    assert response.status_code==401,response.text
+other_ip=TestClient(main.app,client=("203.0.113.80",53000))
+assert other_ip.post("/api/auth/login",json={"email":locked_email,"password":"invalid"}).status_code==429
+restart_code=r"""
+from fastapi.testclient import TestClient
+import main
+client=TestClient(main.app,client=("203.0.113.81",53001))
+response=client.post("/api/auth/login",json={"email":"postgres-lockout@example.test","password":"invalid"})
+assert response.status_code==429,response.text
+"""
+subprocess.run([sys.executable,"-c",restart_code],env=os.environ.copy(),check=True,capture_output=True,text=True)
+spray=TestClient(main.app,client=("198.51.100.80",53002))
+for index in range(main.LOGIN_RATE_LIMIT_IP_ATTEMPTS):
+    response=spray.post("/api/auth/login",json={"email":f"postgres-spray-{index}@example.test","password":"invalid"})
+    assert response.status_code==401,response.text
+assert spray.post("/api/auth/login",json={"email":"admin@postgres-qa.local","password":os.environ["ADMIN_PASSWORD"]}).status_code==429
+print("PASS PostgreSQL runtime: auth, persistent login throttling, schema, inserts, joins, reports, constraints, row locking, and inventory concurrency")
