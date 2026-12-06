@@ -404,7 +404,7 @@ async def security_auth_audit(request:Request,call_next):
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
     try:
         response=await call_next(request)
-        audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or path.startswith("/api/admin/privacy/"))
+        audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or (path.startswith("/api/requests/") and path.endswith("/workflow")) or path.startswith("/api/admin/privacy/"))
         audited_write = request.method in ("POST","PUT","PATCH","DELETE")
         if user and response.status_code<400 and (audited_read or audited_write):
             with connect() as c:
@@ -753,14 +753,17 @@ def update_request(rid:int,payload:dict,request:Request):
     allowed={"status","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
+    has_status="status" in changes
     target=changes.get("status")
+    if has_status and (not isinstance(target,str) or not target.strip()):
+        raise HTTPException(400,"A valid request status is required.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
         current=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
         if not current:raise HTTPException(404,"Request not found.")
-        if target is not None:
+        if has_status:
             transitions={"New":{"In review","Cancelled"},"In review":{"New","Ready","Cancelled"},"Ready":{"In review","Cancelled"},"Fulfilled":set(),"Cancelled":set()}
             if target=="Fulfilled":raise HTTPException(400,"Use the fulfillment action to complete a request.")
             if target not in transitions or (target!=current["status"] and target not in transitions.get(current["status"],set())):
@@ -1026,7 +1029,11 @@ def privacy_export_request(rid:int,request:Request):
     record=one("SELECT ref,name,phone,email,household,need,urgency,notes,status,assigned_to,created_at,updated_at,follow_up FROM requests WHERE id=?",(rid,))
     if not record:
         raise HTTPException(404,"Assistance request not found.")
-    return JSONResponse({"record_type":"assistance_request","exported_at":stamp(),"record":record},
+    assessments=query("SELECT result,notes,assessed_by,created_at FROM request_assessments WHERE request_id=? ORDER BY id",(rid,))
+    allocations=query("SELECT a.quantity,a.status,a.created_by,a.created_at,a.fulfilled_at,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? ORDER BY a.id",(rid,))
+    events=query("SELECT event_type,note,actor,created_at FROM fulfillment_events WHERE request_id=? ORDER BY id",(rid,))
+    return JSONResponse({"record_type":"assistance_request","exported_at":stamp(),"record":record,
+                         "assessments":assessments,"allocations":allocations,"events":events},
                         headers={"Cache-Control":"no-store","Pragma":"no-cache"})
 
 @app.post("/api/admin/privacy/requests/{rid}/redact")
@@ -1051,11 +1058,14 @@ def privacy_redact_request(rid:int,payload:dict,request:Request):
         c.execute("""UPDATE requests
             SET ref=?,name='Redacted individual',phone='',email='',notes='',follow_up='',updated_at=?
             WHERE id=?""",("HL-REDACTED-"+str(rid),stamp(),rid))
+        # Workflow free text can also contain beneficiary identifiers.
+        c.execute("UPDATE request_assessments SET notes='' WHERE request_id=?",(rid,))
+        c.execute("UPDATE fulfillment_events SET note='Redacted for privacy' WHERE request_id=?",(rid,))
         append_audit_event(c,user.get("uid"),"PRIVACY_REDACT_ASSISTANCE_REQUEST",
             "request_id="+str(rid)+"; verification_reference_sha256="+verification_hash,
             stamp(),org_id)
         c.commit()
-    return {"ok":True,"request_id":rid,"redacted_fields":["ref","name","phone","email","notes","follow_up"],
+    return {"ok":True,"request_id":rid,"redacted_fields":["ref","name","phone","email","notes","follow_up","assessment_notes","workflow_event_notes"],
             "retained_fields":["household","need","urgency","status","assigned_to","created_at","updated_at"],
             "message":"Direct identifiers were redacted. Confirm any applicable legal, safeguarding, or records-retention hold before using this operation."}
 
