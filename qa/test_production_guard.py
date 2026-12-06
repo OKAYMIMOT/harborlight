@@ -20,4 +20,10 @@ class ProductionGuardTests(unittest.TestCase):
     def test_missing_dedicated_rate_limit_secret_fails(self):
         r=self.run_import({"LOGIN_RATE_LIMIT_SECRET":""})
         self.assertNotEqual(r.returncode,0);self.assertIn("LOGIN_RATE_LIMIT_SECRET",r.stderr)
+    def test_missing_mfa_encryption_key_fails(self):
+        r=self.run_import({"LOGIN_RATE_LIMIT_SECRET":"test-production-rate-limit-secret-0123456789","MFA_ENCRYPTION_KEY":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("MFA_ENCRYPTION_KEY",r.stderr)
+    def test_invalid_mfa_encryption_key_fails(self):
+        r=self.run_import({"LOGIN_RATE_LIMIT_SECRET":"test-production-rate-limit-secret-0123456789","MFA_ENCRYPTION_KEY":"not-a-fernet-key"})
+        self.assertNotEqual(r.returncode,0);self.assertIn("MFA_ENCRYPTION_KEY",r.stderr)
 if __name__=="__main__":unittest.main(verbosity=2)
