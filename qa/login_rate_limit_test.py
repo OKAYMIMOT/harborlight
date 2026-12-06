@@ -23,6 +23,7 @@ env.update({
 })
 code = r'''
 import os
+import subprocess
 import sys
 from fastapi.testclient import TestClient
 import main
