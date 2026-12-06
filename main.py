@@ -12,7 +12,13 @@ from cryptography.fernet import Fernet
 from email.message import EmailMessage
 from urllib.parse import quote
 
-APP_ENV=os.getenv("APP_ENV","development").lower()
+APP_ENV_VALUE=os.getenv("APP_ENV","development").strip().lower()
+if APP_ENV_VALUE in ("production","prod","staging"):
+    APP_ENV="production"
+elif APP_ENV_VALUE in ("development","dev","local","test","testing"):
+    APP_ENV="development"
+else:
+    raise RuntimeError("Unsupported APP_ENV. Use development, test, staging, or production.")
 DATABASE_URL=os.getenv("DATABASE_URL","").strip()
 DB=os.getenv("DATABASE_PATH","./harborlight.db")
 DB_BACKEND="postgresql" if DATABASE_URL else "sqlite"
@@ -521,6 +527,24 @@ if APP_ENV!="production" and not AUTH_DISABLED and not one("SELECT id FROM users
         run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
         print(f"Harborlight development admin: {ADMIN_EMAIL}; one-time password: {initial}. Set ADMIN_PASSWORD before deployment.")
 
+def _apply_security_headers(response,path):
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["X-Permitted-Cross-Domain-Policies"]="none"
+    response.headers["X-DNS-Prefetch-Control"]="off"
+    response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"]="same-origin"
+    response.headers["Cross-Origin-Resource-Policy"]="same-origin"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    if APP_ENV=="production":
+        response.headers["Strict-Transport-Security"]="max-age=31536000"
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"]="no-store"
+        response.headers["Pragma"]="no-cache"
+        response.headers["Expires"]="0"
+    return response
+
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
@@ -533,11 +557,11 @@ async def security_auth_audit(request:Request,call_next):
         if (not session or not session["active"] or session["expires"]<now
                 or session["session_version"]!=session["current_session_version"]
                 or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
-            return JSONResponse({"detail":"Authentication required"},401,headers={"Cache-Control":"no-store"})
+            return _apply_security_headers(JSONResponse({"detail":"Authentication required"},401),path)
         if request.method in ("POST","PUT","PATCH","DELETE"):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
-                return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
+                return _apply_security_headers(JSONResponse({"detail":"CSRF validation failed"},403),path)
         if now-session["last_seen_at"]>300:
             touch_ctx=_current_org_id.set(session["org_id"])
             try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
@@ -555,12 +579,7 @@ async def security_auth_audit(request:Request,call_next):
     finally:
         _current_user_id.reset(ctx)
         _current_org_id.reset(org_ctx)
-    response.headers["X-Content-Type-Options"]="nosniff"; response.headers["X-Frame-Options"]="DENY"
-    response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
-    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
-    if path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
-    return response
+    return _apply_security_headers(response,path)
 
 @app.post("/api/auth/login")
 def auth_login(payload:dict,request:Request):
