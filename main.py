@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -90,6 +90,36 @@ def run(sql,args=()):
         if DATABASE_URL: return None
         return cur.lastrowid
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
+
+def _audit_digest(user_id,action,detail,created_at,org_id,previous_hash):
+    record={"user_id":user_id,"action":action,"detail":detail,"created_at":created_at,"org_id":org_id,"previous_hash":previous_hash or ""}
+    encoded=json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+def _audit_lock(c,org_id):
+    if DATABASE_URL:
+        c.execute("SELECT pg_advisory_xact_lock(7310042, ?)",(int(org_id),))
+    else:
+        c.execute("BEGIN IMMEDIATE")
+
+def append_audit_event(c,user_id,action,detail,created_at,org_id):
+    _audit_lock(c,org_id)
+    previous=c.execute("SELECT entry_hash FROM audit_log WHERE org_id=? ORDER BY id DESC LIMIT 1",(org_id,)).fetchone()
+    previous_hash=previous["entry_hash"] if previous else ""
+    digest=_audit_digest(user_id,action,detail,created_at,org_id,previous_hash)
+    c.execute("INSERT INTO audit_log(user_id,action,detail,created_at,org_id,previous_hash,entry_hash) VALUES(?,?,?,?,?,?,?)",
+              (user_id,action,detail,created_at,org_id,previous_hash,digest))
+
+def verify_audit_chain(org_id):
+    rows=query("SELECT id,user_id,action,detail,created_at,org_id,previous_hash,entry_hash FROM audit_log WHERE org_id=? ORDER BY id",(org_id,))
+    previous_hash=""
+    for index,row in enumerate(rows):
+        expected=_audit_digest(row["user_id"],row["action"],row["detail"],row["created_at"],row["org_id"],previous_hash)
+        if row["previous_hash"]!=previous_hash or not hmac.compare_digest(row["entry_hash"] or "",expected):
+            return {"valid":False,"checked":index,"failed_entry_id":row["id"]}
+        previous_hash=row["entry_hash"]
+    return {"valid":True,"checked":len(rows),"failed_entry_id":None}
+
 def init():
     with connect() as c:
         schema = """
@@ -110,6 +140,10 @@ def init():
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
             schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
         c.executescript(schema)
+        audit_columns={item[0] for item in c.execute("SELECT * FROM audit_log LIMIT 0").description}
+        for column in ("previous_hash","entry_hash"):
+            if column not in audit_columns:
+                c.execute("ALTER TABLE audit_log ADD COLUMN "+column+" TEXT")
         # Additive session-hardening migration: existing cookies expire and users re-authenticate.
         user_columns={item[0] for item in c.execute("SELECT * FROM users LIMIT 0").description}
         if "session_version" not in user_columns:
@@ -162,6 +196,40 @@ def init():
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
         c.commit()
 init()
+
+def _backfill_audit_chain():
+    organizations=query("SELECT id FROM organizations ORDER BY id")
+    for organization in organizations:
+        org_id=organization["id"]
+        token=_current_org_id.set(org_id)
+        try:
+            with connect() as c:
+                _audit_lock(c,org_id)
+                rows=c.execute("SELECT id,user_id,action,detail,created_at,org_id,previous_hash,entry_hash FROM audit_log WHERE org_id=? ORDER BY id",(org_id,)).fetchall()
+                previous_hash=""
+                for row in rows:
+                    digest=row["entry_hash"] or _audit_digest(row["user_id"],row["action"],row["detail"],row["created_at"],row["org_id"],previous_hash)
+                    if row["entry_hash"] is None or row["previous_hash"]!=previous_hash:
+                        c.execute("UPDATE audit_log SET previous_hash=?,entry_hash=? WHERE id=?",(previous_hash,digest,row["id"]))
+                    previous_hash=digest
+    _current_org_id.set(DEFAULT_ORG_ID)
+
+def _install_audit_guards():
+    with connect() as c:
+        if DATABASE_URL:
+            c.execute("""CREATE OR REPLACE FUNCTION harborlight_reject_audit_mutation() RETURNS trigger
+                LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'audit_log is append-only'; END $""")
+            c.execute("DROP TRIGGER IF EXISTS audit_log_no_mutation ON audit_log")
+            c.execute("""CREATE TRIGGER audit_log_no_mutation BEFORE UPDATE OR DELETE ON audit_log
+                FOR EACH ROW EXECUTE FUNCTION harborlight_reject_audit_mutation()""")
+        else:
+            c.execute("""CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
+                BEGIN SELECT RAISE(ABORT,'audit_log is append-only'); END""")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
+                BEGIN SELECT RAISE(ABORT,'audit_log is append-only'); END""")
+
+_backfill_audit_chain()
+_install_audit_guards()
 
 def password_hash(password):
     salt=secrets.token_bytes(16)
@@ -234,7 +302,7 @@ async def security_auth_audit(request:Request,call_next):
         audited_write = request.method in ("POST","PUT","PATCH","DELETE")
         if user and response.status_code<400 and (audited_read or audited_write):
             with connect() as c:
-                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at,org_id) VALUES(?,?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp(),user["org_id"])); c.commit()
+                append_audit_event(c,user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp(),user["org_id"])
     finally:
         _current_user_id.reset(ctx)
         _current_org_id.reset(org_ctx)
@@ -348,6 +416,15 @@ def admin_audit(request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
     return query("SELECT a.*,u.email FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 500")
+
+@app.get("/api/admin/audit/verify")
+def admin_audit_verify(request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    result=verify_audit_chain(u["org_id"] if u else DEFAULT_ORG_ID)
+    if not result["valid"]:
+        raise HTTPException(409,{"message":"Audit chain integrity check failed.","checked":result["checked"],"failed_entry_id":result["failed_entry_id"]})
+    return result
 
 
 class Intake(BaseModel):
