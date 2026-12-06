@@ -7,6 +7,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: harborlight_test
+          POSTGRES_USER: harborlight
+          POSTGRES_PASSWORD: harborlight-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U harborlight -d harborlight_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
@@ -44,3 +58,13 @@ jobs:
         run: python qa/concurrency_test.py
       - name: Authenticated Chromium browser E2E
         run: python qa/browser_e2e.py
+      - name: PostgreSQL application runtime integration
+        env:
+          DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
+          APP_ENV: development
+          AUTH_DISABLED: 'false'
+          COOKIE_SECURE: 'false'
+          ADMIN_EMAIL: admin@postgres-qa.local
+          ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
+          SEED_DEMO_DATA: 'false'
+        run: python qa/postgres_runtime_test.py
