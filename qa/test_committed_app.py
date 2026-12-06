@@ -84,7 +84,7 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertTrue(any(e["event_type"]=="Public intake privacy notice acknowledged" for e in workflow.json()["events"]))
         self.assertEqual(self.client.get("/api/public/intake/unknown-organization").status_code,404)
         self.assertEqual(self.client.post("/api/public/intake/unknown-organization",json={
-            "name":"QA Applicant","need":"Food assistance","phone":"555-0102"
+            "name":"QA Applicant","need":"Food assistance","phone":"555-0102","privacy_acknowledged":True
         }).status_code,404)
 
     def test_inventory_ledger_and_nonnegative_guard(self):
