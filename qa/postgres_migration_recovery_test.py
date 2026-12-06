@@ -49,7 +49,7 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute(
-            "INSERT INTO users(id,email,password_hash,role,active) VALUES(41,?,?,?,?,?)".replace(",?,?,?,?,?", ",?,?,?,?"),
+            "INSERT INTO users(id,email,password_hash,role,active) VALUES(41,?,?,?,?)",
             ("migration-qa@example.invalid", "test-only-password-hash", "admin", 1),
         )
         db.execute(
