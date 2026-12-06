@@ -20,11 +20,11 @@ If the AWS account already has a GitHub Actions OIDC provider for `https://token
 
 Use an authorized AWS administrator session with MFA and short-lived credentials. Never store access keys in this repository or chat.
 
-1. Copy terraform.tfvars.example to terraform.tfvars and set the chosen AWS region and a globally unique bucket name.
-2. Review the plan and retention settings.
-3. Run terraform init, terraform fmt -check, terraform validate, and terraform plan.
+1. Copy `terraform.tfvars.example` to `terraform.tfvars` and set the chosen AWS region and a globally unique bucket name.
+2. Review the retention settings and exact GitHub repository/branch trust values.
+3. Run `terraform init`, `terraform fmt -check`, and `terraform validate`.
 4. If the AWS account already has the GitHub OIDC provider, import it with `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com`. Do not attempt to create a duplicate provider.
-5. Have the AWS account owner review the plan, then run `terraform apply`. This creates the bucket, KMS key, OIDC provider (if not imported), and both least-privilege roles.
+5. Run `terraform plan`; have the AWS account owner review the complete plan, then run `terraform apply`. This creates the bucket, KMS key, OIDC provider (if not imported), and both least-privilege roles.
 6. Configure the GitHub repository secrets `AWS_BACKUP_ROLE_ARN` and `AWS_RESTORE_ROLE_ARN` using the `backup_workflow_role_arn` and `restore_workflow_role_arn` Terraform outputs.
 7. Configure the repository variables `AWS_REGION`, `S3_BACKUP_BUCKET`, `S3_BACKUP_KMS_KEY_ARN`, and `S3_BACKUP_PREFIX` using Terraform outputs and selected values. Store the separately managed `BACKUP_ENCRYPTION_KEY` and restricted `BACKUP_DATABASE_URL` as GitHub secrets.
 
