@@ -51,7 +51,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - Admin-only routes control account provisioning, activation, and audit access.
 - Deactivating a user revokes their sessions; the last active administrator cannot be deactivated.
 - Production startup requires `APP_ENV=production`, `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and an explicit `ADMIN_PASSWORD` of at least 16 characters.
-- The current login rate limiter is process-local. It is not sufficient as a distributed rate limiter behind multiple workers.
+- Login failures are tracked in the database using keyed hashes of account/IP buckets, with separate account and IP thresholds; PostgreSQL supports shared throttling across application workers. Set a unique `LOGIN_RATE_LIMIT_SECRET` (at least 32 characters) in production. SQLite provides persistence for local single-instance development. This does not replace edge/WAF controls or alerting.
 - The audit log is stored in the application database and is not tamper-proof or externally replicated.
 - PostgreSQL enforces tenant isolation using forced row-level security on users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records. Authenticated sessions are scoped to the organization assigned to the user. SQLite remains single-organization only.
 - Organization creation/onboarding is currently an operator provisioning task; there is not yet a self-service organization administration interface. Email addresses remain globally unique across organizations.
@@ -100,7 +100,7 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 ## Remaining production blockers
 
 1. Independent security review, threat model, penetration testing, and remediation.
-2. Durable/distributed login throttling, MFA, secure account recovery, session cleanup, and operational alerting.
+2. MFA, secure account recovery, session cleanup, and operational alerting. Database-backed login throttling is implemented; production PostgreSQL role configuration and monitoring still require verification.
 3. Tamper-evident off-host audit retention and tested incident response.
 4. Privacy/legal review: notice, consent/lawful basis, data minimization, retention, deletion/export, breach response, and vendor review.
 5. Production PostgreSQL provisioning, an operator-run SQLite-to-PostgreSQL migration and cutover/rollback exercise, organization-level tenant isolation, and load/concurrency validation before multi-operator scale.
