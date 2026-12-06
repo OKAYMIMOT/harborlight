@@ -39,7 +39,6 @@ jobs:
       S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
       S3_BACKUP_PREFIX: ${{ vars.S3_BACKUP_PREFIX || 'harborlight/database' }}
       BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-      AWS_RESTORE_ROLE_ARN: ${{ secrets.AWS_RESTORE_ROLE_ARN }}
       DATABASE_URL: postgresql://postgres:restore-drill-only-password@localhost:5432/harborlight_restore_drill
       APP_ENV: development
       AUTH_DISABLED: "false"
