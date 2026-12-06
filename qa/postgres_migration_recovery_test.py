@@ -130,7 +130,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
     key = Fernet.generate_key().decode("ascii")
     os.environ["BACKUP_ENCRYPTION_KEY"] = key
     backup = temp / "harborlight-postgres-test.enc"
-    create_pg_backup(url, backup, pg_dump_bin=os.getenv('PG_DUMP_BIN', 'pg_dump'))
+    create_pg_backup(os.getenv("BACKUP_DATABASE_URL", url), backup, pg_dump_bin=os.getenv("PG_DUMP_BIN", "pg_dump"))
     assert backup.is_file() and backup.stat().st_size > 0
     assert b"PGDMP" not in backup.read_bytes()
 
