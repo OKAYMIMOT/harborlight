@@ -67,8 +67,9 @@ def _ensure_target_schema(database_url: str) -> None:
 
     if main.DATABASE_URL != database_url:
         raise RuntimeError("The imported application is configured for a different DATABASE_URL.")
-    # Importing main in this controlled development/migration mode initializes
-    # the schema once. Do not run the migration twice in the same process.
+    # Re-run schema initialization for each migration invocation. A recovery test
+    # or operator may have cleared a disposable target after the first import.
+    main.init()
 
 
 def _set_target_rls(target, enabled: bool) -> None:
