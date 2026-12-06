@@ -1002,7 +1002,7 @@ def triage(payload:dict):
     urgent_terms=("tonight","today","emergency","eviction notice","no food","no formula","infant formula","unsafe","violence","without shelter")
     urgency_signals=[term for term in urgent_terms if term in low]
     urgency="Urgent" if urgency_signals else "Standard"
-    household_match=re.search(r"\\b(?:household|family|people|persons|members)\\s+(?:of\\s+)?(\\d{1,2})\\b|\\b(\\d{1,2})\\s+(?:people|persons|family members|household members)\\b",low)
+    household_match=re.search(r"\b(?:household|family|people|persons|members)\s+(?:of\s+)?(\d{1,2})\b|\b(\d{1,2})\s+(?:people|persons|family members|household members)\b",low)
     household_size=int(next(group for group in household_match.groups() if group)) if household_match else None
     missing=[]
     if household_size is None:missing.append("Household size")
