@@ -64,7 +64,6 @@ def connect():
         org_id=_current_org_id.get() or DEFAULT_ORG_ID
         raw.execute("SELECT set_config('app.current_org_id', %s, false)",(str(org_id or ""),))
         raw.execute("SELECT set_config('app.auth_lookup', %s, false)",("true" if _auth_lookup.get() else "false",))
-        raw.execute("SELECT set_config('app.migration_mode', 'false', false)")
         return PostgresConnection(raw)
     c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
@@ -120,9 +119,9 @@ def init():
                 policy="tenant_scope_"+table
                 c.execute("DROP POLICY IF EXISTS "+policy+" ON "+table)
                 if table in ("users","sessions"):
-                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.auth_lookup', true) = 'true' OR current_setting('app.migration_mode', true) = 'true')"
+                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.auth_lookup', true) = 'true')"
                 else:
-                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.migration_mode', true) = 'true')"
+                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
                 c.execute("CREATE POLICY "+policy+" ON "+table+" USING "+expression+" WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.migration_mode', true) = 'true')")
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
