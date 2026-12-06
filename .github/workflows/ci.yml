@@ -79,6 +79,8 @@ jobs:
         run: python qa/auth_test.py
       - name: Persistent login rate-limit integration
         run: python qa/login_rate_limit_test.py
+      - name: MFA and recovery-code integration
+        run: python qa/mfa_test.py
       - name: Encrypted backup and restore integration
         run: python qa/backup_test.py
       - name: Inventory concurrency integration
