@@ -134,3 +134,5 @@ dialog h2{font:700 19px Manrope,sans-serif;margin:0 0 21px}
   .app-footer span:last-child{display:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+.sidebar nav a[hidden]{display:none!important}
