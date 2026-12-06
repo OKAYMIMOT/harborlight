@@ -7,7 +7,7 @@ that a referral was received without staff verification.
 from datetime import date
 from fastapi import APIRouter, HTTPException, Request
 
-from main import AUTH_DISABLED, DEFAULT_ORG_ID, _current_org_id, connect, one, query, stamp, _record_fulfillment_event
+from main import AUTH_DISABLED, DEFAULT_ORG_ID, _current_org_id, connect, one, query, run, stamp, _record_fulfillment_event, _normalize_email_recipient, _recipient_hash
 
 router = APIRouter()
 
@@ -207,3 +207,140 @@ def overdue_referral_followups():
                     JOIN requests q ON q.id=r.request_id JOIN providers p ON p.id=r.provider_id
                     WHERE r.status IN ('Sent','Accepted') AND r.follow_up_at<>'' AND r.follow_up_at<?
                     ORDER BY r.follow_up_at,r.id""", (today,))
+
+
+@router.get("/api/provider-followups")
+def list_provider_followups(status: str = "open"):
+    today = date.today().isoformat()
+    if status == "open":
+        return query("""SELECT t.*,r.status referral_status,r.request_id,q.ref,p.name provider_name
+                        FROM provider_followup_tasks t
+                        JOIN referrals r ON r.id=t.referral_id
+                        JOIN requests q ON q.id=r.request_id
+                        JOIN providers p ON p.id=r.provider_id
+                        WHERE t.status='Scheduled'
+                        ORDER BY CASE WHEN t.follow_up_at<? THEN 0 ELSE 1 END,t.follow_up_at,t.id""",
+                     (today,))
+    if status not in ("Scheduled", "Completed", "Cancelled"):
+        raise HTTPException(400, "status must be open, Scheduled, Completed, or Cancelled.")
+    return query("""SELECT t.*,r.status referral_status,r.request_id,q.ref,p.name provider_name
+                    FROM provider_followup_tasks t
+                    JOIN referrals r ON r.id=t.referral_id
+                    JOIN requests q ON q.id=r.request_id
+                    JOIN providers p ON p.id=r.provider_id
+                    WHERE t.status=? ORDER BY t.follow_up_at,t.id""", (status,))
+
+
+@router.post("/api/referrals/{referral_id}/follow-ups")
+def create_provider_followup(referral_id: int, payload: dict, request: Request):
+    due = _clean(payload, "follow_up_at", 10, True)
+    try:
+        date.fromisoformat(due)
+    except ValueError:
+        raise HTTPException(400, "follow_up_at must use YYYY-MM-DD.")
+    channel = _clean(payload, "channel", 20, True)
+    if channel not in ("Email", "Phone", "Portal", "In person", "Other"):
+        raise HTTPException(400, "Choose a supported follow-up channel.")
+    notes = _clean(payload, "notes", 1000)
+    actor, org = _actor(request), _org_id()
+    with connect() as c:
+        referral = c.execute(
+            """SELECT r.id,r.request_id,r.status,p.name provider_name
+               FROM referrals r JOIN providers p ON p.id=r.provider_id WHERE r.id=?""",
+            (referral_id,)
+        ).fetchone()
+        if not referral:
+            raise HTTPException(404, "Referral not found.")
+        if referral["status"] not in ("Sent", "Accepted"):
+            raise HTTPException(409, "Follow-ups can only be scheduled for sent or accepted referrals.")
+        row = c.execute(
+            """INSERT INTO provider_followup_tasks(referral_id,follow_up_at,channel,status,notes,
+               created_by,created_at,org_id) VALUES(?,?,?,'Scheduled',?,?,?,?) RETURNING id""",
+            (referral_id, due, channel, notes, actor, stamp(), org)
+        ).fetchone()
+        task_id = row["id"]
+        _record_fulfillment_event(c, referral["request_id"], "Provider follow-up scheduled",
+            f"Follow-up {task_id} scheduled with {referral['provider_name']} via {channel} for {due}.",
+            actor, org)
+    return one("SELECT * FROM provider_followup_tasks WHERE id=?", (task_id,))
+
+
+@router.patch("/api/provider-followups/{task_id}")
+def update_provider_followup(task_id: int, payload: dict, request: Request):
+    target = _clean(payload, "status", 20, True)
+    if target not in ("Completed", "Cancelled"):
+        raise HTTPException(400, "A follow-up can only be marked Completed or Cancelled.")
+    outcome = _clean(payload, "outcome", 1000, target == "Completed")
+    actor, org = _actor(request), _org_id()
+    with connect() as c:
+        task = c.execute(
+            """SELECT t.*,r.request_id,p.name provider_name FROM provider_followup_tasks t
+               JOIN referrals r ON r.id=t.referral_id JOIN providers p ON p.id=r.provider_id
+               WHERE t.id=?""", (task_id,)
+        ).fetchone()
+        if not task:
+            raise HTTPException(404, "Follow-up task not found.")
+        if task["status"] != "Scheduled":
+            raise HTTPException(409, "Only scheduled follow-ups can be updated.")
+        c.execute("UPDATE provider_followup_tasks SET status=?,outcome=?,completed_at=? WHERE id=?",
+                  (target, outcome, stamp(), task_id))
+        _record_fulfillment_event(c, task["request_id"], "Provider follow-up " + target.lower(),
+            f"Follow-up {task_id} with {task['provider_name']} marked {target.lower()}. " + outcome,
+            actor, org)
+    return one("SELECT * FROM provider_followup_tasks WHERE id=?", (task_id,))
+
+
+@router.post("/api/referrals/{referral_id}/communications/draft")
+def draft_provider_communication(referral_id: int, payload: dict, request: Request):
+    """Create a human-reviewed provider email draft; never sends automatically."""
+    actor, org = _actor(request), _org_id()
+    with connect() as c:
+        referral = c.execute(
+            """SELECT r.id,r.request_id,r.status,p.name provider_name,p.contact_email
+               FROM referrals r JOIN providers p ON p.id=r.provider_id WHERE r.id=?""",
+            (referral_id,)
+        ).fetchone()
+        if not referral:
+            raise HTTPException(404, "Referral not found.")
+        if referral["status"] not in ("Sent", "Accepted"):
+            raise HTTPException(409, "Provider follow-up drafts require a sent or accepted referral.")
+        address = _normalize_email_recipient(referral["contact_email"])
+        subject = "Follow-up regarding a referral"
+        body = (
+            f"Hello {referral['provider_name']} team,\n\n"
+            "We are following up regarding a referral previously sent to your organization. "
+            "Please use the established referral channel to confirm receipt and provide a status update.\n\n"
+            "For privacy, this message intentionally excludes beneficiary names, contact details, "
+            "and case-specific personal information. Please do not reply with sensitive information "
+            "unless an approved secure channel is in place.\n\n"
+            "Regards,\nHarborlight Team"
+        )
+        message_id = run(
+            "INSERT INTO messages(kind,recipient,subject,body,status,created_at,org_id) VALUES(?,?,?,?,?,?,?)",
+            ("email", address, subject, body, "Draft", stamp(), org)
+        )
+        digest = _recipient_hash("email", address)
+        c.execute(
+            """INSERT INTO provider_communication_logs(referral_id,message_id,recipient_hash,
+               created_by,created_at,org_id) VALUES(?,?,?,?,?,?)""",
+            (referral_id, message_id, digest, actor, stamp(), org)
+        )
+        _record_fulfillment_event(c, referral["request_id"], "Provider communication draft created",
+            f"An email draft was prepared for {referral['provider_name']}; it requires consent verification, approval, and manual sending.",
+            actor, org)
+    return {"ok": True, "message_id": message_id, "status": "Draft",
+            "recipient": address, "requires_consent_and_approval": True,
+            "message": "Draft created only. It was not sent."}
+
+
+@router.get("/api/referrals/{referral_id}/communications")
+def list_provider_communications(referral_id: int):
+    if not one("SELECT id FROM referrals WHERE id=?", (referral_id,)):
+        raise HTTPException(404, "Referral not found.")
+    return query(
+        """SELECT l.id,l.referral_id,l.message_id,l.created_by,l.created_at,
+                  m.status message_status,
+                  (SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) delivery_status
+           FROM provider_communication_logs l JOIN messages m ON m.id=l.message_id
+           WHERE l.referral_id=? ORDER BY l.id DESC""", (referral_id,)
+    )
