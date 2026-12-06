@@ -167,9 +167,10 @@ def recover_admin_mfa(
 
         created_at = datetime.now(timezone.utc).isoformat()
         detail = (
-            f"Offline MFA recovery; ticket={ticket_id.strip()}; "
-            f"approvers={first}/{second}; reason={reason.strip()}; "
-            "all sessions revoked; administrator must re-enroll MFA before operational access."
+            f"Offline MFA recovery; target_user_id={account['id']}; "
+            f"ticket={ticket_id.strip()}; approvers={first}/{second}; "
+            f"reason={reason.strip()}; all sessions revoked; "
+            "administrator must re-enroll MFA before operational access."
         )
         digest = _audit_digest(
             None, "ADMIN_MFA_OFFLINE_RECOVERY", detail, created_at, org_id, previous_hash
