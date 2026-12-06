@@ -206,12 +206,23 @@ def _backfill_audit_chain():
             with connect() as c:
                 _audit_lock(c,org_id)
                 rows=c.execute("SELECT id,user_id,action,detail,created_at,org_id,previous_hash,entry_hash FROM audit_log WHERE org_id=? ORDER BY id",(org_id,)).fetchall()
-                previous_hash=""
-                for row in rows:
-                    digest=row["entry_hash"] or _audit_digest(row["user_id"],row["action"],row["detail"],row["created_at"],row["org_id"],previous_hash)
-                    if row["entry_hash"] is None or row["previous_hash"]!=previous_hash:
-                        c.execute("UPDATE audit_log SET previous_hash=?,entry_hash=? WHERE id=?",(previous_hash,digest,row["id"]))
-                    previous_hash=digest
+                if not rows:continue
+                # Backfill only a wholly legacy chain. Never rewrite an existing
+                # hash or link: doing so could silently repair evidence of tampering.
+                legacy=all(row["entry_hash"] is None and row["previous_hash"] in (None,"") for row in rows)
+                if legacy:
+                    previous_hash=""
+                    for row in rows:
+                        digest=_audit_digest(row["user_id"],row["action"],row["detail"],row["created_at"],row["org_id"],previous_hash)
+                        c.execute("UPDATE audit_log SET previous_hash=?,entry_hash=? WHERE id=? AND entry_hash IS NULL AND (previous_hash IS NULL OR previous_hash='')",(previous_hash,digest,row["id"]))
+                        previous_hash=digest
+                else:
+                    result=verify_audit_chain(org_id)
+                    if not result["valid"]:
+                        raise RuntimeError(
+                            f"Audit chain integrity validation failed for organization {org_id} "
+                            f"at entry {result['failed_entry_id']}; refusing startup without modifying audit evidence."
+                        )
         finally:
             _current_org_id.reset(token)
 
