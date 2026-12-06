@@ -54,6 +54,10 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
             WHERE oid=%s::regclass""",(table,)).fetchone()
         if not owner or owner["owner"]!=role_name:
             raise SystemExit("Schema migration role must own application table "+table+".")
+    default_org=db.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
+    if not default_org:
+        raise SystemExit("Default Harborlight organization is missing after schema initialization.")
+    db.execute("SELECT set_config('app.current_org_id',%s,false)",(str(default_org["id"]),))
     admin=db.execute("SELECT id FROM users WHERE email=%s AND role='admin' AND active=1",(ADMIN_EMAIL,)).fetchone()
     if not admin:
         raise SystemExit("Initial active administrator was not provisioned; verify ADMIN_EMAIL and schema migration output.")
