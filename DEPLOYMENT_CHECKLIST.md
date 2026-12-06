@@ -31,6 +31,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Define an offline organizational recovery procedure for lost MFA devices; email password recovery does not bypass or disable MFA.
 - [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
 - [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
+- [ ] Configure Uvicorn `FORWARDED_ALLOW_IPS` with only the hosting provider's verified ingress proxy ranges; test spoofed forwarded headers and prevent direct public access to the app service. See `docs/PROXY_AND_EDGE_SECURITY.md`.
 - [x] Add `/api/health/ready` database readiness and administrator-only operations status checks. The status panel reports configuration only; it does not prove a recent backup or successful restore.
 - [ ] Configure a verified transactional SMTP sender with TLS and canonical HTTPS `APP_BASE_URL`; monitor delivery failures and test recovery emails before launch.
 - [x] Add per-organization SHA-256 chained audit records, database-enforced append-only triggers, legacy audit-chain backfill, and an administrator integrity-verification endpoint.
