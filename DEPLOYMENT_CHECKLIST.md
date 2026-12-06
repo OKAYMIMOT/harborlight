@@ -4,6 +4,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 
 ## Verified in GitHub Actions
 - [x] Application source and static UI committed.
+- [x] Production Docker image runs as a non-root user, uses an exec-started Uvicorn process, exposes database readiness through a container health check, and builds in CI.
 - [x] Dependency vulnerability audit passes.
 - [x] Bandit static Python security analysis runs in CI with medium severity and high confidence thresholds.
 - [x] Python and JavaScript syntax checks pass.
