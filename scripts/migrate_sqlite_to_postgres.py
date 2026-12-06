@@ -135,7 +135,7 @@ def migrate_sqlite_to_postgres(
                 )
                 cursor = source.execute(f'SELECT * FROM "{table}"')
                 while rows := cursor.fetchmany(BATCH_SIZE):
-                    target.executemany(insert, rows)
+                    target.cursor().executemany(insert, rows)
 
             target.execute("SET CONSTRAINTS ALL IMMEDIATE")
             verified_counts: dict[str, int] = {}
