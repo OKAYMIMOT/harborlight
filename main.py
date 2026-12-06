@@ -878,6 +878,7 @@ def fulfill_request(rid:int,payload:dict,request:Request):
         request_row=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
         if not request_row:raise HTTPException(404,"Request not found.")
         if request_row["status"]!="Ready":raise HTTPException(409,"Only ready requests can be fulfilled.")
+        if not request_row["assigned_to"]:raise HTTPException(409,"Assign an active staff member or volunteer before completing fulfillment.")
         allocations=c.execute("SELECT id,item_id,quantity FROM fulfillment_allocations WHERE request_id=? AND status='Reserved' ORDER BY item_id,id",(rid,)).fetchall()
         if not allocations and not service_only:raise HTTPException(400,"Reserve at least one resource, or mark this as a service-only fulfillment.")
         if allocations and service_only:raise HTTPException(400,"A service-only fulfillment cannot include inventory reservations.")
