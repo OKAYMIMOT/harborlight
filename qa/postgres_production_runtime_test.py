@@ -22,6 +22,8 @@ login=client.post("/api/auth/login",json={
 })
 assert login.status_code==200,login.text
 assert login.json()["mfa_enrollment_required"] is True,login.json()
+me=client.get("/api/auth/me")
+assert me.status_code==200 and me.json()["mfa_enrollment_required"] is True,me.text
 headers={"X-CSRF-Token":login.json()["csrf_token"]}
 restricted=client.get("/api/requests")
 assert restricted.status_code==403 and restricted.json().get("mfa_enrollment_required"),restricted.text
