@@ -175,7 +175,9 @@ def init():
         CREATE TABLE IF NOT EXISTS fulfillment_events(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,event_type TEXT NOT NULL,note TEXT DEFAULT '',actor TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,contact_name TEXT DEFAULT '',contact_email TEXT DEFAULT '',phone TEXT DEFAULT '',website TEXT DEFAULT '',services TEXT NOT NULL,service_areas TEXT DEFAULT '',eligibility TEXT DEFAULT '',referral_instructions TEXT DEFAULT '',active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS referrals(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,provider_id BIGINT NOT NULL,status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft','Sent','Accepted','Declined','Completed','Cancelled')),referral_method TEXT DEFAULT '',follow_up_at TEXT DEFAULT '',notes TEXT DEFAULT '',outcome_note TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,sent_at TEXT,responded_at TEXT,completed_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(provider_id) REFERENCES providers(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
-        """
+
+        CREATE TABLE IF NOT EXISTS provider_followup_tasks(id INTEGER PRIMARY KEY,referral_id BIGINT NOT NULL,follow_up_at TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel IN ('Email','Phone','Portal','In person','Other')),status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled','Completed','Cancelled')),notes TEXT DEFAULT '',outcome TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,completed_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(referral_id) REFERENCES referrals(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS provider_communication_logs(id INTEGER PRIMARY KEY,referral_id BIGINT NOT NULL,message_id BIGINT NOT NULL,recipient_hash TEXT NOT NULL,created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(referral_id) REFERENCES referrals(id),FOREIGN KEY(message_id) REFERENCES messages(id),FOREIGN KEY(org_id) REFERENCES organizations(id));        """
         if DATABASE_URL:
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
             schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
@@ -213,7 +215,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals")
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
@@ -223,6 +225,8 @@ def init():
         c.execute("CREATE INDEX IF NOT EXISTS idx_providers_org_active ON providers(org_id,active)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_referrals_request ON referrals(org_id,request_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_referrals_followup ON referrals(org_id,status,follow_up_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_provider_followup_due ON provider_followup_tasks(org_id,status,follow_up_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_provider_communications_referral ON provider_communication_logs(org_id,referral_id,id)")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" NO FORCE ROW LEVEL SECURITY")
