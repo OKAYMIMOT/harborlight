@@ -113,7 +113,7 @@ def init():
         for table in tenant_tables:
             columns={item[0] for item in c.execute("SELECT * FROM "+table+" LIMIT 0").description}
             if "org_id" not in columns:
-                c.execute("ALTER TABLE "+table+(" ADD COLUMN org_id BIGINT" if DATABASE_URL else " ADD COLUMN org_id INTEGER"))
+                c.execute("ALTER TABLE "+table+(" ADD COLUMN org_id BIGINT REFERENCES organizations(id)" if DATABASE_URL else " ADD COLUMN org_id INTEGER REFERENCES organizations(id)"))
             c.execute("UPDATE "+table+" SET org_id=? WHERE org_id IS NULL",(DEFAULT_ORG_ID,))
             c.execute("CREATE INDEX IF NOT EXISTS idx_"+table+"_org_id ON "+table+"(org_id)")
         if DATABASE_URL:
