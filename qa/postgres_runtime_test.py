@@ -13,7 +13,24 @@ import main
 
 client=TestClient(main.app)
 health=client.get("/api/health")
-assert health.status_code==200 and health.json()["database"]=="PostgreSQL",health.text
+assert health.status_code==200 and health.json()["database"]=="PostgreSQL"
+
+# Confirm the integration runtime is not a superuser/BYPASSRLS role and every
+# tenant-owned table has forced RLS plus a non-null organization foreign key.
+import psycopg
+tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    role=db.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
+    assert role==(False,False),role
+    for table in tenant_tables:
+        flags=db.execute("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",(table,)).fetchone()
+        assert flags==(True,True),(table,flags)
+        nullable=db.execute("SELECT is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s AND column_name='org_id'",(table,)).fetchone()
+        assert nullable==("NO",),(table,nullable)
+
+# Restart initialization must preserve all tenants and reapply RLS without reseeding.
+import subprocess
+subprocess.run([sys.executable,"-c","import main"],env=os.environ.copy(),check=True,capture_output=True,text=True),health.text
 
 login=client.post("/api/auth/login",json={
     "email":os.environ["ADMIN_EMAIL"],
@@ -28,6 +45,58 @@ request=client.post("/api/requests",headers=headers,json={
 })
 assert request.status_code==200,request.text
 assert client.get("/api/requests").status_code==200
+
+# A second organization must not see or mutate the first organization's records.
+provision_env=os.environ.copy()
+provision_env["ORGANIZATION_ADMIN_PASSWORD"]="TenantB-Admin-Password-2026"
+subprocess.run([
+    sys.executable,"scripts/create_organization.py",
+    "--name","Tenant B QA","--slug","tenant-b-qa",
+    "--admin-email","tenant-b-admin@postgres-qa.local","--confirm",
+],cwd=Path(__file__).resolve().parents[1],env=provision_env,check=True,capture_output=True,text=True)
+tenant_b=TestClient(main.app)
+login_b=tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local",
+    "password":"TenantB-Admin-Password-2026",
+})
+assert login_b.status_code==200,login_b.text
+headers_b={"X-CSRF-Token":login_b.json()["csrf_token"]}
+assert tenant_b.get("/api/requests").json()==[], "Tenant B saw Tenant A's request."
+request_b=tenant_b.post("/api/requests",headers=headers_b,json={
+    "name":"Tenant B Fictional Household","need":"Hygiene supplies","household":1,
+})
+assert request_b.status_code==200,request_b.text
+assert all(row["id"]!=request_b.json()["id"] for row in client.get("/api/requests").json()), "Tenant A saw Tenant B's request."
+assert client.patch(f"/api/requests/{request_b.json()['id']}",headers=headers,json={"status":"Fulfilled"}).status_code==404
+assert all(row["email"]!="tenant-b-admin@postgres-qa.local" for row in client.get("/api/admin/users").json())
+item_b=tenant_b.post("/api/inventory",headers=headers_b,json={
+    "name":"Tenant B private stock","category":"QA","quantity":5,"unit":"items","reorder_at":1,
+})
+assert item_b.status_code==200,item_b.text
+assert all(row["name"]!="Tenant B private stock" for row in client.get("/api/inventory").json())
+assert tenant_b.get(f"/api/inventory/{item_b.json()['id']}/movements").json()
+assert client.get(f"/api/inventory/{item_b.json()['id']}/movements").json()==[]
+
+person_b=tenant_b.post("/api/people",headers=headers_b,json={
+    "name":"Tenant B Private Volunteer","role":"Volunteer","skills":"Packing",
+})
+assert person_b.status_code==200,person_b.text
+shift_b=tenant_b.post("/api/shifts",headers=headers_b,json={
+    "person_id":person_b.json()["id"],"title":"Private shift","shift_date":"2026-12-11",
+    "start_time":"09:00","end_time":"12:00",
+})
+assert shift_b.status_code==200,shift_b.text
+donor_b=tenant_b.post("/api/donors",headers=headers_b,json={"name":"Tenant B Private Donor","amount":25})
+assert donor_b.status_code==200,donor_b.text
+message_b=tenant_b.post("/api/messages/drafts",headers=headers_b,json={
+    "kind":"Email","recipient":"fictional@example.invalid","subject":"Tenant B private","body":"Fictional test only",
+})
+assert message_b.status_code==200,message_b.text
+assert all(row["name"]!="Tenant B Private Volunteer" for row in client.get("/api/people").json())
+assert all(row["person_id"]!=person_b.json()["id"] for row in client.get("/api/shifts").json())
+assert all(row["name"]!="Tenant B Private Donor" for row in client.get("/api/donors").json())
+assert all(row["subject"]!="Tenant B private" for row in client.get("/api/messages").json())
+assert all(row["email"]!="tenant-b-admin@postgres-qa.local" for row in client.get("/api/admin/audit").json())
 
 person=client.post("/api/people",headers=headers,json={
     "name":"PostgreSQL QA Volunteer","role":"Volunteer","skills":"Packing",

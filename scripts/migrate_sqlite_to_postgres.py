@@ -21,6 +21,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 TABLES = (
+    "organizations",
     "users",
     "requests",
     "inventory",
@@ -48,6 +49,15 @@ def _ensure_target_schema(database_url: str) -> None:
     if main.DATABASE_URL != database_url:
         raise RuntimeError("The imported application is configured for a different DATABASE_URL.")
     main.init()
+
+
+def _set_target_rls(target, enabled: bool) -> None:
+    """Temporarily disable RLS inside the migration transaction for complete preflight/import."""
+    for table in TABLES[1:]:
+        target.execute(sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        target.execute(sql.SQL("ALTER TABLE {} " + ("ENABLE" if enabled else "DISABLE") + " ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        if enabled:
+            target.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
 
 
 def _source_metadata(source: sqlite3.Connection) -> tuple[dict[str, list[str]], dict[str, int]]:
@@ -123,6 +133,7 @@ def migrate_sqlite_to_postgres(
         source_columns, source_counts = _source_metadata(source)
 
         with psycopg.connect(database_url, row_factory=dict_row) as target:
+            _set_target_rls(target, False)
             target_columns: dict[str, list[str]] = {}
             for table in TABLES:
                 result = target.execute(
@@ -141,11 +152,16 @@ def migrate_sqlite_to_postgres(
                     sql.SQL("SELECT COUNT(*) AS n FROM {}").format(sql.Identifier(table))
                 ).fetchone()["n"]
                 if count:
+                    if table == "organizations" and count == 1:
+                        default_org = target.execute("SELECT COUNT(*) AS n FROM organizations WHERE slug='harborlight-default'").fetchone()["n"]
+                        if default_org == 1:
+                            continue
                     raise ValueError(
                         f"Target table {table} is not empty ({count} row(s)); migration refused."
                     )
 
             if dry_run:
+                _set_target_rls(target, True)
                 return {
                     "status": "dry_run",
                     "source": str(source_path),
@@ -153,8 +169,13 @@ def migrate_sqlite_to_postgres(
                     "total_rows": sum(source_counts.values()),
                 }
 
+            if not dry_run:
+                target.execute("DELETE FROM organizations WHERE slug='harborlight-default'")
+            default_org_row = source.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
+            default_org_id = default_org_row[0] if default_org_row else None
             for table in TABLES:
                 columns = source_columns[table]
+                org_index = columns.index("org_id") if "org_id" in columns else None
                 insert = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
                     sql.Identifier(table),
                     sql.SQL(", ").join(map(sql.Identifier, columns)),
@@ -162,6 +183,8 @@ def migrate_sqlite_to_postgres(
                 )
                 cursor = source.execute(f'SELECT * FROM "{table}"')
                 while rows := cursor.fetchmany(BATCH_SIZE):
+                    if org_index is not None and default_org_id is not None:
+                        rows = [tuple(default_org_id if value is None and index == org_index else value for index, value in enumerate(row)) for row in rows]
                     target.cursor().executemany(insert, rows)
 
             target.execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -188,6 +211,7 @@ def migrate_sqlite_to_postgres(
                     ).format(sql.Identifier(table)),
                     (table,),
                 )
+            _set_target_rls(target, True)
 
         source_hash = hashlib.sha256(source_path.read_bytes()).hexdigest()
         manifest = {

@@ -1,7 +1,8 @@
 """Create an encrypted, consistent PostgreSQL backup of Harborlight.
 
 Environment:
-  DATABASE_URL              PostgreSQL connection string
+  BACKUP_DATABASE_URL       PostgreSQL backup-role connection string (preferred)
+  DATABASE_URL              Application PostgreSQL connection string (fallback)
   BACKUP_ENCRYPTION_KEY     Fernet key; keep it separate from backup files
 
 Usage:
@@ -82,7 +83,7 @@ def create_pg_backup(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create an encrypted PostgreSQL backup.")
     parser.add_argument("--output", required=True, help="Output .enc backup file path")
-    parser.add_argument("--database-url", default=os.environ.get("DATABASE_URL", ""), help="PostgreSQL URL")
+    parser.add_argument("--database-url", default=os.environ.get("BACKUP_DATABASE_URL", os.environ.get("DATABASE_URL", "")), help="PostgreSQL backup-role URL (defaults to BACKUP_DATABASE_URL, then DATABASE_URL)")
     parser.add_argument("--overwrite", action="store_true", help="Replace an existing backup file")
     args = parser.parse_args()
 

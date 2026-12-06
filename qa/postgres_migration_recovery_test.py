@@ -19,7 +19,7 @@ from cryptography.fernet import Fernet
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.backup_db import create_backup
-from scripts.migrate_sqlite_to_postgres import TABLES, migrate_sqlite_to_postgres, validate_encrypted_source_backup
+from scripts.migrate_sqlite_to_postgres import TABLES, _ensure_target_schema, migrate_sqlite_to_postgres, validate_encrypted_source_backup
 from scripts.pg_backup import create_pg_backup
 from scripts.pg_restore import restore_pg_backup
 
@@ -94,18 +94,31 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
         )
 
 
+def set_rls(db, enabled: bool) -> None:
+    for table in TABLES[1:]:
+        db.execute(sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        db.execute(sql.SQL("ALTER TABLE {} " + ("ENABLE" if enabled else "DISABLE") + " ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        if enabled:
+            db.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+
+
 def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
+        set_rls(db, False)
         for table in reversed(TABLES):
             db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
+        set_rls(db, True)
 
 
 def counts(url: str) -> dict[str, int]:
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
-        return {
+        set_rls(db, False)
+        result = {
             table: db.execute(sql.SQL("SELECT COUNT(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"]
             for table in TABLES
         }
+        set_rls(db, True)
+        return result
 
 
 def alternate_database_url(url: str, database: str) -> str:
@@ -117,7 +130,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
     key = Fernet.generate_key().decode("ascii")
     os.environ["BACKUP_ENCRYPTION_KEY"] = key
     backup = temp / "harborlight-postgres-test.enc"
-    create_pg_backup(url, backup, pg_dump_bin=os.getenv('PG_DUMP_BIN', 'pg_dump'))
+    create_pg_backup(os.getenv("BACKUP_DATABASE_URL", url), backup, pg_dump_bin=os.getenv("PG_DUMP_BIN", "pg_dump"))
     assert backup.is_file() and backup.stat().st_size > 0
     assert b"PGDMP" not in backup.read_bytes()
 
@@ -131,10 +144,11 @@ def verify_backup_restore(url: str, temp: Path) -> None:
         restore_pg_backup(backup, restore_url, confirm=True, pg_restore_bin=os.getenv('PG_RESTORE_BIN', 'pg_restore'))
         assert counts(restore_url) == counts(url)
         with psycopg.connect(restore_url, row_factory=psycopg.rows.dict_row) as restored:
+            restored.execute("SELECT set_config('app.current_org_id','1',true)")
             item = restored.execute("SELECT quantity FROM inventory WHERE id=43").fetchone()
             assert item["quantity"] == 7, item
             next_id = restored.execute(
-                "INSERT INTO donors(name) VALUES('Sequence verification') RETURNING id"
+                "INSERT INTO donors(name,org_id) VALUES('Sequence verification',1) RETURNING id"
             ).fetchone()["id"]
             assert next_id > 45, next_id
     finally:
@@ -144,6 +158,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
 
 def main() -> None:
     url = require_disposable_target()
+    _ensure_target_schema(url)
     clear_target(url)
     with tempfile.TemporaryDirectory(prefix="harborlight-migration-qa-") as directory:
         temp = Path(directory)
@@ -154,7 +169,7 @@ def main() -> None:
             raise AssertionError("Invalid source data should fail PostgreSQL type validation.")
         except psycopg.DataError:
             pass
-        assert sum(counts(url).values()) == 0, "Failed migration left partial rows in PostgreSQL."
+        assert counts(url) == {"organizations": 1, **{table: 0 for table in TABLES if table != "organizations"}}, "Failed migration left partial rows in PostgreSQL."
 
         source = temp / "source.sqlite"
         create_source(source)
@@ -174,24 +189,25 @@ def main() -> None:
             source_db.execute("UPDATE requests SET name='Migration Test Household' WHERE id=42")
         validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
         dry_run = migrate_sqlite_to_postgres(source, url, dry_run=True)
-        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == 10, dry_run
+        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == len(TABLES), dry_run
         manifest = temp / "migration-manifest.json"
         result = migrate_sqlite_to_postgres(source, url, manifest_path=manifest)
-        assert result["total_rows"] == 10, result
+        assert result["total_rows"] == len(TABLES), result
         assert manifest.is_file()
         assert counts(url) == {table: 1 for table in TABLES}
         with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
+            db.execute("SELECT set_config('app.current_org_id','1',true)")
             assert db.execute("SELECT name FROM requests WHERE id=42").fetchone()["name"] == "Migration Test Household"
             assert db.execute("SELECT person_id FROM shifts WHERE id=48").fetchone()["person_id"] == 44
             assert db.execute("SELECT item_id FROM movements WHERE id=47").fetchone()["item_id"] == 43
-            next_id = db.execute("INSERT INTO donors(name) VALUES('Sequence verification') RETURNING id").fetchone()["id"]
+            next_id = db.execute("INSERT INTO donors(name,org_id) VALUES('Sequence verification',1) RETURNING id").fetchone()["id"]
             assert next_id > 45, next_id
         try:
             migrate_sqlite_to_postgres(source, url)
             raise AssertionError("A second migration into a non-empty target must be refused.")
         except ValueError as exc:
             assert "not empty" in str(exc)
-        assert sum(counts(url).values()) == 11
+        assert sum(counts(url).values()) == len(TABLES) + 1
         verify_backup_restore(url, temp)
 
     print("PASS PostgreSQL migration/recovery: dry-run, source integrity, atomic rollback, all-table copy, relationships, sequence reset, non-empty target protection, encrypted pg_dump/pg_restore round-trip")
