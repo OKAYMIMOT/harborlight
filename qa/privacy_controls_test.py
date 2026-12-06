@@ -75,7 +75,7 @@ class PrivacyControlTests(unittest.TestCase):
         self.assertNotIn("555-010-0199", audit[0]["detail"])
         self.assertTrue(main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"])
 
-    def test_redaction_is_not_replayable(self):
+    def test_z_redaction_is_not_replayable(self):
         response = self.client.post(f"/api/admin/privacy/requests/{self.request_id}/redact", json={
             "confirm": True, "verification_reference": "verified-case-ref-2026-001"
         })
