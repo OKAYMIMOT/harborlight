@@ -20,22 +20,22 @@ These are code capabilities, not evidence that AWS has been provisioned or that 
 Use an authorized AWS administrator session and the Terraform instructions in \`infra/aws/terraform/README.md\`.
 
 - Review the AWS region, unique bucket name, backup prefix, and retention values.
-- Apply the private versioned S3 bucket, dedicated rotating KMS key, and least-privilege backup policy.
+- Apply the private versioned S3 bucket, dedicated rotating KMS key, and separate least-privilege backup and restore policies.
 - Do not commit Terraform state, plan files, credentials, or encryption keys.
 - The Terraform policy now includes version-list permission scoped to the backup prefix so the restore drill can select a specific object version.
 
-The Terraform module creates the storage foundation and IAM policy, not a GitHub Actions role or an application hosting identity.
+The Terraform module creates the storage foundation and separate IAM policies, not GitHub Actions roles or an application hosting identity.
 
-### 2. Create a dedicated GitHub Actions OIDC role
+### 2. Create dedicated GitHub Actions OIDC roles
 
-Create or use the AWS GitHub Actions OIDC provider. Create a dedicated role for this repository's backup workflow and attach the generated \`HarborlightS3BackupRuntime\` policy.
+Create or use the AWS GitHub Actions OIDC provider. Create two dedicated roles: the backup workflow role receives only the backup_workflow_iam_policy_arn output; the restore-drill role receives only the restore_workflow_iam_policy_arn output. The restore policy is read-only and cannot upload or delete backup objects.
 
 Restrict the trust policy to:
 
 - Audience: \`sts.amazonaws.com\`
 - Subject: \`repo:OKAYMIMOT/harborlight:ref:refs/heads/main\`
 
-Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The role should only be assumable by the protected main-branch workflow.
+Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The roles should only be assumable from the main branch. Configure GitHub branch protection so changes to workflow definitions require reviewed pull requests and passing checks; verify the protection settings in the repository before enabling either role.
 
 ### 3. Configure GitHub repository variables
 
@@ -55,7 +55,8 @@ Keep \`BACKUP_AUTOMATION_ENABLED\` false until every prerequisite and a manual b
 
 | Secret | Purpose |
 |---|---|
-| \`AWS_BACKUP_ROLE_ARN\` | Dedicated OIDC role ARN |
+| \`AWS_BACKUP_ROLE_ARN\` | Dedicated OIDC role ARN for backup upload/read-back only |
+| \`AWS_RESTORE_ROLE_ARN\` | Separate read-only OIDC role ARN for isolated restore drills |
 | \`BACKUP_DATABASE_URL\` | PostgreSQL connection string for a dedicated read-only backup database role |
 | \`BACKUP_ENCRYPTION_KEY\` | Fernet key used to encrypt/decrypt the backup payload |
 
@@ -84,7 +85,7 @@ It:
 5. Restores it into a disposable PostgreSQL 16 service inside the GitHub Actions job.
 6. Verifies the organizations, requests, inventory tables, and every organization's audit chain.
 
-The workflow never connects to the production database. It does not replace a production restore runbook or an operator-led recovery exercise. Run it after the first successful scheduled backup, after schema migrations that change backup/restore behavior, and on a recurring schedule approved by the organization.
+The restore workflow assumes AWS_RESTORE_ROLE_ARN, whose IAM policy is read-only and does not grant object upload or deletion. The workflow never connects to the production database. It does not replace a production restore runbook or an operator-led recovery exercise. Run it after the first successful scheduled backup, after schema migrations that change backup/restore behavior, and on a recurring schedule approved by the organization.
 
 ## Operations status endpoint
 
