@@ -72,7 +72,7 @@ recovery_confirm=recovery_client.post(
 assert recovery_confirm.status_code==200,recovery_confirm.text
 with psycopg.connect(os.environ["SCHEMA_MIGRATION_DATABASE_URL"]) as migration:
     org_slug=migration.execute(
-        "SELECT slug FROM organizations WHERE id=%s",(recovery_user["org_id"] if "org_id" in recovery_user else main.DEFAULT_ORG_ID,)
+        "SELECT slug FROM organizations WHERE id=%s",(main.DEFAULT_ORG_ID,)
     ).fetchone()[0]
 recovery_result=recover_admin_mfa(
     os.environ["SCHEMA_MIGRATION_DATABASE_URL"],
