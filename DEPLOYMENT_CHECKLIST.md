@@ -50,7 +50,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
 - [x] Add administrator-only email delivery for approved drafts, verified recipient opt-in/opt-out records, hashed consent identifiers, and SMTP acceptance logging. SMS, bounce/webhook processing, and self-service unsubscribe remain unimplemented.
 - [x] Add database readiness and administrator operations-status endpoints, a daily encrypted S3 backup workflow (disabled by default), and a manual restore drill into disposable PostgreSQL with audit-chain verification.
-- [ ] Provision AWS resources, configure separate GitHub OIDC backup and read-only restore roles plus repository variables/secrets, enable the scheduled workflow, and confirm successful backup runs.
+- [x] Define Terraform-managed GitHub OIDC federation with exact repository/branch trust and separate backup-write and restore-read roles; see `infra/aws/terraform/README.md`.
+- [ ] Provision the Terraform AWS resources in the chosen account, configure repository variables/secrets, enable the scheduled workflow, and confirm successful backup runs.
 - [ ] Provision the separate PostgreSQL backup LOGIN with BYPASSRLS and SELECT-only grants; verify it has no write, DDL, ownership, or inherited role privileges.
 - [ ] Run and document the isolated restore drill against a real S3 backup; establish failure alert ownership, offsite key escrow, retention review, and operational rollback procedures.
 - [ ] Reconcile the recovered original V2 archive against the reconstructed committed source and document any intentional differences.

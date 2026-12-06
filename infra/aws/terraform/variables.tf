@@ -49,3 +49,35 @@ variable "tags" {
     ManagedBy   = "Terraform"
   }
 }
+
+variable "github_repository" {
+  description = "Exact owner/repository allowed to assume the backup and restore roles."
+  type        = string
+  default     = "OKAYMIMOT/harborlight"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be an exact owner/repository pair."
+  }
+}
+
+variable "github_branch" {
+  description = "Exact branch allowed to assume the GitHub OIDC roles."
+  type        = string
+  default     = "main"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._/-]+$", var.github_branch)) && !startswith(var.github_branch, "/") && !endswith(var.github_branch, "/")
+    error_message = "github_branch must be a valid branch name without a refs/ prefix."
+  }
+}
+
+variable "backup_role_name" {
+  description = "IAM role name assumed only by the scheduled Harborlight backup workflow."
+  type        = string
+  default     = "HarborlightGitHubBackup"
+}
+
+variable "restore_role_name" {
+  description = "IAM role name assumed only by the Harborlight restore-drill workflow."
+  type        = string
+  default     = "HarborlightGitHubRestore"
+}
