@@ -206,7 +206,7 @@ def main() -> None:
             raise AssertionError("A second migration into a non-empty target must be refused.")
         except ValueError as exc:
             assert "not empty" in str(exc)
-        assert sum(counts(url).values()) == 11
+        assert sum(counts(url).values()) == len(TABLES) + 1
         verify_backup_restore(url, temp)
 
     print("PASS PostgreSQL migration/recovery: dry-run, source integrity, atomic rollback, all-table copy, relationships, sequence reset, non-empty target protection, encrypted pg_dump/pg_restore round-trip")
