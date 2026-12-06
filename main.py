@@ -212,7 +212,8 @@ def _backfill_audit_chain():
                     if row["entry_hash"] is None or row["previous_hash"]!=previous_hash:
                         c.execute("UPDATE audit_log SET previous_hash=?,entry_hash=? WHERE id=?",(previous_hash,digest,row["id"]))
                     previous_hash=digest
-    _current_org_id.set(DEFAULT_ORG_ID)
+        finally:
+            _current_org_id.reset(token)
 
 def _install_audit_guards():
     with connect() as c:
