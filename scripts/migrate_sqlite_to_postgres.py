@@ -197,6 +197,22 @@ def main_cli() -> int:
             parser.error("A real migration requires --confirm.")
         if not args.backup_file or not Path(args.backup_file).is_file() or Path(args.backup_file).stat().st_size == 0:
             parser.error("A non-empty encrypted --backup-file is required before migration.")
+        from scripts.restore_db import read_backup, validate_database
+        backup_key = os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip().encode("ascii", "ignore")
+        if not backup_key:
+            parser.error("BACKUP_ENCRYPTION_KEY is required to verify the encrypted source backup.")
+        try:
+            with tempfile.TemporaryDirectory(prefix="harborlight-migration-backup-check-") as directory:
+                verified_backup = Path(directory) / "verified-source.sqlite"
+                verified_backup.write_bytes(read_backup(Path(args.backup_file), backup_key))
+                validate_database(verified_backup)
+                with sqlite3.connect(args.source) as source_db, sqlite3.connect(verified_backup) as backup_db:
+                    _, source_counts = _source_metadata(source_db)
+                    _, backup_counts = _source_metadata(backup_db)
+                    if source_counts != backup_counts:
+                        raise ValueError("Encrypted backup table counts do not match the migration source.")
+        except (OSError, ValueError) as exc:
+            parser.error("Pre-migration backup verification failed: " + str(exc))
     result = migrate_sqlite_to_postgres(
         args.source,
         args.database_url,
