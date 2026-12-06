@@ -363,6 +363,9 @@ def _verify_production_schema_and_role():
             raise RuntimeError("Production runtime role must not inherit membership in other PostgreSQL roles.")
         if c.execute("SELECT has_schema_privilege(current_user,current_schema(),'CREATE') AS allowed").fetchone()["allowed"]:
             raise RuntimeError("Production runtime role must not have CREATE privilege on the application schema.")
+        database_owner=c.execute("SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()").fetchone()
+        if not database_owner or database_owner["owner"]==role["role"]:
+            raise RuntimeError("Production runtime role must not own the PostgreSQL database.")
         organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         if not organization:
             raise RuntimeError("Harborlight schema is not initialized; run scripts/initialize_schema.py with the migration role.")
@@ -390,10 +393,15 @@ def _verify_production_schema_and_role():
         if not c.execute("""SELECT 1 FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
                 WHERE r.relname='audit_log' AND t.tgname='audit_log_no_mutation' AND NOT t.tgisinternal""").fetchone():
             raise RuntimeError("Production audit append-only trigger is missing; initialize schema with the migration role.")
-        sequence_rows=c.execute("SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema=current_schema()").fetchall()
+        sequence_rows=c.execute("""SELECT sequence_name FROM information_schema.sequences
+            WHERE sequence_schema=current_schema()""").fetchall()
         for sequence in sequence_rows:
             if not c.execute("SELECT has_sequence_privilege(current_user,%s,'USAGE') AS allowed",(sequence["sequence_name"],)).fetchone()["allowed"]:
                 raise RuntimeError("Production runtime role is missing sequence USAGE on "+sequence["sequence_name"]+".")
+            sequence_owner=c.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
+                WHERE relname=%s AND relkind='S' AND relnamespace=current_schema()::regnamespace""",(sequence["sequence_name"],)).fetchone()
+            if sequence_owner and sequence_owner["owner"]==role["role"]:
+                raise RuntimeError("Production runtime role must not own sequence "+sequence["sequence_name"]+".")
     organizations=query("SELECT id FROM organizations ORDER BY id")
     for organization in organizations:
         token=_current_org_id.set(organization["id"])
