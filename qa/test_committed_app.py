@@ -139,6 +139,57 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertEqual(self.client.patch(f"/api/providers/{pid}",json={"active":False}).status_code,200)
         self.assertEqual(self.client.post(f"/api/requests/{rid}/referrals",json={"provider_id":pid}).status_code,400)
 
+
+    def test_provider_followup_and_privacy_safe_email_draft(self):
+        case=self.client.post("/api/requests",json={"name":"QA Private Person","email":"private-person@example.test","need":"Food assistance"})
+        self.assertEqual(case.status_code,200,case.text)
+        rid=case.json()["id"]
+        provider=self.client.post("/api/providers",json={
+            "name":"QA Follow-up Provider","contact_email":"provider-contact@example.test",
+            "services":"Food assistance"
+        })
+        self.assertEqual(provider.status_code,200,provider.text)
+        referral=self.client.post(f"/api/requests/{rid}/referrals",json={"provider_id":provider.json()["id"]})
+        self.assertEqual(referral.status_code,200,referral.text)
+        refid=referral.json()["id"]
+        sent=self.client.patch(f"/api/referrals/{refid}",json={"status":"Sent","referral_method":"Email"})
+        self.assertEqual(sent.status_code,200,sent.text)
+        scheduled=self.client.post(f"/api/referrals/{refid}/follow-ups",json={
+            "follow_up_at":"2026-12-01","channel":"Phone","notes":"Call provider main line."
+        })
+        self.assertEqual(scheduled.status_code,200,scheduled.text)
+        tasks=self.client.get("/api/provider-followups?status=open")
+        self.assertEqual(tasks.status_code,200,tasks.text)
+        self.assertTrue(any(x["id"]==scheduled.json()["id"] for x in tasks.json()))
+        completed=self.client.patch(f"/api/provider-followups/{scheduled.json()['id']}",json={
+            "status":"Completed","outcome":"Provider confirmed referral was received; response pending."
+        })
+        self.assertEqual(completed.status_code,200,completed.text)
+        self.assertEqual(completed.json()["status"],"Completed")
+        draft=self.client.post(f"/api/referrals/{refid}/communications/draft",json={})
+        self.assertEqual(draft.status_code,200,draft.text)
+        self.assertEqual(draft.json()["status"],"Draft")
+        self.assertFalse(draft.json().get("sent",False))
+        logs=self.client.get(f"/api/referrals/{refid}/communications")
+        self.assertEqual(logs.status_code,200,logs.text)
+        self.assertEqual(len(logs.json()),1)
+        self.assertEqual(logs.json()[0]["message_status"],"Draft")
+        messages=self.client.get("/api/messages")
+        message=next(x for x in messages.json() if x["id"]==draft.json()["message_id"])
+        self.assertNotIn("QA Private Person",message["body"])
+        self.assertNotIn("private-person@example.test",message["body"])
+        self.assertIn("intentionally excludes beneficiary",message["body"])
+
+    def test_provider_followup_validation(self):
+        case=self.client.post("/api/requests",json={"name":"QA Follow-up Validation","need":"Housing support"})
+        provider=self.client.post("/api/providers",json={"name":"QA Housing Provider","contact_email":"housing@example.test","services":"Housing support"})
+        referral=self.client.post(f"/api/requests/{case.json()['id']}/referrals",json={"provider_id":provider.json()["id"]})
+        refid=referral.json()["id"]
+        self.assertEqual(self.client.post(f"/api/referrals/{refid}/follow-ups",json={"follow_up_at":"bad-date","channel":"Phone"}).status_code,400)
+        self.assertEqual(self.client.post(f"/api/referrals/{refid}/follow-ups",json={"follow_up_at":"2026-12-10","channel":"Phone"}).status_code,409)
+        self.assertEqual(self.client.post(f"/api/referrals/{refid}/communications/draft",json={}).status_code,409)
+        self.assertEqual(self.client.patch("/api/provider-followups/99999",json={"status":"Completed","outcome":"No contact"}).status_code,404)
+
     def test_csv_export(self):
         r=self.client.get("/api/export/requests")
         self.assertEqual(r.status_code,200,r.text)
