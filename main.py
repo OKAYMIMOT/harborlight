@@ -370,11 +370,13 @@ def auth_security(request:Request):
     return {"mfa_enabled":bool(row and row["mfa_enabled"]),"session_idle_minutes":SESSION_IDLE_MINUTES,"session_hours":SESSION_HOURS}
 
 @app.post("/api/auth/mfa/setup")
-def auth_mfa_setup(request:Request):
+def auth_mfa_setup(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
     if not u:raise HTTPException(401,"Authentication required.")
-    row=one("SELECT mfa_enabled FROM users WHERE id=?",(u["uid"],))
-    if row and row["mfa_enabled"]:raise HTTPException(409,"MFA is already enabled. Disable it before creating a new setup.")
+    row=one("SELECT password_hash,mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):
+        raise HTTPException(400,"Current password is incorrect.")
+    if row["mfa_enabled"]:raise HTTPException(409,"MFA is already enabled. Disable it before creating a new setup.")
     secret=base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
     encrypted=_encrypt_mfa_secret(secret)
     run("UPDATE users SET mfa_pending_secret=? WHERE id=?",(encrypted,u["uid"]))
