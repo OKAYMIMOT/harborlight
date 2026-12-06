@@ -107,10 +107,11 @@ def main():
         backup_db_url=os.getenv("BACKUP_DATABASE_URL","").strip()
         app_db_url=os.getenv("DATABASE_URL","").strip()
         db_url=backup_db_url or app_db_url
-        if backup_db_url and not backup_db_url.startswith(("postgresql://","postgres://")):
-            raise ValueError("BACKUP_DATABASE_URL must be a PostgreSQL connection string.")
+        if db_url and not db_url.startswith(("postgresql://","postgres://")):
+            variable = "BACKUP_DATABASE_URL" if backup_db_url else "DATABASE_URL"
+            raise ValueError(f"{variable} must be a PostgreSQL connection string; use DATABASE_PATH for SQLite backups.")
         def _run_backup(target: Path):
-            if db_url.startswith(("postgresql://","postgres://")):
+            if db_url:
                 create_pg_backup(db_url,target)
             else:
                 create_backup(Path(os.environ["DATABASE_PATH"]),target)
