@@ -200,7 +200,6 @@ def migrate_sqlite_to_postgres(
                         f"source={source_counts[table]}, target={count}"
                     )
 
-            _set_target_rls(target, True)
             for table in TABLES:
                 if "id" not in source_columns[table]:
                     continue
@@ -212,6 +211,7 @@ def migrate_sqlite_to_postgres(
                     ).format(sql.Identifier(table)),
                     (table,),
                 )
+            _set_target_rls(target, True)
 
         source_hash = hashlib.sha256(source_path.read_bytes()).hexdigest()
         manifest = {
