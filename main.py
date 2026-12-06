@@ -32,8 +32,6 @@ LOGIN_RATE_LIMIT_LOCKOUT_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_
 LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET=os.getenv("LOGIN_RATE_LIMIT_SECRET",ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
-if APP_ENV=="production" and len(LOGIN_RATE_LIMIT_SECRET)<32:
-    raise RuntimeError("Production requires LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
 _current_org_id=contextvars.ContextVar("current_org_id",default=None)
 _auth_lookup=contextvars.ContextVar("auth_lookup",default=False)
@@ -43,6 +41,7 @@ if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
+    if len(LOGIN_RATE_LIMIT_SECRET)<32: raise RuntimeError("Production requires LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
