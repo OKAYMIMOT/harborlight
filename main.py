@@ -235,10 +235,11 @@ def init():
         c.execute("CREATE INDEX IF NOT EXISTS idx_referrals_followup ON referrals(org_id,status,follow_up_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_provider_followup_due ON provider_followup_tasks(org_id,status,follow_up_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_provider_communications_referral ON provider_communication_logs(org_id,referral_id,id)")
-        if DATABASE_URL:
-            for table in tenant_tables:
-                c.execute("ALTER TABLE "+table+" NO FORCE ROW LEVEL SECURITY")
-                c.execute("ALTER TABLE "+table+" DISABLE ROW LEVEL SECURITY")
+        # Never disable tenant RLS during application startup. Fresh schemas have
+        # RLS disabled until the policy installation below; already protected
+        # tables remain protected throughout a restart. Legacy backfills must be
+        # performed as an explicit, controlled migration rather than by briefly
+        # exposing every tenant table to unrestricted queries.
         for table in tenant_tables:
             columns={item[0] for item in c.execute("SELECT * FROM "+table+" LIMIT 0").description}
             if "org_id" not in columns:
