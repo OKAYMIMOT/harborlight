@@ -88,6 +88,57 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertIn("resources_distributed_7d",w.json()["data"])
         self.assertIn("urgent_open_requests",w.json()["data"])
 
+
+    def test_external_provider_referral_lifecycle(self):
+        case=self.client.post("/api/requests",json={"name":"QA Referral Case","need":"Food assistance","household":2})
+        self.assertEqual(case.status_code,200,case.text)
+        rid=case.json()["id"]
+        provider=self.client.post("/api/providers",json={
+            "name":"QA Community Food Network","contact_email":"referrals@example.test",
+            "services":"Food assistance groceries pantry","service_areas":"North district",
+            "eligibility":"Residents in service area; staff must verify current criteria."
+        })
+        self.assertEqual(provider.status_code,200,provider.text)
+        pid=provider.json()["id"]
+        matches=self.client.get(f"/api/providers/match/{rid}")
+        self.assertEqual(matches.status_code,200,matches.text)
+        self.assertEqual(matches.json()["matches"][0]["provider"]["id"],pid)
+        draft=self.client.post(f"/api/requests/{rid}/referrals",json={
+            "provider_id":pid,"follow_up_at":"2026-12-05","notes":"Share minimum necessary information only after authorization."
+        })
+        self.assertEqual(draft.status_code,200,draft.text)
+        refid=draft.json()["id"]
+        sent=self.client.patch(f"/api/referrals/{refid}",json={"status":"Sent","referral_method":"Phone"})
+        self.assertEqual(sent.status_code,200,sent.text)
+        accepted=self.client.patch(f"/api/referrals/{refid}",json={"status":"Accepted"})
+        self.assertEqual(accepted.status_code,200,accepted.text)
+        denied=self.client.patch(f"/api/referrals/{refid}",json={"status":"Completed","assistance_verified":False,"outcome_note":"Not verified"})
+        self.assertEqual(denied.status_code,400,denied.text)
+        complete=self.client.patch(f"/api/referrals/{refid}",json={
+            "status":"Completed","assistance_verified":True,
+            "outcome_note":"Staff confirmed the household received the referred food support."
+        })
+        self.assertEqual(complete.status_code,200,complete.text)
+        self.assertEqual(complete.json()["status"],"Completed")
+        history=self.client.get(f"/api/requests/{rid}/workflow")
+        self.assertEqual(history.status_code,200,history.text)
+        self.assertTrue(any("External referral completed" in event["event_type"] for event in history.json()["events"]))
+        self.assertEqual(len(self.client.get(f"/api/requests/{rid}/referrals").json()),1)
+
+    def test_provider_validation_and_referral_state_guards(self):
+        case=self.client.post("/api/requests",json={"name":"QA State Case","need":"Housing support"})
+        rid=case.json()["id"]
+        self.assertEqual(self.client.post("/api/providers",json={"name":"Missing services"}).status_code,400)
+        provider=self.client.post("/api/providers",json={"name":"QA Housing Support","services":"Housing support"})
+        pid=provider.json()["id"]
+        draft=self.client.post(f"/api/requests/{rid}/referrals",json={"provider_id":pid})
+        refid=draft.json()["id"]
+        self.assertEqual(self.client.patch(f"/api/referrals/{refid}",json={"status":"Completed","assistance_verified":True,"outcome_note":"Unverified shortcut"}).status_code,409)
+        self.assertEqual(self.client.patch(f"/api/referrals/{refid}",json={"status":"Sent","referral_method":"Email"}).status_code,200)
+        self.assertEqual(self.client.patch(f"/api/referrals/{refid}",json={"status":"Draft"}).status_code,409)
+        self.assertEqual(self.client.patch(f"/api/providers/{pid}",json={"active":False}).status_code,200)
+        self.assertEqual(self.client.post(f"/api/requests/{rid}/referrals",json={"provider_id":pid}).status_code,400)
+
     def test_csv_export(self):
         r=self.client.get("/api/export/requests")
         self.assertEqual(r.status_code,200,r.text)
