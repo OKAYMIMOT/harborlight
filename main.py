@@ -1194,10 +1194,14 @@ def send_approved_message(mid:int,request:Request):
 @app.get("/api/messages")
 def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m ORDER BY m.id DESC")
 @app.post("/api/messages/{mid}/approve")
-def approve_message(mid:int,payload:dict):
-    if not payload.get("approved_by"):raise HTTPException(400,"Approver identity is required.")
+def approve_message(mid:int,payload:dict,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and not user:
+        raise HTTPException(401,"Sign in before approving a message.")
+    approved_by=(user or {}).get("email") or str(payload.get("approved_by","")).strip()
+    if not approved_by:raise HTTPException(400,"Approver identity is required.")
     if not one("SELECT id FROM messages WHERE id=?",(mid,)):raise HTTPException(404,"Draft not found.")
-    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(payload["approved_by"],stamp(),mid))
+    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(approved_by,stamp(),mid))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
 def _require_privacy_admin(request):
     user=getattr(request.state,"user",None)
