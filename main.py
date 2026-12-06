@@ -155,6 +155,7 @@ def init():
         for column,definition in (
             ("mfa_secret","TEXT"),
             ("mfa_enabled","INTEGER NOT NULL DEFAULT 0"),
+            ("mfa_last_counter","INTEGER NOT NULL DEFAULT -1"),
             ("mfa_recovery_codes","TEXT NOT NULL DEFAULT '[]'"),
         ):
             if column not in user_columns:
@@ -271,17 +272,31 @@ def _totp_code(secret,at=None):
     value=(struct.unpack(">I",digest[offset:offset+4])[0]&0x7fffffff)%1000000
     return f"{value:06d}"
 
-def _verify_totp(secret,code):
+def _matching_totp_counter(secret,code):
     candidate=str(code or "").strip()
-    if not candidate.isdigit() or len(candidate)!=6:return False
+    if not candidate.isdigit() or len(candidate)!=6:return None
     now=time.time()
-    return any(hmac.compare_digest(_totp_code(secret,now+step*30),candidate) for step in (-1,0,1))
+    for step in (-1,0,1):
+        counter=int(now//30)+step
+        if hmac.compare_digest(_totp_code(secret,counter*30),candidate):return counter
+    return None
+
+def _verify_totp(secret,code):
+    return _matching_totp_counter(secret,code) is not None
 
 def _recovery_hash(code):
     return hashlib.sha256(str(code).strip().replace("-","").upper().encode()).hexdigest()
 
 def _consume_mfa_code(user_id,org_id,secret,recovery_json,code):
-    if _verify_totp(secret,code):return True
+    matched_counter=_matching_totp_counter(secret,code)
+    if matched_counter is not None:
+        org_token=_current_org_id.set(org_id)
+        try:
+            with connect() as c:
+                cur=c.execute("UPDATE users SET mfa_last_counter=? WHERE id=? AND mfa_last_counter<?",
+                              (matched_counter,user_id,matched_counter))
+                return cur.rowcount==1
+        finally:_current_org_id.reset(org_token)
     candidate=_recovery_hash(code)
     try:codes=json.loads(recovery_json or "[]")
     except (TypeError,ValueError):codes=[]
