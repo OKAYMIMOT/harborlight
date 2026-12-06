@@ -82,7 +82,7 @@ Restore validates Fernet authentication, SQLite integrity, and required tables. 
 ## Tests
 
 ```bash
-python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/migrate_sqlite_to_postgres.py scripts/pg_backup.py scripts/pg_restore.py
+python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py scripts/pg_backup.py scripts/pg_restore.py
 node --check static/app.js
 python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
