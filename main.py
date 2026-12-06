@@ -638,7 +638,7 @@ def auth_change_password(payload:dict,request:Request):
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
     new=str(payload.get("new_password",""))
     if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
-    run("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    run("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],));run("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),u["uid"]))
     r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
 @app.get("/api/admin/users")
 def admin_users(request:Request):
@@ -668,7 +668,9 @@ def admin_set_active(uid:int,payload:dict,request:Request):
         if not target:raise HTTPException(404,"User not found.")
         if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1").fetchone()["total"]<=1:raise HTTPException(400,"At least one active administrator must remain.")
         c.execute("UPDATE users SET active=? WHERE id=?",(int(active),uid))
-        if not active:c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+        if not active:
+            c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+            c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),uid))
         c.commit()
     return {"ok":True}
 @app.get("/api/admin/audit")
