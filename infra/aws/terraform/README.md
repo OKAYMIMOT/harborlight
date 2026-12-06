@@ -10,7 +10,7 @@ This module provisions the dedicated backup storage foundation only:
 
 It does **not** create a runtime IAM role because the correct trust relationship depends on the actual hosting platform/workload identity provider. The output IAM policy must be attached to a dedicated role whose trust policy is restricted to the exact service, account, and deployment identity. Do not attach it to an IAM user or a broad account principal.
 
-The policy also grants `s3:ListBucketVersions` only under the configured backup prefix so the isolated restore-drill workflow can select a precise S3 object version. For GitHub Actions scheduling, create a separate role with GitHub OIDC trust restricted to `repo:OKAYMIMOT/harborlight-nonprofit-ops:ref:refs/heads/main` and audience `sts.amazonaws.com`, then attach the generated policy. Do not reuse a production application role or static AWS access keys.
+The policy also grants `s3:ListBucketVersions` only under the configured backup prefix so the isolated restore-drill workflow can select a precise S3 object version. For GitHub Actions scheduling, create a separate role with GitHub OIDC trust restricted to `repo:OKAYMIMOT/harborlight:ref:refs/heads/main` and audience `sts.amazonaws.com`, then attach the generated policy. Do not reuse a production application role or static AWS access keys.
 
 ## Apply
 
