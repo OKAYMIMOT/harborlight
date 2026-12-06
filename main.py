@@ -147,23 +147,28 @@ async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
     if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
-        session=one("SELECT s.*,u.email,u.role,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        lookup_token=_auth_lookup.set(True)
+        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        finally: _auth_lookup.reset(lookup_token)
         if not session or not session["active"] or session["expires"]<time.time():
             return JSONResponse({"detail":"Authentication required"},401,headers={"Cache-Control":"no-store"})
         if request.method in ("POST","PUT","PATCH","DELETE"):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
-        user={"uid":session["user_id"],"email":session["email"],"role":session["role"]}; request.state.user=user
+        user={"uid":session["user_id"],"email":session["email"],"role":session["role"],"org_id":session["org_id"]}; request.state.user=user
     ctx=_current_user_id.set(user["uid"] if user else None)
+    org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
     try:
         response=await call_next(request)
         audited_read = request.method=="GET" and path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests")
         audited_write = request.method in ("POST","PUT","PATCH","DELETE")
         if user and response.status_code<400 and (audited_read or audited_write):
             with connect() as c:
-                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at) VALUES(?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp())); c.commit()
-    finally:_current_user_id.reset(ctx)
+                c.execute("INSERT INTO audit_log(user_id,action,detail,created_at,org_id) VALUES(?,?,?,?,?)",(user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp(),user["org_id"])); c.commit()
+    finally:
+        _current_user_id.reset(ctx)
+        _current_org_id.reset(org_ctx)
     response.headers["X-Content-Type-Options"]="nosniff"; response.headers["X-Frame-Options"]="DENY"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
@@ -177,11 +182,15 @@ def auth_login(payload:dict,request:Request):
     ip=request.client.host if request.client else "unknown"
     attempts=[x for x in _login_attempts.get(ip,[]) if time.time()-x<900]
     if len(attempts)>=8:raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
-    user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
+    lookup_token=_auth_lookup.set(True)
+    try: user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
+    finally: _auth_lookup.reset(lookup_token)
     if not user or not password_ok(password,user["password_hash"]):
         attempts.append(time.time());_login_attempts[ip]=attempts; raise HTTPException(401,"Email or password is incorrect.")
     _login_attempts.pop(ip,None); token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
-    run("INSERT INTO sessions(token_hash,user_id,expires,csrf) VALUES(?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf))
+    org_token=_current_org_id.set(user["org_id"])
+    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id) VALUES(?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf,user["org_id"]))
+    finally: _current_org_id.reset(org_token)
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -190,7 +199,9 @@ def auth_login(payload:dict,request:Request):
 def auth_me(request:Request):
     if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
-    u=one("SELECT s.csrf,s.expires,u.email,u.role,u.active FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    lookup_token=_auth_lookup.set(True)
+    try: u=one("SELECT s.csrf,s.expires,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    finally: _auth_lookup.reset(lookup_token)
     if not u or not u["active"] or u["expires"]<time.time():return {"authenticated":False}
     return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
 @app.post("/api/auth/logout")
@@ -221,7 +232,7 @@ def admin_create_user(payload:dict,request:Request):
     if "@" not in email or len(email)>254:raise HTTPException(400,"Valid email required.")
     if not 12<=len(pw)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
     if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
-    try:uid=run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(email,password_hash(pw),role))
+    try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,u["org_id"] if u else DEFAULT_ORG_ID))
     except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
 @app.patch("/api/admin/users/{uid}/active")
@@ -271,7 +282,7 @@ def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC
 @app.post("/api/requests")
 def add_request(x:Intake):
     ref="HL-"+secrets.token_hex(3).upper(); t=stamp()
-    rid=run("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,t,t))
+    rid=run("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,t,t,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 @app.patch("/api/requests/{rid}")
 def update_request(rid:int,payload:dict):
@@ -286,8 +297,8 @@ def update_request(rid:int,payload:dict):
 def get_inventory():return query("SELECT * FROM inventory ORDER BY name")
 @app.post("/api/inventory")
 def add_item(x:Item):
-    iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp()))
-    if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at) VALUES(?,?,?,?)",(iid,x.quantity,"Opening balance",stamp()))
+    iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
+    if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at,org_id) VALUES(?,?,?,?,?)",(iid,x.quantity,"Opening balance",stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.post("/api/inventory/{iid}/movement")
 def movement(iid:int,x:Movement):
@@ -299,7 +310,7 @@ def movement(iid:int,x:Movement):
         if not item:raise HTTPException(404,"Inventory item not found.")
         if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
-        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at) VALUES(?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp())); c.commit()
+        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),_current_org_id.get() or DEFAULT_ORG_ID)); c.commit()
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.get("/api/inventory/{iid}/movements")
 def movements(iid:int):return query("SELECT * FROM movements WHERE item_id=? ORDER BY id DESC",(iid,))
@@ -307,7 +318,7 @@ def movements(iid:int):return query("SELECT * FROM movements WHERE item_id=? ORD
 def get_people():return query("SELECT * FROM people ORDER BY name")
 @app.post("/api/people")
 def add_person(x:Person):
-    pid=run("INSERT INTO people(name,role,email,phone,availability,skills) VALUES(?,?,?,?,?,?)",(x.name,x.role,x.email,x.phone,x.availability,x.skills))
+    pid=run("INSERT INTO people(name,role,email,phone,availability,skills,org_id) VALUES(?,?,?,?,?,?,?)",(x.name,x.role,x.email,x.phone,x.availability,x.skills,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM people WHERE id=?",(pid,))
 @app.get("/api/shifts")
 def get_shifts():return query("SELECT s.*,p.name person_name FROM shifts s LEFT JOIN people p ON p.id=s.person_id ORDER BY shift_date,start_time")
@@ -319,7 +330,7 @@ def add_shift(x:Shift):
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
     if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
     if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>?",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
-    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location) VALUES(?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location))
+    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,org_id) VALUES(?,?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
 @app.get("/api/donors")
 def get_donors():return query("SELECT * FROM donors ORDER BY last_gift DESC")
@@ -328,7 +339,7 @@ def add_donor(payload:dict):
     keys=("name","donor_type","email","phone","contribution","amount","last_gift","notes")
     if not payload.get("name"):raise HTTPException(400,"Donor name required.")
     vals=[payload.get(k,"" if k!="amount" else 0) for k in keys]
-    did=run("INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,notes) VALUES(?,?,?,?,?,?,?,?)",vals)
+    did=run("INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,notes,org_id) VALUES(?,?,?,?,?,?,?,?,?)",(*vals,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM donors WHERE id=?",(did,))
 @app.get("/api/report")
 def report():
@@ -382,7 +393,7 @@ def draft(payload:dict):
     return {"draft":"Hello,\n\nThank you for contacting our community pantry. A team member will review your message and follow up. This message does not confirm eligibility or guarantee services.\n\nThe Pantry Team","source":"local template","requires_human_approval":True}
 @app.post("/api/messages/drafts")
 def save_draft(x:Draft):
-    mid=run("INSERT INTO messages(kind,recipient,subject,body,created_at) VALUES(?,?,?,?,?)",(x.kind,x.recipient,x.subject,x.body,stamp()))
+    mid=run("INSERT INTO messages(kind,recipient,subject,body,created_at,org_id) VALUES(?,?,?,?,?,?)",(x.kind,x.recipient,x.subject,x.body,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
 @app.get("/api/messages")
 def get_messages():return query("SELECT * FROM messages ORDER BY id DESC")
