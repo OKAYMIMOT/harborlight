@@ -578,6 +578,7 @@ def auth_password_reset_request(payload:dict,request:Request):
             org_token=_current_org_id.set(user["org_id"])
             try:
                 with connect() as c:
+                    c.execute("DELETE FROM password_reset_tokens WHERE org_id=? AND (expires_at<? OR (used_at IS NOT NULL AND used_at<?))",(user["org_id"],now,now-604800))
                     c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(now,user["id"]))
                     c.execute("INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,used_at,created_at,org_id) VALUES(?,?,?,?,?,?)",
                               (user["id"],token_hash,now+1200,None,now,user["org_id"]))
