@@ -160,7 +160,7 @@ Primary security objectives:
 **Residual risks**
 - Verify branch protection/required checks, secret scanning, Dependabot alerts, and Actions permissions in repository settings. These settings could not be independently verified through the available repository integration.
 - Review/pin third-party Actions to immutable commit SHAs where operationally practical.
-- Add static analysis and dynamic application scanning; dependency audit alone is not a full SAST/DAST assessment.
+- Bandit static Python security analysis now runs in CI at medium severity and high confidence thresholds. Broader SAST/DAST coverage and independent penetration testing remain pending.
 - Review repository access, Actions secrets, environments, and deployment approvals before production.
 
 ## 5. Backup and recovery risks
