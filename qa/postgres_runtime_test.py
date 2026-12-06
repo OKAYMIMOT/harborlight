@@ -1,11 +1,14 @@
 """PostgreSQL runtime integration test; requires DATABASE_URL to a disposable test DB."""
 import os
+import sys
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 
 if not os.getenv("DATABASE_URL"):
     raise SystemExit("DATABASE_URL is required for the PostgreSQL integration test.")
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import main
 
 client=TestClient(main.app)
