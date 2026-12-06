@@ -20,7 +20,7 @@ These are code capabilities, not evidence that AWS has been provisioned or that 
 Use an authorized AWS administrator session and the Terraform instructions in \`infra/aws/terraform/README.md\`.
 
 - Review the AWS region, unique bucket name, backup prefix, and retention values.
-- Apply the private versioned S3 bucket, dedicated rotating KMS key, and least-privilege backup policy.
+- Apply the private versioned S3 bucket, dedicated rotating KMS key, and separate least-privilege backup and restore policies.
 - Do not commit Terraform state, plan files, credentials, or encryption keys.
 - The Terraform policy now includes version-list permission scoped to the backup prefix so the restore drill can select a specific object version.
 
@@ -28,7 +28,7 @@ The Terraform module creates the storage foundation and separate IAM policies, n
 
 ### 2. Create a dedicated GitHub Actions OIDC role
 
-Create or use the AWS GitHub Actions OIDC provider. Create two dedicated roles for this repository's workflows: attach the backup_workflow_iam_policy_arn output only to the backup role, and attach the restore_workflow_iam_policy_arn output only to the restore-drill role. The restore policy is read-only and cannot upload or delete backup objects.
+Create or use the AWS GitHub Actions OIDC provider. Create two dedicated roles: the backup workflow role receives only the backup_workflow_iam_policy_arn output; the restore-drill role receives only the restore_workflow_iam_policy_arn output. The restore policy is read-only and cannot upload or delete backup objects.
 
 Restrict the trust policy to:
 
@@ -36,8 +36,6 @@ Restrict the trust policy to:
 - Subject: \`repo:OKAYMIMOT/harborlight:ref:refs/heads/main\`
 
 Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The role should only be assumable by the protected main-branch workflow.
-
-Restrict both role trust policies to the same exact repository subject and audience described above. Only the backup role receives upload/read-back permissions; the restore role receives version-list, object-version read, and KMS decrypt permissions.
 
 ### 3. Configure GitHub repository variables
 
