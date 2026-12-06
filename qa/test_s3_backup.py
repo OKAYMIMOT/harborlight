@@ -29,6 +29,18 @@ class S3Tests(unittest.TestCase):
   c=self.client(); result=upload_verified(self.file,c,"private","harborlight/database","kms-arn")
   self.assertEqual(result["version_id"],"v1")
   self.assertEqual(c.upload_file.call_args.kwargs["ExtraArgs"]["ServerSideEncryption"],"aws:kms")
+ def test_valid_encrypted_sqlite_backup_is_accepted(self):
+  import sqlite3
+  database=Path(self.tmp.name)/"fixture.sqlite"
+  required=("organizations","requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+  with sqlite3.connect(database) as db:
+   for table in required:db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY)")
+  raw=database.read_bytes()
+  metadata={"format":"harborlight-sqlite-backup","version":1,"database_sha256":hashlib.sha256(raw).hexdigest(),"database_bytes":len(raw)}
+  payload=b"HARBORLIGHT-SQLITE-BACKUP-V1\n"+json.dumps(metadata,sort_keys=True).encode()+b"\n"+raw
+  self.file.write_bytes(Fernet(self.key).encrypt(payload))
+  result=upload_verified(self.file,self.client(),"private","harborlight/database","kms-arn")
+  self.assertEqual(result["version_id"],"v1")
  def test_plaintext_or_invalid_payload_is_rejected_before_upload(self):
   self.file.write_bytes(b"plaintext beneficiary database")
   c=self.client()
