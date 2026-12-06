@@ -10,33 +10,41 @@ class ContainerHealthcheckTests(unittest.TestCase):
     def test_healthy_database_readiness_returns_success(self):
         response = Mock()
         response.status = 200
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
+        connection = Mock()
+        connection.getresponse.return_value = response
         with patch.dict(os.environ, {"PORT": "8080"}), patch(
-            "scripts.container_healthcheck.urllib.request.urlopen", return_value=response
-        ) as urlopen:
+            "scripts.container_healthcheck.http.client.HTTPConnection",
+            return_value=connection,
+        ) as http_connection:
             self.assertEqual(main(), 0)
-        self.assertEqual(urlopen.call_args.args[0].full_url, "http://127.0.0.1:8080/api/health/ready")
-        self.assertEqual(urlopen.call_args.kwargs["timeout"], 3)
+        http_connection.assert_called_once_with("127.0.0.1", 8080, timeout=3)
+        connection.request.assert_called_once_with(
+            "GET", "/api/health/ready", headers={"Accept": "application/json"}
+        )
+        connection.close.assert_called_once()
 
     def test_unhealthy_status_returns_failure(self):
         response = Mock()
         response.status = 503
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
-        with patch("scripts.container_healthcheck.urllib.request.urlopen", return_value=response):
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with patch("scripts.container_healthcheck.http.client.HTTPConnection", return_value=connection):
             self.assertEqual(main(), 1)
+        connection.close.assert_called_once()
 
     def test_connection_failure_returns_failure(self):
-        with patch("scripts.container_healthcheck.urllib.request.urlopen", side_effect=OSError("offline")):
+        connection = Mock()
+        connection.request.side_effect = OSError("offline")
+        with patch("scripts.container_healthcheck.http.client.HTTPConnection", return_value=connection):
             self.assertEqual(main(), 1)
+        connection.close.assert_called_once()
 
     def test_invalid_port_fails_closed(self):
         with patch.dict(os.environ, {"PORT": "not-a-port"}), patch(
-            "scripts.container_healthcheck.urllib.request.urlopen"
-        ) as urlopen:
+            "scripts.container_healthcheck.http.client.HTTPConnection"
+        ) as http_connection:
             self.assertEqual(main(), 1)
-        urlopen.assert_not_called()
+        http_connection.assert_not_called()
 
 
 if __name__ == "__main__":
