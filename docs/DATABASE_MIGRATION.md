@@ -41,7 +41,7 @@ A DBA creates the login role with a unique password using an authorized PostgreS
 
     CREATE ROLE harborlight_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;
 
-Set its password interactively with psql's \\password harborlight_backup command. Do not put the password in SQL files, shell history, chat, or source control. Grant no role memberships to this login.
+Set its password interactively with psql's \password harborlight_backup command. Do not put the password in SQL files, shell history, chat, or source control. Grant no role memberships to this login.
 
 After the application schema exists, run the grant/verification script as the schema migration/table-owner role:
 
