@@ -10,7 +10,7 @@ function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTim
 function table(headers,rows){return '<div style="overflow:auto"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
 function panel(title,body,action=""){return '<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'}
 function metric(label,value,sub=""){return '<div class="card"><div class="label">'+label+'</div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></div>'}
-function openForm(title,fields,submit){$("#modal-content").innerHTML='<h2 id="modal-title">'+title+'</h2><form id="entry" class="fields">'+fields+'<div class="wide actions"><button>Save record</button></div></form>';$("#modal").showModal();$("#entry").onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await submit(d);$("#modal").close();toast("Saved");render()}catch(err){toast(err.message)}}}
+function openForm(title,fields,submit){$("#modal-content").innerHTML='<h2 id="modal-title">'+title+'</h2><form id="entry" class="fields">'+fields+'<div class="wide actions"><button>Save record</button></div></form>';if(!$("#modal").open)$("#modal").showModal();$("#entry").onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await submit(d);$("#modal").close();toast("Saved");render()}catch(err){toast(err.message)}}}
 const field=(name,label,type="text",wide=false)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'" required></label>';
 async function openWorkflow(id){
 try{
