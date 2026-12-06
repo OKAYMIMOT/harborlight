@@ -838,6 +838,58 @@ def approve_message(mid:int,payload:dict):
     if not one("SELECT id FROM messages WHERE id=?",(mid,)):raise HTTPException(404,"Draft not found.")
     run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(payload["approved_by"],stamp(),mid))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
+def _require_privacy_admin(request):
+    user=getattr(request.state,"user",None)
+    if AUTH_DISABLED:
+        return {"uid":None,"org_id":_current_org_id.get() or DEFAULT_ORG_ID,"role":"admin"}
+    if not user or user.get("role")!="admin":
+        raise HTTPException(403,"Administrator access required.")
+    return user
+
+@app.get("/api/admin/privacy/requests/{rid}/export")
+def privacy_export_request(rid:int,request:Request):
+    """Export one assistance record for a verified data-subject access request.
+
+    The caller is an administrator; identity verification and lawful disclosure
+    approval remain an organizational responsibility outside this endpoint.
+    """
+    _require_privacy_admin(request)
+    record=one("SELECT ref,name,phone,email,household,need,urgency,notes,status,assigned_to,created_at,updated_at,follow_up FROM requests WHERE id=?",(rid,))
+    if not record:
+        raise HTTPException(404,"Assistance request not found.")
+    return JSONResponse({"record_type":"assistance_request","exported_at":stamp(),"record":record},
+                        headers={"Cache-Control":"no-store","Pragma":"no-cache"})
+
+@app.post("/api/admin/privacy/requests/{rid}/redact")
+def privacy_redact_request(rid:int,payload:dict,request:Request):
+    """Remove direct beneficiary identifiers while retaining non-identifying operational metrics."""
+    user=_require_privacy_admin(request)
+    if payload.get("confirm") is not True:
+        raise HTTPException(400,"Explicit confirmation is required.")
+    verification_reference=str(payload.get("verification_reference","")).strip()
+    if not 8<=len(verification_reference)<=120:
+        raise HTTPException(400,"Provide an 8–120 character reference to the organization's identity-verification record.")
+    org_id=user.get("org_id") or _current_org_id.get() or DEFAULT_ORG_ID
+    verification_hash=hashlib.sha256(verification_reference.encode("utf-8")).hexdigest()
+    with connect() as c:
+        if not DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT id,ref,name,phone,email,notes,follow_up FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not row:
+            raise HTTPException(404,"Assistance request not found.")
+        if row["name"]=="Redacted individual" and not row["email"] and not row["phone"]:
+            raise HTTPException(409,"This assistance request has already been redacted.")
+        c.execute("""UPDATE requests
+            SET ref=?,name='Redacted individual',phone='',email='',notes='',follow_up='',updated_at=?
+            WHERE id=?""",("HL-REDACTED-"+str(rid),stamp(),rid))
+        append_audit_event(c,user.get("uid"),"PRIVACY_REDACT_ASSISTANCE_REQUEST",
+            "request_id="+str(rid)+"; verification_reference_sha256="+verification_hash,
+            stamp(),org_id)
+        c.commit()
+    return {"ok":True,"request_id":rid,"redacted_fields":["ref","name","phone","email","notes","follow_up"],
+            "retained_fields":["household","need","urgency","status","assigned_to","created_at","updated_at"],
+            "message":"Direct identifiers were redacted. Confirm any applicable legal, safeguarding, or records-retention hold before using this operation."}
+
 @app.get("/api/export/requests")
 def export_requests():
     data=query("SELECT ref,name,household,need,urgency,status,assigned_to,created_at FROM requests ORDER BY created_at DESC")
