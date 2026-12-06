@@ -5,3 +5,19 @@ __pycache__
 *.db
 .git
 qa/browser_preview
+
+# Exclude development, test, infrastructure state, and backup artifacts from the image.
+qa
+docs
+infra
+.env.example
+node_modules
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.terraform
+terraform.tfstate*
+backups
+*.enc
+*.dump
+*.sql
