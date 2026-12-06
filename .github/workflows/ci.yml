@@ -145,6 +145,7 @@ jobs:
           APP_ENV: production
           AUTH_DISABLED: 'false'
           COOKIE_SECURE: 'true'
+          MFA_REQUIRED_FOR_ADMINS: 'true'
           ADMIN_EMAIL: admin@postgres-qa.local
           # The PostgreSQL auth integration deliberately exercises password reset and changes this account's password.
           ADMIN_PASSWORD: PostgreSQL-Reset-Password-2026
