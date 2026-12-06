@@ -166,7 +166,7 @@ food=next(x for x in inventory if x["id"]==item_id)
 assert food["quantity"]==6 and food["reserved_quantity"]==0 and food["available_quantity"]==6,food
 workflow=staff.get(f"/api/requests/{rid}/workflow").json()
 events=[x["event_type"] for x in workflow["events"]]
-for expected in ("Intake received","Assessment recorded","Resources reserved","External referral drafted",
+for expected in ("Public intake received","Assessment recorded","Resources reserved","External referral drafted",
                  "External referral sent","External referral accepted","Provider follow-up scheduled",
                  "Provider follow-up completed","External referral completed","Fulfillment completed"):
     assert expected in events,(expected,events)
