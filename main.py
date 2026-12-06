@@ -28,6 +28,9 @@ ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
+_current_org_id=contextvars.ContextVar("current_org_id",default=None)
+_auth_lookup=contextvars.ContextVar("auth_lookup",default=False)
+DEFAULT_ORG_ID=None
 _login_attempts={}
 if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
@@ -56,7 +59,12 @@ class PostgresConnection:
         finally: self.raw.close()
 
 def connect():
-    if DATABASE_URL: return PostgresConnection(psycopg.connect(DATABASE_URL,row_factory=dict_row,connect_timeout=10))
+    if DATABASE_URL:
+        raw=psycopg.connect(DATABASE_URL,row_factory=dict_row,connect_timeout=10)
+        org_id=_current_org_id.get() or DEFAULT_ORG_ID
+        raw.execute("SELECT set_config('app.current_org_id', %s, false)",(str(org_id or ""),))
+        raw.execute("SELECT set_config('app.auth_lookup', %s, false)",("true" if _auth_lookup.get() else "false",))
+        return PostgresConnection(raw)
     c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
     return c
@@ -77,6 +85,7 @@ def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 def init():
     with connect() as c:
         schema = """
+        CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,created_at TEXT);
         CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
@@ -90,9 +99,32 @@ def init():
         """
         if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
         c.executescript(schema)
+        global DEFAULT_ORG_ID
+        organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
+        if not organization:
+            c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
+            organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
+        DEFAULT_ORG_ID=organization["id"]
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+        for table in tenant_tables:
+            columns={item[0] for item in c.execute("SELECT * FROM "+table+" LIMIT 0").description}
+            if "org_id" not in columns:
+                c.execute("ALTER TABLE "+table+(" ADD COLUMN org_id BIGINT" if DATABASE_URL else " ADD COLUMN org_id INTEGER"))
+            c.execute("UPDATE "+table+" SET org_id=? WHERE org_id IS NULL",(DEFAULT_ORG_ID,))
+            c.execute("CREATE INDEX IF NOT EXISTS idx_"+table+"_org_id ON "+table+"(org_id)")
+        if DATABASE_URL:
+            for table in tenant_tables:
+                c.execute("ALTER TABLE "+table+" ENABLE ROW LEVEL SECURITY")
+                policy="tenant_scope_"+table
+                c.execute("DROP POLICY IF EXISTS "+policy+" ON "+table)
+                if table in ("users","sessions"):
+                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT OR current_setting('app.auth_lookup', true) = 'true')"
+                else:
+                    expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
+                c.execute("CREATE POLICY "+policy+" ON "+table+" USING "+expression+" WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)")
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
-            c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",[
-            ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp()),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp())])
+            c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
+            ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
         c.commit()
 init()
 
@@ -107,7 +139,7 @@ def password_ok(password,encoded):
 
 if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
     initial=ADMIN_PASSWORD or secrets.token_urlsafe(20)
-    run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(ADMIN_EMAIL,password_hash(initial),"admin"))
+    run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
     print(f"Harborlight initial admin: {ADMIN_EMAIL}; temporary password: {initial}. Set ADMIN_PASSWORD and restart.")
 
 @app.middleware("http")
