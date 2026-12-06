@@ -73,6 +73,11 @@ with psycopg.connect(DATABASE_URL, row_factory=dict_row) as db:
         (BACKUP_ROLE, schema["schema"]),
     ).fetchone()["allowed"]:
         raise SystemExit("Backup role must not have CREATE privilege on the application schema.")
+    if db.execute(
+        "SELECT has_database_privilege(%s,%s,'CREATE') AS allowed",
+        (BACKUP_ROLE, schema["database"]),
+    ).fetchone()["allowed"]:
+        raise SystemExit("Backup role must not have CREATE privilege on the database.")
 
     objects = db.execute(
         """SELECT c.relname, c.relkind, pg_get_userbyid(c.relowner) AS owner
@@ -148,11 +153,17 @@ with psycopg.connect(DATABASE_URL, row_factory=dict_row) as db:
     forbidden_table_privileges = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     for obj in objects:
         if obj["relkind"] == "S":
-            if db.execute(
-                "SELECT has_sequence_privilege(%s,%s,'UPDATE') AS allowed",
+            if not db.execute(
+                "SELECT has_sequence_privilege(%s,%s,'SELECT') AS allowed",
                 (BACKUP_ROLE, obj["relname"]),
             ).fetchone()["allowed"]:
-                raise SystemExit("Backup role unexpectedly has sequence UPDATE privilege.")
+                raise SystemExit("Backup role is missing SELECT on sequence " + obj["relname"])
+            for privilege in ("USAGE", "UPDATE"):
+                if db.execute(
+                    "SELECT has_sequence_privilege(%s,%s,%s) AS allowed",
+                    (BACKUP_ROLE, obj["relname"], privilege),
+                ).fetchone()["allowed"]:
+                    raise SystemExit("Backup role unexpectedly has sequence " + privilege + " privilege.")
             continue
         for privilege in forbidden_table_privileges:
             if db.execute(
