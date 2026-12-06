@@ -36,6 +36,7 @@ MFA_REQUIRED_FOR_ADMINS=os.getenv("MFA_REQUIRED_FOR_ADMINS","false").lower()=="t
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
+PASSWORD_MIN_LENGTH=16 if APP_ENV=="production" else 12
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
 SESSION_IDLE_MINUTES=max(5,min(1440,int(os.getenv("SESSION_IDLE_MINUTES","60"))))
 LOGIN_RATE_LIMIT_WINDOW_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS","900")))
@@ -785,7 +786,7 @@ def auth_password_reset_confirm(payload:dict,request:Request):
     ip=request.client.host if request.client else "unknown"
     bucket=_login_bucket("password-reset-confirm-ip",ip)
     if _login_blocked(bucket):raise HTTPException(429,"Too many recovery attempts. Wait before trying again.")
-    if not 12<=len(new_password)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
+    if not PASSWORD_MIN_LENGTH<=len(new_password)<=200:raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
     if not 20<=len(raw_token)<=200:
         _record_login_failure(bucket,5)
         raise HTTPException(400,"Recovery link is invalid or expired.")
@@ -823,7 +824,7 @@ def auth_change_password(payload:dict,request:Request):
     row=one("SELECT password_hash FROM users WHERE id=?",(u["uid"],))
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
     new=str(payload.get("new_password",""))
-    if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
+    if not PASSWORD_MIN_LENGTH<=len(new)<=200:raise HTTPException(400,f"New password must be {PASSWORD_MIN_LENGTH}–200 characters.")
     with connect() as c:
         c.execute("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]))
         c.execute("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
@@ -840,7 +841,7 @@ def admin_create_user(payload:dict,request:Request):
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
     email=str(payload.get("email","")).strip().lower();pw=str(payload.get("password",""));role=str(payload.get("role","staff"))
     if "@" not in email or len(email)>254:raise HTTPException(400,"Valid email required.")
-    if not 12<=len(pw)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
+    if not PASSWORD_MIN_LENGTH<=len(pw)<=200:raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
     if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
     try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,u["org_id"] if u else DEFAULT_ORG_ID))
     except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
