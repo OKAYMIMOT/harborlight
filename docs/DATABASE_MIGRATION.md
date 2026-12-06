@@ -1,6 +1,6 @@
 # SQLite-to-PostgreSQL migration and recovery
 
-This is a one-time, operator-run migration. It copies all ten Harborlight application tables from an existing SQLite database into an empty PostgreSQL database. It never deletes or modifies the SQLite source. All PostgreSQL inserts run in one transaction, so a failed import rolls back without leaving partial records.
+This is a one-time, operator-run migration. It copies the organization table and all ten tenant-owned Harborlight application tables from an existing SQLite database into an empty PostgreSQL database. It never deletes or modifies the SQLite source. All PostgreSQL inserts run in one transaction, so a failed import rolls back without leaving partial records.
 
 ## Important limitations
 
@@ -10,14 +10,18 @@ This is a one-time, operator-run migration. It copies all ten Harborlight applic
 - Keep the original SQLite database and its encrypted backup unchanged until the new deployment has been verified and the rollback window has expired.
 - The manifest contains table counts and a source-file SHA-256, not beneficiary record contents.
 - The migration test in CI uses fictional fixtures and a disposable PostgreSQL 16 service. It is not a production data migration or a live cloud recovery drill.
+- SQLite is single-organization local development. PostgreSQL enables forced row-level security for each tenant-owned table.
+- The migration must use a separately controlled PostgreSQL table-owner credential. The tool disables RLS only inside the import transaction and restores/forces policies before commit; a failed transaction restores the original policies.
+- The application runtime database role must not be a PostgreSQL superuser or have BYPASSRLS. The current application still performs schema initialization, so production role separation requires a reviewed provisioning approach before release.
 
 ## Pre-migration checklist
 
 1. Put Harborlight into maintenance mode and stop all application workers.
-2. Make a fresh encrypted SQLite backup using the existing scripts/backup_db.py workflow. Keep BACKUP_ENCRYPTION_KEY separate from both database locations and backup storage.
-3. Verify that the source file is the expected Harborlight database and that the backup can be restored using scripts/restore_db.py to a separate temporary path.
-4. Provision an empty PostgreSQL database and set DATABASE_URL through the deployment secret manager. Never put the URL or password in source control.
-5. Keep using fictional data until the separate security, privacy, and production approval gates are complete.
+2. Start the current application version once against the SQLite source with DATABASE_URL unset. Startup adds the organizations table and org_id columns and backfills existing rows to the default organization. Verify this schema upgrade completed before making the backup.
+3. Make a fresh encrypted SQLite backup using the existing scripts/backup_db.py workflow. Keep BACKUP_ENCRYPTION_KEY separate from both database locations and backup storage.
+4. Verify that the source file is the expected Harborlight database and that the backup can be restored using scripts/restore_db.py to a separate temporary path.
+5. Provision an empty PostgreSQL database and set DATABASE_URL through the deployment secret manager. Never put the URL or password in source control.
+6. Keep using fictional data until the separate security, privacy, and production approval gates are complete.
 
 ## Dry run
 
@@ -29,7 +33,7 @@ Set the source path and target connection string in the environment:
 
     python scripts/migrate_sqlite_to_postgres.py --source "$DATABASE_PATH" --dry-run
 
-The dry run checks SQLite integrity and foreign keys, verifies required tables and matching source/target columns, confirms the target application tables are empty, and reports source row counts. It does not copy data.
+The dry run checks SQLite integrity and foreign keys, verifies the organizations table and all tenant-owned tables with matching source/target columns, confirms the PostgreSQL target contains no application data other than the empty default organization row created during schema initialization, and reports source row counts. It does not copy data.
 
 ## Execute the migration
 
@@ -37,7 +41,7 @@ After the dry run and backup verification, execute:
 
     python scripts/migrate_sqlite_to_postgres.py --source "$DATABASE_PATH" --backup-file /secure/backups/harborlight-pre-migration.enc --database-url "$DATABASE_URL" --confirm --manifest /secure/backups/harborlight-migration-manifest.json
 
-The command requires explicit --confirm and a non-empty encrypted backup file. It creates the PostgreSQL application schema, refuses non-empty target tables, copies records in foreign-key-safe order, validates row counts and constraints, resets generated-ID sequences, and writes a verification manifest after commit.
+The command requires explicit --confirm and a verified encrypted backup whose schema, row counts, and row contents match the SQLite source. It creates the PostgreSQL application schema, refuses non-empty target tables, copies the organizations table before tenant-owned records in foreign-key-safe order, fills legacy NULL org_id values with the default organization, validates row counts and constraints, resets generated-ID sequences, restores forced row-level security before commit, and writes a verification manifest after commit.
 
 The source SQLite database is not changed. If any table insert, constraint, or verification fails, PostgreSQL rolls the entire migration transaction back.
 
