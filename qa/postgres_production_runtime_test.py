@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import main
+from scripts.recover_admin_mfa import recover_admin_mfa
 
 assert main.APP_ENV=="production"
 client=TestClient(main.app,base_url="https://harborlight.test")
@@ -50,6 +51,49 @@ short_change=client.post("/api/auth/change-password",headers=headers,json={
     "current_password":os.environ["ADMIN_PASSWORD"],"new_password":"A"*15,
 })
 assert short_change.status_code==400 and "16" in short_change.json()["detail"],short_change.text
+
+recovery_password="RecoveryAdminPassword2026!"
+recovery_user=client.post("/api/admin/users",headers=headers,json={
+    "email":"mfa-recovery-admin@example.invalid","password":recovery_password,"role":"admin",
+})
+assert recovery_user.status_code==200,recovery_user.text
+recovery_client=TestClient(main.app,base_url="https://harborlight.test")
+recovery_login=recovery_client.post("/api/auth/login",json={
+    "email":"mfa-recovery-admin@example.invalid","password":recovery_password,
+})
+assert recovery_login.status_code==200 and recovery_login.json()["mfa_enrollment_required"],recovery_login.text
+recovery_headers={"X-CSRF-Token":recovery_login.json()["csrf_token"]}
+recovery_setup=recovery_client.post("/api/auth/mfa/setup",headers=recovery_headers,json={"password":recovery_password})
+assert recovery_setup.status_code==200,recovery_setup.text
+recovery_confirm=recovery_client.post(
+    "/api/auth/mfa/confirm",headers=recovery_headers,
+    json={"totp_code":main._totp_code(recovery_setup.json()["secret"])},
+)
+assert recovery_confirm.status_code==200,recovery_confirm.text
+with psycopg.connect(os.environ["SCHEMA_MIGRATION_DATABASE_URL"]) as migration:
+    org_slug=migration.execute(
+        "SELECT slug FROM organizations WHERE id=%s",(recovery_user["org_id"] if "org_id" in recovery_user else main.DEFAULT_ORG_ID,)
+    ).fetchone()[0]
+recovery_result=recover_admin_mfa(
+    os.environ["SCHEMA_MIGRATION_DATABASE_URL"],
+    org_slug,
+    "mfa-recovery-admin@example.invalid",
+    "INC-2026-RECOVERY-01",
+    "operations-lead",
+    "executive-approver",
+    "Offline identity verification completed using approved independent records.",
+    confirm=True,
+)
+assert recovery_result["sessions_revoked"]>=1,recovery_result
+assert main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"] is True
+assert recovery_client.get("/api/auth/me").json()["authenticated"] is False
+recovery_relogin=recovery_client.post("/api/auth/login",json={
+    "email":"mfa-recovery-admin@example.invalid","password":recovery_password,
+})
+assert recovery_relogin.status_code==200 and recovery_relogin.json()["mfa_enrollment_required"],recovery_relogin.text
+recovery_restricted=recovery_client.get("/api/requests")
+assert recovery_restricted.status_code==403 and recovery_restricted.json().get("mfa_enrollment_required"),recovery_restricted.text
+
 created=client.post("/api/requests",headers=headers,json={
     "name":"Restricted Runtime QA Household","need":"Food assistance","household":2,
 })
