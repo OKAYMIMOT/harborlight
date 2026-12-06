@@ -20,6 +20,7 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
 - **Communications:** draft and approve messages, record hashed recipient consent/opt-out preferences, and send email only when an administrator explicitly invokes delivery and the feature is enabled. SMTP acceptance is logged separately from confirmed delivery; SMS is not supported.
+- **Operations:** expose database readiness and administrator-only audit/backup configuration status; provide a daily S3 backup workflow and manual restore drill, both gated until AWS OIDC, secrets, and infrastructure are configured.
 - **Impact reporting:** request status and need summaries, fulfillment rate, recent inventory movements, received/distributed resource counts, urgent open requests, and restock watch.
 - **Staff assistant:** answer a limited set of operational questions using live database aggregates. It is deterministic and local; responses are informational and require staff verification.
 - **Weekly brief:** generates a local summary from recorded requests, inventory movement, urgent cases, and restock thresholds.
