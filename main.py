@@ -28,6 +28,7 @@ ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
 LOGIN_RATE_LIMIT_WINDOW_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS","900")))
+LOGIN_RATE_LIMIT_LOCKOUT_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_SECONDS","900")))
 LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET=os.getenv("LOGIN_RATE_LIMIT_SECRET",ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
@@ -104,7 +105,9 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
         """
-        if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
+        if DATABASE_URL:
+            schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
+            schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
         c.executescript(schema)
         global DEFAULT_ORG_ID
         organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
@@ -172,7 +175,7 @@ def _record_login_failure(bucket,limit):
               blocked_until=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN 0 ELSE login_rate_limits.blocked_until END
             RETURNING attempts""",(bucket,now,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS)).fetchone()
         if row["attempts"]>=limit:
-            c.execute("UPDATE login_rate_limits SET blocked_until=? WHERE bucket_hash=?",(now+LOGIN_RATE_LIMIT_WINDOW_SECONDS,bucket))
+            c.execute("UPDATE login_rate_limits SET blocked_until=? WHERE bucket_hash=?",(now+LOGIN_RATE_LIMIT_LOCKOUT_SECONDS,bucket))
         c.execute("DELETE FROM login_rate_limits WHERE window_started<? AND blocked_until<?",(now-86400,now))
 
 def _clear_login_buckets(*buckets):
