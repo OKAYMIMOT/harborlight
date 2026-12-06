@@ -50,6 +50,15 @@ assert login(old_password).status_code==401
 assert login(new_password).status_code==200
 replay=client.post("/api/auth/password-reset/confirm",json={"token":token,"new_password":"Another-New-Password-2026"})
 assert replay.status_code==400,"A recovery token was accepted more than once."
+# A normal authenticated password change also invalidates outstanding reset links.
+client.post("/api/auth/password-reset/request",json={"email":email})
+pending_token=parse_qs(urlparse(sent[-1][1]).query)["reset_token"][0]
+csrf=client.cookies.get("hl_csrf")
+changed_password="Changed-Again-Password-2026"
+change=client.post("/api/auth/change-password",headers={"X-CSRF-Token":csrf},json={"current_password":new_password,"new_password":changed_password})
+assert change.status_code==200,change.text
+pending_replay=client.post("/api/auth/password-reset/confirm",json={"token":pending_token,"new_password":"Pending-Replay-Password-2026"})
+assert pending_replay.status_code==400,"A reset token survived a normal password change."
 # Verify expiration is enforced independently of the UI link.
 client.post("/api/auth/password-reset/request",json={"email":email})
 expired_token=parse_qs(urlparse(sent[-1][1]).query)["reset_token"][0]
