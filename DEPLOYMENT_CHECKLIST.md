@@ -1,13 +1,13 @@
 # Deployment checklist — release approval blocked
 
-The current committed build has baseline authentication, CSRF protection, admin/staff roles, audit events, encrypted backup/restore tooling, and passing API/security/browser CI. It remains a development/pilot prototype. A green CI run does not authorize production processing of real beneficiary or donor information.
+The current committed build has organization-scoped PostgreSQL RLS, persistent account/IP login throttling, MFA, session lifecycle controls, operator-managed credential recovery, CSRF protection, admin/staff roles, audit events, encrypted backup/restore tooling, and automated API/security/browser CI. These are baseline safeguards, not a production security certification. It remains a development/pilot prototype. A green CI run does not authorize production processing of real beneficiary or donor information.
 
 ## Verified in GitHub Actions
 - [x] Application source and static UI committed.
 - [x] Dependency vulnerability audit passes.
 - [x] Python and JavaScript syntax checks pass.
 - [x] API regression suite passes.
-- [x] Authentication, session revocation, CSRF, role restrictions, and production configuration tests pass.
+- [x] Authentication, persistent login throttling, MFA enrollment/login/recovery codes, operator credential recovery, idle session expiry, session revocation, CSRF, role restrictions, and production configuration tests pass.
 - [x] Encrypted backup/restore, schema/integrity validation, wrong-key rejection, and restore safety tests pass.
 - [x] Concurrent inventory movements preserve nonnegative stock.
 - [x] Authenticated Chromium E2E covers login, navigation, staff assistant, weekly brief, and sign-out.
@@ -20,9 +20,9 @@ The current committed build has baseline authentication, CSRF protection, admin/
 
 ## Mandatory before real-data use or production release
 - [ ] Independent threat model, security review, penetration test, and remediation.
-- [ ] Add MFA and secure administrator account recovery.
+- [x] Add TOTP MFA with encrypted secrets, one-time recovery codes, and operator-managed account recovery.
 - [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
-- [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
+- [ ] Configure production `LOGIN_RATE_LIMIT_SECRET` and `MFA_ENCRYPTION_KEY`, edge/WAF controls, monitoring, and alerting.
 - [ ] Make audit retention tamper-evident and replicate logs off-host.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
@@ -37,8 +37,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - Render account and browser provisioning functionality are not part of this task.
 - Do not use real beneficiary/donor records during testing.
 - Do not expose a local development server publicly.
-- Keep `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and a unique `ADMIN_PASSWORD` (16+ characters) in production configuration.
-- Store `BACKUP_ENCRYPTION_KEY` separately from database and backup storage.
+- Keep `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, a unique `ADMIN_PASSWORD` (16+ characters), a unique `LOGIN_RATE_LIMIT_SECRET` (32+ characters), and a stable valid `MFA_ENCRYPTION_KEY` in production configuration.
+- Store `BACKUP_ENCRYPTION_KEY` and `MFA_ENCRYPTION_KEY` separately from database and backup storage; retain the MFA key stably because enrolled TOTP secrets depend on it.
 - Do not enable remote AI processing of personal information without explicit organizational approval and vendor/privacy review.
 
 ## Current decision
