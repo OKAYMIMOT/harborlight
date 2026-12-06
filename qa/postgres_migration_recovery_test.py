@@ -94,20 +94,31 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
         )
 
 
+def set_rls(db, enabled: bool) -> None:
+    for table in TABLES[1:]:
+        db.execute(sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        db.execute(sql.SQL("ALTER TABLE {} " + ("ENABLE" if enabled else "DISABLE") + " ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        if enabled:
+            db.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+
+
 def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
-        db.execute("SELECT set_config('app.migration_mode','true',true)")
+        set_rls(db, False)
         for table in reversed(TABLES):
             db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
+        set_rls(db, True)
 
 
 def counts(url: str) -> dict[str, int]:
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
-        db.execute("SELECT set_config('app.migration_mode','true',true)")
-        return {
+        set_rls(db, False)
+        result = {
             table: db.execute(sql.SQL("SELECT COUNT(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"]
             for table in TABLES
         }
+        set_rls(db, True)
+        return result
 
 
 def alternate_database_url(url: str, database: str) -> str:
