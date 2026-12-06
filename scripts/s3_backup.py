@@ -57,9 +57,10 @@ def validate_encrypted_backup(path: Path):
             raise ValueError("Refusing S3 upload: PostgreSQL backup checksum failed.")
         backup_format="postgresql"
     if backup_format.startswith("sqlite"):
-        with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-            tmp.write(raw);tmp.flush()
-            with sqlite3.connect(tmp.name) as db:
+        with tempfile.TemporaryDirectory(prefix="harborlight-s3-verify-") as tmp:
+            sqlite_path=Path(tmp)/"backup.sqlite"
+            sqlite_path.write_bytes(raw)
+            with sqlite3.connect(sqlite_path) as db:
                 check=db.execute("PRAGMA integrity_check").fetchone()
                 if not check or check[0]!="ok":
                     raise ValueError("Refusing S3 upload: SQLite integrity check failed.")
