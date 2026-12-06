@@ -14,6 +14,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] PostgreSQL application runtime is exercised against PostgreSQL 16 in CI.
 - [x] SQLite-to-PostgreSQL migration utility, encrypted pre-migration backup gate, verification manifest, and rollback runbook are implemented.
 - [x] CI verifies migration atomicity, all application table copies, foreign-key relationships, sequence reset, and encrypted PostgreSQL backup/restore.
+- [x] PostgreSQL forced row-level security scopes tenant-owned records by the authenticated user's organization.
+- [x] PostgreSQL integration tests verify that a second organization cannot read or modify the first organization's requests, inventory, or user list.
 - [x] Documentation reflects the current committed source.
 
 ## Mandatory before real-data use or production release
@@ -23,7 +25,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Make audit retention tamper-evident and replicate logs off-host.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
-- [ ] Implement organization/tenant isolation before multi-operator or multi-organization use.
+- [ ] Build and review organization provisioning/onboarding and lifecycle administration; the current first-organization bootstrap and additional organization setup are operator-managed.
+- [ ] Enforce least-privilege production database roles, with no superuser/BYPASSRLS privilege for the application runtime. Migration operator credentials must be separately controlled.
 - [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
 - [ ] Add outbound email/SMS provider only with recipient verification, explicit human approval, delivery logging, and opt-out handling. Current approval records do not send messages.
 - [ ] Establish monitoring, backup scheduling, offsite key management, restore drills, operational ownership, and rollback procedures.
