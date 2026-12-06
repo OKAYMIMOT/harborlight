@@ -76,6 +76,33 @@ def _source_metadata(source: sqlite3.Connection) -> tuple[dict[str, list[str]], 
     return columns, counts
 
 
+def validate_encrypted_source_backup(backup_path: str | Path, source_path: str | Path, key: bytes) -> None:
+    """Decrypt and compare schema, counts, and every row against the read-only source."""
+    from scripts.restore_db import read_backup, validate_database
+
+    with tempfile.TemporaryDirectory(prefix="harborlight-migration-backup-check-") as directory:
+        restored = Path(directory) / "verified-source.sqlite"
+        restored.write_bytes(read_backup(Path(backup_path), key))
+        validate_database(restored)
+        source_uri = Path(source_path).expanduser().resolve(strict=True).as_uri() + "?mode=ro"
+        with sqlite3.connect(source_uri, uri=True) as source, sqlite3.connect(restored) as backup:
+            source_columns, source_counts = _source_metadata(source)
+            backup_columns, backup_counts = _source_metadata(backup)
+            if source_columns != backup_columns or source_counts != backup_counts:
+                raise ValueError("Encrypted backup schema or row counts do not match the migration source.")
+            for table in TABLES:
+                source_rows = source.execute('SELECT * FROM "' + table + '" ORDER BY rowid')
+                backup_rows = backup.execute('SELECT * FROM "' + table + '" ORDER BY rowid')
+                source_digest = hashlib.sha256()
+                backup_digest = hashlib.sha256()
+                for row in source_rows:
+                    source_digest.update(repr(tuple(row)).encode("utf-8") + bytes([10]))
+                for row in backup_rows:
+                    backup_digest.update(repr(tuple(row)).encode("utf-8") + bytes([10]))
+                if source_digest.digest() != backup_digest.digest():
+                    raise ValueError("Encrypted backup content differs from migration source in table " + table)
+
+
 def migrate_sqlite_to_postgres(
     source_path: str | Path,
     database_url: str,
@@ -198,21 +225,12 @@ def main_cli() -> int:
             parser.error("A real migration requires --confirm.")
         if not args.backup_file or not Path(args.backup_file).is_file() or Path(args.backup_file).stat().st_size == 0:
             parser.error("A non-empty encrypted --backup-file is required before migration.")
-        from scripts.restore_db import read_backup, validate_database
         backup_key = os.environ.get("BACKUP_ENCRYPTION_KEY", "").strip().encode("ascii", "ignore")
         if not backup_key:
             parser.error("BACKUP_ENCRYPTION_KEY is required to verify the encrypted source backup.")
         try:
-            with tempfile.TemporaryDirectory(prefix="harborlight-migration-backup-check-") as directory:
-                verified_backup = Path(directory) / "verified-source.sqlite"
-                verified_backup.write_bytes(read_backup(Path(args.backup_file), backup_key))
-                validate_database(verified_backup)
-                with sqlite3.connect(args.source) as source_db, sqlite3.connect(verified_backup) as backup_db:
-                    _, source_counts = _source_metadata(source_db)
-                    _, backup_counts = _source_metadata(backup_db)
-                    if source_counts != backup_counts:
-                        raise ValueError("Encrypted backup table counts do not match the migration source.")
-        except (OSError, ValueError) as exc:
+            validate_encrypted_source_backup(args.backup_file, args.source, backup_key)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             parser.error("Pre-migration backup verification failed: " + str(exc))
     result = migrate_sqlite_to_postgres(
         args.source,
