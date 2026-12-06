@@ -753,14 +753,17 @@ def update_request(rid:int,payload:dict,request:Request):
     allowed={"status","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
+    has_status="status" in changes
     target=changes.get("status")
+    if has_status and (not isinstance(target,str) or not target.strip()):
+        raise HTTPException(400,"A valid request status is required.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
         current=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
         if not current:raise HTTPException(404,"Request not found.")
-        if target is not None:
+        if has_status:
             transitions={"New":{"In review","Cancelled"},"In review":{"New","Ready","Cancelled"},"Ready":{"In review","Cancelled"},"Fulfilled":set(),"Cancelled":set()}
             if target=="Fulfilled":raise HTTPException(400,"Use the fulfillment action to complete a request.")
             if target not in transitions or (target!=current["status"] and target not in transitions.get(current["status"],set())):
