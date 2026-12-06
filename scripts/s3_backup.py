@@ -104,7 +104,11 @@ def main():
         bucket=os.environ["S3_BACKUP_BUCKET"]; region=os.environ["AWS_REGION"]
         kms=os.environ["S3_BACKUP_KMS_KEY_ARN"]; prefix=os.getenv("S3_BACKUP_PREFIX","harborlight/database")
         client=boto3.client("s3",region_name=region,config=Config(retries={"max_attempts":8,"mode":"standard"}))
-        db_url=os.getenv("DATABASE_URL","").strip()
+        backup_db_url=os.getenv("BACKUP_DATABASE_URL","").strip()
+        app_db_url=os.getenv("DATABASE_URL","").strip()
+        db_url=backup_db_url or app_db_url
+        if backup_db_url and not backup_db_url.startswith(("postgresql://","postgres://")):
+            raise ValueError("BACKUP_DATABASE_URL must be a PostgreSQL connection string.")
         def _run_backup(target: Path):
             if db_url.startswith(("postgresql://","postgres://")):
                 create_pg_backup(db_url,target)
