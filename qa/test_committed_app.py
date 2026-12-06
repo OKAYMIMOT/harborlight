@@ -89,6 +89,47 @@ class HarborlightAPITests(unittest.TestCase):
         overlap=self.client.post("/api/shifts",json={"person_id":sid,"title":"Conflicting shift","shift_date":"2026-12-10","start_time":"11:00","end_time":"13:00"})
         self.assertEqual(overlap.status_code,409,overlap.text)
 
+    def test_volunteer_roster_capacity_and_attendance(self):
+        people=[]
+        for name in ("QA Volunteer A","QA Volunteer B","QA Volunteer C"):
+            result=self.client.post("/api/people",json={"name":name,"role":"Volunteer","availability":"Weekends","skills":"Food distribution"})
+            self.assertEqual(result.status_code,200,result.text)
+            people.append(result.json()["id"])
+        shift=self.client.post("/api/shifts",json={
+            "title":"QA Food Distribution","shift_date":"2026-12-20","start_time":"09:00",
+            "end_time":"12:00","location":"Community pantry","capacity":2,"required_skills":"Food distribution"
+        })
+        self.assertEqual(shift.status_code,200,shift.text)
+        sid=shift.json()["id"]
+        a=self.client.post(f"/api/shifts/{sid}/assignments",json={"person_id":people[0]})
+        b=self.client.post(f"/api/shifts/{sid}/assignments",json={"person_id":people[1]})
+        self.assertEqual(a.status_code,200,a.text)
+        self.assertEqual(b.status_code,200,b.text)
+        full=self.client.post(f"/api/shifts/{sid}/assignments",json={"person_id":people[2]})
+        self.assertEqual(full.status_code,409,full.text)
+        aid=a.json()["id"]
+        skipped=self.client.patch(f"/api/shift-assignments/{aid}",json={"status":"Completed"})
+        self.assertEqual(skipped.status_code,409,skipped.text)
+        confirmed=self.client.patch(f"/api/shift-assignments/{aid}",json={"status":"Confirmed"})
+        self.assertEqual(confirmed.status_code,200,confirmed.text)
+        checked=self.client.patch(f"/api/shift-assignments/{aid}",json={"status":"Checked in"})
+        self.assertEqual(checked.status_code,200,checked.text)
+        self.assertTrue(checked.json()["check_in_at"])
+        completed=self.client.patch(f"/api/shift-assignments/{aid}",json={"status":"Completed"})
+        self.assertEqual(completed.status_code,200,completed.text)
+        self.assertTrue(completed.json()["check_out_at"])
+        overlap_shift=self.client.post("/api/shifts",json={
+            "title":"QA Overlap","shift_date":"2026-12-20","start_time":"10:00",
+            "end_time":"13:00","location":"Community pantry","capacity":3
+        })
+        self.assertEqual(overlap_shift.status_code,200,overlap_shift.text)
+        overlap=self.client.post(f"/api/shifts/{overlap_shift.json()['id']}/assignments",json={"person_id":people[1]})
+        self.assertEqual(overlap.status_code,409,overlap.text)
+        cancelled=self.client.patch(f"/api/shifts/{sid}",json={"status":"Cancelled"})
+        self.assertEqual(cancelled.status_code,200,cancelled.text)
+        self.assertEqual(cancelled.json()["status"],"Cancelled")
+        self.assertEqual(self.client.get(f"/api/shifts/{sid}/assignments").status_code,200)
+
     def test_donor_and_reporting(self):
         d=self.client.post("/api/donors",json={"name":"QA Donor","donor_type":"Individual","contribution":"Food","amount":25,"last_gift":"2026-12-01"})
         self.assertEqual(d.status_code,200,d.text)

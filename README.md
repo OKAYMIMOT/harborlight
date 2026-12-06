@@ -131,6 +131,14 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 - Acknowledgement status can be recorded by staff with a delivery note. This is an administrative record only; Harborlight does not send tax receipts or confirm deductibility.
 - Organizations must determine applicable receipting, valuation, donor privacy, and record-retention requirements with their own finance/legal advisers.
 
+## Volunteer scheduling and attendance
+
+- Shifts support a volunteer capacity and optional required-skills note.
+- Multiple active team members can be assigned to one shift. The API enforces capacity, duplicate assignment prevention, and overlapping-shift checks.
+- Assignment lifecycle: Assigned → Confirmed → Checked in → Completed, with permitted cancellation and No-show paths.
+- Check-in and check-out timestamps are recorded; cancelled shifts and assignment history remain available.
+- This is an internal staff scheduling workflow, not a public volunteer self-signup portal or automated notification service.
+
 ## AI and data safeguards
 
 - AI mode defaults to local deterministic rules/templates. The current implementation does not send beneficiary text to a remote AI provider.
