@@ -21,7 +21,18 @@ login=client.post("/api/auth/login",json={
     "password":os.environ["ADMIN_PASSWORD"],
 })
 assert login.status_code==200,login.text
+assert login.json()["mfa_enrollment_required"] is True,login.json()
 headers={"X-CSRF-Token":login.json()["csrf_token"]}
+restricted=client.get("/api/requests")
+assert restricted.status_code==403 and restricted.json().get("mfa_enrollment_required"),restricted.text
+setup=client.post("/api/auth/mfa/setup",headers=headers,json={"password":os.environ["ADMIN_PASSWORD"]})
+assert setup.status_code==200,setup.text
+secret=setup.json()["secret"]
+confirmation=client.post("/api/auth/mfa/confirm",headers=headers,json={"totp_code":main._totp_code(secret)})
+assert confirmation.status_code==200,confirmation.text
+assert len(confirmation.json()["recovery_codes"])==10
+disable=client.post("/api/auth/mfa/disable",headers=headers,json={})
+assert disable.status_code==403,disable.text
 listing=client.get("/api/requests")
 assert listing.status_code==200,listing.text
 created=client.post("/api/requests",headers=headers,json={
@@ -44,4 +55,4 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     db.rollback()
 
 assert main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"] is True
-print("PASS production startup with non-owner NOBYPASSRLS runtime role, forced RLS, read/write API, and append-only audit.")
+print("PASS production startup with non-owner NOBYPASSRLS runtime role, forced RLS, mandatory administrator MFA enrollment, read/write API, and append-only audit.")
