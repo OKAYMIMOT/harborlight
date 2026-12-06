@@ -56,7 +56,8 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - The audit log is stored in the application database and is not tamper-proof or externally replicated.
 - PostgreSQL enforces tenant isolation using forced row-level security on users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records. Authenticated sessions are scoped to the organization assigned to the user. SQLite remains single-organization only.
 - Organization creation/onboarding is currently an operator provisioning task; there is not yet a self-service organization administration interface. Email addresses remain globally unique across organizations.
-- No MFA, self-service account recovery, or external identity provider is included.
+- TOTP-based MFA is available per user, with encrypted secrets, one-time recovery codes, and a sign-in UI. Set a stable `MFA_ENCRYPTION_KEY` (Fernet key) in production; losing or rotating it prevents enrolled secrets from being decrypted.
+- Self-service email recovery is not included. Operators can run `scripts/reset_user_credentials.py` with `RESET_USER_EMAIL`, `RESET_USER_PASSWORD`, and `--confirm` to reset a user's password and MFA, revoke all sessions, and write an audit event. Deliver the temporary password through a verified separate channel.
 
 ## Encrypted backup and restore
 
