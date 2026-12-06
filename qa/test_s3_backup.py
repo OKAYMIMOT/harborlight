@@ -39,6 +39,7 @@ class S3Tests(unittest.TestCase):
   metadata={"format":"harborlight-sqlite-backup","version":1,"database_sha256":hashlib.sha256(raw).hexdigest(),"database_bytes":len(raw)}
   payload=b"HARBORLIGHT-SQLITE-BACKUP-V1\n"+json.dumps(metadata,sort_keys=True).encode()+b"\n"+raw
   self.file.write_bytes(Fernet(self.key).encrypt(payload))
+  self.digest=hashlib.sha256(self.file.read_bytes()).hexdigest()
   result=upload_verified(self.file,self.client(),"private","harborlight/database","kms-arn")
   self.assertEqual(result["version_id"],"v1")
  def test_plaintext_or_invalid_payload_is_rejected_before_upload(self):
