@@ -65,6 +65,7 @@ Before pointing the application at the new database:
 - Verify sign-in with a migrated administrator account and confirm session/CSRF behavior.
 - Verify intake, inventory movements, reports, exports, staff, donor, messaging, and audit screens.
 - Verify that new generated IDs are greater than the highest migrated ID.
+- Configure `BACKUP_DATABASE_URL` with a separate, non-owner backup login that has SELECT on application tables/sequences and PostgreSQL `BYPASSRLS`; keep the application runtime login non-superuser and `NOBYPASSRLS`. `scripts/pg_backup.py` uses `BACKUP_DATABASE_URL` when set, otherwise it falls back to `DATABASE_URL`.
 - Create a PostgreSQL encrypted backup with scripts/pg_backup.py and perform a restore into a separate empty database with scripts/pg_restore.py.
 - Keep the original SQLite file offline and read-only until the agreed rollback window closes.
 
