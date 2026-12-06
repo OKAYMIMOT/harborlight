@@ -141,4 +141,22 @@ class S3Tests(unittest.TestCase):
   pg_backup.assert_not_called()
   sqlite_backup.assert_not_called()
 
+
+ def test_unsupported_application_database_url_fails_closed(self):
+  env={
+   "DATABASE_URL":"mysql://unexpected/harborlight",
+   "DATABASE_PATH":str(Path(self.tmp.name)/"should-not-be-used.db"),
+   "AWS_REGION":"us-west-2",
+   "S3_BACKUP_BUCKET":"private-harborlight-backups",
+   "S3_BACKUP_KMS_KEY_ARN":"arn:aws:kms:us-west-2:123456789012:key/test",
+  }
+  with patch.dict(os.environ,env,clear=True), patch("sys.argv",["s3_backup.py"]), \
+       patch("scripts.s3_backup.boto3.client"), \
+       patch("scripts.s3_backup.create_pg_backup") as pg_backup, \
+       patch("scripts.s3_backup.create_backup") as sqlite_backup, \
+       patch("scripts.s3_backup.upload_verified"):
+   self.assertEqual(run_s3_backup(),2)
+  pg_backup.assert_not_called()
+  sqlite_backup.assert_not_called()
+
 if __name__=="__main__": unittest.main()
