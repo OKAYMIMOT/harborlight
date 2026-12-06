@@ -19,7 +19,7 @@ from cryptography.fernet import Fernet
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.backup_db import create_backup
-from scripts.migrate_sqlite_to_postgres import TABLES, migrate_sqlite_to_postgres, validate_encrypted_source_backup
+from scripts.migrate_sqlite_to_postgres import TABLES, _ensure_target_schema, migrate_sqlite_to_postgres, validate_encrypted_source_backup
 from scripts.pg_backup import create_pg_backup
 from scripts.pg_restore import restore_pg_backup
 
@@ -158,6 +158,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
 
 def main() -> None:
     url = require_disposable_target()
+    _ensure_target_schema(url)
     clear_target(url)
     with tempfile.TemporaryDirectory(prefix="harborlight-migration-qa-") as directory:
         temp = Path(directory)
