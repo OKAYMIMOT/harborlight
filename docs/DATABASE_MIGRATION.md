@@ -23,6 +23,17 @@ This is a one-time, operator-run migration. It copies the organization table and
 5. Provision an empty PostgreSQL database and set DATABASE_URL through the deployment secret manager. Never put the URL or password in source control.
 6. Keep using fictional data until the separate security, privacy, and production approval gates are complete.
 
+## Organization provisioning
+
+The first organization is created automatically as the default workspace. Additional organizations are provisioned by an operator after the PostgreSQL schema is initialized. The command creates the organization and its first administrator in one transaction; a duplicate slug or globally used administrator email rolls the transaction back.
+
+Set the first administrator password in the environment, not in the command line:
+
+    export ORGANIZATION_ADMIN_PASSWORD='use-a-unique-secret-from-your-secret-manager'
+    python scripts/create_organization.py --name "Community Partner" --slug community-partner --admin-email admin@example.org --confirm
+
+The command requires a controlled PostgreSQL table-owner credential and does not print the password. Organization onboarding is not yet available through the browser interface.
+
 ## Dry run
 
 Set the source path and target connection string in the environment:
