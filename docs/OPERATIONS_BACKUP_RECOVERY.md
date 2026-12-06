@@ -37,6 +37,8 @@ Restrict the trust policy to:
 
 Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The role should only be assumable by the protected main-branch workflow.
 
+Restrict both role trust policies to the same exact repository subject and audience described above. Only the backup role receives upload/read-back permissions; the restore role receives version-list, object-version read, and KMS decrypt permissions.
+
 ### 3. Configure GitHub repository variables
 
 Set these repository variables to values matching Terraform outputs:
@@ -84,7 +86,7 @@ It:
 5. Restores it into a disposable PostgreSQL 16 service inside the GitHub Actions job.
 6. Verifies the organizations, requests, inventory tables, and every organization's audit chain.
 
-The workflow never connects to the production database. It does not replace a production restore runbook or an operator-led recovery exercise. Run it after the first successful scheduled backup, after schema migrations that change backup/restore behavior, and on a recurring schedule approved by the organization.
+The restore workflow assumes AWS_RESTORE_ROLE_ARN, whose IAM policy is read-only and does not grant object upload or deletion. The workflow never connects to the production database. It does not replace a production restore runbook or an operator-led recovery exercise. Run it after the first successful scheduled backup, after schema migrations that change backup/restore behavior, and on a recurring schedule approved by the organization.
 
 ## Operations status endpoint
 
