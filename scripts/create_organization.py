@@ -22,6 +22,12 @@ def password_hash(password: str) -> str:
     return salt.hex() + "$" + digest.hex()
 
 
+
+def valid_admin_password(password: str) -> bool:
+    """Match the production administrator bootstrap password policy."""
+    return 16 <= len(password) <= 200
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True, help="Organization display name")
@@ -45,8 +51,8 @@ def main() -> int:
         parser.error("Slug must be 3–63 lowercase letters, digits, or hyphens.")
     if "@" not in email or len(email) > 254:
         parser.error("A valid administrator email is required.")
-    if not 12 <= len(password) <= 200:
-        parser.error("Set ORGANIZATION_ADMIN_PASSWORD to a 12–200 character secret.")
+    if not valid_admin_password(password):
+        parser.error("Set ORGANIZATION_ADMIN_PASSWORD to a 16–200 character secret.")
 
     try:
         with psycopg.connect(database_url, row_factory=dict_row) as db:
