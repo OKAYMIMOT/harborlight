@@ -123,6 +123,14 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 - The form limits field lengths, validates contact details, avoids file uploads, and applies a database-backed per-IP submission limit. Configure `PUBLIC_INTAKE_RATE_LIMIT_SECRET` (or `APP_SECRET`) with a strong secret in production.
 - Public intake is not an emergency service and does not establish eligibility or guarantee assistance. Applicants are instructed not to submit highly sensitive identity, financial, or medical information.
 
+## Donor and donation ledger
+
+- Donor records are organization-scoped and retain legacy opening/historical contribution totals.
+- New monetary and in-kind gifts are recorded as separate donation transactions with unique receipt references, received dates, currency, payment method, and optional restricted purpose.
+- Donor directory totals combine the legacy historical amount with recorded ledger transactions.
+- Acknowledgement status can be recorded by staff with a delivery note. This is an administrative record only; Harborlight does not send tax receipts or confirm deductibility.
+- Organizations must determine applicable receipting, valuation, donor privacy, and record-retention requirements with their own finance/legal advisers.
+
 ## AI and data safeguards
 
 - AI mode defaults to local deterministic rules/templates. The current implementation does not send beneficiary text to a remote AI provider.
