@@ -59,23 +59,17 @@ jobs:
         run: |
           psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE harborlight LOGIN PASSWORD 'harborlight-ci-password' CREATEDB NOBYPASSRLS;
-          CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' BYPASSRLS;
+          CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;
           ALTER DATABASE harborlight_test OWNER TO harborlight;
           GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
           SQL
-          psql -h localhost -U postgres -d harborlight_test -v ON_ERROR_STOP=1 <<'SQL'
-          GRANT USAGE ON SCHEMA public TO harborlight_backup;
-          GRANT SELECT ON ALL TABLES IN SCHEMA public TO harborlight_backup;
-          GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO harborlight_backup;
-          ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON TABLES TO harborlight_backup;
-          ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON SEQUENCES TO harborlight_backup;
-          SQL
+
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Static Python security analysis
         run: bandit -r main.py resource_coordination.py scripts -ll -iii
       - name: Python syntax
-        run: python -m py_compile main.py scripts/initialize_schema.py scripts/grant_runtime_permissions.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/test_security_headers.py qa/test_admin_bootstrap_logging.py qa/postgres_production_runtime_test.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
+        run: python -m py_compile main.py scripts/initialize_schema.py scripts/grant_runtime_permissions.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py scripts/grant_backup_permissions.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/test_security_headers.py qa/test_admin_bootstrap_logging.py qa/postgres_production_runtime_test.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
       - name: Frontend syntax
         run: node --check static/app.js && node --check static/public-intake.js
       - name: API regression suite
@@ -157,14 +151,11 @@ jobs:
           APP_BASE_URL: https://harborlight.test
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_production_runtime_test.py
-      - name: Grant backup role access to initialized PostgreSQL schema
+      - name: Grant and verify read-only backup role permissions
         env:
-          PGPASSWORD: harborlight-postgres-ci-password
-        run: |
-          psql -h localhost -U postgres -d harborlight_test -v ON_ERROR_STOP=1 <<'SQL'
-          GRANT SELECT ON ALL TABLES IN SCHEMA public TO harborlight_backup;
-          GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO harborlight_backup;
-          SQL
+          SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
+          HARBORLIGHT_BACKUP_DB_ROLE: harborlight_backup
+        run: python scripts/grant_backup_permissions.py
       - name: SQLite migration and PostgreSQL backup/restore recovery
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test

@@ -33,6 +33,26 @@ Use two separate PostgreSQL identities:
 
 Production application startup performs read-only checks and refuses to start if the runtime role owns tenant tables, has superuser/BYPASSRLS, lacks required grants, or if forced RLS policies/audit guards are missing. After every schema migration, rerun the grant script and redeploy. Never expose the migration credential to the web process.
 
+## Dedicated PostgreSQL backup identity
+
+The backup job must not use the application runtime or schema-migration login. It uses a separate read-only PostgreSQL LOGIN role with BYPASSRLS so a full logical dump includes every organization. This role is highly sensitive: it can read all tenants, but it must not write, own objects, create roles/databases, or alter the schema.
+
+A DBA creates the login role with a unique password using an authorized PostgreSQL administration session:
+
+    CREATE ROLE harborlight_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;
+
+Set its password interactively with psql's \password harborlight_backup command. Do not put the password in SQL files, shell history, chat, or source control. Grant no role memberships to this login.
+
+After the application schema exists, run the grant/verification script as the schema migration/table-owner role:
+
+    export SCHEMA_MIGRATION_DATABASE_URL='postgresql://MIGRATOR:PASSWORD@HOST:5432/harborlight'
+    export HARBORLIGHT_BACKUP_DB_ROLE=harborlight_backup
+    python scripts/grant_backup_permissions.py
+
+The script verifies that the backup login has BYPASSRLS but no other elevated role attributes, has no inherited memberships or object ownership, and lacks database/schema CREATE privileges. It revokes existing table/sequence grants, applies SELECT-only grants, and configures default SELECT privileges for future objects created by the migration role. It then verifies that table writes and sequence advancement are not permitted.
+
+Set BACKUP_DATABASE_URL only in the scheduled backup workflow secret manager. Never give this credential to the web application. Rotate it through the DBA procedure and rerun the grant verification after schema-owner or privilege changes.
+
 ## Organization provisioning
 
 The first organization is created automatically as the default workspace. Additional organizations are provisioned by an operator after the PostgreSQL schema is initialized. The command creates the organization and its first administrator in one transaction; a duplicate slug or globally used administrator email rolls the transaction back.

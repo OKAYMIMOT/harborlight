@@ -60,7 +60,7 @@ Keep \`BACKUP_AUTOMATION_ENABLED\` false until every prerequisite and a manual b
 | \`BACKUP_DATABASE_URL\` | PostgreSQL connection string for a dedicated read-only backup database role |
 | \`BACKUP_ENCRYPTION_KEY\` | Fernet key used to encrypt/decrypt the backup payload |
 
-The database backup role should have only the access required for \`pg_dump\` (read access to application tables and sequences). Do not use the application superuser or a PostgreSQL superuser. The Fernet key is separate from AWS KMS and must be escrowed securely outside the backup bucket. Loss of this key makes the encrypted backups unrecoverable.
+The database backup role must be a separate LOGIN with BYPASSRLS and SELECT-only access to application tables/sequences so pg_dump can include every tenant. Provision it with the DBA procedure and run scripts/grant_backup_permissions.py as the schema migration owner to apply and verify grants. Do not use the application runtime or schema-migration login as BACKUP_DATABASE_URL. The Fernet key is separate from AWS KMS and must be escrowed securely outside the backup bucket. Loss of this key makes the encrypted backups unrecoverable.
 
 ### 5. Test before enabling the schedule
 
