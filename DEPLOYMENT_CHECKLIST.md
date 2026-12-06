@@ -25,6 +25,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Define an offline organizational recovery procedure for lost MFA devices; email password recovery does not bypass or disable MFA.
 - [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
 - [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
+- [x] Add `/api/health/ready` database readiness and administrator-only operations status checks. The status panel reports configuration only; it does not prove a recent backup or successful restore.
 - [ ] Configure a verified transactional SMTP sender with TLS and canonical HTTPS `APP_BASE_URL`; monitor delivery failures and test recovery emails before launch.
 - [x] Add per-organization SHA-256 chained audit records, database-enforced append-only triggers, legacy audit-chain backfill, and an administrator integrity-verification endpoint.
 - [ ] Replicate audit records off-host with independent retention/immutability controls; database-local hash chains do not protect against a privileged database owner rewriting the database and chain.
@@ -34,8 +35,10 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Build and review organization provisioning/onboarding and lifecycle administration; the current first-organization bootstrap and additional organization setup are operator-managed.
 - [ ] Enforce least-privilege production database roles, with no superuser/BYPASSRLS privilege for the application runtime. Migration operator credentials must be separately controlled.
 - [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
-- [ ] Add outbound email/SMS provider only with recipient verification, explicit human approval, delivery logging, and opt-out handling. Current approval records do not send messages.
-- [ ] Establish monitoring, backup scheduling, offsite key management, restore drills, operational ownership, and rollback procedures.
+- [x] Add administrator-only email delivery for approved drafts, verified recipient opt-in/opt-out records, hashed consent identifiers, and SMTP acceptance logging. SMS, bounce/webhook processing, and self-service unsubscribe remain unimplemented.
+- [x] Add database readiness and administrator operations-status endpoints, a daily encrypted S3 backup workflow (disabled by default), and a manual restore drill into disposable PostgreSQL with audit-chain verification.
+- [ ] Provision AWS resources, configure the dedicated GitHub OIDC backup role and repository variables/secrets, enable the scheduled workflow, and confirm successful backup runs.
+- [ ] Run and document the isolated restore drill against a real S3 backup; establish failure alert ownership, offsite key escrow, retention review, and operational rollback procedures.
 - [ ] Reconcile the recovered original V2 archive against the reconstructed committed source and document any intentional differences.
 
 ## Deployment constraints
