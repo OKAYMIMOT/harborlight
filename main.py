@@ -46,6 +46,7 @@ class PostgresConnection:
     def executescript(self,script):
         for statement in script.split(";"):
             if statement.strip(): self.execute(statement)
+    def executemany(self,sql,rows): return self.raw.executemany(sql.replace('?', '%s'),rows)
     def commit(self): self.raw.commit()
     def __enter__(self): return self
     def __exit__(self,exc_type,exc,tb):
@@ -89,7 +90,7 @@ def init():
         """
         if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
         c.executescript(schema)
-        if c.execute("SELECT count(*) FROM inventory").fetchone()[0]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
+        if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp()),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp())])
         c.commit()
