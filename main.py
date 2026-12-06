@@ -115,9 +115,10 @@ def init():
         if "session_version" not in user_columns:
             c.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
         session_columns={item[0] for item in c.execute("SELECT * FROM sessions LIMIT 0").description}
+        session_time_type="DOUBLE PRECISION" if DATABASE_URL else "REAL"
         for column,definition in (
-            ("created_at","REAL NOT NULL DEFAULT 0"),
-            ("last_seen_at","REAL NOT NULL DEFAULT 0"),
+            ("created_at",session_time_type+" NOT NULL DEFAULT 0"),
+            ("last_seen_at",session_time_type+" NOT NULL DEFAULT 0"),
             ("ip_hash","TEXT NOT NULL DEFAULT ''"),
             ("user_agent_hash","TEXT NOT NULL DEFAULT ''"),
             ("session_version","INTEGER NOT NULL DEFAULT 1"),
