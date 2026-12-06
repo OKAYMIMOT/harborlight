@@ -64,7 +64,7 @@ jobs:
 
       - name: Create, encrypt, upload, and verify backup
         env:
-          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
