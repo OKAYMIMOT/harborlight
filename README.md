@@ -1,6 +1,6 @@
 # Harborlight — Community Pantry Operations
 
-Harborlight is an early-stage, local-first operations prototype for a small community pantry. It provides a FastAPI/SQLite backend and browser interface for assistance intake, inventory movements, volunteer/staff records, donor records, message drafting and approval records, operational reporting, staff account administration, and a database-grounded staff assistant.
+Harborlight is an early-stage, local-first operations prototype for a small community pantry. It provides a FastAPI backend (SQLite by default, with PostgreSQL runtime support through `DATABASE_URL`) and browser interface for assistance intake, inventory movements, volunteer/staff records, donor records, message drafting and approval records, operational reporting, staff account administration, and a database-grounded staff assistant.
 
 ## Status: development/pilot prototype — not approved for real beneficiary data
 
@@ -37,6 +37,10 @@ uvicorn main:app --reload
 On first run with `AUTH_DISABLED=false`, the app creates the administrator from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. If `ADMIN_PASSWORD` is blank in development, it generates a temporary random password and prints it once to the server console. Set a known secret before first startup if preferred. Change the initial password after sign-in.
 
 Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Use fictional test records only.
+
+### PostgreSQL runtime
+
+Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead of the default SQLite development database. The application creates its required tables on startup. PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. Never put database credentials in source control. The current PostgreSQL integration test runs against a real PostgreSQL 16 service in GitHub Actions. A supported SQLite-to-PostgreSQL data migration and production migration/rollback procedure are separate release work and are not included in this runtime adapter.
 
 ## Authentication and security configuration
 
@@ -82,6 +86,7 @@ python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
 python qa/backup_test.py
 python qa/concurrency_test.py
+python qa/postgres_runtime_test.py  # requires DATABASE_URL to a disposable PostgreSQL database
 pip-audit -r requirements.txt
 ```
 
@@ -95,7 +100,7 @@ Browser E2E has not yet been verified. The previous Playwright attempt in the ex
 2. Durable/distributed login throttling, MFA, secure account recovery, session cleanup, and operational alerting.
 3. Tamper-evident off-host audit retention and tested incident response.
 4. Privacy/legal review: notice, consent/lawful basis, data minimization, retention, deletion/export, breach response, and vendor review.
-5. Managed PostgreSQL, organization-level tenant isolation, migration/rollback, and load/concurrency validation before multi-operator scale.
+5. Production PostgreSQL provisioning, supported SQLite-to-PostgreSQL data migration/rollback, organization-level tenant isolation, and load/concurrency validation before multi-operator scale.
 6. Browser E2E, accessibility, mobile/responsive, and cross-browser testing.
 7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
@@ -110,7 +115,7 @@ Browser E2E has not yet been verified. The previous Playwright attempt in the ex
 
 ## Repository layout
 
-- `main.py` — FastAPI API, SQLite persistence, authentication, session/CSRF middleware, admin controls, audit trail, staff assistant, reporting.
+- `main.py` — FastAPI API, SQLite/PostgreSQL persistence, authentication, session/CSRF middleware, admin controls, audit trail, staff assistant, reporting.
 - `static/` — browser application.
 - `scripts/backup_db.py`, `scripts/restore_db.py` — encrypted backup/restore.
 - `qa/` — API, auth, production guard, backup, and concurrency tests.
