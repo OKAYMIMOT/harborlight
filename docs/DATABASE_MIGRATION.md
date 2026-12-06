@@ -12,7 +12,8 @@ This is a one-time, operator-run migration. It copies the organization table and
 - The migration test in CI uses fictional fixtures and a disposable PostgreSQL 16 service. It is not a production data migration or a live cloud recovery drill.
 - SQLite is single-organization local development. PostgreSQL enables forced row-level security for each tenant-owned table.
 - The migration must use a separately controlled PostgreSQL table-owner credential. The tool disables RLS only inside the import transaction and restores/forces policies before commit; a failed transaction restores the original policies.
-- The application runtime database role must not be a PostgreSQL superuser or have BYPASSRLS. The current application still performs schema initialization, so production role separation requires a reviewed provisioning approach before release.
+- The application runtime role must not be a PostgreSQL superuser, table owner, or have BYPASSRLS, CREATEROLE, CREATEDB, inherited role memberships, or permission to alter/disable RLS. Production startup is read-only and verifies these conditions.
+- Schema initialization/migration runs separately through `SCHEMA_MIGRATION_DATABASE_URL` and `scripts/initialize_schema.py`. After the migration operator creates a restricted runtime LOGIN role, run `scripts/grant_runtime_permissions.py` to apply the application's least-privilege table and sequence grants. The hosted application receives only the runtime `DATABASE_URL`, never the schema-migration credential.
 
 ## Pre-migration checklist
 
@@ -22,6 +23,15 @@ This is a one-time, operator-run migration. It copies the organization table and
 4. Verify that the source file is the expected Harborlight database and that the backup can be restored using scripts/restore_db.py to a separate temporary path.
 5. Provision an empty PostgreSQL database and set DATABASE_URL through the deployment secret manager. Never put the URL or password in source control.
 6. Keep using fictional data until the separate security, privacy, and production approval gates are complete.
+
+## Production database role separation
+
+Use two separate PostgreSQL identities:
+
+1. **Schema migration owner:** a controlled non-superuser, NOBYPASSRLS login that owns the application schema. Set it only as `SCHEMA_MIGRATION_DATABASE_URL` in a one-shot deployment/migration job and run `python scripts/initialize_schema.py`. Set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD` (16+ characters) for first-time bootstrap. The script does not print the password.
+2. **Application runtime:** a dedicated LOGIN role with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, no role memberships, and no ownership of application tables. The DBA creates the login/password; the migration operator sets `HARBORLIGHT_RUNTIME_DB_ROLE` and runs `python scripts/grant_runtime_permissions.py`. Configure the hosted service's `DATABASE_URL` with this runtime login only.
+
+Production application startup performs read-only checks and refuses to start if the runtime role owns tenant tables, has superuser/BYPASSRLS, lacks required grants, or if forced RLS policies/audit guards are missing. After every schema migration, rerun the grant script and redeploy. Never expose the migration credential to the web process.
 
 ## Organization provisioning
 
