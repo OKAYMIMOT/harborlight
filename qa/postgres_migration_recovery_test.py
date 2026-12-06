@@ -116,7 +116,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
     key = Fernet.generate_key().decode("ascii")
     os.environ["BACKUP_ENCRYPTION_KEY"] = key
     backup = temp / "harborlight-postgres-test.enc"
-    create_pg_backup(url, backup)
+    create_pg_backup(url, backup, pg_dump_bin=os.getenv('PG_DUMP_BIN', 'pg_dump'))
     assert backup.is_file() and backup.stat().st_size > 0
     assert b"PGDMP" not in backup.read_bytes()
 
@@ -127,7 +127,7 @@ def verify_backup_restore(url: str, temp: Path) -> None:
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(restore_name)))
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(restore_name)))
     try:
-        restore_pg_backup(backup, restore_url, confirm=True)
+        restore_pg_backup(backup, restore_url, confirm=True, pg_restore_bin=os.getenv('PG_RESTORE_BIN', 'pg_restore'))
         assert counts(restore_url) == counts(url)
         with psycopg.connect(restore_url, row_factory=psycopg.rows.dict_row) as restored:
             item = restored.execute("SELECT quantity FROM inventory WHERE id=43").fetchone()
