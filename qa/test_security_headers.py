@@ -6,11 +6,14 @@ import main
 class SecurityHeadersTests(unittest.TestCase):
     def setUp(self):
         self.previous=main.APP_ENV
+        self.previous_auth_disabled=main.AUTH_DISABLED
         main.APP_ENV="production"
+        main.AUTH_DISABLED=False
         self.client=TestClient(main.app,base_url="https://harborlight.test")
 
     def tearDown(self):
         main.APP_ENV=self.previous
+        main.AUTH_DISABLED=self.previous_auth_disabled
 
     def assert_security_headers(self,response):
         self.assertEqual(response.headers.get("x-content-type-options"),"nosniff")
