@@ -2,6 +2,7 @@
 import os
 import sys
 from pathlib import Path
+import psycopg
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 
@@ -28,6 +29,38 @@ request=client.post("/api/requests",headers=headers,json={
 })
 assert request.status_code==200,request.text
 assert client.get("/api/requests").status_code==200
+
+# A second organization must not see or mutate the first organization's records.
+with psycopg.connect(os.environ["DATABASE_URL"], row_factory=psycopg.rows.dict_row) as db:
+    second_org=db.execute(
+        "INSERT INTO organizations(name,slug,created_at) VALUES(%s,%s,%s) RETURNING id",
+        ("Tenant B QA","tenant-b-qa","2026-12-06T00:00:00Z"),
+    ).fetchone()["id"]
+    db.execute("SELECT set_config('app.current_org_id', %s, false)",(str(second_org),))
+    db.execute(
+        "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(%s,%s,'admin',1,%s)",
+        ("tenant-b-admin@postgres-qa.local",main.password_hash("TenantB-Admin-Password-2026"),second_org),
+    )
+tenant_b=TestClient(main.app)
+login_b=tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local",
+    "password":"TenantB-Admin-Password-2026",
+})
+assert login_b.status_code==200,login_b.text
+headers_b={"X-CSRF-Token":login_b.json()["csrf_token"]}
+assert tenant_b.get("/api/requests").json()==[], "Tenant B saw Tenant A's request."
+request_b=tenant_b.post("/api/requests",headers=headers_b,json={
+    "name":"Tenant B Fictional Household","need":"Hygiene supplies","household":1,
+})
+assert request_b.status_code==200,request_b.text
+assert all(row["id"]!=request_b.json()["id"] for row in client.get("/api/requests").json()), "Tenant A saw Tenant B's request."
+assert client.patch(f"/api/requests/{request_b.json()['id']}",headers=headers,json={"status":"Fulfilled"}).status_code==404
+assert all(row["email"]!="tenant-b-admin@postgres-qa.local" for row in client.get("/api/admin/users").json())
+item_b=tenant_b.post("/api/inventory",headers=headers_b,json={
+    "name":"Tenant B private stock","category":"QA","quantity":5,"unit":"items","reorder_at":1,
+})
+assert item_b.status_code==200,item_b.text
+assert all(row["name"]!="Tenant B private stock" for row in client.get("/api/inventory").json())
 
 person=client.post("/api/people",headers=headers,json={
     "name":"PostgreSQL QA Volunteer","role":"Volunteer","skills":"Packing",
