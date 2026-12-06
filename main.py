@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
