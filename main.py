@@ -826,7 +826,7 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
     phone=payload.phone.strip()
     notes=payload.notes.strip()
     if len(name)<2 or len(need)<2:raise HTTPException(422,"Name and assistance category are required.")
-    if email and not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",email):
+    if email and not re.fullmatch(r"[^@\s]+@[^\s]+\.[^\s]+",email):
         raise HTTPException(422,"Enter a valid email address or leave it blank.")
     if not email and not phone:raise HTTPException(422,"Provide at least one way for staff to contact you.")
     if payload.urgency not in ("Standard","Urgent"):raise HTTPException(422,"Select a valid urgency.")
@@ -834,27 +834,27 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
     rate_secret=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET") or os.getenv("APP_SECRET") or "harborlight-public-intake-rate-limit"
     bucket=hashlib.sha256((rate_secret+":"+str(organization["id"])+":"+ip).encode()).hexdigest()
     now=time.time()
-    with connect() as c:
-        rate=c.execute("""INSERT INTO public_intake_rate_limits(bucket_hash,window_started,submissions,blocked_until)
-            VALUES(?,?,1,0) ON CONFLICT(bucket_hash) DO UPDATE SET
-            window_started=CASE WHEN public_intake_rate_limits.window_started<=? THEN excluded.window_started ELSE public_intake_rate_limits.window_started END,
-            submissions=CASE WHEN public_intake_rate_limits.window_started<=? THEN 1 ELSE public_intake_rate_limits.submissions+1 END,
-            blocked_until=CASE WHEN public_intake_rate_limits.window_started<=? THEN 0
-                WHEN public_intake_rate_limits.submissions+1>? THEN ? ELSE public_intake_rate_limits.blocked_until END
-            RETURNING submissions,blocked_until""",
-            (bucket,now,now-3600,now-3600,now-3600,5,now+3600)).fetchone()
-        if rate["blocked_until"]>now or rate["submissions"]>5:
-            raise HTTPException(429,"Too many submissions. Please try again later.")
-        org_token=_current_org_id.set(organization["id"])
-        try:
+    org_token=_current_org_id.set(organization["id"])
+    try:
+        with connect() as c:
+            rate=c.execute("""INSERT INTO public_intake_rate_limits(bucket_hash,window_started,submissions,blocked_until)
+                VALUES(?,?,1,0) ON CONFLICT(bucket_hash) DO UPDATE SET
+                window_started=CASE WHEN public_intake_rate_limits.window_started<=? THEN excluded.window_started ELSE public_intake_rate_limits.window_started END,
+                submissions=CASE WHEN public_intake_rate_limits.window_started<=? THEN 1 ELSE public_intake_rate_limits.submissions+1 END,
+                blocked_until=CASE WHEN public_intake_rate_limits.window_started<=? THEN 0
+                    WHEN public_intake_rate_limits.submissions+1>? THEN ? ELSE public_intake_rate_limits.blocked_until END
+                RETURNING submissions,blocked_until""",
+                (bucket,now,now-3600,now-3600,now-3600,5,now+3600)).fetchone()
+            if rate["blocked_until"]>now or rate["submissions"]>5:
+                raise HTTPException(429,"Too many submissions. Please try again later.")
             ref="HL-"+secrets.token_hex(4).upper()
             created=stamp()
             row=c.execute("""INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,assigned_to,created_at,updated_at,follow_up,org_id)
                 VALUES(?,?,?,?,?,?,?,?,'New','',?,?, '',?) RETURNING id""",
                 (ref,name,phone,email,payload.household,need,payload.urgency,notes,created,created,organization["id"])).fetchone()
             _record_fulfillment_event(c,row["id"],"Public intake received","Applicant submitted the public assistance form.","Public intake",organization["id"])
-        finally:
-            _current_org_id.reset(org_token)
+    finally:
+        _current_org_id.reset(org_token)
     return {"reference":ref,"message":"Your request has been submitted. Keep this reference number for follow-up."}
 
 @app.get("/api/requests")
