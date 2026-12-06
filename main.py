@@ -753,24 +753,24 @@ def update_request(rid:int,payload:dict,request:Request):
     allowed={"status","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
-    current=one("SELECT * FROM requests WHERE id=?",(rid,))
-    if not current:raise HTTPException(404,"Request not found.")
     target=changes.get("status")
-    if target is not None:
-        transitions={"New":{"In review","Cancelled"},"In review":{"New","Ready","Cancelled"},"Ready":{"In review","Cancelled"},"Fulfilled":set(),"Cancelled":set()}
-        if target=="Fulfilled":raise HTTPException(400,"Use the fulfillment action to complete a request.")
-        if target not in transitions or (target!=current["status"] and target not in transitions.get(current["status"],set())):
-            raise HTTPException(409,"That request status transition is not allowed.")
-        if target=="Ready":
-            assessment=one("SELECT result FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))
-            if not assessment or assessment["result"]!="Approved":
-                raise HTTPException(409,"An approved assessment is required before a request can be marked ready.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
-        if target=="Cancelled" and current["status"]!="Cancelled":
-            c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND status='Reserved'",(rid,))
-        if "status" in changes:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        current=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not current:raise HTTPException(404,"Request not found.")
+        if target is not None:
+            transitions={"New":{"In review","Cancelled"},"In review":{"New","Ready","Cancelled"},"Ready":{"In review","Cancelled"},"Fulfilled":set(),"Cancelled":set()}
+            if target=="Fulfilled":raise HTTPException(400,"Use the fulfillment action to complete a request.")
+            if target not in transitions or (target!=current["status"] and target not in transitions.get(current["status"],set())):
+                raise HTTPException(409,"That request status transition is not allowed.")
+            if target=="Ready":
+                assessment=c.execute("SELECT result FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,)).fetchone()
+                if not assessment or assessment["result"]!="Approved":
+                    raise HTTPException(409,"An approved assessment is required before a request can be marked ready.")
+            if target=="Cancelled" and current["status"]!="Cancelled":
+                c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND status='Reserved'",(rid,))
             c.execute("UPDATE requests SET status=?,updated_at=? WHERE id=?",(target,stamp(),rid))
             if target!=current["status"]:
                 _record_fulfillment_event(c,rid,"Status changed",f"Request status changed from {current['status']} to {target}.",actor,org_id)
@@ -783,30 +783,28 @@ def update_request(rid:int,payload:dict,request:Request):
 
 @app.post("/api/requests/{rid}/assign")
 def assign_request(rid:int,payload:dict,request:Request):
-    current=one("SELECT * FROM requests WHERE id=?",(rid,))
-    if not current:raise HTTPException(404,"Request not found.")
-    if current["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be assigned.")
     person_id=payload.get("person_id")
-    if person_id in (None,""):
-        person=None
-    else:
+    if person_id not in (None,""):
         try:person_id=int(person_id)
         except (TypeError,ValueError):raise HTTPException(400,"A valid staff or volunteer record is required.")
-        person=one("SELECT id,name,status FROM people WHERE id=?",(person_id,))
-        if not person or person["status"]!="Active":raise HTTPException(400,"Choose an active staff member or volunteer.")
-    assigned=person["name"] if person else ""
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        current=c.execute("SELECT status FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not current:raise HTTPException(404,"Request not found.")
+        if current["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be assigned.")
+        person=None
+        if person_id is not None:
+            person=c.execute("SELECT id,name,status FROM people WHERE id=?",(person_id,)).fetchone()
+            if not person or person["status"]!="Active":raise HTTPException(400,"Choose an active staff member or volunteer.")
+        assigned=person["name"] if person else ""
         c.execute("UPDATE requests SET assigned_to=?,updated_at=? WHERE id=?",(assigned,stamp(),rid))
         _record_fulfillment_event(c,rid,"Assignment changed",("Assigned to "+assigned) if assigned else "Assignment cleared.",actor,org_id)
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 
 @app.post("/api/requests/{rid}/assessment")
 def assess_request(rid:int,payload:dict,request:Request):
-    current=one("SELECT * FROM requests WHERE id=?",(rid,))
-    if not current:raise HTTPException(404,"Request not found.")
-    if current["status"]!="In review":raise HTTPException(409,"Move the request into review before recording an assessment.")
     result=str(payload.get("result","")).strip()
     if result not in ("Approved","Follow-up required","Not eligible"):raise HTTPException(400,"Assessment result must be Approved, Follow-up required, or Not eligible.")
     notes=str(payload.get("notes","")).strip()
@@ -815,6 +813,10 @@ def assess_request(rid:int,payload:dict,request:Request):
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        current=c.execute("SELECT status FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not current:raise HTTPException(404,"Request not found.")
+        if current["status"]!="In review":raise HTTPException(409,"Move the request into review before recording an assessment.")
         c.execute("INSERT INTO request_assessments(request_id,result,notes,assessed_by,created_at,org_id) VALUES(?,?,?,?,?,?)",
                   (rid,result,notes,actor,stamp(),org_id))
         c.execute("UPDATE requests SET status=?,updated_at=? WHERE id=?",(next_status,stamp(),rid))
