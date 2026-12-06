@@ -85,6 +85,16 @@ recovery_result=recover_admin_mfa(
     confirm=True,
 )
 assert recovery_result["sessions_revoked"]>=1,recovery_result
+with psycopg.connect(os.environ["SCHEMA_MIGRATION_DATABASE_URL"]) as audit_db:
+    audit_db.execute(
+        "SELECT set_config('app.current_org_id', %s, true)",
+        (str(main.DEFAULT_ORG_ID),),
+    )
+    recovery_audit=audit_db.execute(
+        "SELECT detail FROM audit_log WHERE org_id=%s AND action=%s ORDER BY id DESC LIMIT 1",
+        (main.DEFAULT_ORG_ID,"ADMIN_MFA_OFFLINE_RECOVERY"),
+    ).fetchone()
+assert recovery_audit and f"target_user_id={recovery_result['user_id']}" in recovery_audit[0],recovery_audit
 assert main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"] is True
 assert recovery_client.get("/api/auth/me").json()["authenticated"] is False
 recovery_relogin=recovery_client.post("/api/auth/login",json={
