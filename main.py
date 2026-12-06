@@ -222,7 +222,9 @@ async def security_auth_audit(request:Request,call_next):
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
         if now-session["last_seen_at"]>300:
-            run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
+            touch_ctx=_current_org_id.set(session["org_id"])
+            try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
+            finally: _current_org_id.reset(touch_ctx)
         user={"uid":session["user_id"],"email":session["email"],"role":session["role"],"org_id":session["org_id"]}; request.state.user=user
     ctx=_current_user_id.set(user["uid"] if user else None)
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
@@ -280,7 +282,10 @@ def auth_me(request:Request):
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
             or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False}
-    if now-u["last_seen_at"]>300:run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
+    if now-u["last_seen_at"]>300:
+        touch_ctx=_current_org_id.set(u["org_id"])
+        try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
+        finally: _current_org_id.reset(touch_ctx)
     return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
