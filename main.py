@@ -237,7 +237,7 @@ def auth_login(payload:dict,request:Request):
         _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
         _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
         raise HTTPException(401,"Email or password is incorrect.")
-    _clear_login_buckets(ip_bucket,account_bucket)
+    _clear_login_buckets(account_bucket)
     token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
     try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id) VALUES(?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf,user["org_id"]))
