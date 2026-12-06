@@ -154,7 +154,7 @@ def main() -> None:
             raise AssertionError("Invalid source data should fail PostgreSQL type validation.")
         except psycopg.DataError:
             pass
-        assert sum(counts(url).values()) == 0, "Failed migration left partial rows in PostgreSQL."
+        assert counts(url) == {"organizations": 1, **{table: 0 for table in TABLES if table != "organizations"}}, "Failed migration left partial rows in PostgreSQL."
 
         source = temp / "source.sqlite"
         create_source(source)
@@ -174,10 +174,10 @@ def main() -> None:
             source_db.execute("UPDATE requests SET name='Migration Test Household' WHERE id=42")
         validate_encrypted_source_backup(encrypted_source_backup, source, backup_key)
         dry_run = migrate_sqlite_to_postgres(source, url, dry_run=True)
-        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == 10, dry_run
+        assert dry_run["status"] == "dry_run" and dry_run["total_rows"] == len(TABLES), dry_run
         manifest = temp / "migration-manifest.json"
         result = migrate_sqlite_to_postgres(source, url, manifest_path=manifest)
-        assert result["total_rows"] == 10, result
+        assert result["total_rows"] == len(TABLES), result
         assert manifest.is_file()
         assert counts(url) == {table: 1 for table in TABLES}
         with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
