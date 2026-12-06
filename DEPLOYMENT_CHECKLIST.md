@@ -17,6 +17,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] PostgreSQL forced row-level security scopes tenant-owned records by the authenticated user's organization.
 - [x] Application startup no longer disables RLS on already-protected tenant tables during schema initialization. Legacy data backfills must be handled through a controlled migration.
 - [x] Production application startup is read-only and validates database role privileges, forced RLS, policy presence, audit trigger, and audit-chain integrity without running schema DDL.
+- [x] Production and staging environment aliases normalize to strict production mode; unknown APP_ENV values fail closed.
+- [x] HSTS, CSP, frame, MIME, referrer, permissions, and cross-origin response headers apply to normal and early authentication-error responses.
 - [x] Configured bootstrap administrator passwords are no longer printed to application logs.
 - [x] PostgreSQL integration tests verify that a second organization cannot read or modify the first organization's requests, inventory, or user list.
 - [x] Documentation reflects the current committed source.
