@@ -64,11 +64,15 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
     if memberships:
         raise SystemExit("Runtime role must not inherit membership in other PostgreSQL roles.")
     schema=db.execute("SELECT current_schema() AS schema,current_database() AS database").fetchone()
+    if db.execute("SELECT has_schema_privilege(%s,%s,'CREATE') AS allowed",(RUNTIME_ROLE,schema["schema"])).fetchone()["allowed"]:
+        raise SystemExit("Runtime role must not have CREATE privilege on the application schema.")
     for table in TABLE_PRIVILEGES:
         row=db.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
             WHERE oid=%s::regclass""",(table,)).fetchone()
         if not row or row["owner"]!=migration["role"]:
             raise SystemExit("Migration role must own table "+table+" before granting runtime access.")
+        if row["owner"]==RUNTIME_ROLE:
+            raise SystemExit("Runtime role must not own application table "+table+".")
     db.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
         sql.Identifier(schema["database"]),sql.Identifier(RUNTIME_ROLE)))
     db.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
