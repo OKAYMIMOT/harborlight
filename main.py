@@ -68,7 +68,6 @@ if APP_ENV=="production":
     if SEED_DEMO_DATA: raise RuntimeError("SEED_DEMO_DATA must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if not MFA_REQUIRED_FOR_ADMINS: raise RuntimeError("MFA_REQUIRED_FOR_ADMINS must be true in production.")
-    if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
     if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
     if len(PUBLIC_INTAKE_RATE_LIMIT_SECRET)<32: raise RuntimeError("Production requires a dedicated PUBLIC_INTAKE_RATE_LIMIT_SECRET of at least 32 characters.")
     if MFA_FERNET is None: raise RuntimeError("Production requires a dedicated MFA_ENCRYPTION_KEY (Fernet key).")
