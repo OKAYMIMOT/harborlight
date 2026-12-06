@@ -1,7 +1,37 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="overview";
 let csrfToken="",currentUserRole="";
-function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div style="position:fixed;inset:0;background:#101b25ee;z-index:9999;display:grid;place-items:center;padding:20px"><form id="hl-login-form" style="background:white;color:#20313b;padding:30px;border-radius:16px;width:min(420px,100%);display:grid;gap:14px"><h2>Harborlight sign in</h2><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">Sign in</button><div id="hl-login-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-login-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(!r.ok)throw Error(j.detail||"Sign in failed");csrfToken=j.csrf_token;currentUserRole=j.role||"staff";e.remove();installLogout();render()}catch(err){document.getElementById("hl-login-error").textContent=err.message}}}
-function installLogout(){if(document.getElementById("hl-logout"))return;const b=document.createElement("button");b.id="hl-logout";b.textContent="Sign out";b.onclick=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{csrfToken="";b.remove();showLogin()}};document.querySelector("header")?.appendChild(b)}
+function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div style="position:fixed;inset:0;background:#101b25ee;z-index:9999;display:grid;place-items:center;padding:20px"><form id="hl-login-form" style="background:white;color:#20313b;padding:30px;border-radius:16px;width:min(420px,100%);display:grid;gap:14px"><h2>Harborlight sign in</h2><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label>Authenticator code or recovery code (if enabled)<input name="otp_code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32"></label><button type="submit">Sign in</button><div id="hl-login-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-login-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(!r.ok)throw Error(j.detail||"Sign in failed");csrfToken=j.csrf_token;currentUserRole=j.role||"staff";e.remove();installLogout();render()}catch(err){document.getElementById("hl-login-error").textContent=err.message}}}
+function installLogout(){
+if(!document.getElementById("hl-logout")){
+const b=document.createElement("button");b.id="hl-logout";b.textContent="Sign out";
+b.onclick=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{csrfToken="";b.remove();document.getElementById("hl-security")?.remove();showLogin()}};
+document.querySelector("header")?.appendChild(b);
+}
+if(!document.getElementById("hl-security")){
+const b=document.createElement("button");b.id="hl-security";b.className="secondary";b.textContent="Account security";
+b.onclick=openAccountSecurity;document.querySelector("header")?.appendChild(b);
+}
+}
+async function openAccountSecurity(){
+try{
+const state=await api("/auth/security");
+if(state.mfa_enabled){
+$("#modal-content").innerHTML='<h2>Account security</h2><p>Multi-factor authentication is enabled.</p><p>To disable it, confirm your password and enter an authenticator code or an unused recovery code.</p><form id="mfa-disable-form" class="fields"><label>Password<input name="current_password" type="password" required autocomplete="current-password"></label><label>Authenticator or recovery code<input name="otp_code" type="text" required autocomplete="one-time-code"></label><div class="wide actions"><button type="submit">Disable MFA</button></div></form>';
+$("#modal").showModal();
+$("#mfa-disable-form").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));try{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify(data)});csrfToken="";$("#modal").close();showLogin()}catch(err){toast(err.message)}};
+}else{
+$("#modal-content").innerHTML='<h2>Account security</h2><p>MFA is currently disabled. Set up an authenticator app to add a second sign-in factor. Save the recovery codes securely when they are shown.</p><p>Session limits: '+state.session_hours+' hours maximum, '+state.session_idle_minutes+' minutes idle.</p><button id="mfa-setup-start">Set up authenticator</button>';
+$("#modal").showModal();
+$("#mfa-setup-start").onclick=async()=>{
+try{
+const setup=await api("/auth/mfa/setup",{method:"POST",body:"{}"});
+$("#modal-content").innerHTML='<h2>Connect your authenticator</h2><p>In your authenticator app, add a time-based one-time password account using this secret.</p><p><strong>Secret</strong><br><code>'+esc(setup.secret)+'</code></p><label>Provisioning URI<textarea readonly rows="3">'+esc(setup.provisioning_uri)+'</textarea></label><form id="mfa-enable-form" class="fields"><label>Six-digit authenticator code<input name="otp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><div class="wide actions"><button type="submit">Verify and enable MFA</button></div></form>';
+$("#mfa-enable-form").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));try{const result=await api("/auth/mfa/enable",{method:"POST",body:JSON.stringify(data)});$("#modal-content").innerHTML='<h2>Save your recovery codes</h2><p>Each code works once. Store these somewhere separate from your authenticator. They will not be shown again.</p><ol>'+result.recovery_codes.map(code=>'<li><code>'+esc(code)+'</code></li>').join("")+'</ol><button id="mfa-done">I saved these codes</button>';$("#mfa-done").onclick=()=>{$("#modal").close();toast("MFA enabled")}}catch(err){toast(err.message)}};
+}catch(err){toast(err.message)}
+};
+}
+}catch(err){toast(err.message)}
+}
 async function initAuth(){try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();if(!d.authenticated){showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";installLogout();render()}catch(e){showLogin()}}
 async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase(),headers={"Content-Type":"application/json",...(opts.headers||{})};if(["POST","PUT","PATCH","DELETE"].includes(method)&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(!r.ok)throw Error((await r.json()).detail||"Request failed");return r.status===204?null:r.json()}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
