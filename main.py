@@ -1107,30 +1107,37 @@ def get_shift_assignments(shift_id:int):
 
 @app.post("/api/shifts/{shift_id}/assignments")
 def assign_volunteer(shift_id:int,payload:dict,request:Request):
-    shift=one("SELECT * FROM shifts WHERE id=?",(shift_id,))
-    if not shift:raise HTTPException(404,"Shift not found.")
-    if shift["status"]!="Scheduled":raise HTTPException(409,"Only scheduled shifts can accept assignments.")
     try:person_id=int(payload.get("person_id"))
     except (TypeError,ValueError):raise HTTPException(422,"Select a team member.")
-    person=one("SELECT id,name,status FROM people WHERE id=?",(person_id,))
-    if not person or person["status"]!="Active":raise HTTPException(404,"Active team member not found.")
-    if shift["person_id"]==person_id:raise HTTPException(409,"This person is already assigned to the shift.")
-    if one("SELECT id FROM volunteer_shift_assignments WHERE shift_id=? AND person_id=?",(shift_id,person_id)):
-        raise HTTPException(409,"This person already has an assignment for the shift.")
-    assigned=query("SELECT COUNT(*) AS total FROM volunteer_shift_assignments WHERE shift_id=? AND status NOT IN ('Cancelled','No-show')",(shift_id,))[0]["total"]+(1 if shift["person_id"] else 0)
-    if assigned>=shift["capacity"]:raise HTTPException(409,"This shift has reached its volunteer capacity.")
-    overlap=one("""SELECT a.id FROM volunteer_shift_assignments a JOIN shifts s ON s.id=a.shift_id
-        WHERE a.person_id=? AND a.status NOT IN ('Cancelled','No-show') AND s.status='Scheduled'
-        AND s.shift_date=? AND s.start_time<? AND s.end_time>? LIMIT 1""",
-        (person_id,shift["shift_date"],shift["end_time"],shift["start_time"]))
-    legacy_overlap=one("""SELECT id FROM shifts WHERE person_id=? AND id<>? AND status='Scheduled'
-        AND shift_date=? AND start_time<? AND end_time>? LIMIT 1""",
-        (person_id,shift_id,shift["shift_date"],shift["end_time"],shift["start_time"]))
-    if overlap or legacy_overlap:raise HTTPException(409,"This team member already has an overlapping shift.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
-    aid=run("""INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,created_by,created_at,org_id)
-        VALUES(?,?,'Assigned',?,?,?)""",(shift_id,person_id,actor,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if DATABASE_URL:
+            shift=c.execute("SELECT * FROM shifts WHERE id=? FOR UPDATE",(shift_id,)).fetchone()
+        else:
+            shift=c.execute("SELECT * FROM shifts WHERE id=?",(shift_id,)).fetchone()
+            if shift:c.execute("UPDATE shifts SET capacity=capacity WHERE id=?",(shift_id,))
+        if not shift:raise HTTPException(404,"Shift not found.")
+        if shift["status"]!="Scheduled":raise HTTPException(409,"Only scheduled shifts can accept assignments.")
+        person=c.execute("SELECT id,name,status FROM people WHERE id=?",(person_id,)).fetchone()
+        if not person or person["status"]!="Active":raise HTTPException(404,"Active team member not found.")
+        if shift["person_id"]==person_id:raise HTTPException(409,"This person is already assigned to the shift.")
+        if c.execute("SELECT id FROM volunteer_shift_assignments WHERE shift_id=? AND person_id=?",(shift_id,person_id)).fetchone():
+            raise HTTPException(409,"This person already has an assignment for the shift.")
+        assigned=c.execute("SELECT COUNT(*) AS total FROM volunteer_shift_assignments WHERE shift_id=? AND status NOT IN ('Cancelled','No-show')",(shift_id,)).fetchone()["total"]+(1 if shift["person_id"] else 0)
+        if assigned>=shift["capacity"]:raise HTTPException(409,"This shift has reached its volunteer capacity.")
+        overlap=c.execute("""SELECT a.id FROM volunteer_shift_assignments a JOIN shifts s ON s.id=a.shift_id
+            WHERE a.person_id=? AND a.status NOT IN ('Cancelled','No-show') AND s.status='Scheduled'
+            AND s.shift_date=? AND s.start_time<? AND s.end_time>? LIMIT 1""",
+            (person_id,shift["shift_date"],shift["end_time"],shift["start_time"])).fetchone()
+        legacy_overlap=c.execute("""SELECT id FROM shifts WHERE person_id=? AND id<>? AND status='Scheduled'
+            AND shift_date=? AND start_time<? AND end_time>? LIMIT 1""",
+            (person_id,shift_id,shift["shift_date"],shift["end_time"],shift["start_time"])).fetchone()
+        if overlap or legacy_overlap:raise HTTPException(409,"This team member already has an overlapping shift.")
+        aid=c.execute("""INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,created_by,created_at,org_id)
+            VALUES(?,?,'Assigned',?,?,?) RETURNING id""",(shift_id,person_id,actor,stamp(),org_id)).fetchone()["id"]
     return one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(aid,))
+
 
 @app.patch("/api/shift-assignments/{assignment_id}")
 def update_shift_assignment(assignment_id:int,payload:dict):
