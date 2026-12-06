@@ -374,8 +374,12 @@ def auth_mfa_setup(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
     if not u:raise HTTPException(401,"Authentication required.")
     row=one("SELECT password_hash,mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    verify_bucket=_login_bucket("mfa-setup",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):
+        _record_login_failure(verify_bucket,5)
         raise HTTPException(400,"Current password is incorrect.")
+    _clear_login_buckets(verify_bucket)
     if row["mfa_enabled"]:raise HTTPException(409,"MFA is already enabled. Disable it before creating a new setup.")
     secret=base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
     encrypted=_encrypt_mfa_secret(secret)
@@ -412,15 +416,17 @@ def auth_mfa_disable(payload:dict,request:Request):
     if not u:raise HTTPException(401,"Authentication required.")
     row=one("SELECT password_hash,mfa_enabled,mfa_secret,mfa_recovery_codes FROM users WHERE id=?",(u["uid"],))
     if not row or not row["mfa_enabled"]:raise HTTPException(400,"MFA is not enabled.")
-    if not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
+    verify_bucket=_login_bucket("mfa-disable",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
+    if not password_ok(str(payload.get("current_password","")),row["password_hash"]):
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"Current password is incorrect.")
     code=str(payload.get("otp_code","")).strip()
     try:valid=_verify_totp(_decrypt_mfa_secret(row["mfa_secret"]),code)
     except ValueError as exc:raise HTTPException(503,str(exc))
     if not valid:
         valid=_consume_recovery_code({"id":u["uid"],"org_id":u["org_id"],"mfa_recovery_codes":row["mfa_recovery_codes"]},code)
-    verify_bucket=_login_bucket("mfa-disable",str(u["uid"]))
     if not valid:
-        if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
         _record_login_failure(verify_bucket,5)
         raise HTTPException(400,"Authenticator or recovery code is invalid.")
     _clear_login_buckets(verify_bucket)
