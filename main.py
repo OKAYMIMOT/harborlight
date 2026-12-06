@@ -1,7 +1,7 @@
 """Harborlight V2 — nonprofit operations API.
 Local-first pilot application. Use fictional data until security/privacy review.
 """
-import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct, smtplib, ssl
+import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct, smtplib, ssl, re
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -984,12 +984,73 @@ def weekly_report():
 
 @app.post("/api/ai/triage")
 def triage(payload:dict):
-    text=str(payload.get("text","")).strip()
-    if not text or len(text)>5000:raise HTTPException(400,"Provide a request description up to 5,000 characters.")
-    low=text.lower()
-    need="Food assistance" if any(w in low for w in ("food","hungry","grocery","meal","pantry")) else "Hygiene supplies" if any(w in low for w in ("diaper","soap","hygiene","toothpaste")) else "Referral" if any(w in low for w in ("housing","employment","rent","utility")) else "Other"
-    urgency="Urgent" if any(w in low for w in ("tonight","today","no food","emergency","infant formula")) else "Standard"
-    return {"need":need,"urgency":urgency,"household_size":None,"missing_information":["Household size","Preferred contact method"],"suggested_next_step":"Confirm missing details and assign a staff reviewer.","staff_summary":"Rules-based suggestion; staff must verify all details.","source":"local"}
+    narrative=str(payload.get("text","")).strip()
+    if not narrative or len(narrative)>5000:raise HTTPException(400,"Provide a request description up to 5,000 characters.")
+    low=narrative.lower()
+    categories={
+        "Food assistance":("food","hungry","hunger","grocery","groceries","meal","pantry","rice","formula","canned"),
+        "Hygiene supplies":("diaper","diapers","soap","hygiene","toothpaste","toothbrush","shampoo","sanitary","wipes"),
+        "Clothing":("clothing","clothes","coat","shoes","jacket","uniform"),
+        "Housing support":("housing","shelter","rent","eviction","homeless"),
+        "Utility assistance":("utility","utilities","electricity","power bill","gas bill","water bill"),
+        "Employment support":("employment","job","unemployed","resume","work"),
+    }
+    scores={name:[term for term in terms if term in low] for name,terms in categories.items()}
+    ranked=sorted(((len(found),name,found) for name,found in scores.items()),reverse=True)
+    hits,name,signals=ranked[0]
+    need=name if hits else "Other"
+    urgent_terms=("tonight","today","emergency","eviction notice","no food","no formula","infant formula","unsafe","violence","without shelter")
+    urgency_signals=[term for term in urgent_terms if term in low]
+    urgency="Urgent" if urgency_signals else "Standard"
+    household_match=re.search(r"\b(?:household|family|people|persons|members)\s+(?:of\s+)?(\d{1,2})\b|\b(\d{1,2})\s+(?:people|persons|family members|household members)\b",low)
+    household_size=int(next(group for group in household_match.groups() if group)) if household_match else None
+    missing=[]
+    if household_size is None:missing.append("Household size")
+    if not any(term in low for term in ("call","text","email","phone")):missing.append("Preferred contact method")
+    if not any(term in low for term in ("street","avenue","road","zip","postal","neighborhood","address")):missing.append("Service area or location")
+    confidence=0.35 if not hits else min(0.92,0.5+0.12*hits)
+    return {"need":need,"urgency":urgency,"household_size":household_size,
+        "missing_information":missing,"signals":{"need":signals,"urgency":urgency_signals},
+        "confidence":round(confidence,2),"suggested_next_step":"Confirm the suggested need, urgency, household size, contact method, and service area with the applicant; then route to an authorized staff reviewer.",
+        "staff_summary":"Local rules suggest "+need.lower()+" with "+urgency.lower()+" priority. This is a draft classification, not an eligibility or service decision.",
+        "source":"local rules","requires_staff_review":True,"decision_authority":"human staff"}
+@app.get("/api/ai/resource-matches/{rid}")
+def resource_matches(rid:int):
+    request_row=one("SELECT id,need,notes,household FROM requests WHERE id=?",(rid,))
+    if not request_row:raise HTTPException(404,"Assistance request not found.")
+    need=request_row["need"].lower()
+    rules={
+        "food assistance":(("food","grocery","meal","pantry","rice","canned","beans","pasta","cereal","peanut","formula","produce","dry goods","canned goods"),("rice","canned","beans","pasta","cereal","peanut","formula","food","grocery","meal")),
+        "hygiene supplies":(("hygiene","personal care","diaper","soap","toothpaste","toothbrush","shampoo","sanitary","wipes"),("diaper","soap","toothpaste","toothbrush","shampoo","sanitary","wipes","hygiene")),
+        "clothing":(("clothing","apparel","coat","shoe","jacket","uniform"),("clothing","coat","shoe","jacket","uniform")),
+    }
+    rule=next((v for k,v in rules.items() if k in need),None)
+    if not rule:
+        return {"request_id":rid,"need":request_row["need"],"matches":[],"message":"No inventory match rule applies to this request type. A staff member should identify an appropriate external referral or service.","source":"local matching rules","requires_staff_review":True}
+    category_terms,name_terms=rule
+    stock=query("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.location,
+        COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) reserved_quantity
+        FROM inventory i ORDER BY i.name""")
+    matches=[]
+    for item in stock:
+        available=max(0,item["quantity"]-item["reserved_quantity"])
+        if available<=0:continue
+        category=(item["category"] or "").lower()
+        item_name=(item["name"] or "").lower()
+        category_hit=any(term in category for term in category_terms)
+        name_hits=[term for term in name_terms if term in item_name]
+        score=(0.35 if category_hit else 0)+(min(0.65,0.22*len(name_hits)))
+        if score<0.35:continue
+        rationale=[]
+        if category_hit:rationale.append("Category aligns with the requested need.")
+        if name_hits:rationale.append("Item description contains: "+", ".join(name_hits[:4])+".")
+        matches.append({"id":item["id"],"name":item["name"],"category":item["category"],"unit":item["unit"],
+            "on_hand":item["quantity"],"reserved":item["reserved_quantity"],"available":available,
+            "location":item["location"],"score":round(min(score,1.0),2),"rationale":" ".join(rationale)})
+    matches.sort(key=lambda item:(item["score"],item["available"]),reverse=True)
+    return {"request_id":rid,"need":request_row["need"],"matches":matches[:10],
+        "message":"Recommendations are based on need/category text and available stock. They do not establish eligibility, suitability, or an entitlement. Staff must verify item condition, dietary/accessibility constraints, and quantity before reserving.",
+        "source":"local matching rules","requires_staff_review":True}
 @app.post("/api/ai/draft")
 def draft(payload:dict):
     context=str(payload.get("context","")).strip()
