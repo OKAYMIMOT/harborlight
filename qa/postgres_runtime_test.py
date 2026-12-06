@@ -14,7 +14,11 @@ import main
 
 client=TestClient(main.app)
 health=client.get("/api/health")
-assert health.status_code==200 and health.json()["database"]=="PostgreSQL",health.text
+assert health.status_code==200 and health.json()["database"]=="PostgreSQL"
+
+# Restart initialization must preserve all tenants and reapply RLS without reseeding.
+import subprocess
+subprocess.run([sys.executable,"-c","import main"],env=os.environ.copy(),check=True,capture_output=True,text=True),health.text
 
 login=client.post("/api/auth/login",json={
     "email":os.environ["ADMIN_EMAIL"],
