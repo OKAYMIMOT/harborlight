@@ -96,12 +96,14 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
 
 def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
+        db.execute("SELECT set_config('app.migration_mode','true',true)")
         for table in reversed(TABLES):
             db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
 
 
 def counts(url: str) -> dict[str, int]:
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
+        db.execute("SELECT set_config('app.migration_mode','true',true)")
         return {
             table: db.execute(sql.SQL("SELECT COUNT(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"]
             for table in TABLES
@@ -131,10 +133,11 @@ def verify_backup_restore(url: str, temp: Path) -> None:
         restore_pg_backup(backup, restore_url, confirm=True, pg_restore_bin=os.getenv('PG_RESTORE_BIN', 'pg_restore'))
         assert counts(restore_url) == counts(url)
         with psycopg.connect(restore_url, row_factory=psycopg.rows.dict_row) as restored:
+            restored.execute("SELECT set_config('app.current_org_id','1',true)")
             item = restored.execute("SELECT quantity FROM inventory WHERE id=43").fetchone()
             assert item["quantity"] == 7, item
             next_id = restored.execute(
-                "INSERT INTO donors(name) VALUES('Sequence verification') RETURNING id"
+                "INSERT INTO donors(name,org_id) VALUES('Sequence verification',1) RETURNING id"
             ).fetchone()["id"]
             assert next_id > 45, next_id
     finally:
