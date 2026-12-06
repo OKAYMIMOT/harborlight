@@ -23,6 +23,7 @@ env.update({
 })
 code = r'''
 import os
+import sys
 from fastapi.testclient import TestClient
 import main
 
@@ -41,7 +42,7 @@ client = TestClient(main.app, client=("192.0.2.12", 51002))
 response = client.post("/api/auth/login", json={"email":"locked@example.test","password":"invalid"})
 assert response.status_code == 429, response.text
 """
-subprocess.run([os.sys.executable, "-c", restart], check=True, capture_output=True, text=True, env=os.environ.copy())
+subprocess.run([sys.executable, "-c", restart], check=True, capture_output=True, text=True, env=os.environ.copy())
 
 # A separate IP bucket limits password spraying across distinct account names.
 spray = TestClient(main.app, client=("198.51.100.44", 52000))
