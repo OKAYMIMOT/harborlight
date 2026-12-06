@@ -50,6 +50,18 @@ jobs:
       - name: Terraform validation
         working-directory: infra/aws/terraform
         run: terraform init -backend=false && terraform validate
+      - name: Configure non-superuser PostgreSQL roles for RLS tests
+        env:
+          PGPASSWORD: harborlight-ci-password
+        run: |
+          psql -h localhost -U harborlight -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' BYPASSRLS;
+          GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
+          GRANT USAGE ON SCHEMA public TO harborlight_backup;
+          ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON TABLES TO harborlight_backup;
+          ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON SEQUENCES TO harborlight_backup;
+          ALTER ROLE harborlight NOSUPERUSER NOBYPASSRLS CREATEDB;
+          SQL
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
@@ -79,6 +91,7 @@ jobs:
       - name: SQLite migration and PostgreSQL backup/restore recovery
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
+          BACKUP_DATABASE_URL: postgresql://harborlight_backup:harborlight-backup-password@localhost:5432/harborlight_test
           APP_ENV: development
           AUTH_DISABLED: 'true'
           COOKIE_SECURE: 'false'
