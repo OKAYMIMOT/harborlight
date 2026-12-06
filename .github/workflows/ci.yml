@@ -12,12 +12,12 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_DB: harborlight_test
-          POSTGRES_USER: harborlight
-          POSTGRES_PASSWORD: harborlight-ci-password
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: harborlight-postgres-ci-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U harborlight -d harborlight_test"
+          --health-cmd "pg_isready -U postgres -d harborlight_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -52,15 +52,16 @@ jobs:
         run: terraform init -backend=false && terraform validate
       - name: Configure non-superuser PostgreSQL roles for RLS tests
         env:
-          PGPASSWORD: harborlight-ci-password
+          PGPASSWORD: harborlight-postgres-ci-password
         run: |
-          psql -h localhost -U harborlight -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE harborlight LOGIN PASSWORD 'harborlight-ci-password' CREATEDB NOBYPASSRLS;
           CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' BYPASSRLS;
+          ALTER DATABASE harborlight_test OWNER TO harborlight;
           GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
           GRANT USAGE ON SCHEMA public TO harborlight_backup;
           ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON TABLES TO harborlight_backup;
           ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON SEQUENCES TO harborlight_backup;
-          ALTER ROLE harborlight NOSUPERUSER NOBYPASSRLS CREATEDB;
           SQL
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
