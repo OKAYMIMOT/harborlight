@@ -21,7 +21,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 ## Mandatory before real-data use or production release
 - [ ] Independent threat model, security review, penetration test, and remediation.
 - [x] Add optional TOTP multi-factor authentication, encrypted authenticator-secret storage, and one-time hashed recovery codes with integration coverage.
-- [ ] Build secure administrator account recovery with verified email delivery, single-use expiring tokens, and abuse controls.
+- [x] Build email password recovery with non-enumerating responses, hashed 20-minute single-use tokens, account/IP throttling, session revocation, and transaction audit events.
+- [ ] Define an offline organizational recovery procedure for lost MFA devices; email password recovery does not bypass or disable MFA.
 - [x] Replace process-local login throttling with database-backed account/IP rate limits; SQLite persists local attempts and PostgreSQL shares limits across workers. Tests cover lockout persistence across process restart and separate account/IP buckets.
 - [ ] Configure production `LOGIN_RATE_LIMIT_SECRET`, edge/WAF controls, monitoring, and alerting.
 - [x] Add per-organization SHA-256 chained audit records, database-enforced append-only triggers, legacy audit-chain backfill, and an administrator integrity-verification endpoint.
