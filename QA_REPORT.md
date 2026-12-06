@@ -1,73 +1,33 @@
 # Harborlight QA report
 
-**Verified PR #18 head:** `f0d53e7baad9c7a2baae98fa7629c153e8656826`  
-**GitHub Actions run:** #197 — **SUCCESS**  
-**Workflow run ID:** `47614298955`
+**Verified implementation:** organization-scoped PostgreSQL runtime and SQLite migration updates (PR #20 in validation).  
+**Test environment:** GitHub Actions, PostgreSQL 16 service, fictional records only.
 
-## CI execution
+## Coverage added in this milestone
 
-The GitHub Actions workflow runs on pull requests and pushes to main. Run #197 passed all primary steps, including:
+- Creates a default organization and backfills existing SQLite/PostgreSQL rows into it during application initialization.
+- Adds organization ownership to users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records.
+- Enables and forces PostgreSQL row-level security on every tenant-owned table.
+- Derives the tenant context from the authenticated user's organization for each request.
+- Restricts user and session lookup bypass to the authentication lookup path; ordinary authenticated requests are scoped.
+- Reapplies RLS safely on application restart and backfills legacy null organization IDs before enabling policies.
+- Extends the SQLite-to-PostgreSQL migration to include organizations and organization ownership.
+- Migration temporarily disables tenant RLS within its own PostgreSQL transaction for complete preflight/import, then restores and forces the policies before commit. A failure rolls back the DDL and imported rows together.
+- Updates encrypted SQLite backup/restore validation to require the organization table.
 
-| Check | Result |
-|---|---|
-| Runtime dependency installation | Passed |
-| PostgreSQL 16 service startup | Passed |
-| Terraform formatting and validation | Passed |
-| Python dependency vulnerability audit | Passed |
-| Python and JavaScript syntax | Passed |
-| API regression suite | Passed |
-| Authentication and authorization | Passed |
-| Encrypted SQLite backup/restore | Passed |
-| Inventory concurrency | Passed |
-| Authenticated Chromium browser E2E | Passed |
-| PostgreSQL application runtime integration | Passed |
-| SQLite migration and PostgreSQL backup/restore recovery | Passed |
+## Required integration checks
 
-## PostgreSQL and migration coverage
+- Existing PostgreSQL runtime regression coverage: auth, intake, staff/shifts, inventory, concurrent movements, donors, reports, and audit.
+- Cross-tenant access test: create a second organization and admin; verify it cannot read the first organization's request; verify the first organization cannot read or mutate the second organization's request, see its inventory, or list its administrator.
+- Migration test: all eleven tables, default organization assignment for legacy null ownership, transactional rollback, dry run, non-empty target refusal, sequence reset, encrypted backup/restore.
+- SQLite regression and encrypted backup/restore suites remain enabled.
 
-The PostgreSQL runtime integration test uses a real PostgreSQL 16 service in CI and exercises authentication, schema initialization, relational records, reporting, audit, and concurrent inventory stock changes.
+## Operational boundaries
 
-The migration/recovery integration test uses fictional SQLite fixtures and a disposable PostgreSQL 16 database. It verifies:
-- SQLite integrity and foreign-key preflight.
-- Dry-run validation against an empty PostgreSQL target.
-- Atomic rollback when PostgreSQL rejects invalid source data.
-- Migration of all ten application tables and representative relationships.
-- Generated-ID sequence reset.
-- Refusal to run again against a non-empty target.
-- Encrypted PostgreSQL custom-format backup and restore into a separate database.
-- Restored record counts, data, and generated-ID sequence behavior.
+- SQLite is single-organization local development only. Tenant isolation is enforced by PostgreSQL RLS.
+- Organization creation and onboarding remain operator-managed; there is no self-service organization administration UI yet.
+- Email addresses are globally unique across organizations.
+- The migration command must run using a controlled PostgreSQL table-owner migration credential so it can disable RLS only inside its transaction. Runtime credentials must not be superuser or BYPASSRLS.
+- A production role-separation review, live multi-tenant penetration test, managed database provisioning, migration/cutover drill, and independent security/privacy review remain release gates.
 
-The CLI migration requires explicit confirmation and a pre-migration encrypted backup file. It validates the backup's Fernet envelope, SQLite integrity, required tables, and table row counts before migration. The SQLite source is read-only and remains unchanged. All target inserts occur in one transaction.
-
-## Functional coverage
-
-- Assistance intake, status updates, and CSV export.
-- Inventory, receipts/distributions, movement ledger, and concurrency protection.
-- Staff/volunteer records and shift scheduling.
-- Donor records and reporting.
-- Message drafting and approval records (no outbound delivery provider).
-- Staff assistant and weekly operational brief using local deterministic logic.
-- Authentication, session handling, CSRF, role restrictions, and audit records.
-- Authenticated Chromium sign-in, navigation, assistant, weekly brief, and sign-out.
-
-All CI test records are fictional. The migration test resets only its explicitly designated disposable PostgreSQL service database.
-
-## Scope and release limitations
-
-**Development/pilot prototype only — not approved for real beneficiary or donor data.**
-
-- The PR #18 migration tool and CI recovery test are implemented; no production SQLite database has been migrated.
-- No managed PostgreSQL instance, Render service, production AWS S3 bucket, or KMS key has been provisioned by this CI.
-- A hosting-specific production migration, cutover, recovery, and rollback drill remains outstanding.
-- No organization/tenant isolation.
-- Login throttling remains process-local.
-- No MFA or self-service account recovery.
-- Audit records are stored in the application database and are not tamper-evident or independently replicated.
-- No actual email/SMS delivery provider.
-- Browser E2E does not yet cover all CRUD flows, accessibility, mobile, or cross-browser behavior.
-- The original recovered V2 archive still needs a deliberate reconciliation pass.
-- Independent security, privacy, legal, accessibility, and operational reviews remain outstanding.
-
-## Release decision
-
-A green CI run verifies only the code paths exercised by that run. It is not a production security certification or permission to process real beneficiary information. Continue using fictional data until all security, privacy, operational, and deployment gates have been completed and independently reviewed.
+**Not approved for real beneficiary or donor data.** All automated tests use fictional records. Passing CI is not a security certification or production authorization.
