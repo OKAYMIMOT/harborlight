@@ -319,6 +319,17 @@ def auth_login(payload:dict,request:Request):
         _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
         _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
         raise HTTPException(401,"Email or password is incorrect.")
+    if user["mfa_enabled"]:
+        code=str(payload.get("otp_code","")).strip()
+        try: valid_mfa=_verify_totp(_decrypt_mfa_secret(user["mfa_secret"]),code)
+        except (ValueError,HTTPException) as exc:
+            if isinstance(exc,HTTPException):raise
+            valid_mfa=False
+        if not valid_mfa:valid_mfa=_consume_recovery_code(user,code)
+        if not valid_mfa:
+            _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
+            _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
+            raise HTTPException(401,"Email, password, or verification code is incorrect.")
     _clear_login_buckets(account_bucket)
     token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
