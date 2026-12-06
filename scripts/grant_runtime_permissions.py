@@ -66,6 +66,9 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
     schema=db.execute("SELECT current_schema() AS schema,current_database() AS database").fetchone()
     if db.execute("SELECT has_schema_privilege(%s,%s,'CREATE') AS allowed",(RUNTIME_ROLE,schema["schema"])).fetchone()["allowed"]:
         raise SystemExit("Runtime role must not have CREATE privilege on the application schema.")
+    database_owner=db.execute("SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()").fetchone()
+    if not database_owner or database_owner["owner"]==RUNTIME_ROLE:
+        raise SystemExit("Runtime role must not own the PostgreSQL database.")
     for table in TABLE_PRIVILEGES:
         row=db.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
             WHERE oid=%s::regclass""",(table,)).fetchone()
@@ -87,6 +90,12 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
             sql.Identifier(schema["schema"]),sql.Identifier(table),sql.Identifier(RUNTIME_ROLE)))
     db.execute(sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(
         sql.Identifier(schema["schema"]),sql.Identifier(RUNTIME_ROLE)))
+    owned_sequences=db.execute("""SELECT c.relname FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname=%s AND c.relkind='S' AND pg_get_userbyid(c.relowner)=%s""",
+        (schema["schema"],RUNTIME_ROLE)).fetchall()
+    if owned_sequences:
+        raise SystemExit("Runtime role must not own PostgreSQL sequences.")
     db.commit()
 
 print("Least-privilege Harborlight runtime grants applied.")
