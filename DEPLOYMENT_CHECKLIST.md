@@ -55,7 +55,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - Render account and browser provisioning functionality are not part of this task.
 - Do not use real beneficiary/donor records during testing.
 - Do not expose a local development server publicly.
-- Keep `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and a unique `ADMIN_PASSWORD` (16+ characters) in production configuration.
+- Keep `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `MFA_REQUIRED_FOR_ADMINS=true`, and `SEED_DEMO_DATA=false` in the web runtime. Supply a unique `ADMIN_PASSWORD` (16+ characters) only to the one-shot schema initialization job, not the application service.
 - Store `BACKUP_ENCRYPTION_KEY` separately from database and backup storage.
 - Do not enable remote AI processing of personal information without explicit organizational approval and vendor/privacy review.
 
