@@ -209,14 +209,19 @@ async def security_auth_audit(request:Request,call_next):
     if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/auth/login","/api/auth/me"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
-        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
         finally: _auth_lookup.reset(lookup_token)
-        if not session or not session["active"] or session["expires"]<time.time():
+        now=time.time()
+        if (not session or not session["active"] or session["expires"]<now
+                or session["session_version"]!=session["current_session_version"]
+                or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
             return JSONResponse({"detail":"Authentication required"},401,headers={"Cache-Control":"no-store"})
         if request.method in ("POST","PUT","PATCH","DELETE"):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return JSONResponse({"detail":"CSRF validation failed"},403,headers={"Cache-Control":"no-store"})
+        if now-session["last_seen_at"]>300:
+            run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
         user={"uid":session["user_id"],"email":session["email"],"role":session["role"],"org_id":session["org_id"]}; request.state.user=user
     ctx=_current_user_id.set(user["uid"] if user else None)
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
@@ -241,16 +246,20 @@ async def security_auth_audit(request:Request,call_next):
 def auth_login(payload:dict,request:Request):
     email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
     ip=request.client.host if request.client else "unknown"
-    attempts=[x for x in _login_attempts.get(ip,[]) if time.time()-x<900]
-    if len(attempts)>=8:raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
+    ip_hash=_rate_limit_hash("ip:"+ip)
+    email_hash=_rate_limit_hash("email:"+email)
+    _check_login_rate_limit(ip_hash,email_hash)
     lookup_token=_auth_lookup.set(True)
     try: user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
     finally: _auth_lookup.reset(lookup_token)
     if not user or not password_ok(password,user["password_hash"]):
-        attempts.append(time.time());_login_attempts[ip]=attempts; raise HTTPException(401,"Email or password is incorrect.")
-    _login_attempts.pop(ip,None); token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+        _record_login_failure(ip_hash,email_hash)
+        raise HTTPException(401,"Email or password is incorrect.")
+    _clear_login_failures(ip_hash,email_hash)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); now=time.time()
+    user_agent=request.headers.get("user-agent","")
     org_token=_current_org_id.set(user["org_id"])
-    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id) VALUES(?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf,user["org_id"]))
+    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_hash,_rate_limit_hash("ua:"+user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -261,9 +270,13 @@ def auth_me(request:Request):
     if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
-    try: u=one("SELECT s.csrf,s.expires,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    try: u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
     finally: _auth_lookup.reset(lookup_token)
-    if not u or not u["active"] or u["expires"]<time.time():return {"authenticated":False}
+    now=time.time()
+    if (not u or not u["active"] or u["expires"]<now
+            or u["session_version"]!=u["current_session_version"]
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False}
+    if now-u["last_seen_at"]>300:run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
     return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"]}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
@@ -278,7 +291,7 @@ def auth_change_password(payload:dict,request:Request):
     if not row or not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
     new=str(payload.get("new_password",""))
     if not 12<=len(new)<=200:raise HTTPException(400,"New password must be 12–200 characters.")
-    run("UPDATE users SET password_hash=? WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    run("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",(password_hash(new),u["uid"]));run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
     r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
 @app.get("/api/admin/users")
 def admin_users(request:Request):
