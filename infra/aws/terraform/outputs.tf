@@ -13,9 +13,14 @@ output "backup_kms_key_arn" {
   value       = aws_kms_key.backup.arn
 }
 
-output "runtime_iam_policy_arn" {
-  description = "Attach this policy to the Harborlight runtime role after its workload identity trust is configured."
-  value       = aws_iam_policy.runtime_backup.arn
+output "backup_workflow_iam_policy_arn" {
+  description = "Attach to the dedicated GitHub OIDC backup workflow role."
+  value       = aws_iam_policy.github_backup.arn
+}
+
+output "restore_workflow_iam_policy_arn" {
+  description = "Attach to a separate read-only GitHub OIDC restore-drill role."
+  value       = aws_iam_policy.github_restore.arn
 }
 
 output "backup_prefix" {
