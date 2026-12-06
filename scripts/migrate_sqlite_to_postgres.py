@@ -35,9 +35,11 @@ TABLES = (
     "request_assessments",
     "fulfillment_allocations",
     "fulfillment_events",
+    "communication_consents",
+    "message_delivery_attempts",
     "audit_log",
 )
-OPTIONAL_TABLES = {"password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events"}
+OPTIONAL_TABLES = {"password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts"}
 BATCH_SIZE = 500
 
 
