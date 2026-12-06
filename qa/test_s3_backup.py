@@ -1,13 +1,25 @@
-import hashlib, io, tempfile, unittest
+import base64, hashlib, io, json, os, tempfile, unittest
 from pathlib import Path
 from unittest.mock import Mock
+from cryptography.fernet import Fernet
 from scripts.s3_backup import upload_verified
 from scripts.restore_s3_backup import download_verified
+
 class S3Tests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-  self.file=Path(self.tmp.name)/"b.enc"; self.file.write_bytes(b"encrypted fictional backup")
+  self.old_key=os.environ.get("BACKUP_ENCRYPTION_KEY")
+  self.key=Fernet.generate_key()
+  os.environ["BACKUP_ENCRYPTION_KEY"]=self.key.decode()
+  self.addCleanup(self.restore_key)
+  raw=b"PGDMP"+b"fictional custom-format backup payload"
+  envelope={"format":"harborlight-pg-backup","version":1,"sha256":hashlib.sha256(raw).hexdigest(),"payload_b64":base64.b64encode(raw).decode("ascii")}
+  self.file=Path(self.tmp.name)/"b.enc"
+  self.file.write_bytes(Fernet(self.key).encrypt(json.dumps(envelope).encode()))
   self.digest=hashlib.sha256(self.file.read_bytes()).hexdigest()
+ def restore_key(self):
+  if self.old_key is None:os.environ.pop("BACKUP_ENCRYPTION_KEY",None)
+  else:os.environ["BACKUP_ENCRYPTION_KEY"]=self.old_key
  def client(self):
   c=Mock(); c.get_bucket_versioning.return_value={"Status":"Enabled"}
   c.head_object.return_value={"ServerSideEncryption":"aws:kms","SSEKMSKeyId":"kms-arn","Metadata":{"sha256":self.digest},"VersionId":"v1"}
@@ -17,9 +29,19 @@ class S3Tests(unittest.TestCase):
   c=self.client(); result=upload_verified(self.file,c,"private","harborlight/database","kms-arn")
   self.assertEqual(result["version_id"],"v1")
   self.assertEqual(c.upload_file.call_args.kwargs["ExtraArgs"]["ServerSideEncryption"],"aws:kms")
+ def test_plaintext_or_invalid_payload_is_rejected_before_upload(self):
+  self.file.write_bytes(b"plaintext beneficiary database")
+  c=self.client()
+  with self.assertRaisesRegex(ValueError,"Fernet-encrypted"):
+   upload_verified(self.file,c,"private","harborlight/database","kms-arn")
+  c.upload_file.assert_not_called()
+ def test_wrong_fernet_key_is_rejected(self):
+  os.environ["BACKUP_ENCRYPTION_KEY"]=Fernet.generate_key().decode()
+  with self.assertRaisesRegex(ValueError,"Fernet-encrypted"):
+   upload_verified(self.file,self.client(),"private","harborlight/database","kms-arn")
  def test_failed_or_interrupted_upload_propagates(self):
   c=self.client(); c.upload_file.side_effect=TimeoutError("simulated interrupted multipart transfer")
-  with self.assertRaises(TimeoutError): upload_verified(self.file,c,"private","prefix","kms-arn")
+  with self.assertRaises(TimeoutError): upload_verified(self.file,c,"private","harborlight/database","kms-arn")
  def test_versioning_required(self):
   c=self.client(); c.get_bucket_versioning.return_value={}
   with self.assertRaises(RuntimeError): upload_verified(self.file,c,"private","prefix","kms-arn")
@@ -53,4 +75,5 @@ class S3Tests(unittest.TestCase):
  def test_restore_requires_kms_and_checksum(self):
   c=Mock(); c.get_object.return_value={"ServerSideEncryption":"AES256","Metadata":{},"Body":io.BytesIO(b"x")}
   with self.assertRaises(RuntimeError): download_verified(c,"private","key",Path(self.tmp.name)/"x")
+
 if __name__=="__main__": unittest.main()
