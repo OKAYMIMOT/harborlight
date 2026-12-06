@@ -23,7 +23,6 @@ from psycopg.rows import dict_row
 TABLES = (
     "organizations",
     "users",
-    "password_reset_tokens",
     "requests",
     "inventory",
     "people",
@@ -32,9 +31,13 @@ TABLES = (
     "movements",
     "shifts",
     "sessions",
+    "password_reset_tokens",
+    "request_assessments",
+    "fulfillment_allocations",
+    "fulfillment_events",
     "audit_log",
 )
-OPTIONAL_TABLES = {"password_reset_tokens"}
+OPTIONAL_TABLES = {"password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events"}
 BATCH_SIZE = 500
 
 

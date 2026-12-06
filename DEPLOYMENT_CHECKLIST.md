@@ -28,6 +28,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Configure a verified transactional SMTP sender with TLS and canonical HTTPS `APP_BASE_URL`; monitor delivery failures and test recovery emails before launch.
 - [x] Add per-organization SHA-256 chained audit records, database-enforced append-only triggers, legacy audit-chain backfill, and an administrator integrity-verification endpoint.
 - [ ] Replicate audit records off-host with independent retention/immutability controls; database-local hash chains do not protect against a privileged database owner rewriting the database and chain.
+- [x] Build the end-to-end request workflow: intake, review, recorded assessment, staff/volunteer assignment, stock reservation, fulfillment/service-only completion, cancellation release, and event timeline; automated API tests cover state and inventory invariants.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
 - [ ] Build and review organization provisioning/onboarding and lifecycle administration; the current first-organization bootstrap and additional organization setup are operator-managed.
