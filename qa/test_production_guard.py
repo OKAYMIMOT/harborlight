@@ -20,4 +20,13 @@ class ProductionGuardTests(unittest.TestCase):
     def test_missing_dedicated_rate_limit_secret_fails(self):
         r=self.run_import({"LOGIN_RATE_LIMIT_SECRET":""})
         self.assertNotEqual(r.returncode,0);self.assertIn("LOGIN_RATE_LIMIT_SECRET",r.stderr)
+    def test_missing_transactional_email_configuration_fails(self):
+        r=self.run_import({
+            "LOGIN_RATE_LIMIT_SECRET":"dedicated-production-rate-limit-secret-2026",
+            "MFA_ENCRYPTION_KEY":"MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+            "SMTP_HOST":"",
+            "SMTP_FROM":"",
+            "APP_BASE_URL":"",
+        })
+        self.assertNotEqual(r.returncode,0);self.assertIn("SMTP_HOST",r.stderr)
 if __name__=="__main__":unittest.main(verbosity=2)
