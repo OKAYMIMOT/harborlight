@@ -2,7 +2,6 @@
 import os
 import sys
 from pathlib import Path
-import psycopg
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 
@@ -35,16 +34,13 @@ assert request.status_code==200,request.text
 assert client.get("/api/requests").status_code==200
 
 # A second organization must not see or mutate the first organization's records.
-with psycopg.connect(os.environ["DATABASE_URL"], row_factory=psycopg.rows.dict_row) as db:
-    second_org=db.execute(
-        "INSERT INTO organizations(name,slug,created_at) VALUES(%s,%s,%s) RETURNING id",
-        ("Tenant B QA","tenant-b-qa","2026-12-06T00:00:00Z"),
-    ).fetchone()["id"]
-    db.execute("SELECT set_config('app.current_org_id', %s, false)",(str(second_org),))
-    db.execute(
-        "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(%s,%s,'admin',1,%s)",
-        ("tenant-b-admin@postgres-qa.local",main.password_hash("TenantB-Admin-Password-2026"),second_org),
-    )
+provision_env=os.environ.copy()
+provision_env["ORGANIZATION_ADMIN_PASSWORD"]="TenantB-Admin-Password-2026"
+subprocess.run([
+    sys.executable,"scripts/create_organization.py",
+    "--name","Tenant B QA","--slug","tenant-b-qa",
+    "--admin-email","tenant-b-admin@postgres-qa.local","--confirm",
+],cwd=Path(__file__).resolve().parents[1],env=provision_env,check=True,capture_output=True,text=True)
 tenant_b=TestClient(main.app)
 login_b=tenant_b.post("/api/auth/login",json={
     "email":"tenant-b-admin@postgres-qa.local",
