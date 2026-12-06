@@ -616,7 +616,6 @@ def auth_password_reset_confirm(payload:dict,request:Request):
         with connect() as c:
             consumed=c.execute("UPDATE password_reset_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? RETURNING user_id,org_id",(now,token_hash,now)).fetchone()
             if not consumed:
-                _record_login_failure(bucket,5)
                 raise HTTPException(400,"Recovery link is invalid or expired.")
             updated=c.execute("UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=? AND org_id=? AND active=1",
                               (password_hash(new_password),consumed["user_id"],consumed["org_id"]))
