@@ -10,7 +10,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 APP_ENV=os.getenv("APP_ENV","development").lower()
+DATABASE_URL=os.getenv("DATABASE_URL","").strip()
 DB=os.getenv("DATABASE_PATH","./harborlight.db")
+DB_BACKEND="postgresql" if DATABASE_URL else "sqlite"
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg=None
+    dict_row=None
+if DATABASE_URL and psycopg is None:
+    raise RuntimeError("DATABASE_URL is set but psycopg is not installed.")
+DB_INTEGRITY_ERRORS=(sqlite3.IntegrityError,) + ((psycopg.IntegrityError,) if psycopg else ())
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
@@ -26,22 +37,46 @@ app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
 
+class PostgresConnection:
+    """Small DB-API adapter for the application qmark SQL."""
+    def __init__(self,raw): self.raw=raw
+    def execute(self,sql,args=()):
+        sql=sql.replace("BEGIN IMMEDIATE","BEGIN")
+        return self.raw.execute(sql.replace("?","%s"),args)
+    def executescript(self,script):
+        for statement in script.split(";"):
+            if statement.strip(): self.execute(statement)
+    def executemany(self,sql,rows): return self.raw.executemany(sql.replace('?', '%s'),rows)
+    def commit(self): self.raw.commit()
+    def __enter__(self): return self
+    def __exit__(self,exc_type,exc,tb):
+        try:
+            if exc_type is None: self.raw.commit()
+            else: self.raw.rollback()
+        finally: self.raw.close()
+
 def connect():
+    if DATABASE_URL: return PostgresConnection(psycopg.connect(DATABASE_URL,row_factory=dict_row,connect_timeout=10))
     c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
     return c
 def query(sql,args=()):
-    with connect() as c:return [dict(x) for x in c.execute(sql,args).fetchall()]
+    with connect() as c: return [dict(x) for x in c.execute(sql,args).fetchall()]
 def one(sql,args=()):
     with connect() as c:
         x=c.execute(sql,args).fetchone(); return dict(x) if x else None
 def run(sql,args=()):
     with connect() as c:
-        cur=c.execute(sql,args); c.commit(); return cur.lastrowid
+        if DATABASE_URL and sql.lstrip().upper().startswith("INSERT INTO ") and not sql.lstrip().upper().startswith("INSERT INTO SESSIONS"):
+            row=c.execute(sql.rstrip().rstrip(";")+" RETURNING id",args).fetchone()
+            return row["id"]
+        cur=c.execute(sql,args)
+        if DATABASE_URL: return None
+        return cur.lastrowid
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 def init():
     with connect() as c:
-        c.executescript("""
+        schema = """
         CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
@@ -52,8 +87,10 @@ def init():
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
-        """)
-        if c.execute("SELECT count(*) FROM inventory").fetchone()[0]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
+        """
+        if DATABASE_URL: schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
+        c.executescript(schema)
+        if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at) VALUES(?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp()),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp()),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp())])
         c.commit()
@@ -153,7 +190,7 @@ def admin_create_user(payload:dict,request:Request):
     if not 12<=len(pw)<=200:raise HTTPException(400,"Password must be 12–200 characters.")
     if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
     try:uid=run("INSERT INTO users(email,password_hash,role,active) VALUES(?,?,?,1)",(email,password_hash(pw),role))
-    except sqlite3.IntegrityError:raise HTTPException(409,"Account already exists.")
+    except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
 @app.patch("/api/admin/users/{uid}/active")
 def admin_set_active(uid:int,payload:dict,request:Request):
@@ -165,7 +202,7 @@ def admin_set_active(uid:int,payload:dict,request:Request):
     with connect() as c:
         target=c.execute("SELECT id,role,active FROM users WHERE id=?",(uid,)).fetchone()
         if not target:raise HTTPException(404,"User not found.")
-        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]<=1:raise HTTPException(400,"At least one active administrator must remain.")
+        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1").fetchone()["total"]<=1:raise HTTPException(400,"At least one active administrator must remain.")
         c.execute("UPDATE users SET active=? WHERE id=?",(int(active),uid))
         if not active:c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
         c.commit()
@@ -196,7 +233,7 @@ def home():
     p=Path("static/index.html")
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
 @app.get("/api/health")
-def health():return {"status":"ok","database":"SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
+def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/requests")
 def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC")
 @app.post("/api/requests")
@@ -224,8 +261,9 @@ def add_item(x:Item):
 def movement(iid:int,x:Movement):
     if x.delta==0:raise HTTPException(400,"Stock movement must be non-zero.")
     with connect() as c:
-        c.execute("BEGIN IMMEDIATE")
-        item=c.execute("SELECT quantity FROM inventory WHERE id=?",(iid,)).fetchone()
+        if not DATABASE_URL: c.execute("BEGIN IMMEDIATE")
+        lock_sql="SELECT quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else "")
+        item=c.execute(lock_sql,(iid,)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
         if item["quantity"]+x.delta<0:raise HTTPException(409,"Movement would make inventory negative.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
