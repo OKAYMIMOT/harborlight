@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+import psycopg
+from psycopg.rows import dict_row
 
 
 def get_fernet_key() -> bytes:
@@ -30,6 +32,100 @@ def get_fernet_key() -> bytes:
         raise ValueError("BACKUP_ENCRYPTION_KEY must be set.")
     Fernet(key.encode("utf-8"))
     return key.encode("utf-8")
+
+
+
+def validate_backup_role(database_url: str) -> None:
+    """Fail closed unless this connection is the dedicated all-tenant, read-only backup role."""
+    with psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10) as db:
+        role = db.execute(
+            """
+            SELECT current_user AS role_name, r.rolcanlogin, r.rolsuper, r.rolbypassrls, r.rolcreatedb,
+                   r.rolcreaterole, r.rolreplication, r.rolinherit,
+                   pg_get_userbyid(d.datdba) AS database_owner,
+                   has_database_privilege(current_user, current_database(), 'CREATE') AS database_create,
+                   current_schema() AS schema_name,
+                   has_schema_privilege(current_user, current_schema(), 'USAGE') AS schema_usage,
+                   has_schema_privilege(current_user, current_schema(), 'CREATE') AS schema_create
+            FROM pg_roles r
+            JOIN pg_database d ON d.datname = current_database()
+            WHERE r.rolname = current_user
+            """
+        ).fetchone()
+        if not role:
+            raise RuntimeError("Unable to verify PostgreSQL backup role.")
+        required_false = (
+            "rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication",
+            "rolinherit", "database_create", "schema_create",
+        )
+        if not role["rolcanlogin"] or not role["rolbypassrls"] or any(role[name] for name in required_false):
+            raise RuntimeError(
+                "Refusing PostgreSQL backup: connection must use a dedicated LOGIN BYPASSRLS "
+                "NOSUPERUSER NOINHERIT role without database/schema CREATE privileges."
+            )
+        if role["database_owner"] == role["role_name"]:
+            raise RuntimeError("Refusing PostgreSQL backup: backup role must not own the database.")
+        if not role["schema_name"] or not role["schema_usage"]:
+            raise RuntimeError("Refusing PostgreSQL backup: backup role must have schema USAGE.")
+
+        memberships = db.execute(
+            """
+            SELECT parent.rolname
+            FROM pg_auth_members m
+            JOIN pg_roles parent ON parent.oid = m.roleid
+            JOIN pg_roles member ON member.oid = m.member
+            WHERE member.rolname = current_user
+            """
+        ).fetchall()
+        if memberships:
+            raise RuntimeError("Refusing PostgreSQL backup: backup role must not belong to other roles.")
+
+        objects = db.execute(
+            """
+            SELECT c.relname, c.relkind, pg_get_userbyid(c.relowner) AS owner,
+                   CASE WHEN c.relkind = 'S'
+                        THEN has_sequence_privilege(current_user, c.oid, 'SELECT')
+                        ELSE has_table_privilege(current_user, c.oid, 'SELECT')
+                   END AS can_select,
+                   CASE WHEN c.relkind = 'S'
+                        THEN has_sequence_privilege(current_user, c.oid, 'USAGE')
+                        ELSE has_table_privilege(current_user, c.oid, 'INSERT')
+                   END AS can_write_a,
+                   CASE WHEN c.relkind = 'S'
+                        THEN has_sequence_privilege(current_user, c.oid, 'UPDATE')
+                        ELSE has_table_privilege(current_user, c.oid, 'UPDATE')
+                   END AS can_write_b,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'DELETE')
+                   END AS can_delete,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                   END AS can_truncate,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'REFERENCES')
+                   END AS can_references,
+                   CASE WHEN c.relkind = 'S' THEN false
+                        ELSE has_table_privilege(current_user, c.oid, 'TRIGGER')
+                   END AS can_trigger
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = %s AND c.relkind IN ('r', 'p', 'S')
+            ORDER BY c.relname
+            """,
+            (role["schema_name"],),
+        ).fetchall()
+        if not objects:
+            raise RuntimeError("Refusing PostgreSQL backup: no application tables or sequences found.")
+        for obj in objects:
+            if obj["owner"] == role["role_name"]:
+                raise RuntimeError(f"Refusing PostgreSQL backup: backup role owns database object {obj['relname']}.")
+            if not obj["can_select"]:
+                raise RuntimeError(f"Refusing PostgreSQL backup: SELECT is missing on {obj['relname']}.")
+            if any(obj[name] for name in (
+                "can_write_a", "can_write_b", "can_delete", "can_truncate",
+                "can_references", "can_trigger",
+            )):
+                raise RuntimeError(f"Refusing PostgreSQL backup: write privileges exist on {obj['relname']}.")
 
 
 def create_pg_backup(
@@ -43,6 +139,7 @@ def create_pg_backup(
     if destination.exists() and not overwrite:
         raise FileExistsError(f"Backup already exists: {destination} (pass --overwrite to replace)")
 
+    validate_backup_role(database_url)
     key = get_fernet_key()
     fernet = Fernet(key)
     destination.parent.mkdir(parents=True, exist_ok=True)

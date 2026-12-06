@@ -21,6 +21,8 @@ class PgBackupTests(unittest.TestCase):
         self.prev_key = os.environ.get("BACKUP_ENCRYPTION_KEY")
         os.environ["BACKUP_ENCRYPTION_KEY"] = self.key
         self.addCleanup(self._restore_env)
+        self.backup_role_check = patch("scripts.pg_backup.validate_backup_role").start()
+        self.addCleanup(patch.stopall)
 
     def _restore_env(self) -> None:
         if self.prev_key is None:
