@@ -724,21 +724,175 @@ def home():
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/requests")
-def get_requests():return query("SELECT * FROM requests ORDER BY created_at DESC")
+def get_requests():
+    return query("SELECT * FROM requests ORDER BY created_at DESC")
+
 @app.post("/api/requests")
-def add_request(x:Intake):
-    ref="HL-"+secrets.token_hex(3).upper(); t=stamp()
-    rid=run("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,t,t,_current_org_id.get() or DEFAULT_ORG_ID))
+def add_request(x:Intake,request:Request):
+    ref="HL-"+secrets.token_hex(3).upper(); created=stamp()
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        row=c.execute("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                      (ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,created,created,org_id)).fetchone()
+        rid=row["id"]
+        _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
     return one("SELECT * FROM requests WHERE id=?",(rid,))
+
+@app.get("/api/requests/{rid}/workflow")
+def get_request_workflow(rid:int):
+    request_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    if not request_row:raise HTTPException(404,"Request not found.")
+    assessments=query("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC",(rid,))
+    allocations=query("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? ORDER BY a.id DESC",(rid,))
+    events=query("SELECT * FROM fulfillment_events WHERE request_id=? ORDER BY id DESC",(rid,))
+    return {"request":request_row,"assessments":assessments,"allocations":allocations,"events":events}
+
 @app.patch("/api/requests/{rid}")
-def update_request(rid:int,payload:dict):
-    allowed={"status","assigned_to","urgency","follow_up","notes"}
+def update_request(rid:int,payload:dict,request:Request):
+    allowed={"status","urgency","follow_up","notes"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
-    if not one("SELECT id FROM requests WHERE id=?",(rid,)):raise HTTPException(404,"Request not found.")
-    changes["updated_at"]=stamp(); sql=",".join(f"{k}=?" for k in changes)
-    run(f"UPDATE requests SET {sql} WHERE id=?",(*changes.values(),rid))
+    current=one("SELECT * FROM requests WHERE id=?",(rid,))
+    if not current:raise HTTPException(404,"Request not found.")
+    target=changes.get("status")
+    if target is not None:
+        transitions={"New":{"In review","Cancelled"},"In review":{"New","Ready","Cancelled"},"Ready":{"In review","Cancelled"},"Fulfilled":set(),"Cancelled":set()}
+        if target=="Fulfilled":raise HTTPException(400,"Use the fulfillment action to complete a request.")
+        if target not in transitions or (target!=current["status"] and target not in transitions.get(current["status"],set())):
+            raise HTTPException(409,"That request status transition is not allowed.")
+        if target=="Ready":
+            assessment=one("SELECT result FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))
+            if not assessment or assessment["result"]!="Approved":
+                raise HTTPException(409,"An approved assessment is required before a request can be marked ready.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if target=="Cancelled" and current["status"]!="Cancelled":
+            c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND status='Reserved'",(rid,))
+        if "status" in changes:
+            c.execute("UPDATE requests SET status=?,updated_at=? WHERE id=?",(target,stamp(),rid))
+            if target!=current["status"]:
+                _record_fulfillment_event(c,rid,"Status changed",f"Request status changed from {current['status']} to {target}.",actor,org_id)
+            changes.pop("status")
+        if changes:
+            changes["updated_at"]=stamp()
+            statement=",".join(f"{key}=?" for key in changes)
+            c.execute(f"UPDATE requests SET {statement} WHERE id=?",(*changes.values(),rid))
     return one("SELECT * FROM requests WHERE id=?",(rid,))
+
+@app.post("/api/requests/{rid}/assign")
+def assign_request(rid:int,payload:dict,request:Request):
+    current=one("SELECT * FROM requests WHERE id=?",(rid,))
+    if not current:raise HTTPException(404,"Request not found.")
+    if current["status"] in ("Fulfilled","Cancelled"):raise HTTPException(409,"Closed requests cannot be assigned.")
+    person_id=payload.get("person_id")
+    if person_id in (None,""):
+        person=None
+    else:
+        try:person_id=int(person_id)
+        except (TypeError,ValueError):raise HTTPException(400,"A valid staff or volunteer record is required.")
+        person=one("SELECT id,name,status FROM people WHERE id=?",(person_id,))
+        if not person or person["status"]!="Active":raise HTTPException(400,"Choose an active staff member or volunteer.")
+    assigned=person["name"] if person else ""
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        c.execute("UPDATE requests SET assigned_to=?,updated_at=? WHERE id=?",(assigned,stamp(),rid))
+        _record_fulfillment_event(c,rid,"Assignment changed",("Assigned to "+assigned) if assigned else "Assignment cleared.",actor,org_id)
+    return one("SELECT * FROM requests WHERE id=?",(rid,))
+
+@app.post("/api/requests/{rid}/assessment")
+def assess_request(rid:int,payload:dict,request:Request):
+    current=one("SELECT * FROM requests WHERE id=?",(rid,))
+    if not current:raise HTTPException(404,"Request not found.")
+    if current["status"]!="In review":raise HTTPException(409,"Move the request into review before recording an assessment.")
+    result=str(payload.get("result","")).strip()
+    if result not in ("Approved","Follow-up required","Not eligible"):raise HTTPException(400,"Assessment result must be Approved, Follow-up required, or Not eligible.")
+    notes=str(payload.get("notes","")).strip()
+    if len(notes)>2000:raise HTTPException(400,"Assessment notes must be 2,000 characters or fewer.")
+    next_status={"Approved":"Ready","Follow-up required":"In review","Not eligible":"Cancelled"}[result]
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        c.execute("INSERT INTO request_assessments(request_id,result,notes,assessed_by,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                  (rid,result,notes,actor,stamp(),org_id))
+        c.execute("UPDATE requests SET status=?,updated_at=? WHERE id=?",(next_status,stamp(),rid))
+        if next_status=="Cancelled":
+            c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND status='Reserved'",(rid,))
+        _record_fulfillment_event(c,rid,"Assessment recorded",result+((": "+notes) if notes else ""),actor,org_id)
+        if next_status!=current["status"]:
+            _record_fulfillment_event(c,rid,"Status changed",f"Request status changed from {current['status']} to {next_status}.",actor,org_id)
+    return {"request":one("SELECT * FROM requests WHERE id=?",(rid,)),"assessment":one("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))}
+
+@app.post("/api/requests/{rid}/allocations")
+def reserve_request_allocation(rid:int,payload:dict,request:Request):
+    try:item_id=int(payload.get("item_id"));quantity=int(payload.get("quantity"))
+    except (TypeError,ValueError):raise HTTPException(400,"Choose an inventory item and a whole-number quantity.")
+    if quantity<1 or quantity>100000:raise HTTPException(400,"Quantity must be between 1 and 100,000.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        request_row=c.execute("SELECT status FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not request_row:raise HTTPException(404,"Request not found.")
+        if request_row["status"]!="Ready":raise HTTPException(409,"Only assessed, ready requests can reserve inventory.")
+        item=c.execute("SELECT id,name,quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(item_id,)).fetchone()
+        if not item:raise HTTPException(404,"Inventory item not found.")
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(item_id,)).fetchone()["total"]
+        available=item["quantity"]-reserved
+        if quantity>available:raise HTTPException(409,f"Only {max(0,available)} units are available to reserve.")
+        row=c.execute("INSERT INTO fulfillment_allocations(request_id,item_id,quantity,status,created_by,created_at,org_id) VALUES(?,?,?,'Reserved',?,?,?) RETURNING id",
+                      (rid,item_id,quantity,actor,stamp(),org_id)).fetchone()
+        allocation_id=row["id"]
+        _record_fulfillment_event(c,rid,"Resources reserved",f"Reserved {quantity} units of {item['name']}.",actor,org_id)
+    return one("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.id=?",(allocation_id,))
+
+@app.delete("/api/requests/{rid}/allocations/{allocation_id}")
+def cancel_request_allocation(rid:int,allocation_id:int,request:Request):
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        request_row=c.execute("SELECT status FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not request_row:raise HTTPException(404,"Request not found.")
+        row=c.execute("SELECT id,status FROM fulfillment_allocations WHERE id=? AND request_id=?",(allocation_id,rid)).fetchone()
+        if not row:raise HTTPException(404,"Reserved resource allocation not found.")
+        if row["status"]!="Reserved":raise HTTPException(409,"Only reserved allocations can be cancelled.")
+        c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE id=? AND status='Reserved'",(allocation_id,))
+        _record_fulfillment_event(c,rid,"Reservation cancelled",f"Reservation {allocation_id} was released.",actor,org_id)
+    return {"ok":True}
+
+@app.post("/api/requests/{rid}/fulfill")
+def fulfill_request(rid:int,payload:dict,request:Request):
+    note=str(payload.get("note","")).strip()
+    service_only=payload.get("service_only",False)
+    if not isinstance(service_only,bool):raise HTTPException(400,"service_only must be a boolean.")
+    if len(note)<3 or len(note)>2000:raise HTTPException(400,"Add a fulfillment note of 3–2,000 characters.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        request_row=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not request_row:raise HTTPException(404,"Request not found.")
+        if request_row["status"]!="Ready":raise HTTPException(409,"Only ready requests can be fulfilled.")
+        allocations=c.execute("SELECT id,item_id,quantity FROM fulfillment_allocations WHERE request_id=? AND status='Reserved' ORDER BY item_id,id",(rid,)).fetchall()
+        if not allocations and not service_only:raise HTTPException(400,"Reserve at least one resource, or mark this as a service-only fulfillment.")
+        if allocations and service_only:raise HTTPException(400,"A service-only fulfillment cannot include inventory reservations.")
+        now=stamp()
+        for allocation in allocations:
+            item=c.execute("SELECT id,name,quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(allocation["item_id"],)).fetchone()
+            if not item or item["quantity"]<allocation["quantity"]:raise HTTPException(409,"Reserved stock is no longer available; review inventory before completing.")
+            c.execute("UPDATE fulfillment_allocations SET status='Fulfilled',fulfilled_at=? WHERE id=? AND status='Reserved'",(now,allocation["id"]))
+            updated=c.execute("UPDATE inventory SET quantity=quantity-?,updated_at=? WHERE id=? AND quantity>=?",
+                              (allocation["quantity"],now,allocation["item_id"],allocation["quantity"]))
+            if updated.rowcount!=1:raise HTTPException(409,"Inventory changed during fulfillment; retry after reviewing stock.")
+            c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                      (allocation["item_id"],-allocation["quantity"],"Request fulfillment",f"Request {request_row['ref']}: {note}",now,org_id))
+        c.execute("UPDATE requests SET status='Fulfilled',updated_at=? WHERE id=?",(now,rid))
+        _record_fulfillment_event(c,rid,"Fulfillment completed",("Service-only: " if service_only else "")+note,actor,org_id)
+    return one("SELECT * FROM requests WHERE id=?",(rid,))
+
 @app.get("/api/inventory")
 def get_inventory():return query("SELECT * FROM inventory ORDER BY name")
 @app.post("/api/inventory")
