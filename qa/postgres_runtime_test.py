@@ -114,6 +114,7 @@ assert client.get(f"/api/donors/{donor_b.json()['id']}/donations").status_code==
 public_tenant_b=TestClient(main.app)
 public_submission=public_tenant_b.post("/api/public/intake/tenant-b-qa",json={
     "name":"Tenant B Public Applicant","need":"Food assistance","phone":"555-0109",
+    "privacy_acknowledged":True,
 })
 assert public_submission.status_code==200,public_submission.text
 assert any(row["ref"]==public_submission.json()["reference"] for row in tenant_b.get("/api/requests").json())

@@ -41,6 +41,8 @@ class HarborlightAPITests(unittest.TestCase):
         page=self.client.get("/intake/harborlight-default")
         self.assertEqual(page.status_code,200,page.text)
         self.assertIn("Request assistance",page.text)
+        self.assertIn('name="privacy_acknowledged"',page.text)
+        self.assertIn('name="website"',page.text)
         config=self.client.get("/api/public/intake/harborlight-default")
         self.assertEqual(config.status_code,200,config.text)
         self.assertIn("Food assistance",config.json()["categories"])
@@ -49,13 +51,24 @@ class HarborlightAPITests(unittest.TestCase):
             "name":"QA Applicant","need":"Food assistance","household":1,"email":"not-an-email"
         })
         self.assertEqual(invalid.status_code,422,invalid.text)
+        missing_acknowledgement=self.client.post("/api/public/intake/harborlight-default",json={
+            "name":"QA Applicant","need":"Food assistance","household":1,"phone":"555-0102"
+        })
+        self.assertEqual(missing_acknowledgement.status_code,422,missing_acknowledgement.text)
         missing_contact=self.client.post("/api/public/intake/harborlight-default",json={
-            "name":"QA Applicant","need":"Food assistance","household":1
+            "name":"QA Applicant","need":"Food assistance","household":1,"privacy_acknowledged":True
         })
         self.assertEqual(missing_contact.status_code,422,missing_contact.text)
+        honeypot=self.client.post("/api/public/intake/harborlight-default",json={
+            "name":"QA Bot Submission","need":"Food assistance","household":1,
+            "phone":"555-0199","privacy_acknowledged":True,"website":"spam.example"
+        })
+        self.assertEqual(honeypot.status_code,200,honeypot.text)
+        self.assertRegex(honeypot.json()["reference"],r"^HL-[A-F0-9]{8}$")
         submitted=self.client.post("/api/public/intake/harborlight-default",json={
             "name":"QA Public Applicant","need":"Food assistance","household":3,
-            "phone":"555-0102","urgency":"Urgent","notes":"Fictional test request."
+            "phone":"555-0102","urgency":"Urgent","notes":"Fictional test request.",
+            "privacy_acknowledged":True
         })
         self.assertEqual(submitted.status_code,200,submitted.text)
         result=submitted.json()
@@ -64,9 +77,14 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertNotIn("email",result)
         requests=self.client.get("/api/requests")
         self.assertTrue(any(x["ref"]==result["reference"] and x["name"]=="QA Public Applicant" for x in requests.json()))
+        self.assertFalse(any(x["name"]=="QA Bot Submission" for x in requests.json()))
+        case=next(x for x in requests.json() if x["ref"]==result["reference"])
+        workflow=self.client.get(f"/api/requests/{case['id']}/workflow")
+        self.assertEqual(workflow.status_code,200,workflow.text)
+        self.assertTrue(any(e["event_type"]=="Public intake privacy notice acknowledged" for e in workflow.json()["events"]))
         self.assertEqual(self.client.get("/api/public/intake/unknown-organization").status_code,404)
         self.assertEqual(self.client.post("/api/public/intake/unknown-organization",json={
-            "name":"QA Applicant","need":"Food assistance","phone":"555-0102"
+            "name":"QA Applicant","need":"Food assistance","phone":"555-0102","privacy_acknowledged":True
         }).status_code,404)
 
     def test_inventory_ledger_and_nonnegative_guard(self):

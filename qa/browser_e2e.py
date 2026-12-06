@@ -29,7 +29,7 @@ try:
         page.locator('select[name="need"]').select_option(label="Food assistance")
         page.locator('input[name="phone"]').fill("555-0199")
         page.locator('textarea[name="notes"]').fill("Fictional browser end-to-end test.")
-        page.locator('input[name="acknowledge"]').check()
+        page.locator('input[name="privacy_acknowledged"]').check()
         page.locator('#public-intake-form button[type="submit"]').click()
         expect(page.locator("#public-success")).to_be_visible(timeout=10000)
         expect(page.locator("#reference-number")).to_contain_text("HL-")
