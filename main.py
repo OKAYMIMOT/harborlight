@@ -107,6 +107,10 @@ def run(sql,args=()):
         return cur.lastrowid
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 
+def _record_fulfillment_event(c,request_id,event_type,note,actor,org_id):
+    c.execute("INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
+              (request_id,event_type,note or "",actor or "",stamp(),org_id))
+
 def _audit_digest(user_id,action,detail,created_at,org_id,previous_hash):
     record={"user_id":user_id,"action":action,"detail":detail,"created_at":created_at,"org_id":org_id,"previous_hash":previous_hash or ""}
     encoded=json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
@@ -153,6 +157,9 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
         CREATE TABLE IF NOT EXISTS password_reset_tokens(id INTEGER PRIMARY KEY,user_id BIGINT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at DOUBLE PRECISION NOT NULL,used_at DOUBLE PRECISION,created_at DOUBLE PRECISION NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS request_assessments(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,result TEXT NOT NULL,notes TEXT DEFAULT '',assessed_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS fulfillment_allocations(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,item_id BIGINT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity>0),status TEXT NOT NULL DEFAULT 'Reserved' CHECK(status IN ('Reserved','Fulfilled','Cancelled')),created_by TEXT DEFAULT '',created_at TEXT NOT NULL,fulfilled_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(item_id) REFERENCES inventory(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS fulfillment_events(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,event_type TEXT NOT NULL,note TEXT DEFAULT '',actor TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         """
         if DATABASE_URL:
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
@@ -191,7 +198,11 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens")
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_request ON fulfillment_allocations(request_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_events_request ON fulfillment_events(request_id,id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_request_assessments_request ON request_assessments(request_id,id)")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" NO FORCE ROW LEVEL SECURITY")
