@@ -18,9 +18,10 @@ class ProductionGuardTests(unittest.TestCase):
         })
         env.update(extra)
         return subprocess.run([sys.executable,"-c","import main"],cwd=ROOT,env=env,text=True,capture_output=True)
-    def test_missing_admin_password_fails(self):
-        r=self.run_import({"ADMIN_PASSWORD":""})
-        self.assertNotEqual(r.returncode,0);self.assertIn("ADMIN_PASSWORD",r.stderr)
+    def test_runtime_does_not_require_schema_bootstrap_password(self):
+        r=self.run_import({"ADMIN_PASSWORD":"","DATABASE_URL":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("DATABASE_URL",r.stderr)
+        self.assertNotIn("ADMIN_PASSWORD",r.stderr)
     def test_missing_postgresql_database_fails(self):
         r=self.run_import({"DATABASE_URL":""})
         self.assertNotEqual(r.returncode,0);self.assertIn("DATABASE_URL",r.stderr)
