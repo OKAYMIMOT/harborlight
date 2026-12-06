@@ -1,0 +1,117 @@
+# Operations, backup scheduling, and recovery
+
+## Current status
+
+The repository now contains:
+
+- \`GET /api/health\` for process/application liveness.
+- \`GET /api/health/ready\` for a database readiness query. It returns HTTP 503 if the application cannot query its database.
+- \`GET /api/admin/operations/status\` for administrator-only database, audit-chain, and backup/communications configuration indicators.
+- A daily encrypted S3 backup workflow at 03:17 UTC, gated by the repository variable \`BACKUP_AUTOMATION_ENABLED=true\`.
+- A manually triggered restore-drill workflow that restores a selected versioned S3 backup into a disposable PostgreSQL 16 service and verifies organization audit chains.
+- An S3 upload gate that validates Fernet encryption and the Harborlight SQLite/PostgreSQL backup envelope before upload, then verifies SSE-KMS, object metadata, S3 version ID, and read-back SHA-256.
+
+These are code capabilities, not evidence that AWS has been provisioned or that any scheduled backup has run. Keep the automation disabled until the prerequisites below are complete.
+
+## Required AWS and GitHub setup
+
+### 1. Provision the S3/KMS foundation
+
+Use an authorized AWS administrator session and the Terraform instructions in \`infra/aws/terraform/README.md\`.
+
+- Review the AWS region, unique bucket name, backup prefix, and retention values.
+- Apply the private versioned S3 bucket, dedicated rotating KMS key, and least-privilege backup policy.
+- Do not commit Terraform state, plan files, credentials, or encryption keys.
+- The Terraform policy now includes version-list permission scoped to the backup prefix so the restore drill can select a specific object version.
+
+The Terraform module creates the storage foundation and IAM policy, not a GitHub Actions role or an application hosting identity.
+
+### 2. Create a dedicated GitHub Actions OIDC role
+
+Create or use the AWS GitHub Actions OIDC provider. Create a dedicated role for this repository's backup workflow and attach the generated \`HarborlightS3BackupRuntime\` policy.
+
+Restrict the trust policy to:
+
+- Audience: \`sts.amazonaws.com\`
+- Subject: \`repo:OKAYMIMOT/harborlight-nonprofit-ops:ref:refs/heads/main\`
+
+Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The role should only be assumable by the protected main-branch workflow.
+
+### 3. Configure GitHub repository variables
+
+Set these repository variables to values matching Terraform outputs:
+
+| Variable | Purpose |
+|---|---|
+| \`BACKUP_AUTOMATION_ENABLED\` | Must be the exact string \`true\` to enable scheduled backups and manual restore drills |
+| \`AWS_REGION\` | Region containing the backup bucket and KMS key |
+| \`S3_BACKUP_BUCKET\` | Versioned private backup bucket |
+| \`S3_BACKUP_KMS_KEY_ARN\` | Dedicated KMS key ARN |
+| \`S3_BACKUP_PREFIX\` | Must match the Terraform backup prefix; defaults to \`harborlight/database\` |
+
+Keep \`BACKUP_AUTOMATION_ENABLED\` false until every prerequisite and a manual backup test are complete.
+
+### 4. Configure GitHub repository secrets
+
+| Secret | Purpose |
+|---|---|
+| \`AWS_BACKUP_ROLE_ARN\` | Dedicated OIDC role ARN |
+| \`BACKUP_DATABASE_URL\` | PostgreSQL connection string for a dedicated read-only backup database role |
+| \`BACKUP_ENCRYPTION_KEY\` | Fernet key used to encrypt/decrypt the backup payload |
+
+The database backup role should have only the access required for \`pg_dump\` (read access to application tables and sequences). Do not use the application superuser or a PostgreSQL superuser. The Fernet key is separate from AWS KMS and must be escrowed securely outside the backup bucket. Loss of this key makes the encrypted backups unrecoverable.
+
+### 5. Test before enabling the schedule
+
+1. Leave \`BACKUP_AUTOMATION_ENABLED=false\`.
+2. Verify the AWS role trust and attached IAM policy with an authorized operator.
+3. Run the backup workflow manually after setting the repository variable to true.
+4. Confirm the workflow summary reports success and the S3 object is versioned, SSE-KMS encrypted with the expected key, and readable for checksum verification.
+5. Confirm the GitHub Actions failure notifications reach the responsible operators.
+6. Only then leave the automation variable enabled for the daily schedule.
+
+The backup script creates a Fernet-encrypted PostgreSQL dump, uploads it to the configured S3 prefix, verifies server-side KMS encryption, checks the S3 version ID, and downloads the object for SHA-256 read-back verification.
+
+## Restore drill
+
+The restore drill is manual and requires the \`confirm_ephemeral_restore\` input to be true. It is also gated by \`BACKUP_AUTOMATION_ENABLED=true\`.
+
+It:
+1. Assumes the dedicated GitHub OIDC role.
+2. Selects the latest timestamped backup object and its exact S3 version ID.
+3. Downloads only an SSE-KMS object with a SHA-256 metadata value and verifies the downloaded bytes.
+4. Decrypts and validates the Harborlight PostgreSQL backup envelope.
+5. Restores it into a disposable PostgreSQL 16 service inside the GitHub Actions job.
+6. Verifies the organizations, requests, inventory tables, and every organization's audit chain.
+
+The workflow never connects to the production database. It does not replace a production restore runbook or an operator-led recovery exercise. Run it after the first successful scheduled backup, after schema migrations that change backup/restore behavior, and on a recurring schedule approved by the organization.
+
+## Operations status endpoint
+
+Administrators can view:
+
+- Database connectivity and engine.
+- Current organization's audit-chain validity.
+- Whether S3 target settings and the application encryption key are configured.
+- The application environment's backup-automation indicator.
+- Whether outbound email is enabled.
+
+The endpoint intentionally reports configuration indicators only. It does not call AWS, prove that the GitHub repository variable matches the application environment, report the last successful backup, or prove that a restore drill passed. Use GitHub Actions run history and S3 object/version inspection as the source of truth for backup execution.
+
+## Recovery and incident handling
+
+- Preserve the exact S3 object key and version ID used for recovery.
+- Preserve the Fernet key and KMS key independently of the backup objects.
+- Before any production restore, take a fresh encrypted backup of the current database and verify it.
+- Restore first into an isolated environment and validate schema, data, tenant boundaries, and audit chains.
+- Obtain explicit organizational authorization before any production cutover.
+- Record the incident, selected backup version, checksums, restore results, operator, approvals, and rollback decision.
+- Do not treat a successful S3 upload as proof of recoverability; only a successful isolated restore drill demonstrates that the backup can be decrypted and restored.
+
+## Remaining production blockers
+
+- AWS resources and the GitHub OIDC role have not been provisioned or verified by this repository change.
+- The scheduled workflow has not been enabled or proven against the actual hosted PostgreSQL database.
+- A real S3 restore drill has not yet run.
+- Alert ownership, escalation coverage, independent audit-log replication, offsite key escrow, and production recovery objectives (RPO/RTO) still require organizational decisions.
+- Independent security/privacy review and the other unchecked deployment gates remain mandatory. Do not use real beneficiary or donor information until those gates are satisfied.
