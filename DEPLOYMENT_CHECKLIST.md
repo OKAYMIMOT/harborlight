@@ -11,6 +11,9 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] Encrypted backup/restore, schema/integrity validation, wrong-key rejection, and restore safety tests pass.
 - [x] Concurrent inventory movements preserve nonnegative stock.
 - [x] Authenticated Chromium E2E covers login, navigation, staff assistant, weekly brief, and sign-out.
+- [x] PostgreSQL application runtime is exercised against PostgreSQL 16 in CI.
+- [x] SQLite-to-PostgreSQL migration utility, encrypted pre-migration backup gate, verification manifest, and rollback runbook are implemented.
+- [x] CI verifies migration atomicity, all application table copies, foreign-key relationships, sequence reset, and encrypted PostgreSQL backup/restore.
 - [x] Documentation reflects the current committed source.
 
 ## Mandatory before real-data use or production release
@@ -19,7 +22,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Replace process-local login throttling with a durable distributed rate limiter and alerting.
 - [ ] Make audit retention tamper-evident and replicate logs off-host.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
-- [ ] Migrate to managed PostgreSQL and implement organization/tenant isolation before multi-operator or multi-organization use.
+- [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
+- [ ] Implement organization/tenant isolation before multi-operator or multi-organization use.
 - [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
 - [ ] Add outbound email/SMS provider only with recipient verification, explicit human approval, delivery logging, and opt-out handling. Current approval records do not send messages.
 - [ ] Establish monitoring, backup scheduling, offsite key management, restore drills, operational ownership, and rollback procedures.
