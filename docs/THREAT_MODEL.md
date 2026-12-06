@@ -64,7 +64,7 @@ Primary security objectives:
 
 **Residual risks**
 - Production now requires administrator MFA enrollment before access to operational APIs; the organization must decide whether the same policy applies to all staff.
-- Lost-device recovery requires a documented offline identity-verification and approval process; email password recovery does not bypass MFA.
+- A controlled offline administrator MFA recovery command is implemented with two distinct approver references, audit-chain verification, session revocation, target-account traceability, and mandatory re-enrollment. The nonprofit must still approve its independent identity-verification standard, name authorized approvers, and rehearse the procedure; email password recovery does not bypass MFA.
 - Production SMTP, alerting, edge rate limits, and account-compromise response are not yet verified.
 
 ### Tampering and privilege escalation
@@ -172,7 +172,7 @@ Primary security objectives:
 - Backup automation is disabled by default.
 
 **Not yet proven in a real AWS account**
-- S3 bucket, KMS key, IAM OIDC trust role, retention lifecycle, CloudTrail events, and alerts have been provisioned.
+- Terraform now defines the private versioned S3 bucket, rotating KMS key, exact-repository/branch GitHub OIDC provider, and separate backup/restore IAM roles. The AWS resources have not yet been applied; CloudTrail review, retention approval, alerting, and a real backup/restore drill remain outstanding.
 - A scheduled production backup has completed.
 - An isolated restore drill has succeeded using an actual encrypted S3 object.
 - Recovery time and recovery point objectives have been measured and approved.
@@ -187,7 +187,7 @@ The backup role's BYPASSRLS privilege is an intentional exception and a high-val
 | P0 | Independent security review and penetration test | External report, remediation evidence, retest |
 | P0 | Actual production PostgreSQL and role setup | Runtime/migration/backup roles provisioned and verified; TLS and encryption-at-rest confirmed |
 | P0 | Privacy/legal/vendor review | Approved notice, consent/lawful basis, retention, deletion, incident response, vendor review |
-| P1 | MFA and account recovery operations | Decide whether to extend MFA to all staff and approve an offline lost-device recovery procedure |
+| P1 | MFA and account recovery operations | Approve the identity-verification standard, name two authorized recovery approvers, and rehearse the implemented offline recovery command; decide whether to extend MFA to all staff |
 | P1 | Production backup and restore | Real S3 backup plus isolated restore drill, measured RPO/RTO, key escrow |
 | P1 | Off-host audit protection | Independent immutable audit export and alerting |
 | P1 | Email delivery | Verified sender/domain, TLS, consent/approval tests, bounce/complaint/opt-out handling |
