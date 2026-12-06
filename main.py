@@ -157,6 +157,38 @@ def init():
         c.commit()
 init()
 
+def _rate_limit_hash(value):
+    key=RATE_LIMIT_SECRET or "harborlight-local-development-rate-limit-key"
+    return hmac.new(key.encode("utf-8"),value.encode("utf-8"),hashlib.sha256).hexdigest()
+
+def _lock_login_attempts(c,ip_hash):
+    if DATABASE_URL:
+        c.execute("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",(ip_hash,))
+
+def _check_login_rate_limit(ip_hash,email_hash):
+    now=time.time()
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        _lock_login_attempts(c,ip_hash)
+        c.execute("DELETE FROM login_attempts WHERE attempted_at<?",(now-86400,))
+        ip_count=c.execute("SELECT COUNT(*) AS total FROM login_attempts WHERE ip_hash=? AND attempted_at>?",(ip_hash,now-900)).fetchone()["total"]
+        email_count=c.execute("SELECT COUNT(*) AS total FROM login_attempts WHERE email_hash=? AND attempted_at>?",(email_hash,now-3600)).fetchone()["total"]
+        if ip_count>=8 or email_count>=20:
+            raise HTTPException(429,"Too many sign-in attempts. Wait before trying again.")
+
+def _record_login_failure(ip_hash,email_hash):
+    now=time.time()
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        _lock_login_attempts(c,ip_hash)
+        c.execute("INSERT INTO login_attempts(ip_hash,email_hash,attempted_at) VALUES(?,?,?)",(ip_hash,email_hash,now))
+
+def _clear_login_failures(ip_hash,email_hash):
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        _lock_login_attempts(c,ip_hash)
+        c.execute("DELETE FROM login_attempts WHERE ip_hash=? OR email_hash=?",(ip_hash,email_hash))
+
 def password_hash(password):
     salt=secrets.token_bytes(16)
     return salt.hex()+"$"+hashlib.pbkdf2_hmac("sha256",password.encode(),salt,310000).hex()
