@@ -86,6 +86,23 @@ shift_b=tenant_b.post("/api/shifts",headers=headers_b,json={
     "start_time":"09:00","end_time":"12:00",
 })
 assert shift_b.status_code==200,shift_b.text
+request_b=tenant_b.post("/api/requests",headers=headers_b,json={
+    "name":"Tenant B Private Assistance","need":"Food assistance","household":2,"notes":"Fictional tenant B record",
+})
+assert request_b.status_code==200,request_b.text
+request_b_id=request_b.json()["id"]
+assert tenant_b.patch(f"/api/requests/{request_b_id}",headers=headers_b,json={"status":"In review"}).status_code==200
+assessment_b=tenant_b.post(f"/api/requests/{request_b_id}/assessment",headers=headers_b,json={"result":"Approved","notes":"Tenant B private assessment"})
+assert assessment_b.status_code==200,assessment_b.text
+assert tenant_b.post(f"/api/requests/{request_b_id}/assign",headers=headers_b,json={"person_id":person_b.json()["id"]}).status_code==200
+allocation_b=tenant_b.post(f"/api/requests/{request_b_id}/allocations",headers=headers_b,json={"item_id":item_b.json()["id"],"quantity":2})
+assert allocation_b.status_code==200,allocation_b.text
+workflow_b=tenant_b.get(f"/api/requests/{request_b_id}/workflow")
+assert workflow_b.status_code==200 and workflow_b.json()["assessments"][0]["notes"]=="Tenant B private assessment"
+assert workflow_b.json()["allocations"][0]["quantity"]==2
+assert all(row["id"]!=request_b_id for row in client.get("/api/requests").json())
+assert client.get(f"/api/requests/{request_b_id}/workflow").status_code==404
+assert all(row["name"]!="Tenant B private stock" for row in client.get("/api/inventory").json())
 donor_b=tenant_b.post("/api/donors",headers=headers_b,json={"name":"Tenant B Private Donor","amount":25})
 assert donor_b.status_code==200,donor_b.text
 message_b=tenant_b.post("/api/messages/drafts",headers=headers_b,json={
