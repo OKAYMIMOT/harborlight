@@ -1,7 +1,7 @@
 # Production image. Supply managed PostgreSQL and all required secrets at runtime.
 # The container intentionally has no embedded database or default credentials.
 FROM python:3.12-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_ENV=production COOKIE_SECURE=true AUTH_DISABLED=false SEED_DEMO_DATA=false AI_MODE=local
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_ENV=production COOKIE_SECURE=true AUTH_DISABLED=false MFA_REQUIRED_FOR_ADMINS=true SEED_DEMO_DATA=false AI_MODE=local
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home --uid 10001 app && mkdir -p /var/data && chown -R app:app /app /var/data
