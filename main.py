@@ -528,7 +528,7 @@ def auth_mfa_disable(payload:dict,request:Request):
     return response
 
 def _password_reset_smtp_configured():
-    return bool(SMTP_HOST and SMTP_FROM and (not SMTP_USERNAME or SMTP_PASSWORD))
+    return bool(SMTP_HOST and SMTP_FROM and (bool(SMTP_USERNAME)==bool(SMTP_PASSWORD)))
 
 def send_password_reset_email(recipient,reset_url):
     if not _password_reset_smtp_configured():
