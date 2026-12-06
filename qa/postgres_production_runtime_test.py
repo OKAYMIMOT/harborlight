@@ -1,8 +1,13 @@
 """Smoke-test Harborlight with a restricted non-owner PostgreSQL runtime role."""
 import os
+import sys
+from pathlib import Path
+
 import psycopg
 from fastapi.testclient import TestClient
 
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
 import main
 
 assert main.APP_ENV=="production"
