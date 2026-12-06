@@ -140,35 +140,26 @@ resource "aws_s3_bucket_policy" "backup" {
   depends_on = [aws_s3_bucket_public_access_block.backup]
 }
 
-data "aws_iam_policy_document" "runtime_backup" {
+data "aws_iam_policy_document" "github_backup" {
   statement {
     sid       = "ReadBucketVersioning"
     actions   = ["s3:GetBucketVersioning"]
     resources = [aws_s3_bucket.backup.arn]
   }
+
   statement {
-    sid       = "ListBackupVersions"
-    actions   = ["s3:ListBucketVersions"]
-    resources = [aws_s3_bucket.backup.arn]
-    condition {
-      test     = "StringLike"
-      variable = "s3:prefix"
-      values   = ["${var.backup_prefix}/*"]
-    }
-  }
-  statement {
-    sid = "ReadWriteBackupPrefix"
+    sid = "WriteAndVerifyBackupObjects"
     actions = [
       "s3:PutObject",
       "s3:GetObject",
-      "s3:GetObjectVersion",
       "s3:AbortMultipartUpload",
       "s3:ListMultipartUploadParts"
     ]
     resources = ["${aws_s3_bucket.backup.arn}/${var.backup_prefix}/*"]
   }
+
   statement {
-    sid       = "UseDedicatedBackupKey"
+    sid       = "EncryptAndVerifyBackupObjects"
     actions   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
     resources = [aws_kms_key.backup.arn]
     condition {
@@ -184,9 +175,51 @@ data "aws_iam_policy_document" "runtime_backup" {
   }
 }
 
-resource "aws_iam_policy" "runtime_backup" {
-  name        = "HarborlightS3BackupRuntime"
-  description = "Least-privilege S3 backup and restore access for Harborlight"
-  policy      = data.aws_iam_policy_document.runtime_backup.json
+resource "aws_iam_policy" "github_backup" {
+  name        = "HarborlightS3BackupWorkflow"
+  description = "Upload and verify encrypted Harborlight backup objects"
+  policy      = data.aws_iam_policy_document.github_backup.json
+  tags        = var.tags
+}
+
+data "aws_iam_policy_document" "github_restore" {
+  statement {
+    sid       = "ListBackupVersions"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.backup.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${var.backup_prefix}/*"]
+    }
+  }
+
+  statement {
+    sid       = "ReadBackupVersions"
+    actions   = ["s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.backup.arn}/${var.backup_prefix}/*"]
+  }
+
+  statement {
+    sid       = "DecryptBackupObjects"
+    actions   = ["kms:Decrypt"]
+    resources = [aws_kms_key.backup.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.aws_region}.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "kms:EncryptionContext:aws:s3:arn"
+      values   = [aws_s3_bucket.backup.arn]
+    }
+  }
+}
+
+resource "aws_iam_policy" "github_restore" {
+  name        = "HarborlightS3RestoreWorkflow"
+  description = "Read and decrypt versioned Harborlight backups for isolated restore drills"
+  policy      = data.aws_iam_policy_document.github_restore.json
   tags        = var.tags
 }
