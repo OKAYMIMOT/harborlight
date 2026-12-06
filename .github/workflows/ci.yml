@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,7 +26,7 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -39,7 +42,7 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y postgresql-client-16
-          python -m pip install -r requirements.txt pip-audit playwright
+          python -m pip install -r requirements.txt pip-audit playwright bandit
       - name: Install Chromium for browser tests
         run: python -m playwright install --with-deps chromium
       - uses: hashicorp/setup-terraform@v3
@@ -69,6 +72,8 @@ jobs:
           SQL
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
+      - name: Static Python security analysis
+        run: bandit -r main.py resource_coordination.py scripts -ll -iii
       - name: Python syntax
         run: python -m py_compile main.py scripts/initialize_schema.py scripts/grant_runtime_permissions.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/test_security_headers.py qa/test_admin_bootstrap_logging.py qa/postgres_production_runtime_test.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
       - name: Frontend syntax
