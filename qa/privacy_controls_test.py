@@ -1,5 +1,6 @@
 """Privacy data-control integration tests. Fictional records only."""
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,8 @@ os.environ["APP_ENV"] = "development"
 os.environ["AUTH_DISABLED"] = "true"
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["SEED_DEMO_DATA"] = "false"
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient
 import main
