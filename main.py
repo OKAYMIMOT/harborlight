@@ -36,6 +36,8 @@ LOGIN_RATE_LIMIT_LOCKOUT_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_
 LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET_CONFIGURED=os.getenv("LOGIN_RATE_LIMIT_SECRET","")
+PUBLIC_INTAKE_RATE_LIMIT_SECRET=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET","").strip()
+SEED_DEMO_DATA=os.getenv("SEED_DEMO_DATA","true").lower()=="true"
 MFA_ENCRYPTION_KEY_CONFIGURED=os.getenv("MFA_ENCRYPTION_KEY","").strip()
 SMTP_HOST=os.getenv("SMTP_HOST","").strip()
 SMTP_PORT=int(os.getenv("SMTP_PORT","587"))
@@ -55,9 +57,12 @@ DEFAULT_ORG_ID=None
 
 if APP_ENV=="production":
     if AUTH_DISABLED: raise RuntimeError("AUTH_DISABLED must be false in production.")
+    if not DATABASE_URL: raise RuntimeError("Production requires DATABASE_URL with managed PostgreSQL; SQLite is development/test only.")
+    if SEED_DEMO_DATA: raise RuntimeError("SEED_DEMO_DATA must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
     if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
     if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
+    if len(PUBLIC_INTAKE_RATE_LIMIT_SECRET)<32: raise RuntimeError("Production requires a dedicated PUBLIC_INTAKE_RATE_LIMIT_SECRET of at least 32 characters.")
     if MFA_FERNET is None: raise RuntimeError("Production requires a dedicated MFA_ENCRYPTION_KEY (Fernet key).")
     if not SMTP_HOST or not SMTP_FROM or not APP_BASE_URL.startswith("https://"): raise RuntimeError("Production requires SMTP_HOST, SMTP_FROM, and an HTTPS APP_BASE_URL for account recovery.")
     if bool(SMTP_USERNAME)!=bool(SMTP_PASSWORD): raise RuntimeError("SMTP_USERNAME and SMTP_PASSWORD must be configured together.")
@@ -855,9 +860,7 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
     if not email and not phone:raise HTTPException(422,"Provide at least one way for staff to contact you.")
     if payload.urgency not in ("Standard","Urgent"):raise HTTPException(422,"Select a valid urgency.")
     ip=request.client.host if request.client else "unknown"
-    rate_secret=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET") or os.getenv("APP_SECRET")
-    if not rate_secret and APP_ENV=="production":raise HTTPException(503,"Public intake rate limiting is not configured.")
-    rate_secret=rate_secret or "harborlight-development-only"
+    rate_secret=PUBLIC_INTAKE_RATE_LIMIT_SECRET or "harborlight-development-only"
     bucket=hmac.new(rate_secret.encode(),(str(organization["id"])+":"+ip).encode(),hashlib.sha256).hexdigest()
     now=time.time()
     org_token=_current_org_id.set(organization["id"])
