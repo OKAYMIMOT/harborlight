@@ -22,6 +22,14 @@
 - Migration test: all eleven tables, default organization assignment for legacy null ownership, transactional rollback, dry run, non-empty target refusal, sequence reset, encrypted backup/restore.
 - SQLite regression and encrypted backup/restore suites remain enabled.
 
+## Authentication hardening added after the tenant-isolation milestone
+
+- Replaces process-local login throttling with database-backed account and IP buckets.
+- Bucket identifiers are HMAC-SHA256 values; raw account names and IP addresses are not stored in the rate-limit table.
+- Separate configurable account and IP thresholds are enforced with atomic upserts, so PostgreSQL workers share state.
+- Integration tests verify account lockout, IP password-spraying limits, and lockout persistence across process restart.
+- Production requires a unique `LOGIN_RATE_LIMIT_SECRET` of at least 32 characters. Edge/WAF protections and alerting remain separate operational requirements.
+
 ## Operational boundaries
 
 - SQLite is single-organization local development only. Tenant isolation is enforced by PostgreSQL RLS.
