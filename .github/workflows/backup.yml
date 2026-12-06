@@ -40,7 +40,7 @@ jobs:
 
       - name: Validate backup configuration
         env:
-          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
           AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
           AWS_REGION: ${{ vars.AWS_REGION }}
@@ -48,10 +48,10 @@ jobs:
           S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
         run: |
           set -euo pipefail
-          for name in DATABASE_URL BACKUP_ENCRYPTION_KEY AWS_BACKUP_ROLE_ARN AWS_REGION S3_BACKUP_BUCKET S3_BACKUP_KMS_KEY_ARN; do
+          for name in BACKUP_DATABASE_URL BACKUP_ENCRYPTION_KEY AWS_BACKUP_ROLE_ARN AWS_REGION S3_BACKUP_BUCKET S3_BACKUP_KMS_KEY_ARN; do
             if [ -z "${!name}" ]; then echo "::error::${name} is required"; exit 1; fi
           done
-          case "$DATABASE_URL" in
+          case "$BACKUP_DATABASE_URL" in
             postgresql://*|postgres://*) ;;
             *) echo "::error::BACKUP_DATABASE_URL must be a PostgreSQL connection string"; exit 1 ;;
           esac
