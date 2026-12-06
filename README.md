@@ -8,7 +8,7 @@ The internal preliminary threat model, residual-risk register, and external pene
 
 ## Security defaults
 
-Production/staging aliases are normalized to strict production mode; unsupported APP_ENV values fail closed. Production responses include HSTS, CSP, anti-framing, MIME-sniffing, referrer, permissions, and cross-origin headers. API responses use no-store/no-cache headers, including early authentication and CSRF failures.
+Production/staging aliases are normalized to strict production mode; unsupported APP_ENV values fail closed. Production also requires every administrator to enroll in TOTP MFA before using operational APIs. Production responses include HSTS, CSP, anti-framing, MIME-sniffing, referrer, permissions, and cross-origin headers. API responses use no-store/no-cache headers, including early authentication and CSRF failures.
 
 ## Audit integrity
 
@@ -57,7 +57,7 @@ Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Us
 
 PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. In production, `DATABASE_URL` must use a restricted, non-owner PostgreSQL runtime login. Production startup is read-only: it verifies the schema, forced tenant RLS policies, audit trigger, runtime grants, role flags, and audit-chain integrity. It does not create or alter tables.
 
-Use a separate controlled migration login through `SCHEMA_MIGRATION_DATABASE_URL` and run `python scripts/initialize_schema.py` to initialize or migrate the schema. The DBA then creates a dedicated runtime LOGIN role with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, and the migration operator runs `python scripts/grant_runtime_permissions.py` with `HARBORLIGHT_RUNTIME_DB_ROLE` set. Configure the application service's `DATABASE_URL` with only the runtime login. Never put database credentials in source control or give the application process the migration URL.
+Use a separate controlled migration login through `SCHEMA_MIGRATION_DATABASE_URL` and run `python scripts/initialize_schema.py` to initialize or migrate the schema. Supply `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD` to that one-shot job for initial administrator bootstrap; do not pass the bootstrap password to the web service. The DBA then creates a dedicated runtime LOGIN role with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, and the migration operator runs `python scripts/grant_runtime_permissions.py` with `HARBORLIGHT_RUNTIME_DB_ROLE` set. Configure the application service's `DATABASE_URL` with only the runtime login. Production requires `MFA_REQUIRED_FOR_ADMINS=true`, and administrators must complete TOTP enrollment before accessing operational APIs. Never put database credentials in source control or give the application process the migration URL.
 
 The CI pipeline verifies both the PostgreSQL migration-owner workflow and a separate production-mode runtime role that cannot own tables or disable RLS. A guarded SQLite-to-PostgreSQL migration utility and runbook are available in docs/DATABASE_MIGRATION.md. The procedure requires an encrypted source backup, a dry run, an empty PostgreSQL target, and explicit confirmation. SQLite remains a single-organization local-development mode.
 

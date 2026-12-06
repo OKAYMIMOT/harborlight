@@ -8,7 +8,7 @@ class ProductionGuardTests(unittest.TestCase):
         env.update({
             "APP_ENV":"production","DATABASE_PATH":str(db),
             "DATABASE_URL":"postgresql://harborlight:unused@example.invalid:5432/harborlight",
-            "AUTH_DISABLED":"false","COOKIE_SECURE":"true",
+            "AUTH_DISABLED":"false","COOKIE_SECURE":"true","MFA_REQUIRED_FOR_ADMINS":"true",
             "ADMIN_PASSWORD":"Strong-Production-Password-2026",
             "LOGIN_RATE_LIMIT_SECRET":"dedicated-production-rate-limit-secret-2026",
             "PUBLIC_INTAKE_RATE_LIMIT_SECRET":"dedicated-public-intake-rate-limit-secret-2026",
@@ -18,9 +18,10 @@ class ProductionGuardTests(unittest.TestCase):
         })
         env.update(extra)
         return subprocess.run([sys.executable,"-c","import main"],cwd=ROOT,env=env,text=True,capture_output=True)
-    def test_missing_admin_password_fails(self):
-        r=self.run_import({"ADMIN_PASSWORD":""})
-        self.assertNotEqual(r.returncode,0);self.assertIn("ADMIN_PASSWORD",r.stderr)
+    def test_runtime_does_not_require_schema_bootstrap_password(self):
+        r=self.run_import({"ADMIN_PASSWORD":"","DATABASE_URL":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("DATABASE_URL",r.stderr)
+        self.assertNotIn("ADMIN_PASSWORD",r.stderr)
     def test_missing_postgresql_database_fails(self):
         r=self.run_import({"DATABASE_URL":""})
         self.assertNotEqual(r.returncode,0);self.assertIn("DATABASE_URL",r.stderr)
@@ -36,6 +37,9 @@ class ProductionGuardTests(unittest.TestCase):
     def test_unknown_environment_fails_closed(self):
         r=self.run_import({"APP_ENV":"production-ish"})
         self.assertNotEqual(r.returncode,0);self.assertIn("Unsupported APP_ENV",r.stderr)
+    def test_admin_mfa_policy_is_mandatory(self):
+        r=self.run_import({"MFA_REQUIRED_FOR_ADMINS":"false"})
+        self.assertNotEqual(r.returncode,0);self.assertIn("MFA_REQUIRED_FOR_ADMINS",r.stderr)
     def test_disabled_auth_fails(self):
         r=self.run_import({"AUTH_DISABLED":"true"})
         self.assertNotEqual(r.returncode,0);self.assertIn("AUTH_DISABLED",r.stderr)

@@ -32,6 +32,7 @@ if DATABASE_URL and psycopg is None:
     raise RuntimeError("DATABASE_URL is set but psycopg is not installed.")
 DB_INTEGRITY_ERRORS=(sqlite3.IntegrityError,) + ((psycopg.IntegrityError,) if psycopg else ())
 AUTH_DISABLED=os.getenv("AUTH_DISABLED","false").lower()=="true"
+MFA_REQUIRED_FOR_ADMINS=os.getenv("MFA_REQUIRED_FOR_ADMINS","false").lower()=="true"
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
@@ -66,7 +67,7 @@ if APP_ENV=="production":
     if not DATABASE_URL: raise RuntimeError("Production requires DATABASE_URL with managed PostgreSQL; SQLite is development/test only.")
     if SEED_DEMO_DATA: raise RuntimeError("SEED_DEMO_DATA must be false in production.")
     if not COOKIE_SECURE: raise RuntimeError("COOKIE_SECURE must be true in production HTTPS deployments.")
-    if len(ADMIN_PASSWORD)<16: raise RuntimeError("Production requires an explicit ADMIN_PASSWORD of at least 16 characters.")
+    if not MFA_REQUIRED_FOR_ADMINS: raise RuntimeError("MFA_REQUIRED_FOR_ADMINS must be true in production.")
     if len(LOGIN_RATE_LIMIT_SECRET_CONFIGURED.encode("utf-8"))<32: raise RuntimeError("Production requires a dedicated LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
     if len(PUBLIC_INTAKE_RATE_LIMIT_SECRET)<32: raise RuntimeError("Production requires a dedicated PUBLIC_INTAKE_RATE_LIMIT_SECRET of at least 32 characters.")
     if MFA_FERNET is None: raise RuntimeError("Production requires a dedicated MFA_ENCRYPTION_KEY (Fernet key).")
@@ -551,7 +552,7 @@ async def security_auth_audit(request:Request,call_next):
     if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm") and not path.startswith("/api/public/intake/"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
-        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
         finally: _auth_lookup.reset(lookup_token)
         now=time.time()
         if (not session or not session["active"] or session["expires"]<now
@@ -562,6 +563,12 @@ async def security_auth_audit(request:Request,call_next):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return _apply_security_headers(JSONResponse({"detail":"CSRF validation failed"},403),path)
+        mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
+        if MFA_REQUIRED_FOR_ADMINS and session["role"]=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
+            return _apply_security_headers(JSONResponse({
+                "detail":"Administrator multi-factor authentication enrollment is required.",
+                "mfa_enrollment_required":True,
+            },403),path)
         if now-session["last_seen_at"]>300:
             touch_ctx=_current_org_id.set(session["org_id"])
             try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
@@ -610,7 +617,9 @@ def auth_login(payload:dict,request:Request):
     user_agent=request.headers.get("user-agent","")
     try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
-    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled"))})
+    enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and user["role"]=="admin" and not user.get("mfa_enabled"))
+    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,
+        "mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":enrollment_required})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
@@ -629,7 +638,9 @@ def auth_me(request:Request):
         touch_ctx=_current_org_id.set(u["org_id"])
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
-    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"],"mfa_enabled":bool(u["mfa_enabled"])}
+    enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"])
+    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"],
+        "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
     raw=request.cookies.get("hl_session","")
@@ -685,6 +696,8 @@ def auth_mfa_confirm(payload:dict,request:Request):
 def auth_mfa_disable(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
     if not u:raise HTTPException(401,"Authentication required.")
+    if MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin":
+        raise HTTPException(403,"Administrator multi-factor authentication cannot be disabled while the production policy is active.")
     row=one("SELECT password_hash,mfa_secret,mfa_enabled,mfa_recovery_codes FROM users WHERE id=?",(u["uid"],))
     if not row or not password_ok(str(payload.get("password","")),row["password_hash"]):
         raise HTTPException(400,"Current password is incorrect.")

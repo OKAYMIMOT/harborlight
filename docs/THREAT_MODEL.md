@@ -63,8 +63,8 @@ Primary security objectives:
 - Production startup requires secure cookies and configured secrets.
 
 **Residual risks**
-- The organization must decide whether MFA is mandatory for administrators and staff.
-- Lost-device recovery requires a documented offline identity-verification and approval process.
+- Production now requires administrator MFA enrollment before access to operational APIs; the organization must decide whether the same policy applies to all staff.
+- Lost-device recovery requires a documented offline identity-verification and approval process; email password recovery does not bypass MFA.
 - Production SMTP, alerting, edge rate limits, and account-compromise response are not yet verified.
 
 ### Tampering and privilege escalation
@@ -187,7 +187,7 @@ The backup role's BYPASSRLS privilege is an intentional exception and a high-val
 | P0 | Independent security review and penetration test | External report, remediation evidence, retest |
 | P0 | Actual production PostgreSQL and role setup | Runtime/migration/backup roles provisioned and verified; TLS and encryption-at-rest confirmed |
 | P0 | Privacy/legal/vendor review | Approved notice, consent/lawful basis, retention, deletion, incident response, vendor review |
-| P1 | MFA and account recovery operations | Approved MFA enforcement policy and offline lost-device recovery procedure |
+| P1 | MFA and account recovery operations | Decide whether to extend MFA to all staff and approve an offline lost-device recovery procedure |
 | P1 | Production backup and restore | Real S3 backup plus isolated restore drill, measured RPO/RTO, key escrow |
 | P1 | Off-host audit protection | Independent immutable audit export and alerting |
 | P1 | Email delivery | Verified sender/domain, TLS, consent/approval tests, bounce/complaint/opt-out handling |
