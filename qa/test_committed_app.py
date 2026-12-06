@@ -37,6 +37,38 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertEqual(u.json()["status"], "In review")
         self.assertEqual(self.client.get("/api/requests").status_code, 200)
 
+    def test_public_beneficiary_intake(self):
+        page=self.client.get("/intake/harborlight-default")
+        self.assertEqual(page.status_code,200,page.text)
+        self.assertIn("Request assistance",page.text)
+        config=self.client.get("/api/public/intake/harborlight-default")
+        self.assertEqual(config.status_code,200,config.text)
+        self.assertIn("Food assistance",config.json()["categories"])
+        self.assertNotIn("email",config.json())
+        invalid=self.client.post("/api/public/intake/harborlight-default",json={
+            "name":"QA Applicant","need":"Food assistance","household":1,"email":"not-an-email"
+        })
+        self.assertEqual(invalid.status_code,422,invalid.text)
+        missing_contact=self.client.post("/api/public/intake/harborlight-default",json={
+            "name":"QA Applicant","need":"Food assistance","household":1
+        })
+        self.assertEqual(missing_contact.status_code,422,missing_contact.text)
+        submitted=self.client.post("/api/public/intake/harborlight-default",json={
+            "name":"QA Public Applicant","need":"Food assistance","household":3,
+            "phone":"555-0102","urgency":"Urgent","notes":"Fictional test request."
+        })
+        self.assertEqual(submitted.status_code,200,submitted.text)
+        result=submitted.json()
+        self.assertRegex(result["reference"],r"^HL-[A-F0-9]{8}$")
+        self.assertNotIn("name",result)
+        self.assertNotIn("email",result)
+        requests=self.client.get("/api/requests")
+        self.assertTrue(any(x["ref"]==result["reference"] and x["name"]=="QA Public Applicant" for x in requests.json()))
+        self.assertEqual(self.client.get("/api/public/intake/unknown-organization").status_code,404)
+        self.assertEqual(self.client.post("/api/public/intake/unknown-organization",json={
+            "name":"QA Applicant","need":"Food assistance","phone":"555-0102"
+        }).status_code,404)
+
     def test_inventory_ledger_and_nonnegative_guard(self):
         r = self.client.post("/api/inventory", json={"name":"QA Rice","category":"Dry goods","quantity":8,"unit":"bags","reorder_at":2,"location":"QA shelf"})
         self.assertEqual(r.status_code, 200, r.text)
