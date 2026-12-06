@@ -48,6 +48,7 @@ assert client.get("/api/requests").status_code==200
 
 # A second organization must not see or mutate the first organization's records.
 provision_env=os.environ.copy()
+provision_env["SCHEMA_MIGRATION_DATABASE_URL"]=os.environ["DATABASE_URL"]
 provision_env["ORGANIZATION_ADMIN_PASSWORD"]="TenantB-Admin-Password-2026"
 subprocess.run([
     sys.executable,"scripts/create_organization.py",

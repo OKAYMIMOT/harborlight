@@ -47,7 +47,11 @@ Open `http://127.0.0.1:8000`. Keep the development server bound to localhost. Us
 
 ### PostgreSQL runtime
 
-Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead of the default SQLite development database. The application creates its required tables on startup. PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. Never put database credentials in source control. The current PostgreSQL integration test runs against a real PostgreSQL 16 service in GitHub Actions. A guarded SQLite-to-PostgreSQL migration utility and runbook are available in docs/DATABASE_MIGRATION.md. The procedure requires an encrypted source backup, a dry run, an empty PostgreSQL target, and explicit confirmation. PostgreSQL enforces organization-level row security on tenant-owned records; SQLite remains a single-organization local-development mode.
+PostgreSQL is the intended hosted runtime; SQLite remains available for local development and the existing SQLite regression suite. In production, `DATABASE_URL` must use a restricted, non-owner PostgreSQL runtime login. Production startup is read-only: it verifies the schema, forced tenant RLS policies, audit trigger, runtime grants, role flags, and audit-chain integrity. It does not create or alter tables.
+
+Use a separate controlled migration login through `SCHEMA_MIGRATION_DATABASE_URL` and run `python scripts/initialize_schema.py` to initialize or migrate the schema. The DBA then creates a dedicated runtime LOGIN role with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, and the migration operator runs `python scripts/grant_runtime_permissions.py` with `HARBORLIGHT_RUNTIME_DB_ROLE` set. Configure the application service's `DATABASE_URL` with only the runtime login. Never put database credentials in source control or give the application process the migration URL.
+
+The CI pipeline verifies both the PostgreSQL migration-owner workflow and a separate production-mode runtime role that cannot own tables or disable RLS. A guarded SQLite-to-PostgreSQL migration utility and runbook are available in docs/DATABASE_MIGRATION.md. The procedure requires an encrypted source backup, a dry run, an empty PostgreSQL target, and explicit confirmation. SQLite remains a single-organization local-development mode.
 
 ## Authentication and security configuration
 

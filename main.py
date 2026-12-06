@@ -270,7 +270,8 @@ def init():
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
         c.commit()
-init()
+if APP_ENV!="production":
+    init()
 
 def _backfill_audit_chain():
     organizations=query("SELECT id FROM organizations ORDER BY id")
@@ -315,8 +316,107 @@ def _install_audit_guards():
             c.execute("""CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
                 BEGIN SELECT RAISE(ABORT,'audit_log is append-only'); END""")
 
-_backfill_audit_chain()
-_install_audit_guards()
+def _verify_production_schema_and_role():
+    """Read-only production startup checks; the runtime role must never migrate schema."""
+    global DEFAULT_ORG_ID
+    tenant_tables=(
+        "requests","inventory","movements","people","shifts","volunteer_shift_assignments",
+        "donors","donations","messages","users","sessions","audit_log","password_reset_tokens",
+        "request_assessments","fulfillment_allocations","fulfillment_events","communication_consents",
+        "message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs",
+    )
+    runtime_privileges={
+        "organizations":("SELECT",),
+        "login_rate_limits":("SELECT","INSERT","UPDATE","DELETE"),
+        "public_intake_rate_limits":("SELECT","INSERT","UPDATE"),
+        "requests":("SELECT","INSERT","UPDATE"),
+        "inventory":("SELECT","INSERT","UPDATE"),
+        "movements":("SELECT","INSERT"),
+        "people":("SELECT","INSERT","UPDATE"),
+        "shifts":("SELECT","INSERT","UPDATE"),
+        "volunteer_shift_assignments":("SELECT","INSERT","UPDATE"),
+        "donors":("SELECT","INSERT","UPDATE"),
+        "donations":("SELECT","INSERT","UPDATE"),
+        "messages":("SELECT","INSERT","UPDATE"),
+        "users":("SELECT","INSERT","UPDATE"),
+        "sessions":("SELECT","INSERT","UPDATE","DELETE"),
+        "audit_log":("SELECT","INSERT"),
+        "password_reset_tokens":("SELECT","INSERT","UPDATE","DELETE"),
+        "request_assessments":("SELECT","INSERT","UPDATE"),
+        "fulfillment_allocations":("SELECT","INSERT","UPDATE"),
+        "fulfillment_events":("SELECT","INSERT","UPDATE"),
+        "communication_consents":("SELECT","INSERT","UPDATE"),
+        "message_delivery_attempts":("SELECT","INSERT","UPDATE"),
+        "providers":("SELECT","INSERT","UPDATE"),
+        "referrals":("SELECT","INSERT","UPDATE"),
+        "provider_followup_tasks":("SELECT","INSERT","UPDATE"),
+        "provider_communication_logs":("SELECT","INSERT"),
+    }
+    with connect() as c:
+        role=c.execute("""SELECT current_user AS role,rolsuper,rolbypassrls,rolcreatedb,
+            rolcreaterole,rolreplication,rolinherit FROM pg_roles WHERE rolname=current_user""").fetchone()
+        if not role or any(role[key] for key in ("rolsuper","rolbypassrls","rolcreatedb","rolcreaterole","rolreplication","rolinherit")):
+            raise RuntimeError("Production DATABASE_URL must use a non-owner NOBYPASSRLS, NOINHERIT PostgreSQL runtime role without administrative attributes.")
+        memberships=c.execute("""SELECT 1 FROM pg_auth_members m
+            JOIN pg_roles member ON member.oid=m.member WHERE member.rolname=current_user LIMIT 1""").fetchone()
+        if memberships:
+            raise RuntimeError("Production runtime role must not inherit membership in other PostgreSQL roles.")
+        if c.execute("SELECT has_schema_privilege(current_user,current_schema(),'CREATE') AS allowed").fetchone()["allowed"]:
+            raise RuntimeError("Production runtime role must not have CREATE privilege on the application schema.")
+        database_owner=c.execute("SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()").fetchone()
+        if not database_owner or database_owner["owner"]==role["role"]:
+            raise RuntimeError("Production runtime role must not own the PostgreSQL database.")
+        organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
+        if not organization:
+            raise RuntimeError("Harborlight schema is not initialized; run scripts/initialize_schema.py with the migration role.")
+        DEFAULT_ORG_ID=organization["id"]
+        policies={row["tablename"]:row["policyname"] for row in c.execute(
+            "SELECT tablename,policyname FROM pg_policies WHERE schemaname=current_schema()").fetchall()}
+        application_tables=tenant_tables+("organizations","login_rate_limits","public_intake_rate_limits")
+        for table in application_tables:
+            owner=c.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
+                WHERE oid=%s::regclass""",(table,)).fetchone()
+            if not owner or owner["owner"]==role["role"]:
+                raise RuntimeError("Production runtime role must not own application table "+table+"; use a separate schema migration role.")
+        for table in tenant_tables:
+            flags=c.execute("""SELECT relrowsecurity,relforcerowsecurity FROM pg_class
+                WHERE oid=%s::regclass""",(table,)).fetchone()
+            if not flags or not flags["relrowsecurity"] or not flags["relforcerowsecurity"]:
+                raise RuntimeError("Production tenant table is missing forced row-level security: "+table)
+            if policies.get(table)!="tenant_scope_"+table:
+                raise RuntimeError("Production tenant table is missing its organization policy: "+table)
+        for table,privileges in runtime_privileges.items():
+            for privilege in privileges:
+                allowed=c.execute("SELECT has_table_privilege(current_user,%s,%s) AS allowed",(table,privilege)).fetchone()["allowed"]
+                if not allowed:
+                    raise RuntimeError("Production runtime role is missing "+privilege+" privilege on "+table+". Run scripts/grant_runtime_permissions.py.")
+        if not c.execute("""SELECT 1 FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
+                WHERE r.relname='audit_log' AND t.tgname='audit_log_no_mutation' AND NOT t.tgisinternal""").fetchone():
+            raise RuntimeError("Production audit append-only trigger is missing; initialize schema with the migration role.")
+        sequence_rows=c.execute("""SELECT sequence_name FROM information_schema.sequences
+            WHERE sequence_schema=current_schema()""").fetchall()
+        for sequence in sequence_rows:
+            if not c.execute("SELECT has_sequence_privilege(current_user,%s,'USAGE') AS allowed",(sequence["sequence_name"],)).fetchone()["allowed"]:
+                raise RuntimeError("Production runtime role is missing sequence USAGE on "+sequence["sequence_name"]+".")
+            sequence_owner=c.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
+                WHERE relname=%s AND relkind='S' AND relnamespace=current_schema()::regnamespace""",(sequence["sequence_name"],)).fetchone()
+            if sequence_owner and sequence_owner["owner"]==role["role"]:
+                raise RuntimeError("Production runtime role must not own sequence "+sequence["sequence_name"]+".")
+    organizations=query("SELECT id FROM organizations ORDER BY id")
+    for organization in organizations:
+        token=_current_org_id.set(organization["id"])
+        try:
+            result=verify_audit_chain(organization["id"])
+            if not result["valid"]:
+                raise RuntimeError("Production audit-chain integrity check failed for organization "+str(organization["id"])+" at entry "+str(result["failed_entry_id"])+".")
+        finally:
+            _current_org_id.reset(token)
+
+if APP_ENV=="production":
+    _verify_production_schema_and_role()
+else:
+    _backfill_audit_chain()
+    _install_audit_guards()
 
 def password_hash(password):
     salt=secrets.token_bytes(16)
@@ -411,10 +511,15 @@ def _clear_login_buckets(*buckets):
         for bucket in buckets:
             c.execute("DELETE FROM login_rate_limits WHERE bucket_hash=?",(bucket,))
 
-if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
-    initial=ADMIN_PASSWORD or secrets.token_urlsafe(20)
-    run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
-    print(f"Harborlight initial admin: {ADMIN_EMAIL}; temporary password: {initial}. Set ADMIN_PASSWORD and restart.")
+if APP_ENV!="production" and not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
+    if ADMIN_PASSWORD:
+        initial=ADMIN_PASSWORD
+        run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
+        print(f"Harborlight initial admin provisioned: {ADMIN_EMAIL}.")
+    else:
+        initial=secrets.token_urlsafe(20)
+        run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
+        print(f"Harborlight development admin: {ADMIN_EMAIL}; one-time password: {initial}. Set ADMIN_PASSWORD before deployment.")
 
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):

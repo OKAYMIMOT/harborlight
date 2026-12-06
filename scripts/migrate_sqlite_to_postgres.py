@@ -58,7 +58,8 @@ def _ensure_target_schema(database_url: str) -> None:
     os.environ["DATABASE_URL"] = database_url
     os.environ["AUTH_DISABLED"] = "true"
     os.environ["SEED_DEMO_DATA"] = "false"
-    os.environ.setdefault("APP_ENV", "development")
+    # This is an explicit one-shot migration process, never the application runtime.
+    os.environ["APP_ENV"] = "development"
     repo_root = str(Path(__file__).resolve().parents[1])
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
@@ -66,6 +67,8 @@ def _ensure_target_schema(database_url: str) -> None:
 
     if main.DATABASE_URL != database_url:
         raise RuntimeError("The imported application is configured for a different DATABASE_URL.")
+    # Re-run schema initialization for each migration invocation. A recovery test
+    # or operator may have cleared a disposable target after the first import.
     main.init()
 
 
