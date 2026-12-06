@@ -353,22 +353,33 @@ def _verify_production_schema_and_role():
         "provider_communication_logs":("SELECT","INSERT"),
     }
     with connect() as c:
-        role=c.execute("SELECT current_user AS role, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
-        if not role or role["rolsuper"] or role["rolbypassrls"]:
-            raise RuntimeError("Production DATABASE_URL must use a non-superuser PostgreSQL role without BYPASSRLS.")
+        role=c.execute("""SELECT current_user AS role,rolsuper,rolbypassrls,rolcreatedb,
+            rolcreaterole,rolreplication,rolinherit FROM pg_roles WHERE rolname=current_user""").fetchone()
+        if not role or any(role[key] for key in ("rolsuper","rolbypassrls","rolcreatedb","rolcreaterole","rolreplication","rolinherit")):
+            raise RuntimeError("Production DATABASE_URL must use a non-owner NOBYPASSRLS, NOINHERIT PostgreSQL runtime role without administrative attributes.")
+        memberships=c.execute("""SELECT 1 FROM pg_auth_members m
+            JOIN pg_roles member ON member.oid=m.member WHERE member.rolname=current_user LIMIT 1""").fetchone()
+        if memberships:
+            raise RuntimeError("Production runtime role must not inherit membership in other PostgreSQL roles.")
+        if c.execute("SELECT has_schema_privilege(current_user,current_schema(),'CREATE') AS allowed").fetchone()["allowed"]:
+            raise RuntimeError("Production runtime role must not have CREATE privilege on the application schema.")
         organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         if not organization:
             raise RuntimeError("Harborlight schema is not initialized; run scripts/initialize_schema.py with the migration role.")
         DEFAULT_ORG_ID=organization["id"]
         policies={row["tablename"]:row["policyname"] for row in c.execute(
             "SELECT tablename,policyname FROM pg_policies WHERE schemaname=current_schema()").fetchall()}
+        application_tables=tenant_tables+("organizations","login_rate_limits","public_intake_rate_limits")
+        for table in application_tables:
+            owner=c.execute("""SELECT pg_get_userbyid(relowner) AS owner FROM pg_class
+                WHERE oid=%s::regclass""",(table,)).fetchone()
+            if not owner or owner["owner"]==role["role"]:
+                raise RuntimeError("Production runtime role must not own application table "+table+"; use a separate schema migration role.")
         for table in tenant_tables:
-            flags=c.execute("""SELECT relrowsecurity,relforcerowsecurity,pg_get_userbyid(relowner) AS owner
-                FROM pg_class WHERE oid=%s::regclass""",(table,)).fetchone()
+            flags=c.execute("""SELECT relrowsecurity,relforcerowsecurity FROM pg_class
+                WHERE oid=%s::regclass""",(table,)).fetchone()
             if not flags or not flags["relrowsecurity"] or not flags["relforcerowsecurity"]:
                 raise RuntimeError("Production tenant table is missing forced row-level security: "+table)
-            if flags["owner"]==role["role"]:
-                raise RuntimeError("Production runtime role must not own tenant table "+table+"; use a separate schema migration role.")
             if policies.get(table)!="tenant_scope_"+table:
                 raise RuntimeError("Production tenant table is missing its organization policy: "+table)
         for table,privileges in runtime_privileges.items():
