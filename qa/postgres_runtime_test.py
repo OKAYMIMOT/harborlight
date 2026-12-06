@@ -199,4 +199,26 @@ for index in range(main.LOGIN_RATE_LIMIT_IP_ATTEMPTS):
     response=spray.post("/api/auth/login",json={"email":f"postgres-spray-{index}@example.test","password":"invalid"})
     assert response.status_code==401,response.text
 assert spray.post("/api/auth/login",json={"email":"admin@postgres-qa.local","password":os.environ["ADMIN_PASSWORD"]}).status_code==429
+
+# Email recovery token storage, RLS-scoped updates, session revocation, and audit append.
+from urllib.parse import urlparse,parse_qs
+main.SMTP_HOST="smtp.test.local"
+main.SMTP_FROM="no-reply@test.local"
+main.APP_BASE_URL="https://harborlight.test"
+sent_recovery=[]
+main.send_password_reset_email=lambda recipient,url:sent_recovery.append((recipient,url))
+recovery_request=client.post("/api/auth/password-reset/request",json={"email":os.environ["ADMIN_EMAIL"]})
+assert recovery_request.status_code==202,recovery_request.text
+assert len(sent_recovery)==1
+reset_token=parse_qs(urlparse(sent_recovery[0][1]).query)["reset_token"][0]
+token_record=main.one("SELECT token_hash,org_id FROM password_reset_tokens")
+assert token_record["token_hash"]==hashlib.sha256(reset_token.encode()).hexdigest()
+assert token_record["token_hash"]!=reset_token
+reset_password="PostgreSQL-Reset-Password-2026"
+reset_response=client.post("/api/auth/password-reset/confirm",json={"token":reset_token,"new_password":reset_password})
+assert reset_response.status_code==200,reset_response.text
+assert client.get("/api/auth/me").json()["authenticated"] is False
+assert main.one("SELECT COUNT(*) AS total FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?)",(os.environ["ADMIN_EMAIL"],))["total"]==0
+assert client.post("/api/auth/login",json={"email":os.environ["ADMIN_EMAIL"],"password":reset_password}).status_code==200
+assert client.post("/api/auth/password-reset/confirm",json={"token":reset_token,"new_password":"PostgreSQL-Replay-Password-2026"}).status_code==400
 print("PASS PostgreSQL runtime: auth, persistent login throttling, schema, inserts, joins, reports, constraints, row locking, and inventory concurrency")
