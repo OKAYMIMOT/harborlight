@@ -10,6 +10,7 @@ import hashlib
 import re
 import secrets
 import os
+from datetime import datetime, timezone
 
 import psycopg
 
@@ -56,7 +57,7 @@ def main() -> int:
                 raise RuntimeError("Harborlight schema is not initialized. Start the current application first.")
             org_id = db.execute(
                 "INSERT INTO organizations(name,slug,created_at) VALUES(%s,%s,%s) RETURNING id",
-                (args.name.strip(), slug, __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()),
+                (args.name.strip(), slug, datetime.now(timezone.utc).isoformat()),
             ).fetchone()["id"]
             db.execute("SELECT set_config('app.current_org_id', %s, false)", (str(org_id),))
             db.execute(
