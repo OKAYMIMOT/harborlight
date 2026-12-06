@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 import unittest
 
 
@@ -18,17 +17,25 @@ class WorkflowActionPinTests(unittest.TestCase):
             for line_number, line in enumerate(
                 workflow.read_text(encoding="utf-8").splitlines(), start=1
             ):
-                match = re.match(r"^\\s*uses:\\s*([^\\s#]+)", line)
-                if match:
-                    action_uses.append((workflow.name, line_number, match.group(1)))
+                stripped = line.strip()
+                if stripped.startswith("uses:"):
+                    reference = stripped.split(":", 1)[1].strip().split()[0]
+                    action_uses.append((workflow.name, line_number, reference))
 
         self.assertTrue(action_uses, "No workflow action references were found.")
-        unpinned = [
-            f"{name}:{line}: {reference}"
-            for name, line, reference in action_uses
-            if reference.startswith("./") is False
-            and not re.search(r"@[0-9a-fA-F]{40}$", reference)
-        ]
+        unpinned = []
+        for name, line, reference in action_uses:
+            if reference.startswith("./"):
+                continue
+            if "@" not in reference:
+                unpinned.append(f"{name}:{line}: {reference}")
+                continue
+            revision = reference.rsplit("@", 1)[1]
+            if len(revision) != 40 or any(
+                character not in "0123456789abcdefABCDEF" for character in revision
+            ):
+                unpinned.append(f"{name}:{line}: {reference}")
+
         self.assertEqual(
             unpinned,
             [],
