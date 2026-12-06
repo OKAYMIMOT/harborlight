@@ -5,11 +5,53 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
   }
 }
 
 provider "aws" {
   region = var.aws_region
+}
+
+
+# GitHub Actions federation. The root certificate fingerprint is discovered
+# from the live TLS chain rather than copied from a potentially stale constant.
+data "tls_certificate" "github_oidc" {
+  url = "https://token.actions.githubusercontent.com"
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = [data.tls_certificate.github_oidc.certificates[length(data.tls_certificate.github_oidc.certificates) - 1].sha1_fingerprint]
+  tags            = var.tags
+}
+
+data "aws_iam_policy_document" "github_oidc_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"]
+    }
+  }
 }
 
 resource "aws_kms_key" "backup" {
@@ -140,6 +182,20 @@ resource "aws_s3_bucket_policy" "backup" {
   depends_on = [aws_s3_bucket_public_access_block.backup]
 }
 
+
+resource "aws_iam_role" "github_backup" {
+  name                 = var.backup_role_name
+  description          = "GitHub Actions role for Harborlight encrypted database backups"
+  assume_role_policy   = data.aws_iam_policy_document.github_oidc_trust.json
+  max_session_duration = 3600
+  tags                 = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "github_backup" {
+  role       = aws_iam_role.github_backup.name
+  policy_arn = aws_iam_policy.github_backup.arn
+}
+
 data "aws_iam_policy_document" "github_backup" {
   statement {
     sid       = "ReadBucketVersioning"
@@ -223,3 +279,17 @@ resource "aws_iam_policy" "github_restore" {
   policy      = data.aws_iam_policy_document.github_restore.json
   tags        = var.tags
 }
+
+resource "aws_iam_role" "github_restore" {
+  name                 = var.restore_role_name
+  description          = "GitHub Actions read-only role for Harborlight isolated backup restore drills"
+  assume_role_policy   = data.aws_iam_policy_document.github_oidc_trust.json
+  max_session_duration = 3600
+  tags                 = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "github_restore" {
+  role       = aws_iam_role.github_restore.name
+  policy_arn = aws_iam_policy.github_restore.arn
+}
+
