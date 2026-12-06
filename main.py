@@ -462,7 +462,7 @@ def auth_mfa_setup(payload:dict,request:Request):
     secret=_new_totp_secret()
     label=(u["email"] or "account").replace(" ","%20")
     uri=f"otpauth://totp/Harborlight:{label}?secret={secret}&issuer=Harborlight&algorithm=SHA1&digits=6&period=30"
-    run("UPDATE users SET mfa_secret=?,mfa_enabled=0,mfa_recovery_codes='[]' WHERE id=?",(_encrypt_mfa_secret(secret),u["uid"]))
+    run("UPDATE users SET mfa_secret=?,mfa_enabled=0,mfa_last_counter=-1,mfa_recovery_codes='[]' WHERE id=?",(_encrypt_mfa_secret(secret),u["uid"]))
     return {"secret":secret,"otpauth_uri":uri,"message":"Add this account to an authenticator app, then confirm with its current six-digit code."}
 
 @app.post("/api/auth/mfa/confirm")
