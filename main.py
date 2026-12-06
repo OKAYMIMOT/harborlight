@@ -116,7 +116,8 @@ def _audit_lock(c,org_id):
     if DATABASE_URL:
         c.execute("SELECT pg_advisory_xact_lock(7310042, ?)",(int(org_id),))
     else:
-        c.execute("BEGIN IMMEDIATE")
+        if not c.in_transaction:
+            c.execute("BEGIN IMMEDIATE")
 
 def append_audit_event(c,user_id,action,detail,created_at,org_id):
     _audit_lock(c,org_id)
