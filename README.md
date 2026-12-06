@@ -4,7 +4,7 @@ Harborlight is an early-stage, local-first operations prototype for a small comm
 
 ## Security review
 
-The internal preliminary threat model, residual-risk register, and external penetration-test scope are documented in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). This is not an independent security audit or production-readiness certification.
+The internal preliminary threat model, residual-risk register, and external penetration-test scope are documented in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). This is not an independent security audit or production-readiness certification. The preliminary data inventory and privacy/legal review worksheet are in [docs/PRIVACY_DATA_MAP.md](docs/PRIVACY_DATA_MAP.md); organizational/legal approval is still required.
 
 ## Security defaults
 

@@ -38,6 +38,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] Add per-organization SHA-256 chained audit records, database-enforced append-only triggers, legacy audit-chain backfill, and an administrator integrity-verification endpoint.
 - [ ] Replicate audit records off-host with independent retention/immutability controls; database-local hash chains do not protect against a privileged database owner rewriting the database and chain.
 - [x] Build the end-to-end request workflow: intake, review, recorded assessment, staff/volunteer assignment, stock reservation, fulfillment/service-only completion, cancellation release, and event timeline; automated API tests cover state and inventory invariants.
+- [x] Internal privacy data map and legal review worksheet documented in docs/PRIVACY_DATA_MAP.md.
 - [ ] Complete nonprofit privacy/legal review: notice, consent/lawful basis, minimization, retention, deletion/export, incident response, and vendor review.
 - [x] Production startup now fails closed unless a PostgreSQL DATABASE_URL is supplied, demo seeding is disabled, and a dedicated 32-character public-intake rate-limit secret is configured.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
