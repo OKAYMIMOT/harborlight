@@ -34,7 +34,34 @@ changed=c.post("/api/auth/change-password",headers={"X-CSRF-Token":csrf},json={"
 assert changed.status_code==200,changed.text
 assert c.get("/api/requests").status_code==401
 assert c.post("/api/auth/login",json={"email":"staff@test.local","password":"New-Staff-Password-2026"}).status_code==200
-print("PASS authentication, session revocation, CSRF, staff role restrictions, admin provisioning, and audit")
+
+# A user-wide session version invalidates every previously issued cookie.
+import hashlib
+session_cookie=c.cookies.get("hl_session")
+session_hash=hashlib.sha256(session_cookie.encode()).hexdigest()
+import main
+main.run("UPDATE users SET session_version=session_version+1 WHERE email=?",
+         ("staff@test.local",))
+assert c.get("/api/requests").status_code==401
+
+# Login throttling is persisted in the database, not held in process memory.
+for _ in range(8):
+    assert c.post("/api/auth/login",json={
+        "email":"staff@test.local","password":"incorrect-password",
+    }).status_code==401
+assert c.post("/api/auth/login",json={
+    "email":"staff@test.local","password":"incorrect-password",
+}).status_code==429
+probe=r'''
+from fastapi.testclient import TestClient
+import main
+client=TestClient(main.app)
+response=client.post("/api/auth/login",json={"email":"staff@test.local","password":"incorrect-password"})
+assert response.status_code==429,response.text
+'''
+persisted=subprocess.run([sys.executable,"-c",probe],cwd=ROOT,env=env,text=True,capture_output=True)
+assert persisted.returncode==0,persisted.stderr
+print("PASS auth: persistent cross-process login throttling, CSRF, role restrictions, session idle/version revocation, password change, and audit")
 '''
 try:
     r=subprocess.run([sys.executable,"-c",code],cwd=ROOT,env=env,text=True,capture_output=True)
