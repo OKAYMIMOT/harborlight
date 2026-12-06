@@ -27,3 +27,18 @@ output "backup_prefix" {
   description = "Configured backup object prefix."
   value       = var.backup_prefix
 }
+
+output "github_oidc_provider_arn" {
+  description = "GitHub Actions OIDC identity provider ARN."
+  value       = aws_iam_openid_connect_provider.github.arn
+}
+
+output "backup_workflow_role_arn" {
+  description = "Role ARN for the scheduled backup workflow; store as AWS_BACKUP_ROLE_ARN."
+  value       = aws_iam_role.github_backup.arn
+}
+
+output "restore_workflow_role_arn" {
+  description = "Read-only role ARN for the isolated restore-drill workflow; store as AWS_RESTORE_ROLE_ARN."
+  value       = aws_iam_role.github_restore.arn
+}
