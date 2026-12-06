@@ -1,8 +1,8 @@
 import base64, hashlib, io, json, os, tempfile, unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from cryptography.fernet import Fernet
-from scripts.s3_backup import upload_verified
+from scripts.s3_backup import upload_verified, main as run_s3_backup
 from scripts.restore_s3_backup import download_verified
 
 class S3Tests(unittest.TestCase):
@@ -88,5 +88,57 @@ class S3Tests(unittest.TestCase):
  def test_restore_requires_kms_and_checksum(self):
   c=Mock(); c.get_object.return_value={"ServerSideEncryption":"AES256","Metadata":{},"Body":io.BytesIO(b"x")}
   with self.assertRaises(RuntimeError): download_verified(c,"private","key",Path(self.tmp.name)/"x")
+
+
+ def test_s3_backup_prefers_dedicated_backup_database_url(self):
+  env={
+   "BACKUP_DATABASE_URL":"postgresql://backup-role:secret@db.example.test/harborlight",
+   "DATABASE_URL":"postgresql://runtime-role:other@db.example.test/harborlight",
+   "AWS_REGION":"us-west-2",
+   "S3_BACKUP_BUCKET":"private-harborlight-backups",
+   "S3_BACKUP_KMS_KEY_ARN":"arn:aws:kms:us-west-2:123456789012:key/test",
+  }
+  with patch.dict(os.environ,env,clear=True), patch("sys.argv",["s3_backup.py"]), \
+       patch("scripts.s3_backup.boto3.client"), \
+       patch("scripts.s3_backup.create_pg_backup") as pg_backup, \
+       patch("scripts.s3_backup.create_backup") as sqlite_backup, \
+       patch("scripts.s3_backup.upload_verified"):
+   self.assertEqual(run_s3_backup(),0)
+  pg_backup.assert_called_once()
+  self.assertEqual(pg_backup.call_args.args[0],env["BACKUP_DATABASE_URL"])
+  sqlite_backup.assert_not_called()
+
+ def test_s3_backup_falls_back_to_application_postgres_url(self):
+  env={
+   "DATABASE_URL":"postgresql://runtime-role:secret@db.example.test/harborlight",
+   "AWS_REGION":"us-west-2",
+   "S3_BACKUP_BUCKET":"private-harborlight-backups",
+   "S3_BACKUP_KMS_KEY_ARN":"arn:aws:kms:us-west-2:123456789012:key/test",
+  }
+  with patch.dict(os.environ,env,clear=True), patch("sys.argv",["s3_backup.py"]), \
+       patch("scripts.s3_backup.boto3.client"), \
+       patch("scripts.s3_backup.create_pg_backup") as pg_backup, \
+       patch("scripts.s3_backup.create_backup") as sqlite_backup, \
+       patch("scripts.s3_backup.upload_verified"):
+   self.assertEqual(run_s3_backup(),0)
+  self.assertEqual(pg_backup.call_args.args[0],env["DATABASE_URL"])
+  sqlite_backup.assert_not_called()
+
+ def test_invalid_dedicated_backup_url_fails_closed(self):
+  env={
+   "BACKUP_DATABASE_URL":"sqlite:///unexpected.db",
+   "DATABASE_PATH":str(Path(self.tmp.name)/"should-not-be-used.db"),
+   "AWS_REGION":"us-west-2",
+   "S3_BACKUP_BUCKET":"private-harborlight-backups",
+   "S3_BACKUP_KMS_KEY_ARN":"arn:aws:kms:us-west-2:123456789012:key/test",
+  }
+  with patch.dict(os.environ,env,clear=True), patch("sys.argv",["s3_backup.py"]), \
+       patch("scripts.s3_backup.boto3.client"), \
+       patch("scripts.s3_backup.create_pg_backup") as pg_backup, \
+       patch("scripts.s3_backup.create_backup") as sqlite_backup, \
+       patch("scripts.s3_backup.upload_verified"):
+   self.assertEqual(run_s3_backup(),2)
+  pg_backup.assert_not_called()
+  sqlite_backup.assert_not_called()
 
 if __name__=="__main__": unittest.main()
