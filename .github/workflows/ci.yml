@@ -70,7 +70,7 @@ jobs:
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Python syntax
-        run: python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
+        run: python -m py_compile main.py scripts/initialize_schema.py scripts/grant_runtime_permissions.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/test_admin_bootstrap_logging.py qa/postgres_production_runtime_test.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
       - name: Frontend syntax
         run: node --check static/app.js && node --check static/public-intake.js
       - name: API regression suite
@@ -115,6 +115,35 @@ jobs:
           ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_runtime_test.py
+      - name: Create restricted application runtime role
+        env:
+          PGPASSWORD: harborlight-postgres-ci-password
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE harborlight_runtime LOGIN PASSWORD 'harborlight-runtime-ci-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE harborlight_test TO harborlight_runtime;
+          SQL
+      - name: Grant least-privilege runtime database permissions
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
+          HARBORLIGHT_RUNTIME_DB_ROLE: harborlight_runtime
+        run: python scripts/grant_runtime_permissions.py
+      - name: Production startup and least-privilege runtime integration
+        env:
+          DATABASE_URL: postgresql://harborlight_runtime:harborlight-runtime-ci-password@localhost:5432/harborlight_test
+          APP_ENV: production
+          AUTH_DISABLED: 'false'
+          COOKIE_SECURE: 'true'
+          ADMIN_EMAIL: admin@postgres-qa.local
+          ADMIN_PASSWORD: PostgreSQL-Integration-Password-2026
+          LOGIN_RATE_LIMIT_SECRET: dedicated-production-rate-limit-secret-2026
+          PUBLIC_INTAKE_RATE_LIMIT_SECRET: dedicated-public-intake-rate-limit-secret-2026
+          MFA_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+          SMTP_HOST: smtp.test.local
+          SMTP_FROM: Harborlight <noreply@example.test>
+          APP_BASE_URL: https://harborlight.test
+          SEED_DEMO_DATA: 'false'
+        run: python qa/postgres_production_runtime_test.py
       - name: Grant backup role access to initialized PostgreSQL schema
         env:
           PGPASSWORD: harborlight-postgres-ci-password
