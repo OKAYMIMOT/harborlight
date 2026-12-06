@@ -84,10 +84,12 @@ Restore validates Fernet authentication, SQLite integrity, and required tables. 
 ## Tests
 
 ```bash
-python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py scripts/pg_backup.py scripts/pg_restore.py
+python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py scripts/reset_user_credentials.py scripts/pg_backup.py scripts/pg_restore.py
 node --check static/app.js
 python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
+python qa/login_rate_limit_test.py
+python qa/mfa_test.py
 python qa/backup_test.py
 python qa/concurrency_test.py
 python qa/postgres_runtime_test.py  # requires DATABASE_URL to a disposable PostgreSQL database; includes cross-tenant isolation checks
@@ -102,10 +104,10 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 ## Remaining production blockers
 
 1. Independent security review, threat model, penetration testing, and remediation.
-2. MFA, secure account recovery, session cleanup, and operational alerting. Database-backed login throttling is implemented; production PostgreSQL role configuration and monitoring still require verification.
+2. Self-service email account recovery and external identity provider remain out of scope; operator-managed credential recovery is available. Operational alerting remains outstanding.
 3. Tamper-evident off-host audit retention and tested incident response.
 4. Privacy/legal review: notice, consent/lawful basis, data minimization, retention, deletion/export, breach response, and vendor review.
-5. Production PostgreSQL provisioning, an operator-run SQLite-to-PostgreSQL migration and cutover/rollback exercise, organization-level tenant isolation, and load/concurrency validation before multi-operator scale.
+5. Production PostgreSQL provisioning and least-privilege schema/runtime role separation; an operator-run SQLite-to-PostgreSQL migration and cutover/rollback exercise; live multi-tenant penetration testing; and load/concurrency validation before scale.
 6. Browser E2E, accessibility, mobile/responsive, and cross-browser testing.
 7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
