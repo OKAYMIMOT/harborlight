@@ -178,6 +178,17 @@ mfa_login=tenant_b.post("/api/auth/login",json={
     "otp_code":main._totp_code(tenant_b_secret),
 })
 assert mfa_login.status_code==200,mfa_login.text
+for _ in range(main.LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS):
+    invalid_factor=tenant_b.post("/api/auth/login",json={
+        "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
+        "otp_code":"000000" if main._totp_code(tenant_b_secret)!="000000" else "000001",
+    })
+    assert invalid_factor.status_code==401,invalid_factor.text
+locked=tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
+    "otp_code":main._totp_code(tenant_b_secret),
+})
+assert locked.status_code==429,locked.text
 recovery_env=os.environ.copy()
 recovery_env["RESET_USER_EMAIL"]="tenant-b-admin@postgres-qa.local"
 recovery_env["RESET_USER_PASSWORD"]="Operator-Recovery-Password-2026"
