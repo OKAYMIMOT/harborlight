@@ -59,7 +59,11 @@ jobs:
           CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' BYPASSRLS;
           ALTER DATABASE harborlight_test OWNER TO harborlight;
           GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
+          SQL
+          psql -h localhost -U postgres -d harborlight_test -v ON_ERROR_STOP=1 <<'SQL'
           GRANT USAGE ON SCHEMA public TO harborlight_backup;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO harborlight_backup;
+          GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO harborlight_backup;
           ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON TABLES TO harborlight_backup;
           ALTER DEFAULT PRIVILEGES FOR ROLE harborlight IN SCHEMA public GRANT SELECT ON SEQUENCES TO harborlight_backup;
           SQL
