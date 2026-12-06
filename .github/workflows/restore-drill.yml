@@ -67,33 +67,55 @@ jobs:
           role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Select latest versioned backup
-        id: select-backup
+      - name: Select and restore latest versioned backup
         shell: bash
         run: |
           set -euo pipefail
           PREFIX="${S3_BACKUP_PREFIX%/}/"
-          LATEST="$(aws s3api list-object-versions \
+          aws s3api list-object-versions \
             --bucket "$S3_BACKUP_BUCKET" \
             --prefix "$PREFIX" \
-            --query 'Versions[?IsLatest].[Key,VersionId]' \
-            --output text | sort -r | head -n 1)"
-          if [ -z "$LATEST" ] || [ "$LATEST" = "None" ]; then
-            echo "::error::No versioned backup found under $PREFIX"
-            exit 1
-          fi
-          read -r BACKUP_KEY BACKUP_VERSION <<< "$LATEST"
-          echo "key=$BACKUP_KEY" >> "$GITHUB_OUTPUT"
-          echo "version=$BACKUP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Selected S3 object key: $BACKUP_KEY"
-          echo "Selected S3 version: $BACKUP_VERSION"
+            --output json > "$RUNNER_TEMP/backup-versions.json"
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
 
-      - name: Restore into disposable PostgreSQL
-        run: |
-          python scripts/restore_s3_backup.py \
-            --key "${{ steps.select-backup.outputs.key }}" \
-            --version-id "${{ steps.select-backup.outputs.version }}" \
-            --confirm
+          prefix = os.environ["S3_BACKUP_PREFIX"].strip("/") + "/"
+          data = json.loads(Path(os.environ["RUNNER_TEMP"], "backup-versions.json").read_text())
+          versions = [
+              item for item in data.get("Versions", [])
+              if item.get("IsLatest") is True
+              and isinstance(item.get("Key"), str)
+              and item["Key"].startswith(prefix)
+          ]
+          if not versions:
+              raise SystemExit("No versioned backup found under the configured prefix.")
+
+          selected = max(versions, key=lambda item: item.get("LastModified", ""))
+          key = selected["Key"]
+          version_id = selected.get("VersionId")
+          expected_key = re.escape(prefix) + r"harborlight-\\d{8}T\\d{12}Z-[0-9a-f]{8}\\.enc"
+          if not re.fullmatch(expected_key, key):
+              raise SystemExit("Latest S3 object name does not match the Harborlight backup naming convention.")
+          if not isinstance(version_id, str) or not version_id or version_id == "null":
+              raise SystemExit("Selected S3 backup has no valid version ID.")
+
+          print("Selected a versioned Harborlight backup; object name validated.")
+          subprocess.run(
+              [
+                  sys.executable,
+                  "scripts/restore_s3_backup.py",
+                  "--key", key,
+                  "--version-id", version_id,
+                  "--confirm",
+              ],
+              check=True,
+          )
+          PY
 
       - name: Verify restored schema, data, and audit chains
         run: |
