@@ -24,7 +24,7 @@ load_dotenv()
 
 MAGIC = b"HARBORLIGHT-SQLITE-BACKUP-V1\n"
 REQUIRED_TABLES = {
-    "requests", "inventory", "movements", "people", "shifts",
+    "organizations", "requests", "inventory", "movements", "people", "shifts",
     "donors", "messages", "users", "sessions", "audit_log",
 }
 
