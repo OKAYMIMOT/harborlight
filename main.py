@@ -218,7 +218,7 @@ def _install_audit_guards():
     with connect() as c:
         if DATABASE_URL:
             c.execute("""CREATE OR REPLACE FUNCTION harborlight_reject_audit_mutation() RETURNS trigger
-                LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'audit_log is append-only'; END $""")
+                LANGUAGE plpgsql AS $function$ BEGIN RAISE EXCEPTION 'audit_log is append-only'; RETURN NEW; END $function$""")
             c.execute("DROP TRIGGER IF EXISTS audit_log_no_mutation ON audit_log")
             c.execute("""CREATE TRIGGER audit_log_no_mutation BEFORE UPDATE OR DELETE ON audit_log
                 FOR EACH ROW EXECUTE FUNCTION harborlight_reject_audit_mutation()""")
