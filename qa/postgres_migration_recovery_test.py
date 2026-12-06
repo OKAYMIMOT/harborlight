@@ -50,7 +50,7 @@ def create_source(path: Path, *, invalid: bool = False) -> None:
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA foreign_keys=ON")
         # Simulate a database created before recovery and fulfillment support existed.
-        for optional_table in ("fulfillment_events","fulfillment_allocations","request_assessments","password_reset_tokens"):
+        for optional_table in ("message_delivery_attempts","communication_consents","fulfillment_events","fulfillment_allocations","request_assessments","password_reset_tokens"):
             db.execute(f"DROP TABLE IF EXISTS {optional_table}")
         db.execute(
             "INSERT INTO users(id,email,password_hash,role,active) VALUES(41,?,?,?,?)",

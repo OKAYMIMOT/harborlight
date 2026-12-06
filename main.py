@@ -44,6 +44,7 @@ SMTP_PASSWORD=os.getenv("SMTP_PASSWORD","")
 SMTP_FROM=os.getenv("SMTP_FROM","").strip()
 SMTP_USE_SSL=os.getenv("SMTP_USE_SSL","false").lower()=="true"
 SMTP_TIMEOUT_SECONDS=max(3,min(30,int(os.getenv("SMTP_TIMEOUT_SECONDS","10"))))
+OUTBOUND_EMAIL_ENABLED=os.getenv("OUTBOUND_EMAIL_ENABLED","false").lower()=="true"
 APP_BASE_URL=os.getenv("APP_BASE_URL","").strip().rstrip("/")
 MFA_FERNET=Fernet(MFA_ENCRYPTION_KEY_CONFIGURED.encode("ascii")) if MFA_ENCRYPTION_KEY_CONFIGURED else None
 LOGIN_RATE_LIMIT_SECRET=(LOGIN_RATE_LIMIT_SECRET_CONFIGURED or ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
@@ -107,6 +108,16 @@ def run(sql,args=()):
         return cur.lastrowid
 def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
 
+def _normalize_email_recipient(value):
+    address=str(value or "").strip().lower()
+    if len(address)>254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",address):
+        raise HTTPException(400,"A valid email recipient is required.")
+    return address
+
+def _recipient_hash(channel,address):
+    return hashlib.sha256((channel+":"+address).encode("utf-8")).hexdigest()
+
+
 def _record_fulfillment_event(c,request_id,event_type,note,actor,org_id):
     c.execute("INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
               (request_id,event_type,note or "",actor or "",stamp(),org_id))
@@ -153,6 +164,8 @@ def init():
         CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
         CREATE TABLE IF NOT EXISTS donors(id INTEGER PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount REAL DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
+        CREATE TABLE IF NOT EXISTS communication_consents(id INTEGER PRIMARY KEY,recipient_hash TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel='email'),status TEXT NOT NULL CHECK(status IN ('opted_in','opted_out')),consent_source TEXT NOT NULL,verified_at TEXT,updated_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(org_id,channel,recipient_hash),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS message_delivery_attempts(id INTEGER PRIMARY KEY,message_id BIGINT NOT NULL,recipient_hash TEXT NOT NULL,channel TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('Sending','Accepted','Failed')),provider TEXT NOT NULL,attempted_at TEXT NOT NULL,completed_at TEXT,error_code TEXT DEFAULT '',org_id BIGINT NOT NULL,FOREIGN KEY(message_id) REFERENCES messages(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'admin',active INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,expires REAL,csrf TEXT,FOREIGN KEY(user_id) REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT,detail TEXT,created_at TEXT);
@@ -198,8 +211,10 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events")
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_request ON fulfillment_allocations(request_id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_events_request ON fulfillment_events(request_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_request_assessments_request ON request_assessments(request_id,id)")
@@ -1063,13 +1078,130 @@ def draft(payload:dict):
 def save_draft(x:Draft):
     mid=run("INSERT INTO messages(kind,recipient,subject,body,created_at,org_id) VALUES(?,?,?,?,?,?)",(x.kind,x.recipient,x.subject,x.body,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
+
+@app.post("/api/admin/communications/consent")
+def record_communication_consent(payload:dict,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not user or user.get("role")!="admin"):
+        raise HTTPException(403,"Administrator access required to change recipient consent.")
+    channel=str(payload.get("channel","email")).strip().lower()
+    if channel!="email":raise HTTPException(400,"Only email consent is supported by the current delivery adapter.")
+    address=_normalize_email_recipient(payload.get("recipient"))
+    status=str(payload.get("status","")).strip().lower()
+    if status not in ("opted_in","opted_out"):raise HTTPException(400,"Consent status must be opted_in or opted_out.")
+    source=str(payload.get("consent_source","")).strip()
+    if len(source)<3 or len(source)>300:raise HTTPException(400,"Record a consent source of 3–300 characters.")
+    verified=payload.get("verified") is True
+    if status=="opted_in" and not verified:
+        raise HTTPException(400,"An email opt-in must be verified outside Harborlight before it can be recorded.")
+    now=stamp()
+    org_id=(user or {}).get("org_id") or _current_org_id.get() or DEFAULT_ORG_ID
+    actor=(user or {}).get("email","local-development")
+    digest=_recipient_hash(channel,address)
+    with connect() as c:
+        if DATABASE_URL:
+            c.execute("""INSERT INTO communication_consents(recipient_hash,channel,status,consent_source,verified_at,updated_by,created_at,updated_at,org_id)
+                VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,channel,recipient_hash) DO UPDATE SET
+                status=excluded.status,consent_source=excluded.consent_source,verified_at=excluded.verified_at,
+                updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+                (digest,channel,status,source,now if verified else None,actor,now,now,org_id))
+        else:
+            c.execute("""INSERT INTO communication_consents(recipient_hash,channel,status,consent_source,verified_at,updated_by,created_at,updated_at,org_id)
+                VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,channel,recipient_hash) DO UPDATE SET
+                status=excluded.status,consent_source=excluded.consent_source,verified_at=excluded.verified_at,
+                updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+                (digest,channel,status,source,now if verified else None,actor,now,now,org_id))
+        append_audit_event(c,(user or {}).get("uid"),"COMMUNICATION_CONSENT_UPDATED",
+            "channel=email; recipient_sha256="+digest+"; status="+status+"; verified="+str(verified).lower(),now,org_id)
+        c.commit()
+    return {"ok":True,"channel":channel,"recipient_hash":digest,"status":status,"verified":verified,
+            "message":"Consent status recorded. Harborlight stores a hash rather than duplicating the recipient address."}
+
+@app.post("/api/messages/{mid}/send")
+def send_approved_message(mid:int,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not user or user.get("role")!="admin"):
+        raise HTTPException(403,"Administrator access required to send external communications.")
+    if not OUTBOUND_EMAIL_ENABLED:
+        raise HTTPException(503,"Outbound email is disabled. Enable OUTBOUND_EMAIL_ENABLED only after provider, consent, and privacy checks.")
+    if not SMTP_HOST or not SMTP_FROM:
+        raise HTTPException(503,"Outbound email SMTP host and sender are not configured.")
+    if bool(SMTP_USERNAME)!=bool(SMTP_PASSWORD):
+        raise HTTPException(503,"SMTP_USERNAME and SMTP_PASSWORD must be configured together.")
+    org_id=(user or {}).get("org_id") or _current_org_id.get() or DEFAULT_ORG_ID
+    actor=(user or {}).get("email","local-development")
+    now=stamp()
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        message=c.execute("SELECT * FROM messages WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(mid,)).fetchone()
+        if not message:raise HTTPException(404,"Message draft not found.")
+        if message["status"]!="Approved":raise HTTPException(409,"Only approved messages can be sent.")
+        if str(message["kind"] or "").strip().lower()!="email":raise HTTPException(400,"The current delivery adapter supports email drafts only.")
+        address=_normalize_email_recipient(message["recipient"])
+        digest=_recipient_hash("email",address)
+        consent=c.execute("SELECT status,verified_at FROM communication_consents WHERE channel='email' AND recipient_hash=?",(digest,)).fetchone()
+        if not consent or consent["status"]!="opted_in" or not consent["verified_at"]:
+            raise HTTPException(409,"Verified email opt-in is required before sending.")
+        previous=c.execute("SELECT status FROM message_delivery_attempts WHERE message_id=? ORDER BY id DESC LIMIT 1",(mid,)).fetchone()
+        if previous and previous["status"] in ("Sending","Accepted"):
+            raise HTTPException(409,"This message already has a pending or accepted delivery attempt.")
+        if DATABASE_URL:
+            row=c.execute("""INSERT INTO message_delivery_attempts(message_id,recipient_hash,channel,status,provider,attempted_at,org_id)
+                VALUES(?,?,'email','Sending','smtp',?,?) RETURNING id""",(mid,digest,now,org_id)).fetchone()
+            attempt_id=row["id"]
+        else:
+            cur=c.execute("""INSERT INTO message_delivery_attempts(message_id,recipient_hash,channel,status,provider,attempted_at,org_id)
+                VALUES(?,?,'email','Sending','smtp',?,?)""",(mid,digest,now,org_id))
+            attempt_id=cur.lastrowid
+        c.commit()
+    mail=EmailMessage()
+    mail["From"]=SMTP_FROM
+    mail["To"]=address
+    mail["Subject"]=str(message["subject"] or "Message from your community organization").replace("\r"," ").replace("\n"," ")[:250]
+    mail["X-Harborlight-Message-ID"]=str(mid)
+    mail.set_content(str(message["body"] or "")+"\n\nTo change your email preferences, contact the organization directly.")
+    error_code=""
+    try:
+        if SMTP_USE_SSL:
+            with smtplib.SMTP_SSL(SMTP_HOST,SMTP_PORT,timeout=SMTP_TIMEOUT_SECONDS,context=ssl.create_default_context()) as server:
+                if SMTP_USERNAME:server.login(SMTP_USERNAME,SMTP_PASSWORD)
+                server.send_message(mail)
+        else:
+            with smtplib.SMTP(SMTP_HOST,SMTP_PORT,timeout=SMTP_TIMEOUT_SECONDS) as server:
+                server.ehlo()
+                server.starttls(context=ssl.create_default_context())
+                server.ehlo()
+                if SMTP_USERNAME:server.login(SMTP_USERNAME,SMTP_PASSWORD)
+                server.send_message(mail)
+    except Exception as exc:
+        error_code=type(exc).__name__[:80]
+        with connect() as c:
+            c.execute("UPDATE message_delivery_attempts SET status='Failed',completed_at=?,error_code=? WHERE id=? AND status='Sending'",
+                      (stamp(),error_code,attempt_id))
+            append_audit_event(c,(user or {}).get("uid"),"COMMUNICATION_SEND_FAILED",
+                "message_id="+str(mid)+"; attempt_id="+str(attempt_id)+"; error_code="+error_code,stamp(),org_id)
+            c.commit()
+        raise HTTPException(502,"The SMTP server did not accept the message. Review provider configuration before retrying.")
+    completed=stamp()
+    with connect() as c:
+        c.execute("UPDATE message_delivery_attempts SET status='Accepted',completed_at=? WHERE id=? AND status='Sending'",(completed,attempt_id))
+        append_audit_event(c,(user or {}).get("uid"),"COMMUNICATION_ACCEPTED_BY_SMTP",
+            "message_id="+str(mid)+"; attempt_id="+str(attempt_id)+"; recipient_sha256="+digest,completed,org_id)
+        c.commit()
+    return {"ok":True,"message_id":mid,"attempt_id":attempt_id,"status":"Accepted by SMTP",
+            "delivery_confirmed":False,"message":"The SMTP server accepted the message for processing. This does not confirm delivery to the recipient."}
+
 @app.get("/api/messages")
-def get_messages():return query("SELECT * FROM messages ORDER BY id DESC")
+def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m ORDER BY m.id DESC")
 @app.post("/api/messages/{mid}/approve")
-def approve_message(mid:int,payload:dict):
-    if not payload.get("approved_by"):raise HTTPException(400,"Approver identity is required.")
+def approve_message(mid:int,payload:dict,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and not user:
+        raise HTTPException(401,"Sign in before approving a message.")
+    approved_by=(user or {}).get("email") or str(payload.get("approved_by","")).strip()
+    if not approved_by:raise HTTPException(400,"Approver identity is required.")
     if not one("SELECT id FROM messages WHERE id=?",(mid,)):raise HTTPException(404,"Draft not found.")
-    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(payload["approved_by"],stamp(),mid))
+    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(approved_by,stamp(),mid))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
 def _require_privacy_admin(request):
     user=getattr(request.state,"user",None)

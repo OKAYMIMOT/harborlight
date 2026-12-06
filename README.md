@@ -19,7 +19,7 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 - **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, track on-hand/reserved/available quantities, prevent manual depletion of reserved stock, and consume reservations atomically during fulfillment with PostgreSQL row-level locking (SQLite remains supported for local development).
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
-- **Communications:** draft and save messages, then record staff approval. The application does not send email or SMS. Approval is not transmission.
+- **Communications:** draft and approve messages, record hashed recipient consent/opt-out preferences, and send email only when an administrator explicitly invokes delivery and the feature is enabled. SMTP acceptance is logged separately from confirmed delivery; SMS is not supported.
 - **Impact reporting:** request status and need summaries, fulfillment rate, recent inventory movements, received/distributed resource counts, urgent open requests, and restock watch.
 - **Staff assistant:** answer a limited set of operational questions using live database aggregates. It is deterministic and local; responses are informational and require staff verification.
 - **Weekly brief:** generates a local summary from recorded requests, inventory movement, urgent cases, and restock thresholds.
