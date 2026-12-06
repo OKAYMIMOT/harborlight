@@ -31,7 +31,7 @@ assert public.get("/api/requests").status_code==401
 submission=public.post("/api/public/intake/harborlight-default",json={
     "name":"Fictional E2E Applicant","need":"Food assistance","household":2,
     "email":"fictional-applicant@example.test","urgency":"Standard",
-    "notes":"Fictional end-to-end test record."
+    "notes":"Fictional end-to-end test record.","privacy_acknowledged":True
 })
 assert submission.status_code==200,submission.text
 reference=submission.json()["reference"]
