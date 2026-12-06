@@ -37,8 +37,9 @@ Production application startup performs read-only checks and refuses to start if
 
 The first organization is created automatically as the default workspace. Additional organizations are provisioned by an operator after the PostgreSQL schema is initialized. The command creates the organization and its first administrator in one transaction; a duplicate slug or globally used administrator email rolls the transaction back.
 
-Set the first administrator password in the environment, not in the command line:
+Set the schema-migration connection and first administrator password in the environment, not in the command line:
 
+    export SCHEMA_MIGRATION_DATABASE_URL='postgresql://MIGRATOR:PASSWORD@HOST:5432/harborlight'
     export ORGANIZATION_ADMIN_PASSWORD='use-a-unique-secret-from-your-secret-manager'
     python scripts/create_organization.py --name "Community Partner" --slug community-partner --admin-email admin@example.org --confirm
 
