@@ -184,10 +184,11 @@ def main() -> None:
         assert manifest.is_file()
         assert counts(url) == {table: 1 for table in TABLES}
         with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
+            db.execute("SELECT set_config('app.current_org_id','1',true)")
             assert db.execute("SELECT name FROM requests WHERE id=42").fetchone()["name"] == "Migration Test Household"
             assert db.execute("SELECT person_id FROM shifts WHERE id=48").fetchone()["person_id"] == 44
             assert db.execute("SELECT item_id FROM movements WHERE id=47").fetchone()["item_id"] == 43
-            next_id = db.execute("INSERT INTO donors(name) VALUES('Sequence verification') RETURNING id").fetchone()["id"]
+            next_id = db.execute("INSERT INTO donors(name,org_id) VALUES('Sequence verification',1) RETURNING id").fetchone()["id"]
             assert next_id > 45, next_id
         try:
             migrate_sqlite_to_postgres(source, url)
