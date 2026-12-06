@@ -157,6 +157,7 @@ def init():
         schema = """
         CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,created_at TEXT);
         CREATE TABLE IF NOT EXISTS login_rate_limits(bucket_hash TEXT PRIMARY KEY,window_started REAL NOT NULL,attempts INTEGER NOT NULL,blocked_until REAL NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS public_intake_rate_limits(bucket_hash TEXT PRIMARY KEY,window_started REAL NOT NULL,submissions INTEGER NOT NULL,blocked_until REAL NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
@@ -405,7 +406,7 @@ if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm"):
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm") and not path.startswith("/api/public/intake/"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
         try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -730,6 +731,15 @@ def admin_audit_verify(request:Request):
 class Intake(BaseModel):
     name:str=Field(min_length=1,max_length=160); need:str=Field(min_length=1,max_length=200)
     household:int=Field(default=1,ge=1,le=30); phone:str=""; email:str=""; urgency:str="Standard"; notes:str=""
+class PublicIntake(BaseModel):
+    name:str=Field(min_length=2,max_length=160)
+    need:str=Field(min_length=2,max_length=120)
+    household:int=Field(default=1,ge=1,le=30)
+    phone:str=Field(default="",max_length=40)
+    email:str=Field(default="",max_length=254)
+    urgency:str=Field(default="Standard",max_length=30)
+    notes:str=Field(default="",max_length=2000)
+
 class Item(BaseModel):
     name:str; category:str; quantity:int=Field(ge=0); unit:str="items"; reorder_at:int=Field(default=10,ge=0); location:str="Pantry"
 class Movement(BaseModel):
@@ -786,6 +796,66 @@ def operations_status(request:Request):
         "outbound_email_enabled":OUTBOUND_EMAIL_ENABLED,
         "environment":APP_ENV
     }
+
+@app.get("/intake/{org_slug}")
+def public_intake_page(org_slug:str):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}",org_slug):
+        raise HTTPException(404,"Intake page not found.")
+    page=Path("static/intake.html")
+    if not page.exists():raise HTTPException(404,"Intake page not found.")
+    return HTMLResponse(page.read_text(),headers={"Cache-Control":"no-store"})
+
+def _public_intake_org(org_slug):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}",org_slug):
+        raise HTTPException(404,"Intake page not found.")
+    organization=one("SELECT id,name,slug FROM organizations WHERE slug=?",(org_slug,))
+    if not organization:raise HTTPException(404,"Intake page not found.")
+    return organization
+
+@app.get("/api/public/intake/{org_slug}")
+def public_intake_config(org_slug:str):
+    organization=_public_intake_org(org_slug)
+    return {"organization_name":organization["name"],"categories":["Food assistance","Housing","Utilities","Transportation","Clothing","Health and wellness","Other"],"privacy_notice":"Only provide information needed to understand your request. Staff will review your submission. Submitting this form does not guarantee assistance or establish eligibility. Do not include Social Security numbers, financial account details, passwords, or medical records."}
+
+@app.post("/api/public/intake/{org_slug}")
+def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
+    organization=_public_intake_org(org_slug)
+    name=payload.name.strip()
+    need=payload.need.strip()
+    email=payload.email.strip().lower()
+    phone=payload.phone.strip()
+    notes=payload.notes.strip()
+    if len(name)<2 or len(need)<2:raise HTTPException(422,"Name and assistance category are required.")
+    if email and not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",email):
+        raise HTTPException(422,"Enter a valid email address or leave it blank.")
+    if not email and not phone:raise HTTPException(422,"Provide at least one way for staff to contact you.")
+    if payload.urgency not in ("Standard","Urgent"):raise HTTPException(422,"Select a valid urgency.")
+    ip=request.client.host if request.client else "unknown"
+    rate_secret=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET") or os.getenv("APP_SECRET") or "harborlight-public-intake-rate-limit"
+    bucket=hashlib.sha256((rate_secret+":"+str(organization["id"])+":"+ip).encode()).hexdigest()
+    now=time.time()
+    with connect() as c:
+        rate=c.execute("""INSERT INTO public_intake_rate_limits(bucket_hash,window_started,submissions,blocked_until)
+            VALUES(?,?,1,0) ON CONFLICT(bucket_hash) DO UPDATE SET
+            window_started=CASE WHEN public_intake_rate_limits.window_started<=? THEN excluded.window_started ELSE public_intake_rate_limits.window_started END,
+            submissions=CASE WHEN public_intake_rate_limits.window_started<=? THEN 1 ELSE public_intake_rate_limits.submissions+1 END,
+            blocked_until=CASE WHEN public_intake_rate_limits.window_started<=? THEN 0
+                WHEN public_intake_rate_limits.submissions+1>? THEN ? ELSE public_intake_rate_limits.blocked_until END
+            RETURNING submissions,blocked_until""",
+            (bucket,now,now-3600,now-3600,now-3600,5,now+3600)).fetchone()
+        if rate["blocked_until"]>now or rate["submissions"]>5:
+            raise HTTPException(429,"Too many submissions. Please try again later.")
+        org_token=_current_org_id.set(organization["id"])
+        try:
+            ref="HL-"+secrets.token_hex(4).upper()
+            created=stamp()
+            row=c.execute("""INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,assigned_to,created_at,updated_at,follow_up,org_id)
+                VALUES(?,?,?,?,?,?,?,?,'New','',?,?, '',?) RETURNING id""",
+                (ref,name,phone,email,payload.household,need,payload.urgency,notes,created,created,organization["id"])).fetchone()
+            _record_fulfillment_event(c,row["id"],"Public intake received","Applicant submitted the public assistance form.","Public intake",organization["id"])
+        finally:
+            _current_org_id.reset(org_token)
+    return {"reference":ref,"message":"Your request has been submitted. Keep this reference number for follow-up."}
 
 @app.get("/api/requests")
 def get_requests():
