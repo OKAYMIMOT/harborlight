@@ -26,7 +26,7 @@ Use an authorized AWS administrator session and the Terraform instructions in \`
 
 The Terraform module creates the storage foundation and separate IAM policies, not GitHub Actions roles or an application hosting identity.
 
-### 2. Create a dedicated GitHub Actions OIDC role
+### 2. Create dedicated GitHub Actions OIDC roles
 
 Create or use the AWS GitHub Actions OIDC provider. Create two dedicated roles: the backup workflow role receives only the backup_workflow_iam_policy_arn output; the restore-drill role receives only the restore_workflow_iam_policy_arn output. The restore policy is read-only and cannot upload or delete backup objects.
 
