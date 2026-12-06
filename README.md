@@ -11,7 +11,7 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 ## Current application workflows
 
 - **Assistance intake:** create and review requests, search records, update workflow status and assignments, and export CSV.
-- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with serialized SQLite transactions.
+- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with transactional checks and PostgreSQL row-level locking (SQLite remains supported for local development).
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
 - **Communications:** draft and save messages, then record staff approval. The application does not send email or SMS. Approval is not transmission.
@@ -52,7 +52,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - Deactivating a user revokes their sessions; the last active administrator cannot be deactivated.
 - Production startup requires `APP_ENV=production`, `AUTH_DISABLED=false`, `COOKIE_SECURE=true`, `SEED_DEMO_DATA=false`, and an explicit `ADMIN_PASSWORD` of at least 16 characters.
 - The current login rate limiter is process-local. It is not sufficient as a distributed rate limiter behind multiple workers.
-- The audit log is stored in the same SQLite database and is not tamper-proof or externally replicated.
+- The audit log is stored in the application database and is not tamper-proof or externally replicated.
 - No MFA, self-service account recovery, organization/tenant isolation, or external identity provider is included.
 
 ## Encrypted backup and restore
@@ -80,20 +80,20 @@ Restore validates Fernet authentication, SQLite integrity, and required tables. 
 ## Tests
 
 ```bash
-python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py
+python -m py_compile main.py scripts/backup_db.py scripts/restore_db.py scripts/migrate_sqlite_to_postgres.py scripts/pg_backup.py scripts/pg_restore.py
 node --check static/app.js
 python -m unittest discover -s qa -p 'test_*.py' -v
 python qa/auth_test.py
 python qa/backup_test.py
 python qa/concurrency_test.py
 python qa/postgres_runtime_test.py  # requires DATABASE_URL to a disposable PostgreSQL database
-python qa/postgres_migration_recovery_test.py  # also requires pg_dump/pg_restore and a disposable test database
+HARBORLIGHT_ALLOW_TEST_DATABASE_RESET=true python qa/postgres_migration_recovery_test.py  # disposable test database only; also requires pg_dump/pg_restore
 pip-audit -r requirements.txt
 ```
 
 GitHub Actions runs dependency auditing, Python/JavaScript syntax checks, API regression tests, production configuration tests, authentication/authorization integration tests, encrypted backup/restore tests, and concurrent inventory movement tests.
 
-Browser E2E has not yet been verified. The previous Playwright attempt in the execution environment was blocked by browser policy during localhost navigation. Passing API tests does not substitute for browser testing.
+GitHub Actions has passed an authenticated Chromium browser E2E path covering sign-in, navigation, staff assistant, weekly brief, and sign-out. Broader CRUD, accessibility, mobile/responsive, and cross-browser testing remain outstanding.
 
 ## Remaining production blockers
 
