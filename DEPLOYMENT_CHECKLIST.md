@@ -24,7 +24,8 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] Documentation reflects the current committed source.
 
 ## Mandatory before real-data use or production release
-- [ ] Independent threat model, security review, penetration test, and remediation.
+- [x] Internal preliminary threat model and external-review packet documented in docs/THREAT_MODEL.md.
+- [ ] Independent threat model validation, security review, penetration test, and remediation by a qualified external reviewer.
 - [x] Add optional TOTP multi-factor authentication, encrypted authenticator-secret storage, and one-time hashed recovery codes with integration coverage.
 - [x] Build email password recovery with non-enumerating responses, hashed 20-minute single-use tokens, account/IP throttling, session revocation, and transaction audit events.
 - [ ] Define an offline organizational recovery procedure for lost MFA devices; email password recovery does not bypass or disable MFA.
