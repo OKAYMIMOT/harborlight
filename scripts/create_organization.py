@@ -13,6 +13,7 @@ import os
 from datetime import datetime, timezone
 
 import psycopg
+from psycopg.rows import dict_row
 
 
 def password_hash(password: str) -> str:
@@ -48,7 +49,7 @@ def main() -> int:
         parser.error("Set ORGANIZATION_ADMIN_PASSWORD to a 12–200 character secret.")
 
     try:
-        with psycopg.connect(database_url) as db:
+        with psycopg.connect(database_url, row_factory=dict_row) as db:
             schema = db.execute(
                 "SELECT COUNT(*) AS n FROM information_schema.tables "
                 "WHERE table_schema=current_schema() AND table_name='organizations'"
