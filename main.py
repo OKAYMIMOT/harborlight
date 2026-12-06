@@ -283,6 +283,16 @@ def auth_logout(request:Request):
     raw=request.cookies.get("hl_session","")
     if raw:run("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(raw.encode()).hexdigest(),))
     r=JSONResponse({"ok":True});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.post("/api/auth/sessions/revoke")
+def auth_revoke_sessions(request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    run("UPDATE users SET session_version=session_version+1 WHERE id=?",(u["uid"],))
+    run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    r=JSONResponse({"ok":True,"message":"All active sessions have been revoked. Sign in again."})
+    r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/")
+    return r
+
 @app.post("/api/auth/change-password")
 def auth_change_password(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
