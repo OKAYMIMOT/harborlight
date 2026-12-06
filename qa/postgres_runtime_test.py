@@ -161,6 +161,38 @@ login_again=client.post("/api/auth/login",json={
 })
 assert login_again.status_code==200,login_again.text
 
+# MFA is enforced in PostgreSQL and the operator recovery path clears lost MFA.
+mfa_setup=tenant_b.post("/api/auth/mfa/setup",headers=headers_b,json={})
+assert mfa_setup.status_code==200,mfa_setup.text
+tenant_b_secret=mfa_setup.json()["secret"]
+mfa_enabled=tenant_b.post("/api/auth/mfa/enable",headers=headers_b,json={
+    "otp_code":main._totp_code(tenant_b_secret),
+})
+assert mfa_enabled.status_code==200,mfa_enabled.text
+tenant_b.post("/api/auth/logout",headers=headers_b)
+assert tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
+}).status_code==401
+mfa_login=tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
+    "otp_code":main._totp_code(tenant_b_secret),
+})
+assert mfa_login.status_code==200,mfa_login.text
+recovery_env=os.environ.copy()
+recovery_env["RESET_USER_EMAIL"]="tenant-b-admin@postgres-qa.local"
+recovery_env["RESET_USER_PASSWORD"]="Operator-Recovery-Password-2026"
+subprocess.run([sys.executable,"scripts/reset_user_credentials.py","--confirm"],
+    cwd=Path(__file__).resolve().parents[1],env=recovery_env,check=True,capture_output=True,text=True)
+assert tenant_b.get("/api/requests").status_code==401
+assert tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local","password":"TenantB-Admin-Password-2026",
+}).status_code==401
+recovered=tenant_b.post("/api/auth/login",json={
+    "email":"tenant-b-admin@postgres-qa.local","password":"Operator-Recovery-Password-2026",
+})
+assert recovered.status_code==200,recovered.text
+assert tenant_b.get("/api/auth/security").json()["mfa_enabled"] is False
+
 # PostgreSQL-backed account/IP throttling must work across application processes.
 locked_email="postgres-lockout@example.test"
 for _ in range(main.LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS):
