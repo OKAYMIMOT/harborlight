@@ -27,6 +27,12 @@ COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
+LOGIN_RATE_LIMIT_WINDOW_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS","900")))
+LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS","8")))
+LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
+LOGIN_RATE_LIMIT_SECRET=os.getenv("LOGIN_RATE_LIMIT_SECRET",ADMIN_PASSWORD or "harborlight-development-rate-limit-key").encode("utf-8")
+if APP_ENV=="production" and len(LOGIN_RATE_LIMIT_SECRET)<32:
+    raise RuntimeError("Production requires LOGIN_RATE_LIMIT_SECRET of at least 32 characters.")
 _current_user_id=contextvars.ContextVar("current_user_id",default=None)
 _current_org_id=contextvars.ContextVar("current_org_id",default=None)
 _auth_lookup=contextvars.ContextVar("auth_lookup",default=False)
@@ -86,6 +92,7 @@ def init():
     with connect() as c:
         schema = """
         CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,created_at TEXT);
+        CREATE TABLE IF NOT EXISTS login_rate_limits(bucket_hash TEXT PRIMARY KEY,window_started REAL NOT NULL,attempts INTEGER NOT NULL,blocked_until REAL NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY,ref TEXT UNIQUE,name TEXT NOT NULL,phone TEXT DEFAULT '',email TEXT DEFAULT '',household INTEGER DEFAULT 1,need TEXT NOT NULL,urgency TEXT DEFAULT 'Standard',notes TEXT DEFAULT '',status TEXT DEFAULT 'New',assigned_to TEXT DEFAULT '',created_at TEXT,updated_at TEXT,follow_up TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,quantity INTEGER NOT NULL DEFAULT 0,unit TEXT DEFAULT 'items',reorder_at INTEGER DEFAULT 10,location TEXT DEFAULT 'Pantry',updated_at TEXT);
         CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,item_id INTEGER,delta INTEGER,reason TEXT,note TEXT DEFAULT '',created_at TEXT,FOREIGN KEY(item_id) REFERENCES inventory(id));
@@ -146,6 +153,33 @@ def password_ok(password,encoded):
         return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
     except Exception:return False
 
+def _login_bucket(kind,value):
+    digest=hmac.new(LOGIN_RATE_LIMIT_SECRET,(kind+"\\0"+value).encode("utf-8"),hashlib.sha256).hexdigest()
+    return digest
+
+def _login_blocked(bucket):
+    row=one("SELECT blocked_until FROM login_rate_limits WHERE bucket_hash=?",(bucket,))
+    return bool(row and row["blocked_until"]>time.time())
+
+def _record_login_failure(bucket,limit):
+    now=time.time()
+    with connect() as c:
+        row=c.execute("""INSERT INTO login_rate_limits(bucket_hash,window_started,attempts,blocked_until)
+            VALUES(?,?,1,0)
+            ON CONFLICT(bucket_hash) DO UPDATE SET
+              window_started=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN excluded.window_started ELSE login_rate_limits.window_started END,
+              attempts=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN 1 ELSE login_rate_limits.attempts+1 END,
+              blocked_until=CASE WHEN excluded.window_started-login_rate_limits.window_started>=? THEN 0 ELSE login_rate_limits.blocked_until END
+            RETURNING attempts""",(bucket,now,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS,LOGIN_RATE_LIMIT_WINDOW_SECONDS)).fetchone()
+        if row["attempts"]>=limit:
+            c.execute("UPDATE login_rate_limits SET blocked_until=? WHERE bucket_hash=?",(now+LOGIN_RATE_LIMIT_WINDOW_SECONDS,bucket))
+        c.execute("DELETE FROM login_rate_limits WHERE window_started<? AND blocked_until<?",(now-86400,now))
+
+def _clear_login_buckets(*buckets):
+    with connect() as c:
+        for bucket in buckets:
+            c.execute("DELETE FROM login_rate_limits WHERE bucket_hash=?",(bucket,))
+
 if not AUTH_DISABLED and not one("SELECT id FROM users LIMIT 1"):
     initial=ADMIN_PASSWORD or secrets.token_urlsafe(20)
     run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(ADMIN_EMAIL,password_hash(initial),"admin",DEFAULT_ORG_ID))
@@ -189,14 +223,19 @@ async def security_auth_audit(request:Request,call_next):
 def auth_login(payload:dict,request:Request):
     email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
     ip=request.client.host if request.client else "unknown"
-    attempts=[x for x in _login_attempts.get(ip,[]) if time.time()-x<900]
-    if len(attempts)>=8:raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
+    ip_bucket=_login_bucket("ip",ip)
+    account_bucket=_login_bucket("account",email)
+    if _login_blocked(ip_bucket) or _login_blocked(account_bucket):
+        raise HTTPException(429,"Too many sign-in attempts. Wait 15 minutes.")
     lookup_token=_auth_lookup.set(True)
     try: user=one("SELECT * FROM users WHERE email=? AND active=1",(email,))
     finally: _auth_lookup.reset(lookup_token)
     if not user or not password_ok(password,user["password_hash"]):
-        attempts.append(time.time());_login_attempts[ip]=attempts; raise HTTPException(401,"Email or password is incorrect.")
-    _login_attempts.pop(ip,None); token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+        _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
+        _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
+        raise HTTPException(401,"Email or password is incorrect.")
+    _clear_login_buckets(ip_bucket,account_bucket)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
     try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id) VALUES(?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],time.time()+SESSION_HOURS*3600,csrf,user["org_id"]))
     finally: _current_org_id.reset(org_token)
