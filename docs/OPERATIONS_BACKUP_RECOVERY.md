@@ -33,7 +33,7 @@ Create or use the AWS GitHub Actions OIDC provider. Create a dedicated role for 
 Restrict the trust policy to:
 
 - Audience: \`sts.amazonaws.com\`
-- Subject: \`repo:OKAYMIMOT/harborlight-nonprofit-ops:ref:refs/heads/main\`
+- Subject: \`repo:OKAYMIMOT/harborlight:ref:refs/heads/main\`
 
 Do not use a wildcard repository, organization-wide trust, static IAM user access keys, or the application runtime role. The role should only be assumable by the protected main-branch workflow.
 
