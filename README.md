@@ -14,8 +14,8 @@ The codebase is a reconstructed implementation based on the recovered V2 project
 
 ## Current application workflows
 
-- **Assistance intake:** create and review requests, search records, update workflow status and assignments, and export CSV.
-- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, and prevent negative stock with transactional checks and PostgreSQL row-level locking (SQLite remains supported for local development).
+- **Assistance fulfillment:** record intake, move cases through review and assessment, assign active staff/volunteers, reserve available resources, complete inventory or service-only fulfillment, cancel and release reservations, and inspect a case activity timeline.
+- **Inventory:** create stock records, record receipts/distributions, preserve a movement ledger, track on-hand/reserved/available quantities, prevent manual depletion of reserved stock, and consume reservations atomically during fulfillment with PostgreSQL row-level locking (SQLite remains supported for local development).
 - **People and shifts:** maintain staff/volunteer records and schedule shifts; overlapping assignments for the same person are rejected.
 - **Donors:** maintain donor records.
 - **Communications:** draft and save messages, then record staff approval. The application does not send email or SMS. Approval is not transmission.
