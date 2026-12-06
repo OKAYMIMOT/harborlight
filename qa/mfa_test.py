@@ -36,6 +36,8 @@ headers={"X-CSRF-Token":csrf}
 
 security=client.get("/api/auth/security")
 assert security.status_code==200 and security.json()["mfa_enabled"] is False
+bad_setup=client.post("/api/auth/mfa/setup",headers=headers,json={"current_password":"incorrect-password"})
+assert bad_setup.status_code==400
 setup=client.post("/api/auth/mfa/setup",headers=headers,json={"current_password":"MFA-Test-Password-2026"})
 assert setup.status_code==200,setup.text
 secret=setup.json()["secret"]
