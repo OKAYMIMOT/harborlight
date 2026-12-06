@@ -63,7 +63,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string to use PostgreSQL instead o
 - The audit log is stored in the application database and is not tamper-proof or externally replicated.
 - PostgreSQL enforces tenant isolation using forced row-level security on users, sessions, requests, inventory, movements, people, shifts, donors, messages, and audit records. Authenticated sessions are scoped to the organization assigned to the user. SQLite remains single-organization only.
 - Organization creation/onboarding is currently an operator provisioning task; there is not yet a self-service organization administration interface. Email addresses remain globally unique across organizations.
-- No MFA, self-service account recovery, or external identity provider is included.
+- Optional authenticator-app TOTP MFA, one-time recovery codes, and email-based password recovery are implemented and covered by integration tests. MFA enrollment/enforcement policy, production SMTP delivery, recovery abuse monitoring, and an external identity provider remain deployment and governance decisions.
 
 ## Encrypted backup and restore
 
@@ -108,12 +108,12 @@ GitHub Actions has passed an authenticated Chromium browser E2E path covering si
 ## Remaining production blockers
 
 1. Independent security review, threat model, penetration testing, and remediation.
-2. MFA, secure account recovery, session cleanup, and operational alerting. Database-backed login throttling is implemented; production PostgreSQL role configuration and monitoring still require verification.
+2. Production identity operations: define the organization's MFA enforcement policy; verify live email recovery delivery and abuse controls; validate session cleanup/revocation monitoring; and configure operational alerting. TOTP MFA, recovery codes, email recovery flows, and database-backed login throttling are implemented, but production configuration and monitoring still require verification.
 3. Tamper-evident off-host audit retention and tested incident response.
 4. Privacy/legal review: notice, consent/lawful basis, data minimization, retention, deletion/export, breach response, and vendor review.
 5. Production PostgreSQL provisioning, an operator-run SQLite-to-PostgreSQL migration and cutover/rollback exercise, organization-level tenant isolation, and load/concurrency validation before multi-operator scale.
 6. Browser E2E, accessibility, mobile/responsive, and cross-browser testing.
-7. Outbound communications provider with explicit approval gates, recipient verification, delivery tracking, and opt-out handling. Until then, messages remain drafts/approval records only.
+7. Production outbound-email operations: configure and verify the SMTP provider and sender-domain authentication; test consent verification, administrator approval, manual send, delivery-status reconciliation, bounce/complaint handling, and opt-out procedures. The gated email workflow is implemented, but live production delivery and monitoring are not yet certified.
 8. Monitoring, encrypted offsite backups, restore ownership, and documented operational support.
 
 ## Public beneficiary intake
