@@ -115,6 +115,8 @@ def init():
             if "org_id" not in columns:
                 c.execute("ALTER TABLE "+table+(" ADD COLUMN org_id BIGINT REFERENCES organizations(id)" if DATABASE_URL else " ADD COLUMN org_id INTEGER REFERENCES organizations(id)"))
             c.execute("UPDATE "+table+" SET org_id=? WHERE org_id IS NULL",(DEFAULT_ORG_ID,))
+            if DATABASE_URL:
+                c.execute("ALTER TABLE "+table+" ALTER COLUMN org_id SET NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_"+table+"_org_id ON "+table+"(org_id)")
         if DATABASE_URL:
             for table in tenant_tables:
