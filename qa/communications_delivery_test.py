@@ -75,6 +75,8 @@ assert sent.status_code==200,sent.text
 assert sent.json()["status"]=="Accepted by SMTP"
 assert sent.json()["delivery_confirmed"] is False
 assert len(FakeSMTP.sent)==1
+message_state=next(row for row in client.get("/api/messages",headers=headers).json() if row["id"]==first)
+assert message_state["delivery_status"]=="Accepted",message_state
 assert FakeSMTP.sent[0]["To"]=="person@example.test"
 assert client.post(f"/api/messages/{first}/send",headers=headers,json={}).status_code==409
 attempt=main.one("SELECT status,recipient_hash,error_code FROM message_delivery_attempts WHERE message_id=?",(first,))
