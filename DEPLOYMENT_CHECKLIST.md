@@ -51,6 +51,10 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [ ] Run and document the isolated restore drill against a real S3 backup; establish failure alert ownership, offsite key escrow, retention review, and operational rollback procedures.
 - [ ] Reconcile the recovered original V2 archive against the reconstructed committed source and document any intentional differences.
 
+
+- [ ] Assign named incident-response roles and approve restricted escalation contacts; rehearse the procedure and retain the exercise record outside this repository. See `docs/INCIDENT_RESPONSE.md`.
+- [ ] Complete the production evidence register with actual target-environment evidence and independent review; repository CI is not a substitute. See `docs/PRODUCTION_EVIDENCE_REGISTER.md`.
+
 ## Deployment constraints
 - Render account and browser provisioning functionality are not part of this task.
 - Do not use real beneficiary/donor records during testing.
