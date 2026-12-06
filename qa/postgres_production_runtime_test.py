@@ -37,6 +37,19 @@ disable=client.post("/api/auth/mfa/disable",headers=headers,json={})
 assert disable.status_code==403,disable.text
 listing=client.get("/api/requests")
 assert listing.status_code==200,listing.text
+assert main.PASSWORD_MIN_LENGTH==16
+short_staff=client.post("/api/admin/users",headers=headers,json={
+    "email":"short-password@example.invalid","password":"A"*15,"role":"staff",
+})
+assert short_staff.status_code==400 and "16" in short_staff.json()["detail"],short_staff.text
+valid_staff=client.post("/api/admin/users",headers=headers,json={
+    "email":"valid-password@example.invalid","password":"A"*16,"role":"staff",
+})
+assert valid_staff.status_code==200,valid_staff.text
+short_change=client.post("/api/auth/change-password",headers=headers,json={
+    "current_password":os.environ["ADMIN_PASSWORD"],"new_password":"A"*15,
+})
+assert short_change.status_code==400 and "16" in short_change.json()["detail"],short_change.text
 created=client.post("/api/requests",headers=headers,json={
     "name":"Restricted Runtime QA Household","need":"Food assistance","household":2,
 })
