@@ -51,6 +51,15 @@ def _ensure_target_schema(database_url: str) -> None:
     main.init()
 
 
+def _set_target_rls(target, enabled: bool) -> None:
+    """Temporarily disable RLS inside the migration transaction for complete preflight/import."""
+    for table in TABLES[1:]:
+        target.execute(sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        target.execute(sql.SQL("ALTER TABLE {} " + ("ENABLE" if enabled else "DISABLE") + " ROW LEVEL SECURITY").format(sql.Identifier(table)))
+        if enabled:
+            target.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(sql.Identifier(table)))
+
+
 def _source_metadata(source: sqlite3.Connection) -> tuple[dict[str, list[str]], dict[str, int]]:
     integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
     if integrity != "ok":
@@ -124,7 +133,7 @@ def migrate_sqlite_to_postgres(
         source_columns, source_counts = _source_metadata(source)
 
         with psycopg.connect(database_url, row_factory=dict_row) as target:
-            target.execute("SELECT set_config('app.migration_mode', 'true', true)")
+            _set_target_rls(target, False)
             target_columns: dict[str, list[str]] = {}
             for table in TABLES:
                 result = target.execute(
@@ -152,6 +161,7 @@ def migrate_sqlite_to_postgres(
                     )
 
             if dry_run:
+                _set_target_rls(target, True)
                 return {
                     "status": "dry_run",
                     "source": str(source_path),
@@ -190,6 +200,7 @@ def migrate_sqlite_to_postgres(
                         f"source={source_counts[table]}, target={count}"
                     )
 
+            _set_target_rls(target, True)
             for table in TABLES:
                 if "id" not in source_columns[table]:
                     continue
