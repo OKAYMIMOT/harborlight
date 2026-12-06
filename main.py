@@ -106,6 +106,10 @@ def init():
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
         tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
+        if DATABASE_URL:
+            for table in tenant_tables:
+                c.execute("ALTER TABLE "+table+" NO FORCE ROW LEVEL SECURITY")
+                c.execute("ALTER TABLE "+table+" DISABLE ROW LEVEL SECURITY")
         for table in tenant_tables:
             columns={item[0] for item in c.execute("SELECT * FROM "+table+" LIMIT 0").description}
             if "org_id" not in columns:
@@ -123,6 +127,8 @@ def init():
                 else:
                     expression="(org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
                 c.execute("CREATE POLICY "+policy+" ON "+table+" USING "+expression+" WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)")
+            c.execute("SELECT set_config('app.current_org_id', %s, false)",(str(DEFAULT_ORG_ID),))
+            c.execute("SELECT set_config('app.auth_lookup', 'false', false)")
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
