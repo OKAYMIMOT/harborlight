@@ -8,7 +8,7 @@ The internal preliminary threat model, residual-risk register, and external pene
 
 ## Security defaults
 
-Production/staging aliases are normalized to strict production mode; unsupported APP_ENV values fail closed. Production responses include HSTS, CSP, anti-framing, MIME-sniffing, referrer, permissions, and cross-origin headers. API responses use no-store/no-cache headers, including early authentication and CSRF failures.
+Production/staging aliases are normalized to strict production mode; unsupported APP_ENV values fail closed. Production also requires every administrator to enroll in TOTP MFA before using operational APIs. Production responses include HSTS, CSP, anti-framing, MIME-sniffing, referrer, permissions, and cross-origin headers. API responses use no-store/no-cache headers, including early authentication and CSRF failures.
 
 ## Audit integrity
 
