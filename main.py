@@ -393,7 +393,7 @@ async def security_auth_audit(request:Request,call_next):
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
     try:
         response=await call_next(request)
-        audited_read = request.method=="GET" and path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests")
+        audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or path.startswith("/api/admin/privacy/"))
         audited_write = request.method in ("POST","PUT","PATCH","DELETE")
         if user and response.status_code<400 and (audited_read or audited_write):
             with connect() as c:
