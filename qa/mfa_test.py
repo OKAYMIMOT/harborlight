@@ -45,12 +45,14 @@ assert bad.status_code==401,bad.text
 valid=login({"totp_code":main._totp_code(secret)})
 assert valid.status_code==200 and valid.json().get("mfa_enabled") is True,valid.text
 client.post("/api/auth/logout",headers={"X-CSRF-Token":valid.json()["csrf_token"]},json={})
+replayed_totp=login({"totp_code":main._totp_code(secret)})
+assert replayed_totp.status_code==401,"A TOTP code was accepted more than once."
 recovery=login({"totp_code":codes[0]})
 assert recovery.status_code==200,recovery.text
 client.post("/api/auth/logout",headers={"X-CSRF-Token":recovery.json()["csrf_token"]},json={})
 replay=login({"totp_code":codes[0]})
 assert replay.status_code==401,"A recovery code was accepted more than once."
-print("PASS TOTP enrollment, encrypted secret storage, MFA login challenge, authenticator verification, and single-use recovery codes")
+print("PASS TOTP enrollment, encrypted secret storage, MFA login challenge, authenticator verification, and single-use recovery codes and TOTP replay prevention")
 '''
 try:
     result=subprocess.run([sys.executable,"-c",code],cwd=ROOT,env=env,text=True,capture_output=True)
