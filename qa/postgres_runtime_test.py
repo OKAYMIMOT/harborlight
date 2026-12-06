@@ -102,7 +102,7 @@ assert workflow_b.status_code==200 and workflow_b.json()["assessments"][0]["note
 assert workflow_b.json()["allocations"][0]["quantity"]==2
 assert all(row["id"]!=request_b_id for row in client.get("/api/requests").json())
 assert client.get(f"/api/requests/{request_b_id}/workflow").status_code==404
-assert all(row["name"]!="Tenant B Private stock" for row in client.get("/api/inventory").json())
+assert all(row["name"]!="Tenant B private stock" for row in client.get("/api/inventory").json())
 donor_b=tenant_b.post("/api/donors",headers=headers_b,json={"name":"Tenant B Private Donor","amount":25})
 assert donor_b.status_code==200,donor_b.text
 message_b=tenant_b.post("/api/messages/drafts",headers=headers_b,json={
