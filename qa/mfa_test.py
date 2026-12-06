@@ -42,10 +42,11 @@ assert challenge.status_code==200 and challenge.json().get("mfa_required") is Tr
 assert "hl_session" not in client.cookies
 bad=login({"totp_code":"000000"})
 assert bad.status_code==401,bad.text
-valid=login({"totp_code":main._totp_code(secret)})
+auth_code=main._totp_code(secret)
+valid=login({"totp_code":auth_code})
 assert valid.status_code==200 and valid.json().get("mfa_enabled") is True,valid.text
 client.post("/api/auth/logout",headers={"X-CSRF-Token":valid.json()["csrf_token"]},json={})
-replayed_totp=login({"totp_code":main._totp_code(secret)})
+replayed_totp=login({"totp_code":auth_code})
 assert replayed_totp.status_code==401,"A TOTP code was accepted more than once."
 recovery=login({"totp_code":codes[0]})
 assert recovery.status_code==200,recovery.text
