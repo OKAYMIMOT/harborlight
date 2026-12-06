@@ -394,7 +394,12 @@ def auth_mfa_enable(payload:dict,request:Request):
     if not row["mfa_pending_secret"]:raise HTTPException(400,"Start MFA setup before verifying a code.")
     try:secret=_decrypt_mfa_secret(row["mfa_pending_secret"])
     except ValueError as exc:raise HTTPException(503,str(exc))
-    if not _verify_totp(secret,payload.get("otp_code")):raise HTTPException(400,"The authenticator code is invalid or expired.")
+    verify_bucket=_login_bucket("mfa-enrollment",str(u["uid"]))
+    if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
+    if not _verify_totp(secret,payload.get("otp_code")):
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"The authenticator code is invalid or expired.")
+    _clear_login_buckets(verify_bucket)
     recovery_codes=[secrets.token_hex(16).upper() for _ in range(10)]
     recovery_hashes=[_recovery_code_hash(code) for code in recovery_codes]
     run("UPDATE users SET mfa_enabled=1,mfa_secret=mfa_pending_secret,mfa_pending_secret='',mfa_recovery_codes=? WHERE id=?",
@@ -413,7 +418,12 @@ def auth_mfa_disable(payload:dict,request:Request):
     except ValueError as exc:raise HTTPException(503,str(exc))
     if not valid:
         valid=_consume_recovery_code({"id":u["uid"],"org_id":u["org_id"],"mfa_recovery_codes":row["mfa_recovery_codes"]},code)
-    if not valid:raise HTTPException(400,"Authenticator or recovery code is invalid.")
+    verify_bucket=_login_bucket("mfa-disable",str(u["uid"]))
+    if not valid:
+        if _login_blocked(verify_bucket):raise HTTPException(429,"Too many MFA verification attempts. Wait before trying again.")
+        _record_login_failure(verify_bucket,5)
+        raise HTTPException(400,"Authenticator or recovery code is invalid.")
+    _clear_login_buckets(verify_bucket)
     run("UPDATE users SET mfa_enabled=0,mfa_secret='',mfa_pending_secret='',mfa_recovery_codes='[]',session_version=session_version+1 WHERE id=?",(u["uid"],))
     run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
     response=JSONResponse({"ok":True,"message":"MFA disabled. All sessions have been revoked; sign in again."})
