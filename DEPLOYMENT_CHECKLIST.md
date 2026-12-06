@@ -15,6 +15,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] SQLite-to-PostgreSQL migration utility, encrypted pre-migration backup gate, verification manifest, and rollback runbook are implemented.
 - [x] CI verifies migration atomicity, all application table copies, foreign-key relationships, sequence reset, and encrypted PostgreSQL backup/restore.
 - [x] PostgreSQL forced row-level security scopes tenant-owned records by the authenticated user's organization.
+- [x] Application startup no longer disables RLS on already-protected tenant tables during schema initialization. Legacy data backfills must be handled through a controlled migration.
 - [x] PostgreSQL integration tests verify that a second organization cannot read or modify the first organization's requests, inventory, or user list.
 - [x] Documentation reflects the current committed source.
 
@@ -34,7 +35,7 @@ The current committed build has baseline authentication, CSRF protection, admin/
 - [x] Production startup now fails closed unless a PostgreSQL DATABASE_URL is supplied, demo seeding is disabled, and a dedicated 32-character public-intake rate-limit secret is configured.
 - [ ] Provision managed PostgreSQL and perform the operator-run migration/cutover using a real encrypted backup; verify recovery and rollback in the target hosting environment.
 - [ ] Build and review organization provisioning/onboarding and lifecycle administration; the current first-organization bootstrap and additional organization setup are operator-managed.
-- [ ] Enforce least-privilege production database roles, with no superuser/BYPASSRLS privilege for the application runtime. Migration operator credentials must be separately controlled.
+- [ ] Separate the application runtime database role from schema-migration ownership; the runtime role must not own tenant tables or have permission to alter/disable RLS. Migration operator credentials must be separately controlled, and the runtime role must have neither superuser nor BYPASSRLS privilege.
 - [ ] Complete broader browser accessibility, mobile/responsive, cross-browser, and full CRUD E2E testing.
 - [x] Add administrator-only email delivery for approved drafts, verified recipient opt-in/opt-out records, hashed consent identifiers, and SMTP acceptance logging. SMS, bounce/webhook processing, and self-service unsubscribe remain unimplemented.
 - [x] Add database readiness and administrator operations-status endpoints, a daily encrypted S3 backup workflow (disabled by default), and a manual restore drill into disposable PostgreSQL with audit-chain verification.
