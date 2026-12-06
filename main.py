@@ -217,7 +217,7 @@ def _verify_totp(secret,code,at=None):
 
 def _recovery_code_hash(code):
     normalized=str(code or "").strip().replace("-","").upper()
-    return hmac.new(LOGIN_RATE_LIMIT_SECRET,("mfa-recovery\\0"+normalized).encode("utf-8"),hashlib.sha256).hexdigest()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 def _consume_recovery_code(user,code):
     candidate=_recovery_code_hash(code)
@@ -362,6 +362,62 @@ def auth_logout(request:Request):
     raw=request.cookies.get("hl_session","")
     if raw:run("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(raw.encode()).hexdigest(),))
     r=JSONResponse({"ok":True});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.get("/api/auth/security")
+def auth_security(request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    return {"mfa_enabled":bool(row and row["mfa_enabled"]),"session_idle_minutes":SESSION_IDLE_MINUTES,"session_hours":SESSION_HOURS}
+
+@app.post("/api/auth/mfa/setup")
+def auth_mfa_setup(request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT mfa_enabled FROM users WHERE id=?",(u["uid"],))
+    if row and row["mfa_enabled"]:raise HTTPException(409,"MFA is already enabled. Disable it before creating a new setup.")
+    secret=base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+    encrypted=_encrypt_mfa_secret(secret)
+    run("UPDATE users SET mfa_pending_secret=? WHERE id=?",(encrypted,u["uid"]))
+    label=quote("Harborlight:"+u["email"],safe="")
+    issuer=quote("Harborlight",safe="")
+    uri="otpauth://totp/"+label+"?secret="+secret+"&issuer="+issuer+"&algorithm=SHA1&digits=6&period=30"
+    return {"secret":secret,"provisioning_uri":uri,"algorithm":"SHA1","digits":6,"period_seconds":30}
+
+@app.post("/api/auth/mfa/enable")
+def auth_mfa_enable(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT mfa_enabled,mfa_pending_secret FROM users WHERE id=?",(u["uid"],))
+    if not row or row["mfa_enabled"]:raise HTTPException(409,"MFA setup is not pending.")
+    if not row["mfa_pending_secret"]:raise HTTPException(400,"Start MFA setup before verifying a code.")
+    try:secret=_decrypt_mfa_secret(row["mfa_pending_secret"])
+    except ValueError as exc:raise HTTPException(503,str(exc))
+    if not _verify_totp(secret,payload.get("otp_code")):raise HTTPException(400,"The authenticator code is invalid or expired.")
+    recovery_codes=[secrets.token_hex(16).upper() for _ in range(10)]
+    recovery_hashes=[_recovery_code_hash(code) for code in recovery_codes]
+    run("UPDATE users SET mfa_enabled=1,mfa_secret=mfa_pending_secret,mfa_pending_secret='',mfa_recovery_codes=? WHERE id=?",
+        (json.dumps(recovery_hashes),u["uid"]))
+    return {"mfa_enabled":True,"recovery_codes":recovery_codes,"recovery_codes_remaining":len(recovery_codes),"warning":"Save these one-time recovery codes now. They will not be shown again."}
+
+@app.post("/api/auth/mfa/disable")
+def auth_mfa_disable(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    row=one("SELECT password_hash,mfa_enabled,mfa_secret,mfa_recovery_codes FROM users WHERE id=?",(u["uid"],))
+    if not row or not row["mfa_enabled"]:raise HTTPException(400,"MFA is not enabled.")
+    if not password_ok(str(payload.get("current_password","")),row["password_hash"]):raise HTTPException(400,"Current password is incorrect.")
+    code=str(payload.get("otp_code","")).strip()
+    try:valid=_verify_totp(_decrypt_mfa_secret(row["mfa_secret"]),code)
+    except ValueError as exc:raise HTTPException(503,str(exc))
+    if not valid:
+        valid=_consume_recovery_code({"id":u["uid"],"org_id":u["org_id"],"mfa_recovery_codes":row["mfa_recovery_codes"]},code)
+    if not valid:raise HTTPException(400,"Authenticator or recovery code is invalid.")
+    run("UPDATE users SET mfa_enabled=0,mfa_secret='',mfa_pending_secret='',mfa_recovery_codes='[]',session_version=session_version+1 WHERE id=?",(u["uid"],))
+    run("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
+    response=JSONResponse({"ok":True,"message":"MFA disabled. All sessions have been revoked; sign in again."})
+    response.delete_cookie("hl_session",path="/");response.delete_cookie("hl_csrf",path="/")
+    return response
+
 @app.post("/api/auth/sessions/revoke")
 def auth_revoke_sessions(request:Request):
     u=getattr(request.state,"user",None)
