@@ -97,6 +97,44 @@ class HarborlightAPITests(unittest.TestCase):
         self.assertEqual(report.status_code,200,report.text)
         self.assertIn("total_requests",report.json())
 
+    def test_donation_ledger_and_acknowledgement(self):
+        donor=self.client.post("/api/donors",json={"name":"QA Ledger Donor","donor_type":"Individual"})
+        self.assertEqual(donor.status_code,200,donor.text)
+        donor_id=donor.json()["id"]
+        gift=self.client.post(f"/api/donors/{donor_id}/donations",json={
+            "donation_type":"Monetary","amount":125.50,"currency":"USD",
+            "payment_method":"Check","received_at":"2026-12-06",
+            "restricted_purpose":"Food pantry","notes":"Fictional test gift"
+        })
+        self.assertEqual(gift.status_code,200,gift.text)
+        gift_id=gift.json()["id"]
+        self.assertRegex(gift.json()["receipt_ref"],r"^DON-[A-F0-9]{8}$")
+        self.assertEqual(gift.json()["acknowledgement_status"],"Pending")
+        invalid=self.client.patch(f"/api/donations/{gift_id}/acknowledgement",json={"status":"Acknowledged","note":""})
+        self.assertEqual(invalid.status_code,400,invalid.text)
+        ack=self.client.patch(f"/api/donations/{gift_id}/acknowledgement",json={
+            "status":"Acknowledged","note":"Thank-you letter mailed by staff."
+        })
+        self.assertEqual(ack.status_code,200,ack.text)
+        self.assertEqual(ack.json()["acknowledgement_status"],"Acknowledged")
+        ledger=self.client.get(f"/api/donors/{donor_id}/donations")
+        self.assertEqual(ledger.status_code,200,ledger.text)
+        self.assertEqual(len(ledger.json()),1)
+        directory=self.client.get("/api/donors")
+        item=next(x for x in directory.json() if x["id"]==donor_id)
+        self.assertEqual(item["donation_count"],1)
+        self.assertEqual(item["lifetime_amount"],125.5)
+        invalid_kind=self.client.post(f"/api/donors/{donor_id}/donations",json={
+            "donation_type":"Crypto","amount":5,"received_at":"2026-12-06"
+        })
+        self.assertEqual(invalid_kind.status_code,422,invalid_kind.text)
+        in_kind=self.client.post(f"/api/donors/{donor_id}/donations",json={
+            "donation_type":"In-kind","amount":0,"received_at":"2026-12-06",
+            "in_kind_description":"Two boxes of canned food"
+        })
+        self.assertEqual(in_kind.status_code,200,in_kind.text)
+        self.assertEqual(in_kind.json()["payment_method"],"In-kind")
+
     def test_local_ai_draft_and_message_approval(self):
         triage=self.client.post("/api/ai/triage",json={"text":"We have no food tonight and need groceries"})
         self.assertEqual(triage.status_code,200,triage.text)

@@ -164,6 +164,7 @@ def init():
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,email TEXT DEFAULT '',phone TEXT DEFAULT '',availability TEXT DEFAULT '',status TEXT DEFAULT 'Active',skills TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS shifts(id INTEGER PRIMARY KEY,person_id INTEGER,title TEXT,shift_date TEXT,start_time TEXT,end_time TEXT,location TEXT,status TEXT DEFAULT 'Scheduled',FOREIGN KEY(person_id) REFERENCES people(id));
         CREATE TABLE IF NOT EXISTS donors(id INTEGER PRIMARY KEY,name TEXT,donor_type TEXT DEFAULT 'Individual',email TEXT DEFAULT '',phone TEXT DEFAULT '',contribution TEXT DEFAULT '',amount REAL DEFAULT 0,last_gift TEXT DEFAULT '',notes TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS donations(id INTEGER PRIMARY KEY,donor_id BIGINT NOT NULL,receipt_ref TEXT NOT NULL UNIQUE,donation_type TEXT NOT NULL CHECK(donation_type IN ('Monetary','In-kind')),amount NUMERIC(14,2) NOT NULL DEFAULT 0,currency TEXT NOT NULL DEFAULT 'USD',payment_method TEXT DEFAULT '',received_at TEXT NOT NULL,restricted_purpose TEXT DEFAULT '',in_kind_description TEXT DEFAULT '',acknowledgement_status TEXT NOT NULL DEFAULT 'Pending' CHECK(acknowledgement_status IN ('Pending','Acknowledged','Not requested')),acknowledgement_note TEXT DEFAULT '',acknowledged_at TEXT,notes TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(donor_id) REFERENCES donors(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,kind TEXT,recipient TEXT,subject TEXT,body TEXT,status TEXT DEFAULT 'Draft',created_at TEXT,approved_by TEXT,approved_at TEXT);
         CREATE TABLE IF NOT EXISTS communication_consents(id INTEGER PRIMARY KEY,recipient_hash TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel='email'),status TEXT NOT NULL CHECK(status IN ('opted_in','opted_out')),consent_source TEXT NOT NULL,verified_at TEXT,updated_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(org_id,channel,recipient_hash),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS message_delivery_attempts(id INTEGER PRIMARY KEY,message_id BIGINT NOT NULL,recipient_hash TEXT NOT NULL,channel TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('Sending','Accepted','Failed')),provider TEXT NOT NULL,attempted_at TEXT NOT NULL,completed_at TEXT,error_code TEXT DEFAULT '',org_id BIGINT NOT NULL,FOREIGN KEY(message_id) REFERENCES messages(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
@@ -216,7 +217,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
+        tenant_tables=("requests","inventory","movements","people","shifts","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
@@ -740,6 +741,16 @@ class PublicIntake(BaseModel):
     urgency:str=Field(default="Standard",max_length=30)
     notes:str=Field(default="",max_length=2000)
 
+class Donation(BaseModel):
+    donation_type:str=Field(default="Monetary",max_length=20)
+    amount:float=Field(default=0,ge=0,le=100000000)
+    currency:str=Field(default="USD",min_length=3,max_length=3)
+    payment_method:str=Field(default="Other",max_length=30)
+    received_at:str=Field(min_length=10,max_length=10)
+    restricted_purpose:str=Field(default="",max_length=200)
+    in_kind_description:str=Field(default="",max_length=1000)
+    notes:str=Field(default="",max_length=2000)
+
 class Item(BaseModel):
     name:str; category:str; quantity:int=Field(ge=0); unit:str="items"; reorder_at:int=Field(default=10,ge=0); location:str="Pantry"
 class Movement(BaseModel):
@@ -1076,14 +1087,66 @@ def add_shift(x:Shift):
     sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,org_id) VALUES(?,?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM shifts WHERE id=?",(sid,))
 @app.get("/api/donors")
-def get_donors():return query("SELECT * FROM donors ORDER BY last_gift DESC")
+def get_donors():
+    return query("""SELECT d.*,d.amount+COALESCE(SUM(g.amount),0) AS lifetime_amount,
+        COUNT(g.id) AS donation_count FROM donors d LEFT JOIN donations g
+        ON g.donor_id=d.id AND g.org_id=d.org_id
+        GROUP BY d.id ORDER BY d.last_gift DESC""")
 @app.post("/api/donors")
 def add_donor(payload:dict):
     keys=("name","donor_type","email","phone","contribution","amount","last_gift","notes")
-    if not payload.get("name"):raise HTTPException(400,"Donor name required.")
-    vals=[payload.get(k,"" if k!="amount" else 0) for k in keys]
+    name=str(payload.get("name","")).strip()
+    if not name or len(name)>160:raise HTTPException(400,"Donor name is required (maximum 160 characters).")
+    vals=[name]+[payload.get(k,"" if k!="amount" else 0) for k in keys[1:]]
     did=run("INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,notes,org_id) VALUES(?,?,?,?,?,?,?,?,?)",(*vals,_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM donors WHERE id=?",(did,))
+
+@app.get("/api/donors/{donor_id}/donations")
+def get_donor_donations(donor_id:int):
+    donor=one("SELECT id FROM donors WHERE id=?",(donor_id,))
+    if not donor:raise HTTPException(404,"Donor not found.")
+    return query("SELECT * FROM donations WHERE donor_id=? ORDER BY received_at DESC,id DESC",(donor_id,))
+
+@app.post("/api/donors/{donor_id}/donations")
+def record_donation(donor_id:int,payload:Donation,request:Request):
+    donor=one("SELECT id FROM donors WHERE id=?",(donor_id,))
+    if not donor:raise HTTPException(404,"Donor not found.")
+    kind=payload.donation_type
+    if kind not in ("Monetary","In-kind"):raise HTTPException(422,"Select Monetary or In-kind.")
+    method=payload.payment_method.strip()
+    if kind=="In-kind":method="In-kind"
+    if kind=="Monetary" and payload.amount<=0:raise HTTPException(422,"Monetary donations must have an amount greater than zero.")
+    if kind=="In-kind" and not payload.in_kind_description.strip():raise HTTPException(422,"Describe the in-kind contribution.")
+    if kind=="In-kind" and payload.amount<0:raise HTTPException(422,"Estimated value cannot be negative.")
+    if method not in ("Cash","Check","Card","Bank transfer","Online","Other","In-kind"):raise HTTPException(422,"Select a valid payment method.")
+    try:received=date.fromisoformat(payload.received_at).isoformat()
+    except (TypeError,ValueError):raise HTTPException(422,"Received date must use YYYY-MM-DD.")
+    currency=payload.currency.upper()
+    if not re.fullmatch(r"[A-Z]{3}",currency):raise HTTPException(422,"Currency must be a three-letter code.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    receipt="DON-"+secrets.token_hex(4).upper()
+    created=stamp()
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    did=run("""INSERT INTO donations(donor_id,receipt_ref,donation_type,amount,currency,payment_method,received_at,
+        restricted_purpose,in_kind_description,acknowledgement_status,notes,created_by,created_at,org_id)
+        VALUES(?,?,?,?,?,?,?,?,?,'Pending',?,?,?,?)""",
+        (donor_id,receipt,kind,payload.amount,currency,method,received,payload.restricted_purpose.strip(),
+         payload.in_kind_description.strip(),payload.notes.strip(),actor,created,org_id))
+    run("UPDATE donors SET last_gift=? WHERE id=?",(received,donor_id))
+    return one("SELECT * FROM donations WHERE id=?",(did,))
+
+@app.patch("/api/donations/{donation_id}/acknowledgement")
+def update_donation_acknowledgement(donation_id:int,payload:dict,request:Request):
+    status=payload.get("status")
+    if status not in ("Acknowledged","Not requested"):raise HTTPException(400,"Choose Acknowledged or Not requested.")
+    note=str(payload.get("note","")).strip()
+    if status=="Acknowledged" and len(note)<3:raise HTTPException(400,"Record how the acknowledgement was sent or delivered.")
+    donation=one("SELECT id FROM donations WHERE id=?",(donation_id,))
+    if not donation:raise HTTPException(404,"Donation not found.")
+    acknowledged=stamp() if status=="Acknowledged" else None
+    run("UPDATE donations SET acknowledgement_status=?,acknowledgement_note=?,acknowledged_at=? WHERE id=?",
+        (status,note,acknowledged,donation_id))
+    return one("SELECT * FROM donations WHERE id=?",(donation_id,))
 @app.get("/api/report")
 def report():
     status=query("SELECT status,count(*) count FROM requests GROUP BY status")
