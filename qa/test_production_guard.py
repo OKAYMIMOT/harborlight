@@ -30,6 +30,12 @@ class ProductionGuardTests(unittest.TestCase):
     def test_missing_public_intake_secret_fails(self):
         r=self.run_import({"PUBLIC_INTAKE_RATE_LIMIT_SECRET":""})
         self.assertNotEqual(r.returncode,0);self.assertIn("PUBLIC_INTAKE_RATE_LIMIT_SECRET",r.stderr)
+    def test_prod_alias_enforces_production_guard(self):
+        r=self.run_import({"APP_ENV":"prod","DATABASE_URL":""})
+        self.assertNotEqual(r.returncode,0);self.assertIn("DATABASE_URL",r.stderr)
+    def test_unknown_environment_fails_closed(self):
+        r=self.run_import({"APP_ENV":"production-ish"})
+        self.assertNotEqual(r.returncode,0);self.assertIn("Unsupported APP_ENV",r.stderr)
     def test_disabled_auth_fails(self):
         r=self.run_import({"AUTH_DISABLED":"true"})
         self.assertNotEqual(r.returncode,0);self.assertIn("AUTH_DISABLED",r.stderr)
