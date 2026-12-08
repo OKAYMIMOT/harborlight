@@ -3,35 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7f4">
+  <meta name="theme-color" content="#153c32">
   <meta name="description" content="Request assistance from your local community organization.">
   <title>Request assistance | Harborlight</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
-  <style>
-    body{background:#f5f7f4;color:#20313b;margin:0;font-family:Arial,sans-serif}
-    .public-shell{width:min(720px,calc(100% - 32px));margin:42px auto}
-    .public-card{background:#fff;border:1px solid #dfe7e0;border-radius:18px;padding:clamp(20px,5vw,42px);box-shadow:0 12px 40px #20313b0d}
-    .public-card h1{font-size:clamp(26px,5vw,36px);margin:0 0 8px}
-    .public-card p{line-height:1.6}
-    .public-fields{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
-    .public-fields label{display:grid;gap:7px;font-weight:600;font-size:14px}
-    .public-fields input,.public-fields select,.public-fields textarea{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd7cf;border-radius:8px;font:inherit;background:white;color:#20313b}
-    .public-fields .wide{grid-column:1/-1}
-    .public-fields button{padding:13px 18px}
-    .notice{background:#f1f5f1;border-left:4px solid #567c68;padding:12px 16px;border-radius:6px}
-    #public-status{min-height:24px;margin-top:14px}
-    #public-success{display:none;background:#eef6ef;border:1px solid #b8d4bf;border-radius:10px;padding:18px;margin-top:18px}
-    #public-success strong{font-size:20px}
-    @media(max-width:560px){.public-shell{margin:16px auto}.public-fields{grid-template-columns:1fr}.public-fields .wide{grid-column:auto}}
-  </style>
   <script src="/static/public-intake.js" defer></script>
 </head>
 <body>
   <main class="public-shell">
     <section class="public-card" aria-labelledby="public-title">
-      <p class="muted">HARBORLIGHT COMMUNITY SUPPORT</p>
+      <div class="public-brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <p class="public-kicker">HARBORLIGHT COMMUNITY SUPPORT</p>
+      </div>
       <h1 id="public-title">Request assistance</h1>
-      <p id="organization-name">Loading organization information…</p>
+      <p id="organization-name" class="muted">Loading organization information…</p>
       <p class="notice" id="privacy-notice">Please share only the information needed to understand your request. Submitting this form does not guarantee assistance or establish eligibility. Do not include Social Security numbers, financial account details, passwords, or medical records.</p>
       <form id="public-intake-form" class="public-fields" hidden>
         <label class="wide">Your name<input name="name" autocomplete="name" maxlength="160" required></label>
@@ -56,7 +45,7 @@
         <p>Keep this reference number if you contact the organization about this request.</p>
       </div>
     </section>
-    <p class="muted" style="text-align:center;font-size:12px">Powered by Harborlight community operations</p>
+    <p class="muted" style="text-align:center;font-size:12px;margin-top:16px">Powered by Harborlight community operations</p>
   </main>
 </body>
 </html>

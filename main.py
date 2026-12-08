@@ -550,7 +550,7 @@ def _apply_security_headers(response,path):
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm") and not path.startswith("/api/public/intake/"):
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm") and not path.startswith("/api/public/intake/"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
         try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -624,6 +624,25 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
+@app.post("/api/auth/demo-login")
+def auth_demo_login(request:Request):
+    if APP_ENV=="production":raise HTTPException(404,"Not found")
+    lookup_token=_auth_lookup.set(True)
+    try: user=one("SELECT * FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
+    finally: _auth_lookup.reset(lookup_token)
+    if not user:raise HTTPException(404,"No active demo administrator account found.")
+    ip=request.client.host if request.client else "unknown"
+    ip_bucket=_login_bucket("ip",ip)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+    org_token=_current_org_id.set(user["org_id"])
+    now=time.time()
+    user_agent=request.headers.get("user-agent","")
+    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
+    finally: _current_org_id.reset(org_token)
+    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False})
+    response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    return response
 @app.get("/api/auth/me")
 def auth_me(request:Request):
     if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
@@ -634,7 +653,7 @@ def auth_me(request:Request):
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
-            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False}
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":APP_ENV!="production"}
     if now-u["last_seen_at"]>300:
         touch_ctx=_current_org_id.set(u["org_id"])
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))

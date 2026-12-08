@@ -7,7 +7,21 @@ tags: [harborlight, okf, log]
 status: active
 ---
 
-# Harborlight V2 Session Log
+# Harborlight Session Log
+
+## 2026-12-07 - UI/UX Modernization & Local Environment Setup
+
+* **Accomplished**:
+  * Cloned [`OKAYMIMOT/harborlight`](https://github.com/OKAYMIMOT/harborlight) into `C:\Users\miles\harborlight` (`main` at `5e76a68`).
+  * Modernized `static/styles.css` with an upgraded typography scale (`DM Sans` + `Manrope`, `14px` base, `tabular-nums` KPIs), sticky frosted-glass topbar, elevated KPI cards, `.table-wrap` containers, `.timeline-list` workflow cards, semantic `.pill` status colors, and cohesive `.auth-backdrop`/`.auth-card` overlays.
+  * Updated `static/index.html` with crisp inline SVG navigation icons and a mobile `.sidebar-backdrop`.
+  * Unified `static/intake.html` with the Harborlight design system in `static/styles.css`.
+  * Polished `static/app.js` auth overlays, topbar user chip + `Sign out` placement, `pill()` badges, and fixed `\n` formatting in `#teamUserList`.
+  * Created local `.venv`, installed `requirements.txt`, and initialized `.env` from `.env.example`.
+* **Current State**: `node --check` passes on `static/app.js` and `static/public-intake.js`; `qa/auth_test.py` passes. Changes are uncommitted in the working tree for local browser review.
+* **Next Steps**:
+  1. Launch locally (`.\.venv\Scripts\uvicorn.exe main:app --reload`) and review the updated UI in the browser.
+  2. Commit and open a PR for the UI/UX modernization once approved.
 
 ## 2026-12-04 - Initial Local Clone & OKF Handoff Registration
 
