@@ -7,17 +7,18 @@ tags: [frontend, css, design-system, accessibility, e2e]
 status: stable
 generated:
   by: antigravity-cli
-  at: 2026-12-07T15:15:00-08:00
+  at: 2026-12-08T12:12:00-08:00
 ---
 
 # UI Design System & Interaction Contracts
 
 ## Visual System (`static/styles.css`)
-* **Palette**: Deep forest (`--forest: #153c32`, `--forest-2: #1f5446`), warm paper (`--paper: #f4f7f4`), clean white surfaces (`--surface: #ffffff`), and brushed gold accents (`--gold: #d4a857`).
-* **Typography**: `DM Sans` (`14px` body, `13.5px` tables/inputs) paired with `Manrope` headings and `tabular-nums` on KPI metrics.
-* **Shell**: Sticky frosted-glass `.topbar`, collapsible mobile `.sidebar` with `.sidebar-backdrop` dismissal, and `.table-wrap` horizontal scroll containers.
-* **Semantic Pills**: `pill(val)` in `static/app.js` maps status and urgency strings to color-coded `.pill` classes (`urgent`, `cancelled`, `in-review`, `pending`, `ready`, `fulfilled`, `completed`, `active`, `inactive`).
-* **Shared Public Intake Styling**: `static/intake.html` inherits the same `DM Sans` / `Manrope` typography and Harborlight tokens directly from `static/styles.css`.
+* **Theme & Backdrop**: Golden-hour frosted glassmorphism over `static/bg-sunset.jpg` (`rgba(26, 21, 16, 0.58)` glass cards with `backdrop-filter: blur(22px) saturate(140%)`, warm hairline borders `rgba(255, 255, 255, 0.14)`, and warm gold accents `#e0b984` / `#c99c63` with high-contrast dark espresso text `#1c1611` on primary buttons).
+* **Typography**: `DM Sans` body + `Playfair Display` serif hero headings + `Space Grotesk` (`500`, `-0.035em`) brand wordmark + `tabular-nums` on KPI metrics.
+* **Shell & Navigation**: Floating frosted `.sidebar` with minimal gold `.brand-mark` bars, clickable `.kpi-link` Overview cards, full-width `.user-chip` email pill, high-contrast amber `.notice`/`.warning` banners, and collapsible mobile drawer.
+* **Semantic Pills**: `pill(val)` in `static/app.js` maps status and urgency strings to high-contrast dark-glass `.pill` classes (`urgent`, `standard`, `ready`, `new`, `fulfilled`, `in-review`/`warn`).
+* **Multilingual Public Intake (`static/intake.html` + `static/public-intake.js`)**: Shared frosted-glass tokens with a live `English | Español` language switcher (plus `?lang=es` and browser-language auto-detection) while preserving backend schema values.
+* **Operational Shortcuts (`static/app.js`)**: Walk-in QR/Kiosk modal, returning neighbor live search & Repeat visit pre-fill, printable Delivery/Pickup Manifest, Family Box Bundle & Low-Stock Restock Checklist, Today's Shift Briefing with `$33.49/hr` volunteer valuation, proactive Referral Follow-up Nudge banner, and Downloadable/Printable Board & Grant Impact Reports.
 
 ## Preserved E2E Selector Contracts (`qa/browser_e2e.py`)
 All UI updates must preserve these IDs, attributes, and headings verified by CI:

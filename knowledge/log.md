@@ -1,13 +1,33 @@
 ---
-okf_version: "0.2"
 type: Session Log
 title: Harborlight V2 Session Log
-description: Chronological session handover and engineering status for OKAYMIMOT/harborlight-nonprofit-ops.
+description: Chronological session handover and engineering status for OKAYMIMOT/harborlight.
 tags: [harborlight, okf, log]
 status: active
+generated:
+  by: antigravity-cli
+  at: 2026-12-08T12:12:00-08:00
 ---
 
 # Harborlight Session Log
+
+## 2026-12-08 - Frosted Glassmorphism Redesign & Nonprofit Operations Suite
+
+* **Accomplished**:
+  * Populated local demo server (`http://127.0.0.1:8000`) with realistic nonprofit data via `scripts/simulate_nonprofit.py`.
+  * Committed & pushed prior UI/UX & OKF baseline (`8f296fc`).
+  * Built and pushed the **Golden-Hour Frosted Glassmorphism UI** (`45332b1`) with `static/bg-sunset.jpg`, `Playfair Display` hero typography, `Space Grotesk` wordmark, high-contrast notice boxes, fixed top-right user-chip email pill, bottom-left sidebar spacing, and bright amber `In review` pills.
+  * Added clickable Overview KPI cards, simplified minimal gold `.brand-mark`, dark-text contrast on primary gold buttons, Walk-in QR/Kiosk modal, returning neighbor search + Repeat visit, and Family Box Bundle (`7787d46`).
+  * Added **Multilingual Public Intake (English / Español)** in `static/intake.html` and `static/public-intake.js` (`442499c`).
+  * Added **Board & Grant Impact Report** (downloadable `.txt` + printable HTML) and proactive **Referral Follow-up Nudge** banner (`6dc55cd`).
+  * Added **Today's Shift Briefing** and Independent Sector volunteer hour valuation (`$33.49/hr`) in `People & shifts` (`73f2fad`).
+  * Added printable **Delivery / Pickup Manifest** in `Assistance intake` and **Low-Stock Restock Checklist** in `Inventory` (`5d82dd0`).
+* **Current State**: `main` at `5d82dd0` (ahead of this OKF docs commit); `node --check` passes on `static/app.js` and `static/public-intake.js`; `qa/auth_test.py` passes; local dev server running on `http://127.0.0.1:8000`.
+* **Next Steps (4 Remaining Production Blockers)**:
+  1. Provision hosted PostgreSQL (Render) + AWS (`infra/aws/terraform` S3 + KMS) and run live migration/restore drill.
+  2. Verify live SMTP delivery, sender-domain auth (SPF/DKIM/DMARC), MFA policy, and operational alerting.
+  3. Set up off-host tamper-evident audit retention and expand Playwright accessibility/responsive/cross-browser E2E tests.
+  4. Complete independent security review/penetration test and organizational/legal privacy sign-off before real beneficiary data.
 
 ## 2026-12-07 - UI/UX Modernization & Local Environment Setup
 
