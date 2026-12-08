@@ -1673,3 +1673,45 @@ table tbody tr:last-child td {
   color: #fef3c7 !important;
   border: 1px solid rgba(251, 191, 36, 0.65) !important;
 }
+
+
+.kpi-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  border-radius: 18px;
+  transition: transform 0.14s ease;
+}
+
+.kpi-link:hover {
+  transform: translateY(-2px);
+}
+
+.kpi-link:hover .kpi {
+  border-color: rgba(224, 185, 132, 0.45);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+}
+
+
+.brand-mark {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+}
+
+.brand-mark span {
+  background: #e0b984 !important;
+  border-radius: 999px !important;
+}
+
+
+button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
+.btn:not(.secondary):not(.ghost) {
+  background: linear-gradient(135deg, #e6c28e 0%, #c99c63 100%) !important;
+  color: #1c1611 !important;
+  border: 1px solid rgba(255, 240, 214, 0.35) !important;
+  font-weight: 600 !important;
+}
