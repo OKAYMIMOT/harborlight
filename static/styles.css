@@ -1231,3 +1231,445 @@ dialog h2 {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* ==========================================================================
+   Golden-Hour Frosted Glassmorphism Theme (Matches Reference Mockup)
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  --ink: #f7f4ef;
+  --ink-soft: rgba(247, 244, 239, 0.82);
+  --muted: rgba(247, 244, 239, 0.62);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --paper: #1b1510;
+  --surface: rgba(28, 22, 17, 0.56);
+  --surface-subtle: rgba(255, 255, 255, 0.06);
+  --forest: #e0b984;
+  --forest-2: #c99c63;
+  --forest-3: #d6ae7b;
+  --mint: rgba(45, 212, 191, 0.16);
+  --mint-strong: rgba(45, 212, 191, 0.28);
+  --gold: #e0b984;
+  --gold-soft: rgba(224, 185, 132, 0.18);
+  --danger: #f87171;
+  --danger-soft: rgba(220, 38, 38, 0.28);
+  --info: #60a5fa;
+  --info-soft: rgba(37, 99, 235, 0.28);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.22);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.48);
+}
+
+body {
+  background:
+    radial-gradient(circle at 65% 22%, rgba(255, 196, 120, 0.38), transparent 45%),
+    radial-gradient(circle at 20% 80%, rgba(168, 92, 50, 0.28), transparent 50%),
+    linear-gradient(160deg, #2d2016 0%, #4b3120 42%, #1d1612 100%);
+  background-image:
+    linear-gradient(180deg, rgba(18, 14, 10, 0.22) 0%, rgba(18, 14, 10, 0.38) 100%),
+    url("/static/bg-sunset.jpg");
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  color: var(--ink);
+}
+
+.app-shell {
+  min-height: 100vh;
+  background: transparent;
+}
+
+/* Floating Frosted Sidebar */
+.sidebar {
+  background: rgba(22, 18, 14, 0.62);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 20px;
+  margin: 14px 0 14px 14px;
+  height: calc(100vh - 28px);
+  box-shadow: var(--shadow);
+}
+
+.brand-copy {
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.brand-mark span {
+  background: linear-gradient(180deg, #86efac 0%, #e0b984 100%);
+}
+
+.nav-caption {
+  color: rgba(247, 244, 239, 0.5);
+  letter-spacing: 0.08em;
+}
+
+.sidebar nav a {
+  color: rgba(247, 244, 239, 0.84);
+  border-radius: 12px;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+
+.sidebar nav a:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.sidebar nav a.active {
+  background: linear-gradient(135deg, #e0b984 0%, #c99c63 100%);
+  color: #1c1611;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(224, 185, 132, 0.28);
+}
+
+.sidebar nav a.active .nav-icon svg {
+  stroke: #1c1611;
+}
+
+.sidebar-bottom {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sidebar-note {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  color: var(--ink);
+}
+
+.sidebar-note small {
+  color: var(--muted);
+}
+
+.workspace-tag {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--ink-soft);
+  border-radius: 999px;
+}
+
+/* Transparent / Frosted Topbar */
+.topbar {
+  background: transparent;
+  border-bottom: none;
+  backdrop-filter: none;
+  padding: 18px 28px 6px;
+}
+
+.breadcrumb {
+  color: rgba(247, 244, 239, 0.72);
+}
+
+.breadcrumb h1 {
+  color: #fff;
+  font-weight: 600;
+}
+
+.status {
+  background: rgba(22, 18, 14, 0.54);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f7f4ef;
+}
+
+.user-chip {
+  background: rgba(22, 18, 14, 0.54);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f7f4ef;
+}
+
+.user-avatar {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+/* Hero & Headings */
+.hero-head h2,
+.view-header h2 {
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 2.35rem;
+  font-weight: 600;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.28);
+}
+
+.hero-head p,
+.view-header p {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 1.02rem;
+}
+
+/* Frosted Glass Cards, KPIs, Panels & Tables */
+.kpi,
+.panel,
+.card,
+.table-wrap,
+.modal,
+.auth-card {
+  background: rgba(26, 21, 16, 0.58);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+.kpi strong {
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi span,
+.kpi small {
+  color: var(--muted);
+}
+
+.panel-head h3,
+.card h3 {
+  color: #ffffff;
+}
+
+table th {
+  color: rgba(247, 244, 239, 0.58);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+table td {
+  color: var(--ink-soft);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Inputs & Buttons on Dark Glass */
+input, select, textarea {
+  background: rgba(18, 14, 11, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+input::placeholder, textarea::placeholder {
+  color: rgba(247, 244, 239, 0.45);
+}
+
+.btn {
+  background: linear-gradient(135deg, #e0b984 0%, #c99c63 100%);
+  color: #1c1611;
+  border: none;
+  font-weight: 600;
+}
+
+.btn.secondary,
+button.secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+/* Semantic Pills */
+.pill {
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.pill.urgent, .pill.danger {
+  background: rgba(185, 28, 28, 0.55);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.pill.standard, .pill.ready, .pill.info {
+  background: rgba(30, 64, 175, 0.55);
+  color: #bfdbfe;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+}
+
+.pill.new, .pill.fulfilled, .pill.ok {
+  background: rgba(13, 148, 136, 0.55);
+  color: #99f6e4;
+  border: 1px solid rgba(45, 212, 191, 0.35);
+}
+
+.pill.warn, .pill.review {
+  background: rgba(180, 83, 9, 0.55);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+@media (max-width: 960px) {
+  .sidebar {
+    margin: 0;
+    height: 100vh;
+    border-radius: 0 20px 20px 0;
+  }
+}
+
+
+/* ==========================================================================
+   Aesthetic Polish: Clean Hairlines, Crisp Buttons & Glass Card Alignment
+   ========================================================================== */
+.panel-head,
+.card-head,
+.modal-head {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+}
+
+.btn,
+button:not(.mobile-menu):not(.icon-btn) {
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.btn:hover,
+button:not(.mobile-menu):not(.icon-btn):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.btn:active,
+button:not(.mobile-menu):not(.icon-btn):active {
+  transform: translateY(0);
+}
+
+.btn.secondary,
+button.secondary,
+.btn.ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f7f4ef;
+}
+
+.btn.secondary:hover,
+button.secondary:hover,
+.btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table th {
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 10px 12px;
+}
+
+table td {
+  padding: 12px;
+}
+
+table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.topbar-divider {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+
+/* ==========================================================================
+   Fix Top-Right User Chip Clipping & Bottom-Left Sidebar Spacing
+   ========================================================================== */
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto !important;
+  max-width: none !important;
+  padding: 4px 14px 4px 5px !important;
+  border-radius: 999px !important;
+  overflow: visible !important;
+}
+
+.user-label {
+  white-space: nowrap;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  max-width: none !important;
+}
+
+.sidebar-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  margin-top: auto;
+}
+
+.sidebar-note,
+.workspace-tag {
+  margin: 0 !important;
+}
+
+.workspace-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+
+/* ==========================================================================
+   High-Contrast Notice / Banner / Alert Boxes on Dark Glass
+   ========================================================================== */
+.notice,
+.banner,
+.callout,
+.alert,
+.warning {
+  background: rgba(180, 83, 9, 0.26) !important;
+  border: 1px solid rgba(251, 191, 36, 0.45) !important;
+  color: #fef3c7 !important;
+  border-radius: 14px;
+}
+
+.notice strong,
+.banner strong,
+.callout strong,
+.alert strong,
+.warning strong {
+  color: #ffffff !important;
+}
+
+
+.brand-copy {
+  font-family: "Space Grotesk", "DM Sans", sans-serif !important;
+  font-weight: 500 !important;
+  font-size: 1.18rem !important;
+  letter-spacing: -0.035em !important;
+}
+
+
+.pill.warn,
+.pill.review,
+.pill.in-review,
+.pill.pending {
+  background: rgba(217, 119, 6, 0.58) !important;
+  color: #fef3c7 !important;
+  border: 1px solid rgba(251, 191, 36, 0.65) !important;
+}
