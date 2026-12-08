@@ -10,42 +10,48 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css?v=20261208j">
-  <script src="/static/public-intake.js" defer></script>
+  <script src="/static/public-intake.js?v=20261208k" defer></script>
 </head>
 <body>
   <main class="public-shell">
     <section class="public-card" aria-labelledby="public-title">
-      <div class="public-brand">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
-        <p class="public-kicker">HARBORLIGHT COMMUNITY SUPPORT</p>
+      <div class="public-brand" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <p class="public-kicker" id="public-kicker">HARBORLIGHT COMMUNITY SUPPORT</p>
+        </div>
+        <div class="lang-toggle" role="group" aria-label="Language" style="display:inline-flex;gap:6px">
+          <button type="button" class="secondary" data-lang="en" style="padding:5px 12px;font-size:12px">English</button>
+          <button type="button" class="secondary" data-lang="es" style="padding:5px 12px;font-size:12px">Español</button>
+        </div>
       </div>
       <h1 id="public-title">Request assistance</h1>
       <p id="organization-name" class="muted">Loading organization information…</p>
       <p class="notice" id="privacy-notice">Please share only the information needed to understand your request. Submitting this form does not guarantee assistance or establish eligibility. Do not include Social Security numbers, financial account details, passwords, or medical records.</p>
       <form id="public-intake-form" class="public-fields" hidden>
-        <label class="wide">Your name<input name="name" autocomplete="name" maxlength="160" required></label>
-        <label>Type of assistance
-          <select name="need" id="need" required><option value="">Choose a category</option></select>
+        <label class="wide"><span data-i18n="nameLabel">Your name</span><input name="name" autocomplete="name" maxlength="160" required></label>
+        <label><span data-i18n="needLabel">Type of assistance</span>
+          <select name="need" id="need" required><option value="" data-i18n="chooseCategory">Choose a category</option></select>
         </label>
-        <label>Household size<input name="household" type="number" min="1" max="30" value="1" required></label>
-        <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
-        <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254"></label>
-        <label>How urgent is your request?
-          <select name="urgency"><option>Standard</option><option>Urgent</option></select>
+        <label><span data-i18n="householdLabel">Household size</span><input name="household" type="number" min="1" max="30" value="1" required></label>
+        <label><span data-i18n="phoneLabel">Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
+        <label><span data-i18n="emailLabel">Email address</span><input name="email" type="email" autocomplete="email" maxlength="254"></label>
+        <label><span data-i18n="urgencyLabel">How urgent is your request?</span>
+          <select name="urgency" id="urgency"><option value="Standard" data-i18n="urgencyStandard">Standard</option><option value="Urgent" data-i18n="urgencyUrgent">Urgent</option></select>
         </label>
-        <label class="wide">Tell us briefly what you need<textarea name="notes" rows="5" maxlength="2000" placeholder="Do not include sensitive financial, identity, or medical information."></textarea></label>
-        <p class="wide muted">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
-        <label class="wide"><span><input type="checkbox" name="privacy_acknowledged" required> I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></label>
+        <label class="wide"><span data-i18n="notesLabel">Tell us briefly what you need</span><textarea name="notes" id="notes" rows="5" maxlength="2000" placeholder="Do not include sensitive financial, identity, or medical information."></textarea></label>
+        <p class="wide muted" data-i18n="contactHelp">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
+        <label class="wide"><span><input type="checkbox" name="privacy_acknowledged" required> <span data-i18n="privacyAck">I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></span></label>
         <label class="wide" aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden"><span>Leave this field blank<input name="website" type="text" tabindex="-1" autocomplete="off"></span></label>
-        <div class="wide"><button type="submit">Submit assistance request</button><p id="public-status" role="status" aria-live="polite"></p></div>
+        <div class="wide"><button type="submit" data-i18n="submitBtn">Submit assistance request</button><p id="public-status" role="status" aria-live="polite"></p></div>
       </form>
       <div id="public-success" role="status" aria-live="polite">
-        <p><strong>Your request was submitted.</strong></p>
+        <p><strong data-i18n="successTitle">Your request was submitted.</strong></p>
         <p id="reference-number"></p>
-        <p>Keep this reference number if you contact the organization about this request.</p>
+        <p data-i18n="successNote">Keep this reference number if you contact the organization about this request.</p>
       </div>
     </section>
-    <p class="muted" style="text-align:center;font-size:12px;margin-top:16px">Powered by Harborlight community operations</p>
+    <p class="muted" style="text-align:center;font-size:12px;margin-top:16px" data-i18n="footerPowered">Powered by Harborlight community operations</p>
   </main>
 </body>
 </html>
