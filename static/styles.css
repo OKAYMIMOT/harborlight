@@ -1715,3 +1715,74 @@ button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
   border: 1px solid rgba(255, 240, 214, 0.35) !important;
   font-weight: 600 !important;
 }
+
+
+/* ==========================================================================
+   Modal Workflow Layout & Compact KPI Polish
+   ========================================================================== */
+.modal {
+  width: min(880px, 94vw) !important;
+  max-width: 880px !important;
+}
+
+.modal .grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+.modal .kpi {
+  padding: 14px 16px !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.modal .kpi strong {
+  font-size: 1.15rem !important;
+  line-height: 1.3 !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  display: block;
+}
+
+.modal .kpi span {
+  font-size: 0.78rem !important;
+  margin-bottom: 6px;
+}
+
+.modal-close,
+#modal-close,
+.modal-head button,
+.modal-header button {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #f7f4ef !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  width: 34px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 50% !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+}
+
+.modal-close:hover,
+#modal-close:hover,
+.modal-head button:hover,
+.modal-header button:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+}
+
+.modal .panel {
+  padding: 16px 18px !important;
+  margin-top: 14px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  box-shadow: none !important;
+}
+
+@media (max-width: 720px) {
+  .modal .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
