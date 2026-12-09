@@ -36,7 +36,7 @@ MFA_REQUIRED_FOR_ADMINS=os.getenv("MFA_REQUIRED_FOR_ADMINS","false").lower()=="t
 COOKIE_SECURE=os.getenv("COOKIE_SECURE","false").lower()=="true"
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","admin@harborlight.local").strip().lower()
 ADMIN_PASSWORD=os.getenv("ADMIN_PASSWORD","")
-PASSWORD_MIN_LENGTH=16 if APP_ENV=="production" else 12
+PASSWORD_MIN_LENGTH=8
 SESSION_HOURS=int(os.getenv("SESSION_HOURS","12"))
 SESSION_IDLE_MINUTES=max(5,min(1440,int(os.getenv("SESSION_IDLE_MINUTES","60"))))
 LOGIN_RATE_LIMIT_WINDOW_SECONDS=max(60,int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS","900")))
