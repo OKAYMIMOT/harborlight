@@ -49,12 +49,21 @@ body {
   line-height: 1.5;
 }
 
-button, input, select, textarea {
+button, select {
   color-scheme: dark;
 }
 select option {
   background: #1a1612;
   color: #f6efe4;
+}
+.auth-card input,
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f6efe4 !important;
+  -webkit-box-shadow: 0 0 0 1000px rgba(22, 18, 14, 0.92) inset !important;
+  background-color: rgba(22, 18, 14, 0.92) !important;
+  color: #f6efe4 !important;
 }
   font: inherit;
 }
@@ -1457,12 +1466,21 @@ table tbody tr:hover {
 }
 
 /* Inputs & Buttons on Dark Glass */
-input, select, textarea {
+select {
   color-scheme: dark;
 }
 select option {
   background: #1a1612;
   color: #f6efe4;
+}
+.auth-card input,
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f6efe4 !important;
+  -webkit-box-shadow: 0 0 0 1000px rgba(22, 18, 14, 0.92) inset !important;
+  background-color: rgba(22, 18, 14, 0.92) !important;
+  color: #f6efe4 !important;
 }
   background: rgba(18, 14, 11, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.18);
