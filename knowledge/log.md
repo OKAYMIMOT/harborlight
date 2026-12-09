@@ -6,10 +6,22 @@ tags: [harborlight, okf, log]
 status: active
 generated:
   by: antigravity-cli
-  at: 2026-12-08T12:12:00-08:00
+  at: 2026-12-08T18:22:00-08:00
 ---
 
 # Harborlight Session Log
+
+## 2026-12-08 (Evening) - Modal/QA Polish, Google Gemini AI Integration & Live Demo Preview
+
+* **Accomplished**:
+  * Fixed Request workflow modal (`<dialog id="modal">`, `button.close`, `.card .metric`) overflow, sizing, and close-button styling (`70c33a2`, `dc8dc4c`).
+  * Completed full UI/UX & button handler audit (`24d277a`): fixed `Create referral draft` form-to-table overlap, styled distinct italic placeholders, added missing `openModal()`/`closeModal()` helpers, fixed **Family Box Bundle** endpoint (`/inventory/{id}/movement`), fixed **Repeat** intake pre-fill (`#intake-entry`), and upgraded Urgency to a `<select>`.
+  * Implemented opt-in, privacy-safe **Google AI Studio (Gemini)** integration (`b99d924`) in `main.py` (`AI_MODE=gemini`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash`) using aggregate non-PII counts only, with graceful local fallback and unit tests (`qa/test_gemini_ai.py`). Verified live locally with user's pay-as-you-go key in git-ignored `.env`.
+  * Restored **Preview live nonprofit demo** button (`06e829e`) with `DEMO_PREVIEW_ENABLED` flag and automatic idempotent `_seed_realistic_nonprofit_demo()` seeding on first `/api/auth/demo-login`.
+* **Current State**: `main` at `06e829e` (ahead of this OKF update); `py_compile`, `node --check`, `qa/test_gemini_ai.py`, `qa/auth_test.py`, and `qa/concurrency_test.py` all passing; local dev server running on `http://127.0.0.1:8000` with Gemini active.
+* **Next Steps**:
+  1. Complete Render deployment (Step 1: create `harborlight-db` PostgreSQL → Step 2: run `initialize_schema.py` & `grant_runtime_permissions.py` → Step 3: deploy web service with production/demo env vars).
+  2. Configure AWS S3 + KMS (`infra/aws/terraform`), live SMTP, off-host audit retention, and independent security/privacy review before real beneficiary data.
 
 ## 2026-12-08 - Frosted Glassmorphism Redesign & Nonprofit Operations Suite
 
