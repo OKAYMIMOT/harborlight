@@ -6,10 +6,24 @@ tags: [harborlight, okf, log]
 status: active
 generated:
   by: antigravity-cli
-  at: 2026-12-08T18:22:00-08:00
+  at: 2026-12-09T14:27:00-08:00
 ---
 
 # Harborlight Session Log
+
+## 2026-12-09 - Production Render Deployment, AWS S3/KMS, Resend SMTP & UI/Auth Fixes
+
+* **Accomplished**:
+  * Initialized Render PostgreSQL (`harborlight-db`) schema (`scripts/initialize_schema.py`), created least-privilege `harborlight_app` (`NOINHERIT`, `LOGIN`) runtime role, and applied `scripts/grant_runtime_permissions.py`.
+  * Deployed Harborlight web service to Render ([harborlight-szwo.onrender.com](https://harborlight-szwo.onrender.com)) with `LOGIN_RATE_LIMIT_SECRET`, `PUBLIC_INTAKE_RATE_LIMIT_SECRET`, `MFA_ENCRYPTION_KEY`, `AI_MODE=gemini`, `GEMINI_API_KEY`, **Resend SMTP** (`smtp.resend.com`), and `DEMO_PREVIEW_ENABLED=false`.
+  * Provisioned AWS S3 + KMS backup infrastructure (`harborlight-backups-528965473467`, `us-west-2`, GitHub OIDC roles) via `infra/aws/terraform` and configured GitHub Actions backup/restore secrets.
+  * Reset `admin@harborlight.org` password hash in `harborlight-db` using `main.py`'s `pbkdf2_hmac` (`310000` iterations, hex `salt$digest`) and enrolled TOTP MFA.
+  * Unified minimum password length to **8 characters** across `main.py` and `static/app.js` (`adf00c4`).
+  * Fixed **Recipient email consent** checkbox alignment (`05a0cb0`), unified login/reset `Harborlight` `.brand-title` branding, added dark `<select>`/`<option>` styling + inline `#teamUserMsg` feedback (`fcc2dd0`), bumped `index.html` cache-busters (`ff1e61c`), and fixed `.auth-card input` / `:-webkit-autofill` contrast (`31314b2`).
+* **Current State**: `main` at `31314b2` (ahead of this OKF update); live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
+* **Next Steps**:
+  1. Provision a dedicated `BYPASSRLS` backup role (or adapt `scripts/pg_backup.py` for Render managed Postgres) and complete the live `s3_backup.py` / `restore_s3_backup.py` drill.
+  2. Configure off-host audit retention, operational alerting, and complete final privacy/security sign-off before onboarding real beneficiary data.
 
 ## 2026-12-08 (Evening) - Modal/QA Polish, Google Gemini AI Integration & Live Demo Preview
 
