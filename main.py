@@ -5,7 +5,7 @@ import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, ba
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet
@@ -1006,6 +1006,9 @@ class Draft(BaseModel):
 def home():
     p=Path("static/index.html")
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse("static/favicon.svg", media_type="image/svg+xml")
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/health/ready")
