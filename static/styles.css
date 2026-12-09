@@ -2206,3 +2206,48 @@ pre#teamUserList {
   color: #9b1c1c !important;
   border: 1px solid #f8d7da !important;
 }
+
+
+/* Contrast cleanup for light theme */
+.user-label,
+.sidebar-note strong,
+.sidebar-note div,
+.sidebar-note span,
+.panel p,
+.panel li,
+.card p,
+label {
+  color: var(--ink) !important;
+}
+
+.table-wrap {
+  background: #ffffff !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 12px !important;
+}
+
+table, tbody, tbody tr, tbody td {
+  background: #ffffff !important;
+  color: var(--ink) !important;
+}
+
+tbody tr:hover, tbody tr:hover td {
+  background: var(--surface-muted) !important;
+}
+
+.empty, td.empty, .muted-row {
+  background: #ffffff !important;
+  color: var(--ink-muted) !important;
+}
+
+.notice, .banner {
+  background: var(--accent-soft) !important;
+  border: 1px solid #c9dfd7 !important;
+  color: var(--ink) !important;
+}
+
+.pill {
+  background: var(--surface-muted) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+}
