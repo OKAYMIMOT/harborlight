@@ -50,35 +50,6 @@ body {
 }
 
 button, input, select, textarea {
-  background: rgba(18, 15, 12, 0.72) !important;
-  color: #f6efe4 !important;
-  color-scheme: dark;
-}
-select option {
-  background: #1a1612;
-  color: #f6efe4;
-}
-input:-webkit-autofill,
-input:-webkit-autofill:hover,
-input:-webkit-autofill:focus,
-textarea:-webkit-autofill,
-select:-webkit-autofill {
-  -webkit-text-fill-color: #f6efe4 !important;
-  -webkit-box-shadow: 0 0 0 1000px rgba(22, 18, 14, 0.92) inset !important;
-  background-color: rgba(22, 18, 14, 0.92) !important;
-  color: #f6efe4 !important;
-}
-.topbar {
-  background: rgba(18, 15, 12, 0.88) !important;
-  backdrop-filter: blur(18px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.card .metric {
-  font-size: clamp(1.15rem, 1.5vw, 1.45rem);
-  line-height: 1.2;
-}
   font: inherit;
 }
 
@@ -1312,13 +1283,13 @@ body {
 
 /* Floating Frosted Sidebar */
 .sidebar {
-  background: rgba(22, 18, 14, 0.62);
+  background: rgba(18, 15, 12, 0.88);
   backdrop-filter: blur(24px) saturate(140%);
   -webkit-backdrop-filter: blur(24px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 20px;
-  margin: 14px 0 14px 14px;
-  height: calc(100vh - 28px);
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0;
+  margin: 0;
+  height: 100vh;
   box-shadow: var(--shadow);
 }
 
@@ -1481,9 +1452,10 @@ table tbody tr:hover {
 
 /* Inputs & Buttons on Dark Glass */
 input, select, textarea {
-  background: rgba(18, 15, 12, 0.72) !important;
+  background: rgba(18, 15, 12, 0.78) !important;
   color: #f6efe4 !important;
   color-scheme: dark;
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 select option {
   background: #1a1612;
@@ -1502,7 +1474,11 @@ select:-webkit-autofill {
 .topbar {
   background: rgba(18, 15, 12, 0.88) !important;
   backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 clamp(20px, 3vw, 36px) !important;
+  height: 72px;
+  width: 100%;
   flex-wrap: wrap;
   gap: 10px;
 }
@@ -1510,8 +1486,6 @@ select:-webkit-autofill {
   font-size: clamp(1.15rem, 1.5vw, 1.45rem);
   line-height: 1.2;
 }
-  background: rgba(18, 14, 11, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #fff;
 }
 
