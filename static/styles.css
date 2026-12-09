@@ -1935,3 +1935,274 @@ input:focus::placeholder,
 textarea:focus::placeholder {
   color: rgba(247, 244, 239, 0.24) !important;
 }
+
+
+/* ==========================================================================
+   Harborlight Editorial Light Theme (Clean, Calm, Airy — Inspired by MovingOn & FilmBrain)
+   ========================================================================== */
+:root {
+  --bg: #f6f5f0;
+  --surface: #ffffff;
+  --surface-muted: #f1efe9;
+  --ink: #17241f;
+  --ink-muted: #5a6761;
+  --border: #e4e1d8;
+  --accent: #1b493c;
+  --accent-hover: #14382e;
+  --accent-soft: #e8f1ee;
+  --warm-gold: #b88132;
+  --shadow: 0 1px 3px rgba(23, 36, 31, 0.05), 0 8px 24px rgba(23, 36, 31, 0.04);
+}
+
+html, body {
+  background: var(--bg) !important;
+  background-image: none !important;
+  color: var(--ink) !important;
+}
+
+body::before, body::after {
+  display: none !important;
+}
+
+.app-shell {
+  background: var(--bg) !important;
+}
+
+.sidebar {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-right: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  height: 100vh !important;
+  box-shadow: none !important;
+  color: var(--ink) !important;
+}
+
+.brand-copy, .brand-title {
+  color: var(--accent) !important;
+  font-family: "Playfair Display", Georgia, serif !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+}
+
+.brand-mark span {
+  background: var(--accent) !important;
+}
+
+.nav-caption {
+  color: var(--ink-muted) !important;
+  letter-spacing: 0.1em;
+}
+
+.sidebar nav a {
+  color: var(--ink-muted) !important;
+  border-radius: 10px !important;
+  font-weight: 500 !important;
+}
+
+.sidebar nav a:hover {
+  background: var(--surface-muted) !important;
+  color: var(--ink) !important;
+}
+
+.sidebar nav a.active {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(27, 73, 60, 0.18) !important;
+}
+
+.sidebar-note, .workspace-tag {
+  background: var(--surface-muted) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--ink) !important;
+}
+
+.sidebar-note small {
+  color: var(--ink-muted) !important;
+}
+
+.topbar {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid var(--border) !important;
+  width: 100% !important;
+  height: 68px !important;
+  padding: 0 clamp(20px, 3vw, 40px) !important;
+  color: var(--ink) !important;
+}
+
+.breadcrumb, .breadcrumb span {
+  color: var(--ink-muted) !important;
+}
+
+.breadcrumb h1 {
+  color: var(--ink) !important;
+  font-family: "Playfair Display", Georgia, serif !important;
+  font-weight: 600 !important;
+  font-size: 1.3rem !important;
+}
+
+.status, .user-chip {
+  background: var(--surface-muted) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--ink) !important;
+}
+
+.user-avatar {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+#hl-logout, .topbar button.secondary {
+  background: #ffffff !important;
+  border: 1px solid var(--border) !important;
+  color: var(--ink) !important;
+}
+
+#hl-logout:hover {
+  background: var(--surface-muted) !important;
+}
+
+.panel, .card, dialog#modal {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow) !important;
+  color: var(--ink) !important;
+}
+
+.card::before, .card::after {
+  display: none !important;
+}
+
+.panel h2, .panel h3, .card h3, dialog#modal h2 {
+  color: var(--ink) !important;
+  font-family: "Playfair Display", Georgia, serif !important;
+  font-weight: 600 !important;
+}
+
+.panel-head {
+  border-bottom: 1px solid var(--border) !important;
+}
+
+.card .label, .muted, .auth-subtitle, .app-footer {
+  color: var(--ink-muted) !important;
+}
+
+.card .metric {
+  color: var(--accent) !important;
+  font-family: "DM Sans", sans-serif !important;
+  font-weight: 700 !important;
+}
+
+button, .btn {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  border: 1px solid var(--accent) !important;
+  border-radius: 999px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+button:hover, .btn:hover {
+  background: var(--accent-hover) !important;
+}
+
+button.secondary, .btn.secondary {
+  background: #ffffff !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+}
+
+button.secondary:hover, .btn.secondary:hover {
+  background: var(--surface-muted) !important;
+}
+
+button.close {
+  background: var(--surface-muted) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+}
+
+input, select, textarea {
+  background: #ffffff !important;
+  color: var(--ink) !important;
+  color-scheme: light !important;
+  border: 1px solid #d5d1c6 !important;
+  border-radius: 10px !important;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #8a948f !important;
+  font-style: normal !important;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(27, 73, 60, 0.12) !important;
+  outline: none !important;
+}
+
+select option {
+  background: #ffffff !important;
+  color: var(--ink) !important;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink) !important;
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+  background-color: #ffffff !important;
+  color: var(--ink) !important;
+}
+
+table th {
+  background: var(--surface-muted) !important;
+  color: var(--ink-muted) !important;
+  border-bottom: 1px solid var(--border) !important;
+}
+
+table td {
+  color: var(--ink) !important;
+  border-bottom: 1px solid var(--border) !important;
+}
+
+pre#teamUserList {
+  background: var(--surface-muted) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--ink) !important;
+  border-radius: 10px !important;
+  padding: 12px 14px !important;
+}
+
+.auth-backdrop {
+  background: var(--bg) !important;
+  backdrop-filter: none !important;
+}
+
+.auth-card {
+  background: #ffffff !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 12px 36px rgba(23, 36, 31, 0.08) !important;
+  color: var(--ink) !important;
+}
+
+.auth-card label {
+  color: var(--ink) !important;
+}
+
+.auth-error {
+  background: #fdf2f2 !important;
+  color: #9b1c1c !important;
+  border: 1px solid #f8d7da !important;
+}
