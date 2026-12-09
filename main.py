@@ -624,9 +624,76 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
+def _demo_preview_enabled()->bool:
+    raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
+    if raw in ("1","true","yes","on"):return True
+    if raw in ("0","false","no","off"):return False
+    return APP_ENV!="production"
+
+def _seed_realistic_nonprofit_demo(org_id:int)->None:
+    existing=one("SELECT COUNT(*) c FROM requests WHERE org_id=?",(org_id,))
+    if existing and int(existing["c"])>=3:return
+    now=stamp()
+    today=date.today().isoformat()
+    people_seed=[
+        ("Elena Vance","Pantry Director","elena@harborlight.demo","555-0101","Mon-Fri 8am-4pm","Operations, Grants, Bilingual","Active"),
+        ("Marcus Chen","Intake Coordinator","marcus@harborlight.demo","555-0102","Mon-Thu 9am-5pm","Triage, Case Management","Active"),
+        ("Sofia Ramirez","Bilingual Outreach Lead","sofia@harborlight.demo","555-0103","Tue-Sat 9am-3pm","Spanish, Family Services","Active"),
+        ("David Okafor","Warehouse & Cold-Chain Lead","david@harborlight.demo","555-0104","Mon-Fri 7am-3pm","Inventory, Logistics","Active"),
+        ("Hannah Brooks","Volunteer Driver","hannah@harborlight.demo","555-0105","Wed, Sat","Mobile Delivery, CDL","Active"),
+    ]
+    for nm,role,em,ph,av,sk,st in people_seed:
+        if not one("SELECT id FROM people WHERE org_id=? AND name=?",(org_id,nm)):
+            run("INSERT INTO people(name,role,email,phone,availability,skills,status,org_id) VALUES(?,?,?,?,?,?,?,?)",(nm,role,em,ph,av,sk,st,org_id))
+    inv_seed=[
+        ("Family Pantry Food Box (3-Day)","Food",42,"boxes",15,"Aisle A1"),
+        ("Fresh Local Produce Share","Food",18,"crates",10,"Walk-In Cooler"),
+        ("Infant Formula & Diaper Pack","Infant Care",6,"packs",10,"Shelf B2"),
+        ("Winter Coat & Thermal Blanket Kit","Clothing",9,"kits",12,"Rack C1"),
+        ("Household Hygiene & Personal Care Kit","Hygiene",28,"kits",10,"Shelf B4"),
+        ("Long-Grain Rice & Dried Beans (10lb)","Food",54,"bags",20,"Pallet A3"),
+    ]
+    for nm,cat,qty,unit,reord,loc in inv_seed:
+        if not one("SELECT id FROM inventory WHERE org_id=? AND name=?",(org_id,nm)):
+            run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(nm,cat,qty,unit,reord,loc,now,org_id))
+    prov_seed=[
+        ("Cascade Energy Assistance (LIHEAP)","Utility assistance","County-wide","Income-qualified households with shutoff notice","referrals@cascade-energy.demo","555-0201","https://cascade-energy.demo","Call intake desk before faxing pledge."),
+        ("County WIC & SNAP Navigation Center","Food, Infant Care","Metro North & South","Families with children under 5","wic@county-nav.demo","555-0202","https://county-nav.demo","Warm phone handoff Tue-Thu."),
+        ("SafeHarbor Housing Stability Clinic","Housing, Rent","City limits","Tenants facing eviction notice","intake@safeharbor.demo","555-0203","https://safeharbor.demo","Submit referral draft and follow up in 48h."),
+    ]
+    for nm,srv,area,elig,em,ph,web,inst in prov_seed:
+        if not one("SELECT id FROM providers WHERE org_id=? AND name=?",(org_id,nm)):
+            run("INSERT INTO providers(name,services,service_areas,eligibility,contact_email,phone,website,referral_instructions,active,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,1,?,?,?)",(nm,srv,area,elig,em,ph,web,inst,now,now,org_id))
+    req_seed=[
+        ("HL-5A7EEF","Devon Carter",5,"Infant Care & Food","Urgent","New","Unassigned","555-0301","devon.c@example.org","Newborn at home; urgently needs infant formula, size 2 diapers, and family groceries."),
+        ("HL-C0D3F8","Lucia Morales",2,"Food","Standard","New","Unassigned","555-0302","lucia.m@example.org","Spanish-speaking household requesting weekly produce share and rice/beans."),
+        ("HL-FD3416","Maya & Jordan Alvarez",4,"Food","Urgent","Fulfilled","Marcus Chen","555-0303","alvarez@example.org","3-day family food box and fresh produce delivered."),
+        ("HL-547884","Robert Kim",3,"Clothing & Food","Urgent","Ready","Sofia Ramirez","555-0304","r.kim@example.org","Winter coats for two kids plus pantry box ready for pickup."),
+        ("HL-40F25E","Priya Patel",4,"Utilities & Food","Urgent","In review","Elena Vance","555-0305","priya.p@example.org","Pending LIHEAP utility referral with Cascade Energy Assistance."),
+    ]
+    for ref,nm,hh,nd,urg,st,asg,ph,em,notes in req_seed:
+        if not one("SELECT id FROM requests WHERE org_id=? AND ref=?",(org_id,ref)):
+            run("INSERT INTO requests(ref,name,household,need,urgency,status,assigned_to,phone,email,notes,created_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(ref,nm,hh,nd,urg,st,asg,ph,em,notes,now,org_id))
+    shift_seed=[
+        ("Morning Pantry Distribution",today,"08:30","12:30","Main Pantry Hall",6,"Bilingual helpful"),
+        ("Cold-Chain Receiving & Sorting",today,"13:00","16:00","Warehouse Bay 2",4,"Lifting 25lb"),
+        ("Saturday Mobile Pantry Route",today,"09:00","13:00","Eastside Community Center",5,"Driver / Loader"),
+    ]
+    for title,sdate,st_t,en_t,loc,cap,req_sk in shift_seed:
+        if not one("SELECT id FROM shifts WHERE org_id=? AND title=?",(org_id,title)):
+            run("INSERT INTO shifts(title,shift_date,start_time,end_time,location,capacity,required_skills,status,org_id) VALUES(?,?,?,?,?,?,?,'Scheduled',?)",(title,sdate,st_t,en_t,loc,cap,req_sk,org_id))
+    donor_seed=[
+        ("Harborview Community Foundation","Foundation","grants@harborview.demo","555-0401","Annual nutrition & cold-chain grant partner",25000,today),
+        ("Pacific Fresh Grocers","Corporate","community@pacificfresh.demo","555-0402","Weekly surplus produce & dairy partner",8400,today),
+        ("Dr. Samuel & Grace Lee","Individual","slee@example.org","555-0403","Monthly infant-care fund supporters",3200,today),
+    ]
+    for nm,dtype,em,ph,contrib,amt,lg in donor_seed:
+        if not one("SELECT id FROM donors WHERE org_id=? AND name=?",(org_id,nm)):
+            run("INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,org_id) VALUES(?,?,?,?,?,?,?,?)",(nm,dtype,em,ph,contrib,amt,lg,org_id))
+
 @app.post("/api/auth/demo-login")
 def auth_demo_login(request:Request):
-    if APP_ENV=="production":raise HTTPException(404,"Not found")
+    if not _demo_preview_enabled():raise HTTPException(404,"Not found")
     lookup_token=_auth_lookup.set(True)
     try: user=one("SELECT * FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
     finally: _auth_lookup.reset(lookup_token)
@@ -637,7 +704,9 @@ def auth_demo_login(request:Request):
     org_token=_current_org_id.set(user["org_id"])
     now=time.time()
     user_agent=request.headers.get("user-agent","")
-    try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
+    try:
+        _seed_realistic_nonprofit_demo(user["org_id"])
+        run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -653,7 +722,7 @@ def auth_me(request:Request):
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
-            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":APP_ENV!="production"}
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled()}
     if now-u["last_seen_at"]>300:
         touch_ctx=_current_org_id.set(u["org_id"])
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
