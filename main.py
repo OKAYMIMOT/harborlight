@@ -1407,6 +1407,47 @@ def report():
     received=sum(x["delta"] for x in movements if x["delta"]>0)
     urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at")
     return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
+def _gemini_config():
+    mode=os.environ.get("AI_MODE","local").strip().lower()
+    key=os.environ.get("GEMINI_API_KEY","").strip()
+    model=os.environ.get("GEMINI_MODEL","gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    return (mode=="gemini" and bool(key)),key,model
+
+def _call_gemini(prompt:str)->tuple[str|None,str]:
+    enabled,key,model=_gemini_config()
+    if not enabled:return None,model
+    import urllib.parse,urllib.request,urllib.error
+    url=f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model,safe='')}:generateContent"
+    body=json.dumps({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.2,"maxOutputTokens":512}}).encode("utf-8")
+    req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
+    try:
+        with urllib.request.urlopen(req,timeout=12) as resp:
+            data=json.loads(resp.read().decode("utf-8"))
+        candidates=data.get("candidates") or []
+        parts=(candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+        text="".join(str(p.get("text","")) for p in parts).strip()
+        return (text or None),model
+    except Exception:
+        return None,model
+
+def _aggregate_ai_context(d:dict)->dict:
+    low=[x["name"] for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
+    shifts=query("SELECT COUNT(*) c FROM shifts WHERE shift_date>=?",(date.today().isoformat(),))
+    upcoming_shifts=int(shifts[0]["c"]) if shifts else 0
+    return {
+        "period_start":d["period_start"],
+        "total_requests":d["total_requests"],
+        "fulfilled":d["fulfilled"],
+        "outstanding":d["outstanding"],
+        "fulfillment_rate_pct":d["fulfillment_rate"],
+        "urgent_open_requests":d["urgent_open_requests"],
+        "resources_distributed_7d":d["resources_distributed_7d"],
+        "resources_received_7d":d["resources_received_7d"],
+        "low_stock_items":low[:12],
+        "upcoming_shifts":upcoming_shifts,
+        "needs_breakdown":d["needs"][:10],
+    }
+
 @app.post("/api/assistant")
 def staff_assistant(payload:dict):
     question=str(payload.get("question","")).strip()
@@ -1423,14 +1464,26 @@ def staff_assistant(payload:dict):
         answer=str(len(shifts))+" upcoming shifts are scheduled."
     else:
         answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
-    return {"answer":answer,"generated_at":d["generated_at"],"source":"live Harborlight database","requires_staff_verification":True}
+    source="live Harborlight database"
+    ctx=_aggregate_ai_context(d)
+    gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+question)
+    if gem_text:
+        answer=gem_text
+        source=f"Google Gemini ({model}) + live Harborlight aggregates"
+    return {"answer":answer,"generated_at":d["generated_at"],"source":source,"requires_staff_verification":True}
 
 @app.post("/api/ai/weekly-report")
 def weekly_report():
     d=report()
     low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
     report_text="Weekly operations snapshot: "+str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days; "+str(d["urgent_open_requests"])+" urgent open requests. Restock watch: "+(", ".join(x["name"] for x in low) if low else "none")+". Review urgent requests, replenishment, and shift coverage. This summary reflects entered records, not independently verified impact."
-    return {"report":report_text,"source":"local database summary","data":d}
+    source="local database summary"
+    ctx=_aggregate_ai_context(d)
+    gem_text,model=_call_gemini("Write a concise, clear weekly operations and board-ready brief (1 short paragraph + 3 bullet priorities) for a community nonprofit using ONLY these live aggregate metrics. Do not invent numbers. End with a note that figures reflect entered records.\n"+json.dumps(ctx))
+    if gem_text:
+        report_text=gem_text
+        source=f"Google Gemini ({model}) executive summary"
+    return {"report":report_text,"source":source,"data":d}
 
 @app.post("/api/ai/triage")
 def triage(payload:dict):
