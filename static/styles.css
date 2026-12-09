@@ -1865,3 +1865,41 @@ dialog#modal .panel {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
+
+
+/* ==========================================================================
+   Form-to-Table Spacing Fix & Distinct Placeholder Contrast
+   ========================================================================== */
+.panel form.fields,
+dialog#modal form.fields {
+  margin-bottom: 22px !important;
+  display: grid;
+  gap: 14px;
+}
+
+.panel form + .table-wrap,
+dialog#modal form + .table-wrap,
+dialog#modal .table-wrap {
+  margin-top: 18px !important;
+  clear: both;
+}
+
+.panel .actions,
+dialog#modal .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: rgba(247, 244, 239, 0.36) !important;
+  font-style: italic;
+}
+
+input:focus::placeholder,
+textarea:focus::placeholder {
+  color: rgba(247, 244, 239, 0.24) !important;
+}
