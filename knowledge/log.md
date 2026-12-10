@@ -20,7 +20,8 @@ generated:
   * Reset `admin@harborlight.org` password hash in `harborlight-db` using `main.py`'s `pbkdf2_hmac` (`310000` iterations, hex `salt$digest`) and enrolled TOTP MFA.
   * Unified minimum password length to **8 characters** across `main.py` and `static/app.js` (`adf00c4`).
   * Fixed **Recipient email consent** checkbox alignment (`05a0cb0`), unified login/reset `Harborlight` `.brand-title` branding, added dark `<select>`/`<option>` styling + inline `#teamUserMsg` feedback (`fcc2dd0`), bumped `index.html` cache-busters (`ff1e61c`), and fixed `.auth-card input` / `:-webkit-autofill` contrast (`31314b2`).
-* **Current State**: `main` at `31314b2` (ahead of this OKF update); live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
+  * Added **Harborlight browser tab favicon** (`static/favicon.svg`, forest `#153c32` rounded square with three `#e0b984` bars), linked in `static/index.html` and `static/intake.html`, and added `/favicon.ico` route in `main.py` (`88d673a`).
+* **Current State**: `main` at `88d673a`; live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
 * **Next Steps**:
   1. Provision a dedicated `BYPASSRLS` backup role (or adapt `scripts/pg_backup.py` for Render managed Postgres) and complete the live `s3_backup.py` / `restore_s3_backup.py` drill.
   2. Configure off-host audit retention, operational alerting, and complete final privacy/security sign-off before onboarding real beneficiary data.
