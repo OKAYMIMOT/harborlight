@@ -1674,9 +1674,9 @@ table tbody tr:last-child td {
 .callout,
 .alert,
 .warning {
-  background: rgba(180, 83, 9, 0.26) !important;
-  border: 1px solid rgba(251, 191, 36, 0.45) !important;
-  color: #fef3c7 !important;
+  background: rgba(180, 83, 9, 0.12) !important;
+  border: 1px solid rgba(180, 83, 9, 0.35) !important;
+  color: #78350f !important;
   border-radius: 14px;
 }
 
@@ -1685,7 +1685,7 @@ table tbody tr:last-child td {
 .callout strong,
 .alert strong,
 .warning strong {
-  color: #ffffff !important;
+  color: #451a03 !important;
 }
 
 
@@ -1785,9 +1785,9 @@ button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
 #modal-close,
 .modal-head button,
 .modal-header button {
-  background: rgba(255, 255, 255, 0.1) !important;
-  color: #f7f4ef !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: rgba(212, 168, 106, 0.12) !important;
+  color: #1f2937 !important;
+  border: 1px solid rgba(180, 130, 70, 0.55) !important;
   width: 34px !important;
   height: 34px !important;
   padding: 0 !important;
@@ -1803,7 +1803,8 @@ button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
 #modal-close:hover,
 .modal-head button:hover,
 .modal-header button:hover {
-  background: rgba(255, 255, 255, 0.18) !important;
+  background: rgba(212, 168, 106, 0.28) !important;
+  color: #111827 !important;
 }
 
 .modal .panel {
@@ -1835,9 +1836,9 @@ dialog#modal {
 }
 
 dialog#modal button.close {
-  background: rgba(255, 255, 255, 0.1) !important;
-  color: #f7f4ef !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  background: rgba(212, 168, 106, 0.12) !important;
+  color: #1f2937 !important;
+  border: 1px solid rgba(180, 130, 70, 0.55) !important;
   width: 34px !important;
   height: 34px !important;
   padding: 0 !important;
@@ -1851,7 +1852,8 @@ dialog#modal button.close {
 }
 
 dialog#modal button.close:hover {
-  background: rgba(255, 255, 255, 0.2) !important;
+  background: rgba(212, 168, 106, 0.28) !important;
+  color: #111827 !important;
   transform: none !important;
 }
 
