@@ -6,7 +6,7 @@ tags: [harborlight, okf, log]
 status: active
 generated:
   by: antigravity-cli
-  at: 2026-12-09T14:27:00-08:00
+  at: 2026-12-09T16:33:00-08:00
 ---
 
 # Harborlight Session Log
@@ -21,7 +21,10 @@ generated:
   * Unified minimum password length to **8 characters** across `main.py` and `static/app.js` (`adf00c4`).
   * Fixed **Recipient email consent** checkbox alignment (`05a0cb0`), unified login/reset `Harborlight` `.brand-title` branding, added dark `<select>`/`<option>` styling + inline `#teamUserMsg` feedback (`fcc2dd0`), bumped `index.html` cache-busters (`ff1e61c`), and fixed `.auth-card input` / `:-webkit-autofill` contrast (`31314b2`).
   * Added **Harborlight browser tab favicon** (`static/favicon.svg`, forest `#153c32` rounded square with three `#e0b984` bars), linked in `static/index.html` and `static/intake.html`, and added `/favicon.ico` route in `main.py` (`88d673a`).
-* **Current State**: `main` at `88d673a`; live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
+  * Moved **Operations readiness** from **Impact reports** to **Privacy center** (`4fd4c27`) and fixed root-cause `content.innerHTML +=` listener wipeout in **Workspace access administration** (`b5b6d0e`) and **Communications** (`5df04ce`) using `content.insertAdjacentHTML("beforeend", ...)`.
+  * Redesigned Harborlight with the **Harborlight Editorial Light Theme** (`f083295`, `c282042`, `07d9cff`): warm alabaster canvas (`#f6f5f0`), crisp white `#ffffff` cards, Harborlight coastal-pine (`#1b493c`) accents, flush sidebar + full-width header, high-contrast light tables/pills, and white active nav icons.
+  * Allowed `https://api.qrserver.com` in `Content-Security-Policy` `img-src` (`8223307`) so **Walk-in QR / Kiosk** renders its QR code cleanly.
+* **Current State**: `main` at `5df04ce` (ahead of this OKF update); `py_compile`, `node --check`, `qa/auth_test.py`, and `qa/test_gemini_ai.py` all passing; live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
 * **Next Steps**:
   1. Provision a dedicated `BYPASSRLS` backup role (or adapt `scripts/pg_backup.py` for Render managed Postgres) and complete the live `s3_backup.py` / `restore_s3_backup.py` drill.
   2. Configure off-host audit retention, operational alerting, and complete final privacy/security sign-off before onboarding real beneficiary data.
