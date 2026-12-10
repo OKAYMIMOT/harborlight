@@ -538,7 +538,7 @@ def _apply_security_headers(response,path):
     response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
     response.headers["Cross-Origin-Opener-Policy"]="same-origin"
     response.headers["Cross-Origin-Resource-Policy"]="same-origin"
-    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; frame-ancestors 'none'"
     if APP_ENV=="production":
         response.headers["Strict-Transport-Security"]="max-age=31536000"
     if path.startswith("/api/"):
