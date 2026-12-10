@@ -2251,3 +2251,9 @@ tbody tr:hover, tbody tr:hover td {
   color: var(--ink) !important;
   border: 1px solid var(--border) !important;
 }
+
+.sidebar nav a.active .nav-icon,
+.sidebar nav a.active svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
