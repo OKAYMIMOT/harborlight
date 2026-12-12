@@ -14,7 +14,7 @@ def export_audit_ndjson(request: Request):
     if not m.AUTH_DISABLED and (not user or user.get("role") != "admin"):
         raise HTTPException(403, "Administrator access required.")
 
-    rows = m.query("SELECT * FROM audit_events ORDER BY id ASC")
+    rows = m.query("SELECT * FROM audit_log ORDER BY id ASC")
 
     def _gen():
         for row in rows:
