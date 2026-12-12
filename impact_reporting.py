@@ -28,9 +28,14 @@ def get_grant_summary():
         )
         or {"total": 0}
     )["total"]
-    low_stock = query(
-        "SELECT name, quantity, unit, reorder_level FROM inventory WHERE quantity <= reorder_level ORDER BY quantity ASC"
-    )
+    try:
+        low_stock = query(
+            "SELECT name, quantity, unit, reorder_level FROM inventory WHERE quantity <= reorder_level ORDER BY quantity ASC"
+        )
+    except Exception:
+        low_stock = query(
+            "SELECT name, quantity, unit FROM inventory WHERE quantity <= 5 ORDER BY quantity ASC"
+        )
     in_stock_count = (one("SELECT COUNT(*) AS cnt FROM inventory WHERE quantity > 0") or {"cnt": 0})["cnt"]
 
     warm_confirmed = 0
