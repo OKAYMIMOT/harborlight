@@ -12,15 +12,15 @@ class RawIntakeIn(BaseModel):
 
 
 _NEED_KEYWORDS = {
-    "Baby": ("formula", "diaper", "diapers", "infant", "baby", "wipes"),
-    "Food": ("food", "hungry", "groceries", "produce", "milk", "bread", "meal", "pantry"),
-    "Hygiene": ("hygiene", "soap", "toothpaste", "toothbrush", "shampoo", "sanitary", "pads"),
-    "Housing": ("rent", "eviction", "shelter", "housing", "hotel"),
-    "Utilities": ("electric", "electricity", "gas", "water", "utility", "heat"),
+    "Baby": ("formula", "diaper", "diapers", "infant", "baby", "wipes", "pañales", "bebe", "bebé", "fórmula"),
+    "Food": ("food", "hungry", "groceries", "produce", "milk", "bread", "meal", "pantry", "comida", "leche", "pan", "despensa", "hambre"),
+    "Hygiene": ("hygiene", "soap", "toothpaste", "toothbrush", "shampoo", "sanitary", "pads", "higiene", "jabón", "jabon", "pasta"),
+    "Housing": ("rent", "eviction", "shelter", "housing", "hotel", "renta", "desalojo", "vivienda"),
+    "Utilities": ("electric", "electricity", "gas", "water", "utility", "heat", "luz", "agua", "calefacción"),
 }
 
-_URGENT_KEYWORDS = ("urgent", "today", "tonight", "out of", "no food", "eviction", "shutoff", "emergency", "infant")
-_FLAG_KEYWORDS = ("allergy", "allergies", "gluten", "halal", "kosher", "vegan", "vegetarian", "diabetic", "lactose", "infant")
+_URGENT_KEYWORDS = ("urgent", "today", "tonight", "out of", "no food", "eviction", "shutoff", "emergency", "infant", "urgente", "hoy", "esta noche", "emergencia", "sin comida")
+_FLAG_KEYWORDS = ("allergy", "allergies", "gluten", "halal", "kosher", "vegan", "vegetarian", "diabetic", "lactose", "infant", "alergia", "alergias", "diabético", "lactosa")
 
 
 @router.post("/parse")

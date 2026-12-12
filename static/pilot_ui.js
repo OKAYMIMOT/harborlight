@@ -1,5 +1,31 @@
-/* Harborlight Pilot-in-a-Box, Smart Intake & Grant Impact UI Controls */
+/* Harborlight Pilot-in-a-Box, Smart Intake, Warm Handoff & Grant Impact UI
+ * Uses Harborlight's native #modal <dialog> and #toast for cohesive styling.
+ */
 (function () {
+  function showToast(msg) {
+    const t = document.getElementById("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._hlTimer);
+    t._hlTimer = setTimeout(() => t.classList.remove("show"), 3500);
+  }
+
+  function openStyledModal(title, bodyHtml, onMount) {
+    const dlg = document.getElementById("modal");
+    const box = document.getElementById("modal-content");
+    if (!dlg || !box) return;
+    box.innerHTML =
+      '<div style="padding:4px 2px 8px;">' +
+      '<h2 id="modal-title" style="margin:0 0 12px;font-family:\'Playfair Display\',serif;font-size:22px;color:#153c32;">' +
+      title +
+      "</h2>" +
+      bodyHtml +
+      "</div>";
+    if (typeof onMount === "function") onMount(box, () => dlg.close());
+    dlg.showModal();
+  }
+
   function initPilotBar() {
     if (document.getElementById("hl-pilot-bar")) return;
     const main = document.getElementById("content");
@@ -9,11 +35,11 @@
     bar.id = "hl-pilot-bar";
     bar.setAttribute("aria-label", "Pilot and Impact Tools");
     bar.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;margin:0 0 12px 0;background:#153c32;color:#fff;border-radius:10px;font-size:14px;";
+      "display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px;margin:0 0 16px 0;background:#153c32;color:#f6f3ec;border-radius:14px;font-size:14px;box-shadow:0 4px 14px rgba(21,60,50,0.12);";
 
     const label = document.createElement("strong");
-    label.textContent = "Pilot & Impact:";
-    label.style.marginRight = "6px";
+    label.textContent = "Pilot & Impact";
+    label.style.cssText = "margin-right:6px;letter-spacing:0.02em;font-weight:700;";
     bar.appendChild(label);
 
     function makeBtn(text, onClick) {
@@ -21,82 +47,162 @@
       btn.type = "button";
       btn.textContent = text;
       btn.style.cssText =
-        "min-height:40px;padding:6px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.35);background:#1f5748;color:#fff;cursor:pointer;font-weight:600;font-size:13px;";
+        "min-height:38px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:#c5a46d;color:#153c32;cursor:pointer;font-weight:700;font-size:13px;transition:filter 0.15s;";
+      btn.addEventListener("mouseenter", () => (btn.style.filter = "brightness(1.06)"));
+      btn.addEventListener("mouseleave", () => (btn.style.filter = "none"));
       btn.addEventListener("click", onClick);
       return btn;
     }
 
+    // 1. Load Pilot Data
     bar.appendChild(
       makeBtn("Load Pilot Data", async () => {
         try {
           const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin" });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Sign in first to seed pilot data.");
-          alert("Pilot data loaded! Inventory added: " + data.seeded.inventory + ", Requests added: " + data.seeded.requests);
-          window.location.reload();
-        } catch (err) {
-          alert(err.message);
-        }
-      })
-    );
-
-    bar.appendChild(
-      makeBtn("Quick Smart Intake", async () => {
-        const raw = prompt("Paste or dictate messy intake notes (e.g., 'Family of 4, urgent, needs produce and infant formula'):");
-        if (!raw || raw.trim().length < 3) return;
-        try {
-          const res = await fetch("/api/intake/parse", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ raw_text: raw.trim(), language: "en" }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Could not parse intake.");
-          const e = data.extracted;
-          alert(
-            "Staff Review Required:\n" +
-              "Need: " + e.primary_need + "\n" +
-              "Urgency: " + e.urgency + "\n" +
-              "Household Size: " + (e.household_size ?? "Unknown") + "\n" +
-              "Flags: " + (e.dietary_or_allergy_flags.join(", ") || "None") + "\n" +
-              "Missing: " + (data.missing_details.join(", ") || "None")
+          showToast(
+            "Pilot data loaded (" + data.seeded.inventory + " inventory, " + data.seeded.requests + " requests)."
           );
+          setTimeout(() => window.location.reload(), 900);
         } catch (err) {
-          alert(err.message);
+          showToast(err.message);
         }
       })
     );
 
+    // 2. Quick Smart Intake (Styled Modal)
     bar.appendChild(
-      makeBtn("Download Grant Impact CSV", () => {
+      makeBtn("Quick Smart Intake", () => {
+        openStyledModal(
+          "Quick Smart Intake",
+          '<p style="margin:0 0 10px;color:#4a5a54;font-size:14px;">Paste or dictate messy notes (English or Spanish). Staff review is always required before saving.</p>' +
+            '<textarea id="hl-intake-raw" rows="4" placeholder="e.g. Family of 4, urgent, needs produce and infant formula..." style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1px solid #cfd8d4;font-family:inherit;font-size:14px;margin-bottom:10px;"></textarea>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+            '<button type="button" id="hl-intake-run" style="padding:8px 16px;border-radius:999px;border:none;background:#153c32;color:#fff;font-weight:600;cursor:pointer;">Extract Fields</button>' +
+            "</div>" +
+            '<div id="hl-intake-out" style="margin-top:12px;"></div>',
+          (box) => {
+            box.querySelector("#hl-intake-run").addEventListener("click", async () => {
+              const raw = box.querySelector("#hl-intake-raw").value.trim();
+              const out = box.querySelector("#hl-intake-out");
+              if (raw.length < 3) {
+                out.innerHTML = '<p style="color:#a33;">Please enter at least 3 characters.</p>';
+                return;
+              }
+              const res = await fetch("/api/intake/parse", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ raw_text: raw, language: "auto" }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                out.innerHTML = '<p style="color:#a33;">' + (data.detail || "Parse failed") + "</p>";
+                return;
+              }
+              const e = data.extracted;
+              out.innerHTML =
+                '<div style="background:#f6f3ec;border:1px solid #dfd8c8;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;">' +
+                "<strong>Staff Review Summary</strong><br>" +
+                "Need: <strong>" + e.primary_need + "</strong> · Urgency: <strong>" + e.urgency + "</strong><br>" +
+                "Household Size: <strong>" + (e.household_size ?? "Not specified") + "</strong><br>" +
+                "Flags: " + (e.dietary_or_allergy_flags.join(", ") || "None") + "<br>" +
+                "Missing Details: " + (data.missing_details.join(", ") || "None") +
+                "</div>";
+            });
+          }
+        );
+      })
+    );
+
+    // 3. Warm Handoff Modal
+    bar.appendChild(
+      makeBtn("Warm Handoff", () => {
+        openStyledModal(
+          "Create Warm Handoff",
+          '<p style="margin:0 0 10px;color:#4a5a54;font-size:14px;">Generate a one-time, consent-scoped referral code for a partner organization.</p>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Request ID</label>' +
+            '<input id="hl-wh-rid" type="number" min="1" value="1" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #cfd8d4;margin-bottom:10px;">' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Partner Organization</label>' +
+            '<input id="hl-wh-partner" type="text" placeholder="e.g. St. Mary Community Pantry" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #cfd8d4;margin-bottom:10px;">' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;"><input id="hl-wh-consent" type="checkbox"> Beneficiary explicitly consented to this referral</label>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+            '<button type="button" id="hl-wh-submit" style="padding:8px 16px;border-radius:999px;border:none;background:#153c32;color:#fff;font-weight:600;cursor:pointer;">Generate Code</button>' +
+            "</div>" +
+            '<div id="hl-wh-out" style="margin-top:12px;"></div>',
+          (box) => {
+            box.querySelector("#hl-wh-submit").addEventListener("click", async () => {
+              const rid = parseInt(box.querySelector("#hl-wh-rid").value, 10);
+              const partner = box.querySelector("#hl-wh-partner").value.trim();
+              const consent = box.querySelector("#hl-wh-consent").checked;
+              const out = box.querySelector("#hl-wh-out");
+              const res = await fetch("/api/referrals/warm-handoff", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ request_id: rid, partner_name: partner, consent_confirmed: consent }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                out.innerHTML = '<p style="color:#a33;">' + (data.detail || "Could not create handoff.") + "</p>";
+                return;
+              }
+              out.innerHTML =
+                '<div style="background:#f6f3ec;border:1px solid #dfd8c8;border-radius:10px;padding:12px;font-size:13px;">' +
+                'Handoff Code: <strong style="font-size:15px;color:#153c32;">' + data.token + "</strong> (" + data.partner_name + ")" +
+                "</div>";
+            });
+          }
+        );
+      })
+    );
+
+    // 4. Download Grant Impact CSV
+    bar.appendChild(
+      makeBtn("Grant Impact CSV", () => {
         window.location.href = "/api/impact/grant-summary.csv";
       })
     );
 
+    // 5. Submit Pilot Feedback (Styled Modal)
     bar.appendChild(
-      makeBtn("Submit Pilot Feedback", async () => {
-        const workflow = prompt("Which workflow did you test? (e.g., Intake, Fulfillment, Grant Report)");
-        if (!workflow) return;
-        const scoreStr = prompt("Ease of use score (1-5):", "5");
-        const score = Math.min(5, Math.max(1, parseInt(scoreStr || "5", 10) || 5));
-        const notes = prompt("Any notes or time-saved observations?", "") || "";
-        try {
-          const res = await fetch("/api/pilot/feedback", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              reviewer_role: "Pilot Reviewer",
-              workflow_tested: workflow,
-              ease_score: score,
-              time_saved_minutes: 0,
-              notes: notes,
-            }),
-          });
-          if (!res.ok) throw new Error("Failed to save feedback.");
-          alert("Thank you! Pilot feedback recorded.");
-        } catch (err) {
-          alert(err.message);
-        }
+      makeBtn("Pilot Feedback", () => {
+        openStyledModal(
+          "Submit Pilot Feedback",
+          '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Workflow Tested</label>' +
+            '<input id="hl-fb-wf" type="text" placeholder="e.g. Smart Intake, Fulfillment, Grant Report" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #cfd8d4;margin-bottom:10px;">' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Ease of Use (1–5)</label>' +
+            '<select id="hl-fb-score" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cfd8d4;margin-bottom:10px;"><option value="5">5 — Very Easy</option><option value="4">4 — Easy</option><option value="3">3 — Okay</option><option value="2">2 — Hard</option><option value="1">1 — Blocked</option></select>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Notes / Time Saved</label>' +
+            '<textarea id="hl-fb-notes" rows="3" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #cfd8d4;margin-bottom:12px;"></textarea>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+            '<button type="button" id="hl-fb-submit" style="padding:8px 16px;border-radius:999px;border:none;background:#153c32;color:#fff;font-weight:600;cursor:pointer;">Save Feedback</button>' +
+            "</div>",
+          (box, close) => {
+            box.querySelector("#hl-fb-submit").addEventListener("click", async () => {
+              const wf = box.querySelector("#hl-fb-wf").value.trim();
+              if (wf.length < 2) return showToast("Enter the workflow you tested.");
+              const score = parseInt(box.querySelector("#hl-fb-score").value, 10) || 5;
+              const notes = box.querySelector("#hl-fb-notes").value.trim();
+              const res = await fetch("/api/pilot/feedback", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  reviewer_role: "Pilot Reviewer",
+                  workflow_tested: wf,
+                  ease_score: score,
+                  time_saved_minutes: 0,
+                  notes: notes,
+                }),
+              });
+              if (res.ok) {
+                close();
+                showToast("Thank you! Pilot feedback recorded.");
+              } else {
+                showToast("Could not save feedback.");
+              }
+            });
+          }
+        );
       })
     );
 

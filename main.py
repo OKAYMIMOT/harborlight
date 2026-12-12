@@ -1845,3 +1845,9 @@ app.include_router(smart_fulfillment_router)
 # Phase 4: Grant-ready impact reporting.
 from impact_reporting import router as impact_reporting_router
 app.include_router(impact_reporting_router)
+
+# PR #3 & #4: Opt-in SMS notifications & off-host audit NDJSON export.
+from sms_notifications import router as sms_notifications_router
+from audit_replication import router as audit_replication_router
+app.include_router(sms_notifications_router)
+app.include_router(audit_replication_router)
