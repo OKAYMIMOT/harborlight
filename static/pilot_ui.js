@@ -15,12 +15,19 @@
   }
 
   function showToast(msg) {
-    const t = document.getElementById("toast");
-    if (!t) return;
+    let t = document.getElementById("hl-pilot-toast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "hl-pilot-toast";
+      t.setAttribute("role", "status");
+      t.style.cssText =
+        "position:fixed;bottom:20px;right:20px;z-index:9999;background:#153c32;color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,0.22);max-width:360px;";
+      document.body.appendChild(t);
+    }
     t.textContent = msg;
-    t.classList.add("show");
+    t.style.display = "block";
     clearTimeout(t._hlTimer);
-    t._hlTimer = setTimeout(() => t.classList.remove("show"), 3500);
+    t._hlTimer = setTimeout(() => (t.style.display = "none"), 4000);
   }
 
   function openStyledModal(title, bodyHtml, onMount) {

@@ -46,25 +46,18 @@ def seed_pilot_sandbox(request: Request):
     seeded = {"inventory": 0, "requests": 0}
 
     sample_items = [
-        ("Fresh Produce Box (Perishable)", "Food", 18, "boxes", 5),
-        ("Shelf-Stable Milk", "Food", 42, "cartons", 12),
-        ("Infant Formula", "Baby", 6, "cans", 8),
-        ("Hygiene Kit", "Hygiene", 25, "kits", 10),
+        ("Fresh Produce Box (Perishable)", "Food", 18, "boxes", 5, "Cold Storage"),
+        ("Shelf-Stable Milk", "Food", 42, "cartons", 12, "Pantry"),
+        ("Infant Formula", "Baby", 6, "cans", 8, "Pantry"),
+        ("Hygiene Kit", "Hygiene", 25, "kits", 10, "Pantry"),
     ]
-    for name, cat, qty, unit, reorder in sample_items:
+    for name, cat, qty, unit, reorder, loc in sample_items:
         if not one("SELECT id FROM inventory WHERE name=?", (name,)):
-            try:
-                run(
-                    """INSERT INTO inventory(name,category,quantity,unit,reorder_level,created_at,updated_at)
-                       VALUES(?,?,?,?,?,?,?)""",
-                    (name, cat, qty, unit, reorder, now, now),
-                )
-            except Exception:
-                run(
-                    """INSERT INTO inventory(name,category,quantity,unit,created_at,updated_at)
-                       VALUES(?,?,?,?,?,?)""",
-                    (name, cat, qty, unit, now, now),
-                )
+            run(
+                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (name, cat, qty, unit, reorder, loc, now),
+            )
             seeded["inventory"] += 1
 
     sample_requests = [
