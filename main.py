@@ -1829,3 +1829,19 @@ def export_requests():
 # External resource coordination routes are isolated from the core API module.
 from resource_coordination import router as resource_coordination_router
 app.include_router(resource_coordination_router)
+
+# Pilot-in-a-Box sandbox, timing metrics, and feedback routes.
+from pilot_sandbox import router as pilot_sandbox_router
+app.include_router(pilot_sandbox_router)
+
+# Phase 2: Zero-friction structured intake parser.
+from smart_intake import router as smart_intake_router
+app.include_router(smart_intake_router)
+
+# Phase 3: Smart fulfillment bundling & warm-handoff referrals.
+from smart_fulfillment import router as smart_fulfillment_router
+app.include_router(smart_fulfillment_router)
+
+# Phase 4: Grant-ready impact reporting.
+from impact_reporting import router as impact_reporting_router
+app.include_router(impact_reporting_router)
