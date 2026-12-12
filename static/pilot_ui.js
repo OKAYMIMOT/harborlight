@@ -111,7 +111,8 @@
               }
               const res = await fetch("/api/intake/parse", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                headers: postHeaders(),
                 body: JSON.stringify({ raw_text: raw, language: "auto" }),
               });
               const data = await res.json();
@@ -157,7 +158,8 @@
               const out = box.querySelector("#hl-wh-out");
               const res = await fetch("/api/referrals/warm-handoff", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                headers: postHeaders(),
                 body: JSON.stringify({ request_id: rid, partner_name: partner, consent_confirmed: consent }),
               });
               const data = await res.json();
@@ -204,7 +206,8 @@
               const notes = box.querySelector("#hl-fb-notes").value.trim();
               const res = await fetch("/api/pilot/feedback", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                headers: postHeaders(),
                 body: JSON.stringify({
                   reviewer_role: "Pilot Reviewer",
                   workflow_tested: wf,

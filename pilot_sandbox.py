@@ -20,10 +20,11 @@ def _get_db_helpers():
 
 
 def _ensure_feedback_table():
-    _, _, run, _, _ = _get_db_helpers()
-    run(
-        """CREATE TABLE IF NOT EXISTS pilot_feedback (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import main as m
+    pk = "SERIAL PRIMARY KEY" if m.DATABASE_URL else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    m.run(
+        f"""CREATE TABLE IF NOT EXISTS pilot_feedback (
+            id {pk},
             reviewer_role TEXT NOT NULL,
             workflow_tested TEXT NOT NULL,
             ease_score INTEGER NOT NULL,

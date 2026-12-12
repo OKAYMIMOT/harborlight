@@ -18,10 +18,11 @@ def _get_db_helpers():
 
 
 def _ensure_handoff_table():
-    _, _, run, _ = _get_db_helpers()
-    run(
-        """CREATE TABLE IF NOT EXISTS warm_handoffs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import main as m
+    pk = "SERIAL PRIMARY KEY" if m.DATABASE_URL else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    m.run(
+        f"""CREATE TABLE IF NOT EXISTS warm_handoffs (
+            id {pk},
             token TEXT UNIQUE NOT NULL,
             request_id INTEGER NOT NULL,
             partner_name TEXT NOT NULL,
