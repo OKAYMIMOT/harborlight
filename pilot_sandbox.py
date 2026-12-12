@@ -53,11 +53,18 @@ def seed_pilot_sandbox(request: Request):
     ]
     for name, cat, qty, unit, reorder in sample_items:
         if not one("SELECT id FROM inventory WHERE name=?", (name,)):
-            run(
-                """INSERT INTO inventory(name,category,quantity,unit,reorder_level,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (name, cat, qty, unit, reorder, now, now),
-            )
+            try:
+                run(
+                    """INSERT INTO inventory(name,category,quantity,unit,reorder_level,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (name, cat, qty, unit, reorder, now, now),
+                )
+            except Exception:
+                run(
+                    """INSERT INTO inventory(name,category,quantity,unit,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?)""",
+                    (name, cat, qty, unit, now, now),
+                )
             seeded["inventory"] += 1
 
     sample_requests = [

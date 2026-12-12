@@ -2,6 +2,18 @@
  * Uses Harborlight's native #modal <dialog> and #toast for cohesive styling.
  */
 (function () {
+  function getCsrfToken() {
+    const m = document.cookie.match(/(?:^|;\s*)(?:hl_csrf|csrf_token)=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function postHeaders() {
+    const h = { "Content-Type": "application/json" };
+    const tok = getCsrfToken();
+    if (tok) h["X-CSRF-Token"] = tok;
+    return h;
+  }
+
   function showToast(msg) {
     const t = document.getElementById("toast");
     if (!t) return;
@@ -58,7 +70,7 @@
     bar.appendChild(
       makeBtn("Load Pilot Data", async () => {
         try {
-          const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin" });
+          const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin", headers: postHeaders() });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Sign in first to seed pilot data.");
           showToast(
