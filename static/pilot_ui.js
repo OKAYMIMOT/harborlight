@@ -117,17 +117,17 @@
               });
               const data = await res.json();
               if (!res.ok) {
-                out.innerHTML = '<p style="color:#a33;">' + (data.detail || "Parse failed") + "</p>";
+                out.innerHTML = '<p style="color:#a33;">' + esc(data.detail || "Parse failed") + "</p>";
                 return;
               }
               const e = data.extracted;
               out.innerHTML =
                 '<div style="background:#f6f3ec;border:1px solid #dfd8c8;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;">' +
                 "<strong>Staff Review Summary</strong><br>" +
-                "Need: <strong>" + e.primary_need + "</strong> · Urgency: <strong>" + e.urgency + "</strong><br>" +
-                "Household Size: <strong>" + (e.household_size ?? "Not specified") + "</strong><br>" +
-                "Flags: " + (e.dietary_or_allergy_flags.join(", ") || "None") + "<br>" +
-                "Missing Details: " + (data.missing_details.join(", ") || "None") +
+                "Need: <strong>" + esc(e.primary_need) + "</strong> · Urgency: <strong>" + esc(e.urgency) + "</strong><br>" +
+                "Household Size: <strong>" + esc(e.household_size ?? "Not specified") + "</strong><br>" +
+                "Flags: " + esc(e.dietary_or_allergy_flags.join(", ") || "None") + "<br>" +
+                "Missing Details: " + esc(data.missing_details.join(", ") || "None") +
                 "</div>";
             });
           }
@@ -164,12 +164,12 @@
               });
               const data = await res.json();
               if (!res.ok) {
-                out.innerHTML = '<p style="color:#a33;">' + (data.detail || "Could not create handoff.") + "</p>";
+                out.innerHTML = '<p style="color:#a33;">' + esc(data.detail || "Could not create handoff.") + "</p>";
                 return;
               }
               out.innerHTML =
                 '<div style="background:#f6f3ec;border:1px solid #dfd8c8;border-radius:10px;padding:12px;font-size:13px;">' +
-                'Handoff Code: <strong style="font-size:15px;color:#153c32;">' + data.token + "</strong> (" + data.partner_name + ")" +
+                'Handoff Code: <strong style="font-size:15px;color:#153c32;">' + esc(data.token) + "</strong> (" + esc(data.partner_name) + ")" +
                 "</div>";
             });
           }

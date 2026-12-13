@@ -78,9 +78,12 @@ def seed_pilot_sandbox(request: Request):
 
 
 @router.get("/metrics")
-def get_pilot_metrics():
+def get_pilot_metrics(request: Request):
     """Return intake-to-fulfillment timing and operational pilot metrics."""
-    query, one, _, _, _ = _get_db_helpers()
+    query, one, _, _, auth_disabled = _get_db_helpers()
+    user = getattr(request.state, "user", None)
+    if not auth_disabled and not user:
+        raise HTTPException(401, "Sign in before viewing pilot metrics.")
     total_row = one("SELECT COUNT(*) AS cnt FROM requests") or {"cnt": 0}
     fulfilled_rows = query(
         "SELECT created_at, updated_at FROM requests WHERE status IN ('Fulfilled','Completed')"
@@ -108,8 +111,12 @@ def get_pilot_metrics():
 
 
 @router.post("/feedback")
-def submit_pilot_feedback(payload: PilotFeedbackIn):
+def submit_pilot_feedback(payload: PilotFeedbackIn, request: Request):
     """Record structured pilot feedback from nonprofit staff or directors."""
+    _, _, _, _, auth_disabled = _get_db_helpers()
+    user = getattr(request.state, "user", None)
+    if not auth_disabled and not user:
+        raise HTTPException(401, "Sign in before submitting pilot feedback.")
     _ensure_feedback_table()
     _, _, run, stamp, _ = _get_db_helpers()
     now = stamp()
