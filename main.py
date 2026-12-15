@@ -1910,3 +1910,7 @@ app.include_router(modular_monolith_router)
 # PR 1.11: Evidence over optimism (anti-optimism claim validator & verification ledger).
 from evidence_verification import router as evidence_verification_router
 app.include_router(evidence_verification_router)
+
+# PR 1.13: Tenant ownership (explicit org_id governance, forced PostgreSQL RLS & role checks).
+from tenant_ownership import router as tenant_ownership_router
+app.include_router(tenant_ownership_router)
