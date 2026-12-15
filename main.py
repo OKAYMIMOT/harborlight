@@ -1875,6 +1875,26 @@ app.include_router(movingon_integration_router)
 app.include_router(resource_network_router)
 app.include_router(security_ops_router)
 
+# Phase 6 (PR 1.6): Intelligence engine, operational command center, and accessible UX.
+from intelligence_ux import router as intelligence_ux_router
+app.include_router(intelligence_ux_router)
+
 # Phase 3 (PR 1.3): Reusable platform architecture (memberships, org config, module registry).
 from platform_core import platform_router
 app.include_router(platform_router)
+
+# Phase 7 (PR 1.7): Production certification, SLO benchmarks, security gate, drills & operational sign-off.
+from production_certification import router as production_certification_router
+app.include_router(production_certification_router)
+
+# PR 1.8: Repository truth over assumptions (capability inventory & defects register).
+from repo_truth import router as repo_truth_router
+app.include_router(repo_truth_router)
+
+# PR 1.10: Security is part of correctness (log redaction, cross-tenant guard, invariants).
+from security_correctness import (
+    install_log_redaction,
+    router as security_correctness_router,
+)
+install_log_redaction()
+app.include_router(security_correctness_router)
