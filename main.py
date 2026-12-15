@@ -193,7 +193,11 @@ def init():
         CREATE TABLE IF NOT EXISTS referrals(id INTEGER PRIMARY KEY,request_id BIGINT NOT NULL,provider_id BIGINT NOT NULL,status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft','Sent','Accepted','Declined','Completed','Cancelled')),referral_method TEXT DEFAULT '',follow_up_at TEXT DEFAULT '',notes TEXT DEFAULT '',outcome_note TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,sent_at TEXT,responded_at TEXT,completed_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(provider_id) REFERENCES providers(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
 
         CREATE TABLE IF NOT EXISTS provider_followup_tasks(id INTEGER PRIMARY KEY,referral_id BIGINT NOT NULL,follow_up_at TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel IN ('Email','Phone','Portal','In person','Other')),status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled','Completed','Cancelled')),notes TEXT DEFAULT '',outcome TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,completed_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(referral_id) REFERENCES referrals(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
-        CREATE TABLE IF NOT EXISTS provider_communication_logs(id INTEGER PRIMARY KEY,referral_id BIGINT NOT NULL,message_id BIGINT NOT NULL,recipient_hash TEXT NOT NULL,created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(referral_id) REFERENCES referrals(id),FOREIGN KEY(message_id) REFERENCES messages(id),FOREIGN KEY(org_id) REFERENCES organizations(id));        """
+        CREATE TABLE IF NOT EXISTS provider_communication_logs(id INTEGER PRIMARY KEY,referral_id BIGINT NOT NULL,message_id BIGINT NOT NULL,recipient_hash TEXT NOT NULL,created_by TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(referral_id) REFERENCES referrals(id),FOREIGN KEY(message_id) REFERENCES messages(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS resource_assets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,tracking_mode TEXT NOT NULL DEFAULT 'lot' CHECK(tracking_mode IN ('lot','asset')),unit TEXT NOT NULL DEFAULT 'items',storage_location TEXT DEFAULT 'Warehouse',condition TEXT NOT NULL DEFAULT 'Good' CHECK(condition IN ('New','Good','Fair','Needs Repair')),expiration_date TEXT DEFAULT '',serial_number TEXT DEFAULT '',quantity_available INTEGER NOT NULL DEFAULT 0 CHECK(quantity_available>=0),quantity_reserved INTEGER NOT NULL DEFAULT 0 CHECK(quantity_reserved>=0),estimated_market_value NUMERIC(14,2) NOT NULL DEFAULT 0,contribution_value NUMERIC(14,2) NOT NULL DEFAULT 0,restrictions TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'Available' CHECK(status IN ('Available','Reserved','In Transit','Distributed','Reconciled')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS partner_organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,partner_org_slug TEXT NOT NULL,relationship_status TEXT NOT NULL DEFAULT 'Pending' CHECK(relationship_status IN ('Pending','Active','Suspended')),share_inventory_offers INTEGER NOT NULL DEFAULT 0,share_requests INTEGER NOT NULL DEFAULT 0,contact_email TEXT DEFAULT '',service_area TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(org_id,partner_org_slug),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS partner_transfers(id INTEGER PRIMARY KEY,partner_id BIGINT NOT NULL,asset_id BIGINT NOT NULL,direction TEXT NOT NULL CHECK(direction IN ('Offer','Request')),quantity INTEGER NOT NULL CHECK(quantity>0),status TEXT NOT NULL DEFAULT 'Proposed' CHECK(status IN ('Proposed','Approved','In Transit','Received','Declined','Cancelled')),notes TEXT DEFAULT '',approved_by TEXT DEFAULT '',approved_at TEXT,received_at TEXT,receipt_note TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(partner_id) REFERENCES partner_organizations(id),FOREIGN KEY(asset_id) REFERENCES resource_assets(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS logistics_deliveries(id INTEGER PRIMARY KEY,transfer_id BIGINT,request_id BIGINT,operation_type TEXT NOT NULL CHECK(operation_type IN ('Pickup','Delivery')),assigned_to TEXT DEFAULT '',scheduled_date TEXT NOT NULL,time_window TEXT DEFAULT '',address TEXT NOT NULL,manifest_json TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled','In Transit','Delivered','Failed','Rescheduled','Cancelled')),collection_evidence TEXT DEFAULT '',proof_of_delivery TEXT DEFAULT '',failure_reason TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(transfer_id) REFERENCES partner_transfers(id),FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));        """
         if DATABASE_URL:
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
             schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
@@ -231,7 +235,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs")
+        tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs","resource_assets","partner_organizations","partner_transfers","logistics_deliveries")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
@@ -332,6 +336,7 @@ def _verify_production_schema_and_role():
         "donors","donations","messages","users","sessions","audit_log","password_reset_tokens",
         "request_assessments","fulfillment_allocations","fulfillment_events","communication_consents",
         "message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs",
+        "resource_assets","partner_organizations","partner_transfers","logistics_deliveries",
     )
     runtime_privileges={
         "organizations":("SELECT",),
@@ -359,6 +364,10 @@ def _verify_production_schema_and_role():
         "referrals":("SELECT","INSERT","UPDATE"),
         "provider_followup_tasks":("SELECT","INSERT","UPDATE"),
         "provider_communication_logs":("SELECT","INSERT"),
+        "resource_assets":("SELECT","INSERT","UPDATE"),
+        "partner_organizations":("SELECT","INSERT","UPDATE"),
+        "partner_transfers":("SELECT","INSERT","UPDATE"),
+        "logistics_deliveries":("SELECT","INSERT","UPDATE"),
     }
     with connect() as c:
         role=c.execute("""SELECT current_user AS role,rolsuper,rolbypassrls,rolcreatedb,
@@ -550,7 +559,7 @@ def _apply_security_headers(response,path):
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm") and not path.startswith("/api/public/intake/"):
+    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
         try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -1849,5 +1858,13 @@ app.include_router(impact_reporting_router)
 # PR #3 & #4: Opt-in SMS notifications & off-host audit NDJSON export.
 from sms_notifications import router as sms_notifications_router
 from audit_replication import router as audit_replication_router
+from resource_network import router as resource_network_router
+from security_ops import router as security_ops_router
 app.include_router(sms_notifications_router)
 app.include_router(audit_replication_router)
+
+# Phase 4 (PR 1.4): MovingOn integration gateway, outbox/inbox, and donation lifecycle.
+from movingon_integration import router as movingon_integration_router
+app.include_router(movingon_integration_router)
+app.include_router(resource_network_router)
+app.include_router(security_ops_router)
