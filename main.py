@@ -281,6 +281,9 @@ def init():
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
+        from platform_core.memberships import ensure_platform_schema, backfill_user_memberships
+        ensure_platform_schema(c)
+        backfill_user_memberships(c)
         c.commit()
 if APP_ENV!="production":
     init()
@@ -562,28 +565,31 @@ async def security_auth_audit(request:Request,call_next):
     if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
         raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
         lookup_token=_auth_lookup.set(True)
-        try: session=one("SELECT s.*,u.email,u.role,u.active,u.org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+        try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
         finally: _auth_lookup.reset(lookup_token)
         now=time.time()
         if (not session or not session["active"] or session["expires"]<now
                 or session["session_version"]!=session["current_session_version"]
                 or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
             return _apply_security_headers(JSONResponse({"detail":"Authentication required"},401),path)
+        active_org_id=session["session_org_id"] or session["user_org_id"]
+        from platform_core.memberships import get_membership_role
+        active_role=get_membership_role(session["user_id"],active_org_id) or session["role"]
         if request.method in ("POST","PUT","PATCH","DELETE"):
             csrf=request.headers.get("X-CSRF-Token","")
             if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
                 return _apply_security_headers(JSONResponse({"detail":"CSRF validation failed"},403),path)
         mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
-        if MFA_REQUIRED_FOR_ADMINS and session["role"]=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
+        if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
             return _apply_security_headers(JSONResponse({
                 "detail":"Administrator multi-factor authentication enrollment is required.",
                 "mfa_enrollment_required":True,
             },403),path)
         if now-session["last_seen_at"]>300:
-            touch_ctx=_current_org_id.set(session["org_id"])
+            touch_ctx=_current_org_id.set(active_org_id)
             try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
             finally: _current_org_id.reset(touch_ctx)
-        user={"uid":session["user_id"],"email":session["email"],"role":session["role"],"org_id":session["org_id"]}; request.state.user=user
+        user={"uid":session["user_id"],"email":session["email"],"role":active_role,"org_id":active_org_id}; request.state.user=user
     ctx=_current_user_id.set(user["uid"] if user else None)
     org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
     try:
@@ -1868,3 +1874,7 @@ from movingon_integration import router as movingon_integration_router
 app.include_router(movingon_integration_router)
 app.include_router(resource_network_router)
 app.include_router(security_ops_router)
+
+# Phase 3 (PR 1.3): Reusable platform architecture (memberships, org config, module registry).
+from platform_core import platform_router
+app.include_router(platform_router)
