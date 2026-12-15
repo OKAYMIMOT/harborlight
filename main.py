@@ -1903,6 +1903,10 @@ app.include_router(security_correctness_router)
 from compatibility_preservation import router as compatibility_preservation_router
 app.include_router(compatibility_preservation_router)
 
+# PR 1.12: Modular monolith first (explicit module boundaries, acyclic dependency & service registry).
+from modular_monolith import router as modular_monolith_router
+app.include_router(modular_monolith_router)
+
 # PR 1.11: Evidence over optimism (anti-optimism claim validator & verification ledger).
 from evidence_verification import router as evidence_verification_router
 app.include_router(evidence_verification_router)
