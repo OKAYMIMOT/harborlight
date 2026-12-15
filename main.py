@@ -1914,3 +1914,7 @@ app.include_router(evidence_verification_router)
 # PR 1.13: Tenant ownership (explicit org_id governance, forced PostgreSQL RLS & role checks).
 from tenant_ownership import router as tenant_ownership_router
 app.include_router(tenant_ownership_router)
+
+# PR 1.14: Database changes (versioned migrations, no runtime DDL, restricted roles, constraints & PG parity).
+from database_changes import router as database_changes_router
+app.include_router(database_changes_router)
