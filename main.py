@@ -1918,3 +1918,11 @@ app.include_router(tenant_ownership_router)
 # PR 1.14: Database changes (versioned migrations, no runtime DDL, restricted roles, constraints & PG parity).
 from database_changes import router as database_changes_router
 app.include_router(database_changes_router)
+
+# PR 1.15: Integration design (signed versioned events, replay protection, idempotency, retry/DLQ, isolation).
+from integration_design import router as integration_design_router
+app.include_router(integration_design_router)
+
+# PR 1.16: Donation and inventory rules (intake-to-stock invariants, item lifecycle ledger & compliance audit).
+from donation_inventory_rules import router as donation_inventory_rules_router
+app.include_router(donation_inventory_rules_router)
