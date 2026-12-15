@@ -33,8 +33,12 @@ class S3Tests(unittest.TestCase):
   import sqlite3
   database=Path(self.tmp.name)/"fixture.sqlite"
   required=("organizations","requests","inventory","movements","people","shifts","donors","messages","users","sessions","audit_log")
-  with sqlite3.connect(database) as db:
+  db=sqlite3.connect(database)
+  try:
    for table in required:db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY)")
+   db.commit()
+  finally:
+   db.close()
   raw=database.read_bytes()
   metadata={"format":"harborlight-sqlite-backup","version":1,"database_sha256":hashlib.sha256(raw).hexdigest(),"database_bytes":len(raw)}
   payload=b"HARBORLIGHT-SQLITE-BACKUP-V1\n"+json.dumps(metadata,sort_keys=True).encode()+b"\n"+raw

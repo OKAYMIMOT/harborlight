@@ -60,7 +60,8 @@ def validate_encrypted_backup(path: Path):
         with tempfile.TemporaryDirectory(prefix="harborlight-s3-verify-") as tmp:
             sqlite_path=Path(tmp)/"backup.sqlite"
             sqlite_path.write_bytes(raw)
-            with sqlite3.connect(sqlite_path) as db:
+            db=sqlite3.connect(sqlite_path)
+            try:
                 check=db.execute("PRAGMA integrity_check").fetchone()
                 if not check or check[0]!="ok":
                     raise ValueError("Refusing S3 upload: SQLite integrity check failed.")
@@ -69,6 +70,8 @@ def validate_encrypted_backup(path: Path):
                 missing=required-tables
                 if missing:
                     raise ValueError("Refusing S3 upload: SQLite schema is incomplete; missing "+", ".join(sorted(missing)))
+            finally:
+                db.close()
     return {"format":backup_format,"decrypted_bytes":len(raw)}
 
 def upload_verified(path: Path, client, bucket: str, prefix: str, kms_key_arn: str):
