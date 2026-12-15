@@ -31,16 +31,22 @@ def cert_client(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTH_DISABLED", "true")
     monkeypatch.setenv("SEED_DEMO_DATA", "false")
 
+    saved_modules = {}
     for mod in list(sys.modules):
         if mod in {"main", "production_certification", "resource_network"}:
-            sys.modules.pop(mod, None)
+            saved_modules[mod] = sys.modules.pop(mod)
 
     import main as hl
 
     hl.init()
     client = TestClient(hl.app)
-    yield client
-    client.close()
+    try:
+        yield client
+    finally:
+        client.close()
+        for mod in ("main", "production_certification", "resource_network"):
+            sys.modules.pop(mod, None)
+        sys.modules.update(saved_modules)
 
 
 def test_pr35_full_system_integration_and_rollback(cert_client):

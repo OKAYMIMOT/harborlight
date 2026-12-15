@@ -29,9 +29,10 @@ def platform_env(monkeypatch):
     monkeypatch.setenv("ADMIN_EMAIL", "admin@harborlight.local")
     monkeypatch.setenv("ADMIN_PASSWORD", "AdminPass123!")
 
+    saved_modules = {}
     for mod in list(sys.modules):
         if mod == "main" or mod.startswith("platform_core"):
-            sys.modules.pop(mod, None)
+            saved_modules[mod] = sys.modules.pop(mod)
 
     import main as hl
     client = TestClient(hl.app)
@@ -45,9 +46,14 @@ def platform_env(monkeypatch):
     csrf = resp.json()["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
 
-    yield hl, client, headers
-
-    client.close()
+    try:
+        yield hl, client, headers
+    finally:
+        client.close()
+        for mod in list(sys.modules):
+            if mod == "main" or mod.startswith("platform_core"):
+                sys.modules.pop(mod, None)
+        sys.modules.update(saved_modules)
     tmp.cleanup()
 
 

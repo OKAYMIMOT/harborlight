@@ -38,18 +38,23 @@ def truth_env(monkeypatch):
     ):
         monkeypatch.delenv(env_key, raising=False)
 
+    saved_modules = {}
     for mod in list(sys.modules):
         if mod in ("main", "repo_truth"):
-            sys.modules.pop(mod, None)
+            saved_modules[mod] = sys.modules.pop(mod)
 
     import main as hl
 
     client = TestClient(hl.app)
-    yield hl, client
-
-    client.close()
-    gc.collect()
-    tmp.cleanup()
+    try:
+        yield hl, client
+    finally:
+        client.close()
+        for mod in ("main", "repo_truth"):
+            sys.modules.pop(mod, None)
+        sys.modules.update(saved_modules)
+        gc.collect()
+        tmp.cleanup()
 
 
 def _login_admin(client: TestClient) -> dict:
