@@ -146,25 +146,26 @@ def reserve_resource(asset_id: int, payload: dict):
     qty = _non_negative_int(payload, "quantity", 1)
     if qty <= 0:
         raise HTTPException(400, "quantity must be greater than zero.")
+    org_id = _org_id()
     with connect() as c:
-        asset = c.execute(
-            "SELECT * FROM resource_assets WHERE id=? AND org_id=?",
-            (asset_id, _org_id()),
-        ).fetchone()
-        if not asset:
-            raise HTTPException(404, "Resource asset not found.")
-        if asset["quantity_available"] < qty:
-            raise HTTPException(409, "Insufficient available quantity for reservation.")
-        new_avail = asset["quantity_available"] - qty
-        new_res = asset["quantity_reserved"] + qty
-        new_status = "Reserved" if new_avail == 0 else asset["status"]
-        c.execute(
+        cur = c.execute(
             """UPDATE resource_assets
-               SET quantity_available=?, quantity_reserved=?, status=?, updated_at=?
-               WHERE id=? AND org_id=?""",
-            (new_avail, new_res, new_status, stamp(), asset_id, _org_id()),
+               SET quantity_available = quantity_available - ?,
+                   quantity_reserved = quantity_reserved + ?,
+                   status = CASE WHEN quantity_available - ? = 0 THEN 'Reserved' ELSE status END,
+                   updated_at = ?
+               WHERE id = ? AND org_id = ? AND quantity_available >= ?""",
+            (qty, qty, qty, stamp(), asset_id, org_id, qty),
         )
-    return one("SELECT * FROM resource_assets WHERE id=? AND org_id=?", (asset_id, _org_id()))
+        if cur.rowcount == 0:
+            exists = c.execute(
+                "SELECT id FROM resource_assets WHERE id=? AND org_id=?",
+                (asset_id, org_id),
+            ).fetchone()
+            if not exists:
+                raise HTTPException(404, "Resource asset not found.")
+            raise HTTPException(409, "Insufficient available quantity for reservation.")
+    return one("SELECT * FROM resource_assets WHERE id=? AND org_id=?", (asset_id, org_id))
 
 
 @router.post("/resources/{asset_id}/reconcile")

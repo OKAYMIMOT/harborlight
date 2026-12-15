@@ -15,8 +15,13 @@ if str(ROOT) not in sys.path:
 @pytest.fixture()
 def client(monkeypatch, tmp_path):
     db_file = tmp_path / "harborlight_phase5_test.db"
-    monkeypatch.setenv("HARBORLIGHT_DB", str(db_file))
-    monkeypatch.setenv("HARBORLIGHT_AUTH_DISABLED", "1")
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("AUTH_DISABLED", "true")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    for mod in list(sys.modules):
+        if mod in {"main", "resource_network"}:
+            sys.modules.pop(mod, None)
     import main
     monkeypatch.setattr(main, "DB", str(db_file))
     monkeypatch.setattr(main, "AUTH_DISABLED", True)

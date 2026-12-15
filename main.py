@@ -1898,3 +1898,11 @@ from security_correctness import (
 )
 install_log_redaction()
 app.include_router(security_correctness_router)
+
+# PR 1.9: Preserve before replacing (API contract registry, schema guard, compatibility aliases).
+from compatibility_preservation import router as compatibility_preservation_router
+app.include_router(compatibility_preservation_router)
+
+# PR 1.11: Evidence over optimism (anti-optimism claim validator & verification ledger).
+from evidence_verification import router as evidence_verification_router
+app.include_router(evidence_verification_router)
