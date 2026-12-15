@@ -1926,3 +1926,7 @@ app.include_router(integration_design_router)
 # PR 1.16: Donation and inventory rules (intake-to-stock invariants, item lifecycle ledger & compliance audit).
 from donation_inventory_rules import router as donation_inventory_rules_router
 app.include_router(donation_inventory_rules_router)
+
+# PR 1.17: AI safety and reliability (action boundaries, schema validation, provenance, fallback & human approval).
+from ai_safety_reliability import router as ai_safety_reliability_router
+app.include_router(ai_safety_reliability_router)
