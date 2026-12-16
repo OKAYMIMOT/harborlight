@@ -1958,3 +1958,23 @@ app.include_router(assessment_case_workflow_router)
 # PR 1.5: 3.5 Donation receiving (lifecycle, partial/full/rejected inspection, traceable inventory posting, monetary ledger).
 from donation_receiving import router as donation_receiving_router
 app.include_router(donation_receiving_router)
+
+# PR 1.9: 3.9 Communications and consent (per-channel/purpose consent, staff-reviewed templates, AI guardrail, delivery & opt-out audit).
+from communications_consent import router as communications_consent_router
+app.include_router(communications_consent_router)
+
+# PR 1.8: 3.8 Referrals and partner network (partner directory, stale reminders, consent-gated referrals, confirmed service tracking).
+from referrals_partner_network import router as referrals_partner_network_router
+app.include_router(referrals_partner_network_router)
+
+# PR 1.10: 3.10 AI operations (bounded intake extraction, case summaries, transparent resource matching, permission-aware Q&A, shift briefs, prompt-injection defense & safe metadata logging).
+from ai_operations import router as ai_operations_router
+app.include_router(ai_operations_router)
+
+# PR 1.7: 3.7 Volunteer operations (profiles, skills/availability, shifts, assignments, attendance, hours, roster & PII controls).
+from volunteer_operations import router as volunteer_operations_router
+app.include_router(volunteer_operations_router)
+
+# PR 1.6: 3.6 Distribution and fulfillment (sessions, capacity, walk-ins, packages, reservations, idempotent fulfillment).
+from distribution_fulfillment import router as distribution_fulfillment_router
+app.include_router(distribution_fulfillment_router)
