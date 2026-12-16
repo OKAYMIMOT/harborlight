@@ -2130,5 +2130,18 @@ from backup_recovery import ui_router as backup_recovery_ui_router
 app.include_router(backup_recovery_router)
 app.include_router(backup_recovery_ui_router)
 
+# PR 1.32 (PR D5): Demo environment and resettable fictional dataset (Big Bear pantry seed, role-specific demo accounts, guarded reset, 5-step walkthrough & /demo UI).
+from demo_environment import router as demo_environment_router
+from demo_environment import ui_router as demo_environment_ui_router
+app.include_router(demo_environment_router)
+app.include_router(demo_environment_ui_router)
+
+# PR 1.33 (PR D6): Release candidate certification (commit SHA & gate tracking, evidence runs, docs/RELEASE_CANDIDATE_REPORT.md & /release-candidate UI).
+from release_candidate_certification import router as release_candidate_certification_router
+from release_candidate_certification import ui_router as release_candidate_certification_ui_router
+app.include_router(release_candidate_certification_router)
+app.include_router(release_candidate_certification_ui_router)
+
+
 
 
