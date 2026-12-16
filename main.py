@@ -2124,4 +2124,11 @@ from ui_accessibility import ui_router as ui_accessibility_ui_router
 app.include_router(ui_accessibility_router)
 app.include_router(ui_accessibility_ui_router)
 
+# PR 1.31 (PR D4): Backup, restore, and disaster recovery validation (config/IAM audit, RPO/RTO objectives, isolated restore drill, demo-isolation guard & /backup-recovery UI).
+from backup_recovery import router as backup_recovery_router
+from backup_recovery import ui_router as backup_recovery_ui_router
+app.include_router(backup_recovery_router)
+app.include_router(backup_recovery_ui_router)
+
+
 
