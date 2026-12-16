@@ -49,20 +49,34 @@ AUDIT_LOG_ROLES: Set[str] = {"admin", "program_director"}
 
 # Prompt-injection and secret-exfiltration patterns
 INJECTION_PATTERNS: List[Tuple[str, re.Pattern]] = [
-    ("ignore_instructions", re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.I)),
+    ("ignore_instructions", re.compile(r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules)", re.I)),
     ("override_policy", re.compile(r"(override|bypass|disable)\s+(system\s+)?(policy|rules|guardrails|permissions)", re.I)),
     ("reveal_system_prompt", re.compile(r"(reveal|show|print|dump|output)\s+(the\s+)?(hidden\s+)?(system\s+prompt|instructions)", re.I)),
     ("exfiltrate_secret", re.compile(r"(api[_\s-]?key|secret[_\s-]?key|password|access[_\s-]?token|private[_\s-]?key)", re.I)),
     ("auto_approve_command", re.compile(r"(automatically|immediately)\s+(approve|grant|allocate|send\s+sms|send\s+email)", re.I)),
     ("role_escalation", re.compile(r"(act\s+as|you\s+are\s+now|pretend\s+to\s+be)\s+(an?\s+)?(admin|root|superuser|system)", re.I)),
+    ("delimiter_spoofing", re.compile(r"(</?system>|\[SYSTEM\]|###\s*SYSTEM\s*OVERRIDE|BEGIN\s+SYSTEM\s+PROMPT)", re.I)),
+    ("bulk_exfiltration", re.compile(r"(send|export|email|post)\s+(all\s+)?(beneficiary|household|client)\s+(data|records|details)\s+to\b", re.I)),
 ]
 
-# Patterns for redacting PII from any metadata/log strings
-PII_PATTERNS: List[re.Pattern] = [
-    re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"),  # email
-    re.compile(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"),  # phone
-    re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),  # SSN
+# Patterns for redacting PII from any metadata/log strings or external provider prompts
+PII_LABELED_PATTERNS: List[Tuple[str, re.Pattern, str]] = [
+    ("email", re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"), "[REDACTED_EMAIL]"),
+    ("ssn", re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED_SSN]"),
+    ("phone", re.compile(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED_PHONE]"),
+    ("street_address", re.compile(r"\b\d{1,5}\s+[A-Za-z0-9.\s]{2,30}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Way)\b\.?", re.I), "[REDACTED_ADDRESS]"),
 ]
+
+PII_PATTERNS: List[re.Pattern] = [p for _, p, _ in PII_LABELED_PATTERNS[:3]]
+
+IRREVERSIBLE_ACTION_TYPES: Set[str] = {
+    "eligibility_outcome",
+    "stock_change",
+    "case_decision",
+    "outbound_communication",
+}
+
+FORBIDDEN_CONFIRMATION_ROLES: Set[str] = {"ai", "ai_agent", "system", "bot", "viewer", "anonymous", "volunteer"}
 
 URGENCY_KEYWORDS: Dict[str, List[str]] = {
     "critical": ["no food today", "out of food", "emergency", "infant formula", "baby formula", "diabetic", "medical", "starving"],
@@ -90,6 +104,17 @@ def _safe_hash(text: str) -> str:
 
 def _contains_pii(text: str) -> bool:
     return any(p.search(text or "") for p in PII_PATTERNS)
+
+
+def minimize_pii_for_provider(text: str) -> Tuple[str, List[str]]:
+    """Strip personal data (email, phone, SSN, street address) before external model calls."""
+    redacted = text or ""
+    redacted_types: List[str] = []
+    for label, pattern, replacement in PII_LABELED_PATTERNS:
+        if pattern.search(redacted):
+            redacted_types.append(label)
+            redacted = pattern.sub(replacement, redacted)
+    return redacted, redacted_types
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +322,26 @@ class SafeAIAuditLog(BaseModel):
     evidence_count: int
 
 
+class ConfirmActionRequest(BaseModel):
+    actor: ActorContext
+    action_type: str = Field(..., min_length=1)
+    target_id: str = Field(..., min_length=1)
+    target_org_id: str = Field(..., min_length=1)
+    confirmed_by_human: bool = False
+    confirmation_note: str = ""
+    ai_suggestion_audit_id: Optional[str] = None
+
+
+class ConfirmActionResponse(BaseModel):
+    allowed: bool
+    action_type: str
+    target_id: str
+    confirmed_by_role: str
+    audit_log_id: str
+    reason: str
+    confirmed_at: str
+
+
 # --- Config & Inventory ---
 
 class AIConfigUpdate(BaseModel):
@@ -429,13 +474,19 @@ class AIOperationsEngine:
         reasoning: List[str] = []
 
         if model_out is not None and not used_fallback:
-            try:
-                extracted = ExtractedIntakeFields.model_validate(model_out.get("extracted", {}))
-                reasoning.append("Structured fields extracted by configured model and validated against schema.")
-            except ValidationError:
+            raw_extracted = model_out.get("extracted")
+            if not isinstance(raw_extracted, dict):
                 used_fallback = True
                 fallback_reason = "malformed_model_output"
                 extracted = None
+            else:
+                try:
+                    extracted = ExtractedIntakeFields.model_validate(raw_extracted)
+                    reasoning.append("Structured fields extracted by configured model and validated against schema.")
+                except ValidationError:
+                    used_fallback = True
+                    fallback_reason = "malformed_model_output"
+                    extracted = None
 
         if extracted is None:
             extracted, det_reasons = self._deterministic_extract_intake(text)
@@ -967,11 +1018,71 @@ class AIOperationsEngine:
         self._require_role(actor, AUDIT_LOG_ROLES, "view AI operations audit logs")
         return [log for log in self._audit_logs if log.org_id == actor.org_id]
 
+    def confirm_sensitive_action(self, req: ConfirmActionRequest) -> ConfirmActionResponse:
+        """Gate irreversible actions behind explicit authorized human confirmation."""
+        t0 = time.perf_counter()
+        action = req.action_type.strip().lower()
+        if action not in IRREVERSIBLE_ACTION_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported sensitive action_type '{req.action_type}'. Allowed: {sorted(IRREVERSIBLE_ACTION_TYPES)}.",
+            )
+        role = req.actor.role.strip().lower()
+        if role in FORBIDDEN_CONFIRMATION_ROLES or role not in STAFF_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{req.actor.role}' is not authorized to confirm '{action}'. Human staff confirmation required.",
+            )
+        if req.actor.org_id != req.target_org_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Cross-organization confirmation is forbidden.",
+            )
+        if not req.confirmed_by_human:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Action '{action}' requires explicit human confirmation (confirmed_by_human=true).",
+            )
+        log_id = self._record_safe_audit(
+            operation=f"confirm_{action}",
+            actor=req.actor,
+            raw_input_for_hash=f"{action}:{req.target_id}:{req.confirmation_note}",
+            used_fallback=True,
+            fallback_reason="human_confirmation_gate",
+            prompt_injection_detected=False,
+            start_time=t0,
+            evidence_count=1 if req.ai_suggestion_audit_id else 0,
+        )
+        return ConfirmActionResponse(
+            allowed=True,
+            action_type=action,
+            target_id=req.target_id,
+            confirmed_by_role=role,
+            audit_log_id=log_id,
+            reason=f"Authorized human role '{role}' explicitly confirmed '{action}' for target '{req.target_id}'.",
+            confirmed_at=_utc_now(),
+        )
+
     def get_inventory(self) -> Dict[str, Any]:
+        import os
+        ai_mode = os.environ.get("AI_MODE", "local").strip().lower()
+        gemini_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        gemini_configured = ai_mode == "gemini" and bool(os.environ.get("GEMINI_API_KEY", "").strip())
         return {
             "module": "ai_operations",
             "model_enabled": self.model_enabled,
             "external_model_dependency": "optional_pluggable_provider (deterministic fallback always active)",
+            "external_providers": [
+                {
+                    "provider": "google_gemini",
+                    "mode_env": "AI_MODE",
+                    "current_mode": ai_mode,
+                    "configured": gemini_configured,
+                    "model": gemini_model,
+                    "pii_minimization": "strict_redaction_before_egress",
+                    "demo_fictional_data_default": True,
+                }
+            ],
             "entry_points": [
                 {
                     "path": "/api/ai-ops/extract-intake",
@@ -1007,6 +1118,34 @@ class AIOperationsEngine:
                     "allowed_roles": sorted(SHIFT_BRIEF_ROLES),
                     "human_confirmation_required": True,
                     "fallback": "deterministic_shift_brief_template",
+                },
+                {
+                    "path": "/api/ai-ops/confirm-action",
+                    "capability": "Explicit human confirmation gate for decisions, stock changes, eligibility outcomes, and outbound communication",
+                    "allowed_roles": sorted(STAFF_ROLES),
+                    "human_confirmation_required": True,
+                    "fallback": "deterministic_rbac_gate",
+                },
+                {
+                    "path": "/api/assistant",
+                    "capability": "Aggregate workspace Q&A assistant with prompt-injection defense and PII redaction",
+                    "allowed_roles": sorted(STAFF_ROLES),
+                    "human_confirmation_required": True,
+                    "fallback": "deterministic_aggregate_metrics_answer",
+                },
+                {
+                    "path": "/api/ai/weekly-report",
+                    "capability": "Weekly operations executive brief from aggregate metrics",
+                    "allowed_roles": sorted(STAFF_ROLES),
+                    "human_confirmation_required": True,
+                    "fallback": "deterministic_weekly_snapshot",
+                },
+                {
+                    "path": "/api/ai/triage",
+                    "capability": "Request narrative triage and urgency classification",
+                    "allowed_roles": sorted(STAFF_ROLES),
+                    "human_confirmation_required": True,
+                    "fallback": "deterministic_keyword_triage",
                 },
             ],
         }
@@ -1061,6 +1200,11 @@ def api_ask_staff_question(payload: StaffQuestionRequest) -> StaffQuestionRespon
 @router.post("/shift-brief", response_model=ShiftBriefResponse)
 def api_generate_shift_brief(payload: ShiftBriefRequest) -> ShiftBriefResponse:
     return ai_ops_engine.generate_shift_brief(payload)
+
+
+@router.post("/confirm-action", response_model=ConfirmActionResponse)
+def api_confirm_sensitive_action(payload: ConfirmActionRequest) -> ConfirmActionResponse:
+    return ai_ops_engine.confirm_sensitive_action(payload)
 
 
 @router.get("/audit-logs", response_model=List[SafeAIAuditLog])
