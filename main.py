@@ -2043,9 +2043,11 @@ from distribution_fulfillment import ui_router as distribution_fulfillment_ui_ro
 app.include_router(distribution_fulfillment_router)
 app.include_router(distribution_fulfillment_ui_router)
 
-# PR 1.11: 3.11 Reporting and director dashboard (documented metrics, timezone/date filters, reconciliation & role-gated exports).
+# PR 1.11 & PR 1.26 (PR C2): Director dashboard and operational reports (documented metrics, timezone/date filters, volunteer coverage, reconciliation, role-gated exports & /director-dashboard UI).
 from director_reporting import router as director_reporting_router
+from director_reporting import ui_router as director_reporting_ui_router
 app.include_router(director_reporting_router)
+app.include_router(director_reporting_ui_router)
 
 # PR 1.13: Mandatory first actions (baseline git/doc/CI inspection, capability matrix, Bandit B310 check & audit report).
 from mandatory_first_actions import router as mandatory_first_actions_router

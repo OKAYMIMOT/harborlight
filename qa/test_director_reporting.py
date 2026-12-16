@@ -325,3 +325,69 @@ def test_role_based_access_and_pii_minimized_exports(auth_client: TestClient):
     assert "555-867-5309" not in r_csv.text
     assert "secret.pii@example.org" not in r_csv.text
     assert "households_served" in r_csv.text
+
+
+def test_volunteer_coverage_and_reconcile_endpoint(client: TestClient):
+    org_id = m.DEFAULT_ORG_ID
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    t_now = now.isoformat().replace("+00:00", "Z")
+    shift_date = now.strftime("%Y-%m-%d")
+
+    with m.connect() as c:
+        c.execute(
+            "INSERT INTO requests(ref,name,household,need,status,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",
+            ("REQ-REC", "Reconcile Family", 3, "Groceries", "New", t_now, t_now, org_id),
+        )
+        c.execute(
+            "INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",
+            ("Rice", "Grains", 25, "bags", 5, "Main", t_now, org_id),
+        )
+        c.execute("INSERT INTO people(name,role,org_id) VALUES('Vol A','Volunteer',?)", (org_id,))
+        p1 = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        c.execute("INSERT INTO people(name,role,org_id) VALUES('Vol B','Volunteer',?)", (org_id,))
+        p2 = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        c.execute(
+            "INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,status,capacity,org_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (p1, "Afternoon Pantry", shift_date, "13:00", "16:00", "Main", "Scheduled", 4, org_id),
+        )
+        s_id = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        c.execute(
+            "INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,created_at,org_id) VALUES(?,?,?,?,?)",
+            (s_id, p1, "Confirmed", t_now, org_id),
+        )
+        c.execute(
+            "INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,created_at,org_id) VALUES(?,?,?,?,?)",
+            (s_id, p2, "Cancelled", t_now, org_id),
+        )
+
+    dash = client.get("/api/director-reporting/dashboard", params={"tz": "UTC"})
+    assert dash.status_code == 200
+    vols = dash.json()["volunteers"]
+    assert vols["total_capacity"] == 4
+    assert vols["filled_slots"] == 1  # Cancelled excluded
+    assert vols["coverage_rate_pct"] == 25.0
+
+    rec = client.get("/api/director-reporting/reconcile", params={"tz": "UTC"})
+    assert rec.status_code == 200, rec.text
+    rec_data = rec.json()
+    assert rec_data["reconciled"] is True
+    assert all(chk["matches"] is True for chk in rec_data["checks"])
+
+    defs = client.get("/api/director-reporting/metric-definitions").json()
+    keys = {d["key"] for d in defs["definitions"]}
+    assert "volunteers.coverage_rate_pct" in keys
+    assert "requests.avg_open_age_hours" in keys
+
+
+def test_director_dashboard_ui_view(client: TestClient):
+    r = client.get("/director-dashboard")
+    assert r.status_code == 200, r.text
+    assert "text/html" in r.headers["content-type"]
+    body = r.text
+    assert "Director Dashboard" in body
+    assert "Skip to main content" in body
+    assert 'aria-live="polite"' in body
+    assert "/api/director-reporting/export.csv" in body
+    assert "/api/director-reporting/export.json" in body
+    assert 'id="tz-select"' in body

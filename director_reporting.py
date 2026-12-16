@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 try:
     from zoneinfo import ZoneInfo
@@ -32,6 +32,7 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
 router = APIRouter(prefix="/api/director-reporting", tags=["director-reporting"])
+ui_router = APIRouter(tags=["director-reporting-ui"])
 
 DASHBOARD_ROLES = frozenset({"admin", "director", "coordinator", "Admin", "Director", "Coordinator"})
 EXPORT_ROLES = frozenset({"admin", "director", "Admin", "Director"})
@@ -180,6 +181,15 @@ METRIC_DEFINITIONS: List[Dict[str, str]] = [
         "unit": "donations",
     },
     {
+        "key": "requests.avg_open_age_hours",
+        "label": "Average Open Request Age",
+        "entity": "requests",
+        "definition": "Mean elapsed hours since creation for all currently unresolved/open requests as of the period end.",
+        "formula": "AVG((ref_now - created_at) in hours) WHERE status IN OPEN_REQUEST_STATUSES",
+        "denominator": "requests.unresolved_count",
+        "unit": "hours",
+    },
+    {
         "key": "volunteers.hours_logged",
         "label": "Volunteer Hours Logged",
         "entity": "volunteers",
@@ -187,6 +197,15 @@ METRIC_DEFINITIONS: List[Dict[str, str]] = [
         "formula": "SUM((check_out_at - check_in_at) in hours) for assignments in period",
         "denominator": "volunteers.shifts_count",
         "unit": "hours",
+    },
+    {
+        "key": "volunteers.coverage_rate_pct",
+        "label": "Volunteer Shift Coverage Rate",
+        "entity": "volunteers",
+        "definition": "Percentage of planned volunteer shift capacity filled by active or completed shift assignments in the period.",
+        "formula": "(filled_slots / total_capacity) * 100 across shifts in period (capped at 100.0%)",
+        "denominator": "volunteers.total_capacity",
+        "unit": "percent",
     },
     {
         "key": "referrals.confirmed_service_count",
@@ -561,13 +580,23 @@ def compute_director_dashboard(
     ]
     attendance_breakdown: Dict[str, int] = {}
     volunteer_hours = 0.0
+    filled_slots = 0
     for a in period_assignments:
         st = str(a.get("status") or "Unknown")
         attendance_breakdown[st] = attendance_breakdown.get(st, 0) + 1
+        if st not in ("Cancelled", "Canceled", "No-Show", "No Show", "Declined"):
+            filled_slots += 1
         cin = _parse_iso_dt(a.get("check_in_at"))
         cout = _parse_iso_dt(a.get("check_out_at"))
         if cin and cout and cout > cin:
             volunteer_hours += (cout - cin).total_seconds() / 3600.0
+
+    total_shift_capacity = sum(max(0, int(s.get("capacity") or 0)) for s in period_shifts)
+    coverage_rate_pct = (
+        round(min(100.0, (filled_slots / total_shift_capacity) * 100.0), 1)
+        if total_shift_capacity > 0
+        else 0.0
+    )
 
     # 6. Referrals & Outcomes
     core_referrals = _safe_query(
@@ -682,6 +711,9 @@ def compute_director_dashboard(
         "volunteers": {
             "shifts_count": len(period_shifts),
             "assignments_count": len(period_assignments),
+            "total_capacity": total_shift_capacity,
+            "filled_slots": filled_slots,
+            "coverage_rate_pct": coverage_rate_pct,
             "attendance_breakdown": attendance_breakdown,
             "hours_logged": round(volunteer_hours, 2),
         },
@@ -786,3 +818,241 @@ def export_director_report_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+@router.get("/reconcile")
+def reconcile_director_dashboard(
+    request: Request,
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    tz: str = Query(default="UTC"),
+):
+    """Reconcile director dashboard totals against underlying source records."""
+    _require_role(request, allowed_roles=DASHBOARD_ROLES, action_label="reconcile director dashboard")
+    org_id = _org_id(request)
+    report = compute_director_dashboard(org_id=org_id, start_date=start_date, end_date=end_date, tz_name=tz)
+    period = _resolve_period(start_date, end_date, tz)
+    start_dt, end_dt = period["_start_dt"], period["_end_dt"]
+
+    src_requests = [
+        r
+        for r in _safe_query("SELECT id, status, created_at FROM requests WHERE org_id = ?", (org_id,))
+        if _in_period(r.get("created_at"), start_dt, end_dt)
+    ]
+    src_inv = _safe_query("SELECT id, quantity FROM inventory WHERE org_id = ?", (org_id,))
+    src_donations = [
+        d
+        for d in _safe_query("SELECT id, received_at FROM donations WHERE org_id = ?", (org_id,))
+        if _in_period(d.get("received_at"), start_dt, end_dt)
+    ]
+    src_shifts = [
+        s
+        for s in _safe_query("SELECT id, shift_date, capacity FROM shifts WHERE org_id = ?", (org_id,))
+        if _in_period(s.get("shift_date"), start_dt, end_dt)
+    ]
+
+    checks = [
+        {
+            "metric": "requests.total_in_period",
+            "dashboard_value": report["requests"]["total_in_period"],
+            "source_value": len(src_requests),
+            "matches": report["requests"]["total_in_period"] == len(src_requests),
+        },
+        {
+            "metric": "inventory.on_hand_units",
+            "dashboard_value": report["inventory"]["on_hand_units"],
+            "source_value": sum(int(i.get("quantity") or 0) for i in src_inv),
+            "matches": report["inventory"]["on_hand_units"] == sum(int(i.get("quantity") or 0) for i in src_inv),
+        },
+        {
+            "metric": "donations.total_count",
+            "dashboard_value": report["donations"]["total_count"],
+            "source_value": len(src_donations),
+            "matches": report["donations"]["total_count"] == len(src_donations),
+        },
+        {
+            "metric": "volunteers.shifts_count",
+            "dashboard_value": report["volunteers"]["shifts_count"],
+            "source_value": len(src_shifts),
+            "matches": report["volunteers"]["shifts_count"] == len(src_shifts),
+        },
+    ]
+    return {
+        "reconciled": all(c["matches"] for c in checks),
+        "period": report["period"],
+        "checks": checks,
+    }
+
+
+@ui_router.get("/director-dashboard", response_class=HTMLResponse)
+def director_dashboard_ui():
+    """Accessible Director Dashboard & Operational Reports workspace (PR 1.26 / PR C2)."""
+    html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harborlight — Director Dashboard & Operational Reports</title>
+  <style>
+    :root {
+      --bg: #F8FAFC; --surface: #FFFFFF; --ink: #0F172A; --muted: #475569;
+      --border: #E2E8F0; --primary: #0F4C81; --green-bg: #DCFCE7; --green-ink: #166534;
+      --amber-bg: #FEF3C7; --amber-ink: #92400E; --red-bg: #FEE2E2; --red-ink: #991B1B;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+    .skip-link { position: absolute; left: -9999px; top: 0; background: var(--primary); color: #fff; padding: 8px 12px; z-index: 100; }
+    .skip-link:focus { left: 8px; top: 8px; }
+    header { background: var(--primary); color: #fff; padding: 16px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header nav a { color: #E2E8F0; text-decoration: none; margin-left: 16px; font-size: 0.9rem; }
+    header nav a:hover, header nav a:focus { color: #fff; text-decoration: underline; }
+    main { max-width: 1200px; margin: 24px auto; padding: 0 20px 40px; }
+    .toolbar { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 20px; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+    .field input, .field select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.9rem; color: var(--ink); background: #fff; }
+    .btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--primary); background: var(--primary); color: #fff; font-size: 0.9rem; cursor: pointer; text-decoration: none; display: inline-block; }
+    .btn.secondary { background: #fff; color: var(--primary); }
+    .status-bar { font-size: 0.9rem; color: var(--muted); margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+    .card h2, .card h3 { margin: 0 0 8px; font-size: 0.95rem; color: var(--muted); font-weight: 600; }
+    .kpi { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .pill.ok { background: var(--green-bg); color: var(--green-ink); }
+    .pill.warn { background: var(--amber-bg); color: var(--amber-ink); }
+    .pill.alert { background: var(--red-bg); color: var(--red-ink); }
+    section { margin-bottom: 24px; }
+    table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    th { background: #F1F5F9; color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header>
+    <div>
+      <h1>Director Dashboard &amp; Operational Reports</h1>
+      <div style="font-size:0.85rem;opacity:0.9;">Documented metrics, entity separation, timezone-aware reporting &amp; role-gated exports</div>
+    </div>
+    <nav aria-label="Primary navigation">
+      <a href="/">Operations Home</a>
+      <a href="/food-inventory">Inventory</a>
+      <a href="/food-safety">Food Safety</a>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <form class="toolbar" id="filter-form" aria-label="Report period filters">
+      <div class="field">
+        <label for="start-date">Start Date</label>
+        <input id="start-date" name="start_date" type="date" />
+      </div>
+      <div class="field">
+        <label for="end-date">End Date</label>
+        <input id="end-date" name="end_date" type="date" />
+      </div>
+      <div class="field">
+        <label for="tz-select">Timezone</label>
+        <select id="tz-select" name="tz">
+          <option value="UTC">UTC</option>
+          <option value="America/Los_Angeles">America/Los_Angeles</option>
+          <option value="America/Denver">America/Denver</option>
+          <option value="America/Chicago">America/Chicago</option>
+          <option value="America/New_York">America/New_York</option>
+          <option value="-08:00">-08:00 (PST)</option>
+          <option value="-07:00">-07:00 (PDT)</option>
+        </select>
+      </div>
+      <button class="btn" type="submit">Apply Filters</button>
+      <a class="btn secondary" id="export-csv-link" href="/api/director-reporting/export.csv">Export CSV</a>
+      <a class="btn secondary" id="export-json-link" href="/api/director-reporting/export.json">Export JSON</a>
+    </form>
+
+    <div id="status-live" class="status-bar" role="status" aria-live="polite">Loading director operational report...</div>
+
+    <section aria-labelledby="entity-heading">
+      <h2 id="entity-heading" style="font-size:1.05rem;margin:0 0 10px;">Entity Separation Summary (Requests vs Households vs People vs Visits vs Distributions)</h2>
+      <div class="grid" id="entity-cards"></div>
+    </section>
+
+    <section aria-labelledby="ops-heading">
+      <h2 id="ops-heading" style="font-size:1.05rem;margin:0 0 10px;">Operational Pillars</h2>
+      <div class="grid" id="ops-cards"></div>
+    </section>
+
+    <section aria-labelledby="defs-heading">
+      <h2 id="defs-heading" style="font-size:1.05rem;margin:0 0 10px;">Documented Metric Definitions</h2>
+      <table>
+        <thead>
+          <tr><th>Metric</th><th>Entity</th><th>Formula</th><th>Denominator</th><th>Unit</th></tr>
+        </thead>
+        <tbody id="defs-body">
+          <tr><td colspan="5">Loading metric definitions...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    function buildParams() {
+      const p = new URLSearchParams();
+      const s = document.getElementById('start-date').value;
+      const e = document.getElementById('end-date').value;
+      const tz = document.getElementById('tz-select').value;
+      if (s) p.set('start_date', s);
+      if (e) p.set('end_date', e);
+      if (tz) p.set('tz', tz);
+      return p.toString();
+    }
+    async function loadDashboard() {
+      const qs = buildParams();
+      document.getElementById('export-csv-link').href = '/api/director-reporting/export.csv' + (qs ? '?' + qs : '');
+      document.getElementById('export-json-link').href = '/api/director-reporting/export.json' + (qs ? '?' + qs : '');
+      const status = document.getElementById('status-live');
+      try {
+        const [dashRes, defRes] = await Promise.all([
+          fetch('/api/director-reporting/dashboard' + (qs ? '?' + qs : '')),
+          fetch('/api/director-reporting/metric-definitions')
+        ]);
+        if (!dashRes.ok) {
+          status.textContent = 'Unable to load dashboard (' + dashRes.status + '). Authorized role required.';
+          return;
+        }
+        const d = await dashRes.json();
+        status.textContent = 'Period: ' + d.period.start_date + ' to ' + d.period.end_date + ' (' + d.period.timezone + ')';
+        const ec = d.entity_counts;
+        document.getElementById('entity-cards').innerHTML = [
+          ['Requests', ec.requests],
+          ['Households Requesting', ec.households_requesting],
+          ['Households Served', ec.households_served],
+          ['People Served', ec.people_served],
+          ['Visits', ec.visits],
+          ['Distributions', ec.distributions]
+        ].map(([k, v]) => '<div class="card"><h3>' + k + '</h3><div class="kpi">' + v + '</div></div>').join('');
+
+        document.getElementById('ops-cards').innerHTML = [
+          ['Open Requests', d.requests.unresolved_count, 'Avg age: ' + d.requests.avg_open_age_hours + 'h'],
+          ['Partial Fulfillment', d.service_delivery.partial_fulfillment_rate_pct + '%', 'Unmet demand: ' + d.service_delivery.unmet_demand_count],
+          ['Inventory On Hand', d.inventory.on_hand_units, 'Low stock: ' + d.inventory.low_stock_count + ' | Quarantined: ' + d.inventory.quarantined_lots],
+          ['Donations', d.donations.total_count, 'Monetary: $' + d.donations.monetary_total_usd],
+          ['Volunteer Coverage', d.volunteers.coverage_rate_pct + '%', 'Hours: ' + d.volunteers.hours_logged + 'h'],
+          ['Referrals Confirmed', d.referrals.confirmed_service_count, 'Sent unconfirmed: ' + d.referrals.sent_unconfirmed_count]
+        ].map(([k, v, sub]) => '<div class="card"><h3>' + k + '</h3><div class="kpi">' + v + '</div><div style="font-size:0.8rem;color:#475569;margin-top:4px;">' + sub + '</div></div>').join('');
+
+        if (defRes.ok) {
+          const defs = await defRes.json();
+          document.getElementById('defs-body').innerHTML = defs.definitions.map(x =>
+            '<tr><td><strong>' + x.label + '</strong><br/><small>' + x.key + '</small></td><td>' + x.entity + '</td><td><code>' + x.formula + '</code></td><td>' + x.denominator + '</td><td>' + x.unit + '</td></tr>'
+          ).join('');
+        }
+      } catch (err) {
+        status.textContent = 'Error loading dashboard: ' + err;
+      }
+    }
+    document.getElementById('filter-form').addEventListener('submit', function(ev) { ev.preventDefault(); loadDashboard(); });
+    loadDashboard();
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=html)
