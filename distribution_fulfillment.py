@@ -1,0 +1,1324 @@
+"""Harborlight PR 1.6 — 3.6 Distribution and fulfillment.
+
+Supports the end-to-end pantry distribution and fulfillment workflow:
+- Distribution sessions and appointment windows with configurable capacity and walk-in support.
+- Household scheduling, rescheduling, cancellation, check-in, walk-in entry, and no-show handling.
+- Expected-household and required-resource operational day view.
+- Reusable food package templates and staff-editable household packages with substitutions.
+- Atomic stock reservation and release against the canonical food inventory ledger.
+- Full and partial fulfillment with unavailable items, substitutions, and follow-up tracking.
+- Completion records, household/request history updates, and idempotent fulfillment
+  preventing duplicate fulfillment and inventory double-decrement.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/distribution", tags=["distribution-fulfillment"])
+
+SESSION_STATUSES = ("open", "closed", "cancelled")
+APPOINTMENT_STATUSES = (
+    "scheduled",
+    "checked_in",
+    "fulfilled",
+    "partially_fulfilled",
+    "cancelled",
+    "no_show",
+)
+ACTIVE_CAPACITY_STATUSES = ("scheduled", "checked_in", "fulfilled", "partially_fulfilled")
+
+
+def _m():
+    import main as m
+
+    return m
+
+
+def _fi():
+    import food_inventory as fi
+
+    return fi
+
+
+def _org_id(request: Request) -> int:
+    m = _m()
+    org = m._current_org_id.get()
+    if org is not None:
+        return int(org)
+    return int(m.DEFAULT_ORG_ID)
+
+
+def _actor(request: Request) -> str:
+    u = getattr(request.state, "user", None)
+    if isinstance(u, dict) and u.get("email"):
+        return str(u["email"])
+    return request.headers.get("X-Actor", "staff")
+
+
+def ensure_distribution_tables() -> None:
+    """Create distribution sessions, appointments, package templates, packages, and completion tables."""
+    _fi().ensure_food_inventory_tables()
+    m = _m()
+    with m.connect() as c:
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                session_date TEXT NOT NULL,
+                start_time TEXT NOT NULL,
+                end_time TEXT NOT NULL,
+                location TEXT DEFAULT '',
+                capacity INTEGER NOT NULL DEFAULT 25,
+                allow_walk_ins INTEGER NOT NULL DEFAULT 1,
+                operating_hours_note TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open',
+                created_by TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_package_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                min_household_size INTEGER NOT NULL DEFAULT 1,
+                max_household_size INTEGER NOT NULL DEFAULT 10,
+                dietary_tags TEXT DEFAULT '',
+                items_json TEXT NOT NULL DEFAULT '[]',
+                created_by TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_appointments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                session_id INTEGER NOT NULL,
+                household_id INTEGER,
+                household_name TEXT NOT NULL,
+                household_size INTEGER NOT NULL DEFAULT 1,
+                request_id INTEGER,
+                entry_type TEXT NOT NULL DEFAULT 'appointment' CHECK(entry_type IN ('appointment', 'walk_in')),
+                status TEXT NOT NULL DEFAULT 'scheduled',
+                notes TEXT DEFAULT '',
+                checked_in_at TEXT,
+                checked_in_by TEXT DEFAULT '',
+                follow_up_needed INTEGER NOT NULL DEFAULT 0,
+                follow_up_notes TEXT DEFAULT '',
+                created_by TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(session_id) REFERENCES distribution_sessions(id)
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_package_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                appointment_id INTEGER NOT NULL,
+                inventory_item_id INTEGER NOT NULL,
+                item_name TEXT NOT NULL,
+                unit TEXT DEFAULT 'units',
+                requested_qty REAL NOT NULL DEFAULT 0,
+                reserved_qty REAL NOT NULL DEFAULT 0,
+                distributed_qty REAL NOT NULL DEFAULT 0,
+                substituted_for TEXT DEFAULT '',
+                unavailable INTEGER NOT NULL DEFAULT 0,
+                unavailable_reason TEXT DEFAULT '',
+                reservation_status TEXT NOT NULL DEFAULT 'unreserved',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(appointment_id) REFERENCES distribution_appointments(id)
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_completions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                appointment_id INTEGER NOT NULL UNIQUE,
+                session_id INTEGER NOT NULL,
+                completion_number TEXT NOT NULL UNIQUE,
+                idempotency_key TEXT,
+                fulfillment_status TEXT NOT NULL,
+                total_requested_qty REAL NOT NULL DEFAULT 0,
+                total_distributed_qty REAL NOT NULL DEFAULT 0,
+                substitutions_count INTEGER NOT NULL DEFAULT 0,
+                unavailable_count INTEGER NOT NULL DEFAULT 0,
+                follow_up_needed INTEGER NOT NULL DEFAULT 0,
+                follow_up_notes TEXT DEFAULT '',
+                summary_json TEXT NOT NULL DEFAULT '{}',
+                completed_by TEXT DEFAULT '',
+                completed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(appointment_id) REFERENCES distribution_appointments(id)
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS distribution_household_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                household_id INTEGER,
+                household_name TEXT NOT NULL,
+                request_id INTEGER,
+                appointment_id INTEGER NOT NULL,
+                session_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                actor TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dist_sessions_org ON distribution_sessions(org_id, session_date)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dist_appts_session ON distribution_appointments(org_id, session_id)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dist_lines_appt ON distribution_package_lines(org_id, appointment_id)"
+        )
+        c.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_dist_comp_idem ON distribution_completions(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key != ''"
+        )
+        c.commit()
+
+
+# ---------------------------------------------------------------------------
+# Pydantic schemas
+# ---------------------------------------------------------------------------
+
+
+class SessionCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    session_date: str = Field(..., min_length=8, max_length=32)
+    start_time: str = Field(..., min_length=3, max_length=32)
+    end_time: str = Field(..., min_length=3, max_length=32)
+    location: str = ""
+    capacity: int = Field(25, ge=1, le=5000)
+    allow_walk_ins: bool = True
+    operating_hours_note: str = ""
+
+
+class SessionStatusUpdate(BaseModel):
+    status: str = Field(..., pattern="^(open|closed|cancelled)$")
+
+
+class TemplateItemSpec(BaseModel):
+    inventory_item_id: int
+    quantity: float = Field(..., gt=0)
+
+
+class PackageTemplateCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    min_household_size: int = Field(1, ge=1)
+    max_household_size: int = Field(10, ge=1)
+    dietary_tags: str = ""
+    items: List[TemplateItemSpec] = Field(default_factory=list)
+
+
+class AppointmentCreate(BaseModel):
+    household_id: Optional[int] = None
+    household_name: str = Field(..., min_length=1, max_length=200)
+    household_size: int = Field(1, ge=1, le=50)
+    request_id: Optional[int] = None
+    entry_type: str = Field("appointment", pattern="^(appointment|walk_in)$")
+    notes: str = ""
+    template_id: Optional[int] = None
+
+
+class RescheduleRequest(BaseModel):
+    target_session_id: int
+    reason: str = ""
+
+
+class PackageLineInput(BaseModel):
+    inventory_item_id: int
+    requested_qty: float = Field(..., gt=0)
+    substituted_for: str = ""
+
+
+class PackageSetRequest(BaseModel):
+    lines: List[PackageLineInput] = Field(..., min_length=1)
+    reserve_immediately: bool = False
+
+
+class FulfillmentLineInput(BaseModel):
+    line_id: int
+    distributed_qty: float = Field(..., ge=0)
+    substituted_for: Optional[str] = None
+    unavailable: bool = False
+    unavailable_reason: str = ""
+
+
+class FulfillmentRequest(BaseModel):
+    idempotency_key: Optional[str] = None
+    lines: List[FulfillmentLineInput] = Field(..., min_length=1)
+    follow_up_needed: bool = False
+    follow_up_notes: str = ""
+
+
+class NoShowOrCancelRequest(BaseModel):
+    reason: str = ""
+    follow_up_needed: bool = False
+    follow_up_notes: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _record_history(
+    c,
+    org_id: int,
+    appt: Dict[str, Any],
+    event_type: str,
+    details: Dict[str, Any],
+    actor: str,
+) -> None:
+    c.execute(
+        """
+        INSERT INTO distribution_household_history
+            (org_id, household_id, household_name, request_id, appointment_id, session_id, event_type, details_json, actor)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            org_id,
+            appt.get("household_id"),
+            appt["household_name"],
+            appt.get("request_id"),
+            appt["id"],
+            appt["session_id"],
+            event_type,
+            json.dumps(details),
+            actor,
+        ),
+    )
+
+
+def _session_capacity_counts(c, org_id: int, session_id: int) -> Dict[str, int]:
+    rows = c.execute(
+        """
+        SELECT entry_type, status, COUNT(*) AS cnt
+        FROM distribution_appointments
+        WHERE org_id = ? AND session_id = ?
+        GROUP BY entry_type, status
+        """,
+        (org_id, session_id),
+    ).fetchall()
+    active = 0
+    scheduled = 0
+    walk_ins = 0
+    checked_in = 0
+    fulfilled = 0
+    cancelled = 0
+    no_show = 0
+    for r in rows:
+        cnt = int(r["cnt"])
+        st = r["status"]
+        et = r["entry_type"]
+        if st in ACTIVE_CAPACITY_STATUSES:
+            active += cnt
+            if et == "walk_in":
+                walk_ins += cnt
+            else:
+                scheduled += cnt
+        if st == "checked_in":
+            checked_in += cnt
+        elif st in ("fulfilled", "partially_fulfilled"):
+            fulfilled += cnt
+        elif st == "cancelled":
+            cancelled += cnt
+        elif st == "no_show":
+            no_show += cnt
+    return {
+        "active_count": active,
+        "scheduled_count": scheduled,
+        "walk_in_count": walk_ins,
+        "checked_in_count": checked_in,
+        "fulfilled_count": fulfilled,
+        "cancelled_count": cancelled,
+        "no_show_count": no_show,
+    }
+
+
+def _release_appointment_reservations(c, org_id: int, appointment_id: int, actor: str, reason: str) -> float:
+    """Release all reserved stock on an appointment back to available inventory."""
+    lines = c.execute(
+        """
+        SELECT id, inventory_item_id, reserved_qty, reservation_status
+        FROM distribution_package_lines
+        WHERE org_id = ? AND appointment_id = ? AND reservation_status = 'reserved' AND reserved_qty > 0
+        """,
+        (org_id, appointment_id),
+    ).fetchall()
+    total_released = 0.0
+    for ln in lines:
+        qty = float(ln["reserved_qty"])
+        item_id = int(ln["inventory_item_id"])
+        item = c.execute(
+            "SELECT quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+            (org_id, item_id),
+        ).fetchone()
+        if item:
+            new_reserved = max(0, int(item["reserved_quantity"]) - int(round(qty)))
+            c.execute(
+                "UPDATE food_inventory_items SET reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                (new_reserved, org_id, item_id),
+            )
+            c.execute(
+                """
+                INSERT INTO food_inventory_ledger
+                    (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                VALUES (?, ?, 'RELEASE', 0, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                """,
+                (
+                    org_id,
+                    item_id,
+                    -int(round(qty)),
+                    reason or "distribution_release",
+                    f"Released {qty} for appointment #{appointment_id}",
+                    actor,
+                ),
+            )
+        c.execute(
+            """
+            UPDATE distribution_package_lines
+            SET reserved_qty = 0, reservation_status = 'released'
+            WHERE org_id = ? AND id = ?
+            """,
+            (org_id, int(ln["id"])),
+        )
+        total_released += qty
+    return total_released
+
+
+def _fetch_appointment_detail(c, org_id: int, appointment_id: int) -> Dict[str, Any]:
+    row = c.execute(
+        "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+        (org_id, appointment_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    appt = dict(row)
+    appt["follow_up_needed"] = bool(appt["follow_up_needed"])
+    lines = [
+        dict(r)
+        for r in c.execute(
+            "SELECT * FROM distribution_package_lines WHERE org_id = ? AND appointment_id = ? ORDER BY id ASC",
+            (org_id, appointment_id),
+        ).fetchall()
+    ]
+    for ln in lines:
+        ln["unavailable"] = bool(ln["unavailable"])
+    appt["package_lines"] = lines
+    comp = c.execute(
+        "SELECT * FROM distribution_completions WHERE org_id = ? AND appointment_id = ?",
+        (org_id, appointment_id),
+    ).fetchone()
+    if comp:
+        comp_d = dict(comp)
+        comp_d["follow_up_needed"] = bool(comp_d["follow_up_needed"])
+        comp_d["summary"] = json.loads(comp_d.pop("summary_json") or "{}")
+        appt["completion"] = comp_d
+    else:
+        appt["completion"] = None
+    return appt
+
+
+# ---------------------------------------------------------------------------
+# Routes: Distribution sessions
+# ---------------------------------------------------------------------------
+
+
+@router.post("/sessions", status_code=201)
+def create_session(payload: SessionCreate, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO distribution_sessions
+                (org_id, title, session_date, start_time, end_time, location, capacity, allow_walk_ins, operating_hours_note, status, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+            """,
+            (
+                org_id,
+                payload.title.strip(),
+                payload.session_date.strip(),
+                payload.start_time.strip(),
+                payload.end_time.strip(),
+                payload.location.strip(),
+                payload.capacity,
+                1 if payload.allow_walk_ins else 0,
+                payload.operating_hours_note.strip(),
+                actor,
+            ),
+        )
+        sid = cur.lastrowid
+        c.commit()
+        row = dict(c.execute("SELECT * FROM distribution_sessions WHERE id = ?", (sid,)).fetchone())
+        row["allow_walk_ins"] = bool(row["allow_walk_ins"])
+        counts = _session_capacity_counts(c, org_id, sid)
+        row.update(counts)
+        row["remaining_capacity"] = max(0, int(row["capacity"]) - counts["active_count"])
+        return row
+
+
+@router.get("/sessions")
+def list_sessions(request: Request, session_date: Optional[str] = None, status: Optional[str] = None):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        sql = "SELECT * FROM distribution_sessions WHERE org_id = ?"
+        params: List[Any] = [org_id]
+        if session_date:
+            sql += " AND session_date = ?"
+            params.append(session_date)
+        if status:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY session_date ASC, start_time ASC, id ASC"
+        rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+        for r in rows:
+            r["allow_walk_ins"] = bool(r["allow_walk_ins"])
+            counts = _session_capacity_counts(c, org_id, int(r["id"]))
+            r.update(counts)
+            r["remaining_capacity"] = max(0, int(r["capacity"]) - counts["active_count"])
+        return {"sessions": rows}
+
+
+@router.patch("/sessions/{session_id}/status")
+def update_session_status(session_id: int, payload: SessionStatusUpdate, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_sessions WHERE org_id = ? AND id = ?",
+            (org_id, session_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Distribution session not found")
+        c.execute(
+            "UPDATE distribution_sessions SET status = ? WHERE org_id = ? AND id = ?",
+            (payload.status, org_id, session_id),
+        )
+        c.commit()
+        updated = dict(
+            c.execute("SELECT * FROM distribution_sessions WHERE org_id = ? AND id = ?", (org_id, session_id)).fetchone()
+        )
+        updated["allow_walk_ins"] = bool(updated["allow_walk_ins"])
+        return updated
+
+
+@router.get("/sessions/{session_id}/day-view")
+def get_session_day_view(session_id: int, request: Request):
+    """Unified operational view for a distribution day: capacity, expected households, and required resources."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        sess = c.execute(
+            "SELECT * FROM distribution_sessions WHERE org_id = ? AND id = ?",
+            (org_id, session_id),
+        ).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Distribution session not found")
+        sess_d = dict(sess)
+        sess_d["allow_walk_ins"] = bool(sess_d["allow_walk_ins"])
+        counts = _session_capacity_counts(c, org_id, session_id)
+        sess_d.update(counts)
+        sess_d["remaining_capacity"] = max(0, int(sess_d["capacity"]) - counts["active_count"])
+
+        appts = c.execute(
+            "SELECT id FROM distribution_appointments WHERE org_id = ? AND session_id = ? ORDER BY id ASC",
+            (org_id, session_id),
+        ).fetchall()
+        expected_households = [_fetch_appointment_detail(c, org_id, int(a["id"])) for a in appts]
+
+        req_rows = c.execute(
+            """
+            SELECT l.inventory_item_id, l.item_name, l.unit,
+                   SUM(l.requested_qty) AS total_requested,
+                   SUM(l.reserved_qty) AS total_reserved,
+                   SUM(l.distributed_qty) AS total_distributed
+            FROM distribution_package_lines l
+            JOIN distribution_appointments a ON a.id = l.appointment_id
+            WHERE l.org_id = ? AND a.session_id = ? AND a.status IN ('scheduled', 'checked_in', 'fulfilled', 'partially_fulfilled')
+            GROUP BY l.inventory_item_id, l.item_name, l.unit
+            ORDER BY l.item_name ASC
+            """,
+            (org_id, session_id),
+        ).fetchall()
+        required_resources = [dict(r) for r in req_rows]
+
+        return {
+            "session": sess_d,
+            "expected_households": expected_households,
+            "required_resources": required_resources,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Routes: Package templates
+# ---------------------------------------------------------------------------
+
+
+@router.post("/templates", status_code=201)
+def create_package_template(payload: PackageTemplateCreate, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    if payload.max_household_size < payload.min_household_size:
+        raise HTTPException(status_code=400, detail="max_household_size must be >= min_household_size")
+    m = _m()
+    with m.connect() as c:
+        items_data = [{"inventory_item_id": it.inventory_item_id, "quantity": it.quantity} for it in payload.items]
+        cur = c.execute(
+            """
+            INSERT INTO distribution_package_templates
+                (org_id, name, min_household_size, max_household_size, dietary_tags, items_json, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id,
+                payload.name.strip(),
+                payload.min_household_size,
+                payload.max_household_size,
+                payload.dietary_tags.strip(),
+                json.dumps(items_data),
+                actor,
+            ),
+        )
+        tid = cur.lastrowid
+        c.commit()
+        row = dict(c.execute("SELECT * FROM distribution_package_templates WHERE id = ?", (tid,)).fetchone())
+        row["items"] = json.loads(row.pop("items_json") or "[]")
+        return row
+
+
+@router.get("/templates")
+def list_package_templates(request: Request, household_size: Optional[int] = None):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        sql = "SELECT * FROM distribution_package_templates WHERE org_id = ?"
+        params: List[Any] = [org_id]
+        if household_size is not None:
+            sql += " AND min_household_size <= ? AND max_household_size >= ?"
+            params.extend([household_size, household_size])
+        sql += " ORDER BY min_household_size ASC, id ASC"
+        rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+        for r in rows:
+            r["items"] = json.loads(r.pop("items_json") or "[]")
+        return {"templates": rows}
+
+
+# ---------------------------------------------------------------------------
+# Routes: Appointments, walk-ins, check-in, reschedule, cancel, no-show
+# ---------------------------------------------------------------------------
+
+
+@router.post("/sessions/{session_id}/appointments", status_code=201)
+def schedule_appointment_or_walkin(session_id: int, payload: AppointmentCreate, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        sess = c.execute(
+            "SELECT * FROM distribution_sessions WHERE org_id = ? AND id = ?",
+            (org_id, session_id),
+        ).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Distribution session not found")
+        if sess["status"] != "open":
+            raise HTTPException(status_code=409, detail=f"Session is {sess['status']} and cannot accept bookings")
+        if payload.entry_type == "walk_in" and not bool(sess["allow_walk_ins"]):
+            raise HTTPException(status_code=400, detail="Walk-ins are not enabled for this distribution session")
+
+        counts = _session_capacity_counts(c, org_id, session_id)
+        if counts["active_count"] >= int(sess["capacity"]):
+            raise HTTPException(status_code=409, detail="Distribution session is at full capacity")
+
+        initial_status = "checked_in" if payload.entry_type == "walk_in" else "scheduled"
+        checked_in_by = actor if payload.entry_type == "walk_in" else ""
+
+        cur = c.execute(
+            """
+            INSERT INTO distribution_appointments
+                (org_id, session_id, household_id, household_name, household_size, request_id,
+                 entry_type, status, notes, checked_in_at, checked_in_by, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'walk_in' THEN CURRENT_TIMESTAMP ELSE NULL END, ?, ?)
+            """,
+            (
+                org_id,
+                session_id,
+                payload.household_id,
+                payload.household_name.strip(),
+                payload.household_size,
+                payload.request_id,
+                payload.entry_type,
+                initial_status,
+                payload.notes.strip(),
+                payload.entry_type,
+                checked_in_by,
+                actor,
+            ),
+        )
+        appt_id = cur.lastrowid
+
+        if payload.template_id is not None:
+            tmpl = c.execute(
+                "SELECT * FROM distribution_package_templates WHERE org_id = ? AND id = ?",
+                (org_id, payload.template_id),
+            ).fetchone()
+            if not tmpl:
+                raise HTTPException(status_code=404, detail="Package template not found")
+            for spec in json.loads(tmpl["items_json"] or "[]"):
+                item = c.execute(
+                    "SELECT id, name, unit FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                    (org_id, int(spec["inventory_item_id"])),
+                ).fetchone()
+                if item:
+                    c.execute(
+                        """
+                        INSERT INTO distribution_package_lines
+                            (org_id, appointment_id, inventory_item_id, item_name, unit, requested_qty)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (org_id, appt_id, int(item["id"]), item["name"], item["unit"], float(spec["quantity"])),
+                    )
+
+        appt_row = dict(
+            c.execute("SELECT * FROM distribution_appointments WHERE id = ?", (appt_id,)).fetchone()
+        )
+        _record_history(
+            c,
+            org_id,
+            appt_row,
+            "walk_in_registered" if payload.entry_type == "walk_in" else "appointment_scheduled",
+            {"session_id": session_id, "entry_type": payload.entry_type},
+            actor,
+        )
+        c.commit()
+        return _fetch_appointment_detail(c, org_id, appt_id)
+
+
+@router.get("/appointments/{appointment_id}")
+def get_appointment(appointment_id: int, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        return _fetch_appointment_detail(c, org_id, appointment_id)
+
+
+@router.post("/appointments/{appointment_id}/check-in")
+def check_in_appointment(appointment_id: int, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] not in ("scheduled", "checked_in"):
+            raise HTTPException(status_code=409, detail=f"Cannot check in appointment in status '{row['status']}'")
+        c.execute(
+            """
+            UPDATE distribution_appointments
+            SET status = 'checked_in', checked_in_at = COALESCE(checked_in_at, CURRENT_TIMESTAMP),
+                checked_in_by = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (actor, org_id, appointment_id),
+        )
+        _record_history(c, org_id, dict(row), "checked_in", {"checked_in_by": actor}, actor)
+        c.commit()
+        return _fetch_appointment_detail(c, org_id, appointment_id)
+
+
+@router.post("/appointments/{appointment_id}/reschedule")
+def reschedule_appointment(appointment_id: int, payload: RescheduleRequest, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] not in ("scheduled", "checked_in"):
+            raise HTTPException(status_code=409, detail=f"Cannot reschedule appointment in status '{row['status']}'")
+
+        target = c.execute(
+            "SELECT * FROM distribution_sessions WHERE org_id = ? AND id = ?",
+            (org_id, payload.target_session_id),
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Target distribution session not found")
+        if target["status"] != "open":
+            raise HTTPException(status_code=409, detail="Target distribution session is not open")
+
+        counts = _session_capacity_counts(c, org_id, payload.target_session_id)
+        if counts["active_count"] >= int(target["capacity"]):
+            raise HTTPException(status_code=409, detail="Target distribution session is at full capacity")
+
+        old_session_id = int(row["session_id"])
+        c.execute(
+            """
+            UPDATE distribution_appointments
+            SET session_id = ?, status = 'scheduled', updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (payload.target_session_id, org_id, appointment_id),
+        )
+        updated_row = dict(row)
+        updated_row["session_id"] = payload.target_session_id
+        _record_history(
+            c,
+            org_id,
+            updated_row,
+            "rescheduled",
+            {"from_session_id": old_session_id, "to_session_id": payload.target_session_id, "reason": payload.reason},
+            actor,
+        )
+        c.commit()
+        return _fetch_appointment_detail(c, org_id, appointment_id)
+
+
+@router.post("/appointments/{appointment_id}/cancel")
+def cancel_appointment(appointment_id: int, payload: NoShowOrCancelRequest, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] in ("fulfilled", "partially_fulfilled"):
+            raise HTTPException(status_code=409, detail="Cannot cancel a completed fulfillment")
+        released = _release_appointment_reservations(c, org_id, appointment_id, actor, "appointment_cancelled")
+        c.execute(
+            """
+            UPDATE distribution_appointments
+            SET status = 'cancelled', follow_up_needed = ?, follow_up_notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (1 if payload.follow_up_needed else 0, payload.follow_up_notes.strip(), org_id, appointment_id),
+        )
+        _record_history(
+            c,
+            org_id,
+            dict(row),
+            "cancelled",
+            {"reason": payload.reason, "released_qty": released},
+            actor,
+        )
+        c.commit()
+        detail = _fetch_appointment_detail(c, org_id, appointment_id)
+        detail["released_qty"] = released
+        return detail
+
+
+@router.post("/appointments/{appointment_id}/no-show")
+def mark_no_show(appointment_id: int, payload: NoShowOrCancelRequest, request: Request):
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] in ("fulfilled", "partially_fulfilled", "cancelled"):
+            raise HTTPException(status_code=409, detail=f"Cannot mark no-show from status '{row['status']}'")
+        released = _release_appointment_reservations(c, org_id, appointment_id, actor, "appointment_no_show")
+        c.execute(
+            """
+            UPDATE distribution_appointments
+            SET status = 'no_show', follow_up_needed = ?, follow_up_notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (1 if payload.follow_up_needed else 0, payload.follow_up_notes.strip(), org_id, appointment_id),
+        )
+        _record_history(
+            c,
+            org_id,
+            dict(row),
+            "no_show",
+            {"reason": payload.reason, "released_qty": released, "follow_up_needed": payload.follow_up_needed},
+            actor,
+        )
+        c.commit()
+        detail = _fetch_appointment_detail(c, org_id, appointment_id)
+        detail["released_qty"] = released
+        return detail
+
+
+# ---------------------------------------------------------------------------
+# Routes: Package editing, atomic reservation, and release
+# ---------------------------------------------------------------------------
+
+
+@router.put("/appointments/{appointment_id}/package")
+def set_appointment_package(appointment_id: int, payload: PackageSetRequest, request: Request):
+    """Replace or edit food package contents (including substitutions) and optionally reserve stock."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] in ("fulfilled", "partially_fulfilled", "cancelled", "no_show"):
+            raise HTTPException(status_code=409, detail=f"Cannot edit package in status '{row['status']}'")
+
+        # Release any prior reservations before replacing lines
+        _release_appointment_reservations(c, org_id, appointment_id, actor, "package_edited")
+        c.execute(
+            "DELETE FROM distribution_package_lines WHERE org_id = ? AND appointment_id = ?",
+            (org_id, appointment_id),
+        )
+
+        for ln in payload.lines:
+            item = c.execute(
+                "SELECT id, name, unit, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                (org_id, ln.inventory_item_id),
+            ).fetchone()
+            if not item:
+                raise HTTPException(status_code=404, detail=f"Inventory item {ln.inventory_item_id} not found")
+            reserved_qty = 0.0
+            res_status = "unreserved"
+            if payload.reserve_immediately:
+                available = float(item["quantity_on_hand"]) - float(item["reserved_quantity"])
+                if ln.requested_qty > available + 1e-9:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Insufficient available stock for '{item['name']}' (requested {ln.requested_qty}, available {available})",
+                    )
+                req_int = int(round(ln.requested_qty))
+                new_reserved = int(item["reserved_quantity"]) + req_int
+                c.execute(
+                    "UPDATE food_inventory_items SET reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                    (new_reserved, org_id, int(item["id"])),
+                )
+                c.execute(
+                    """
+                    INSERT INTO food_inventory_ledger
+                        (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                    VALUES (?, ?, 'RESERVE', 0, ?, 'distribution_reserve', ?, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        org_id,
+                        int(item["id"]),
+                        req_int,
+                        f"Reserved {ln.requested_qty} for appointment #{appointment_id}",
+                        actor,
+                    ),
+                )
+                reserved_qty = float(ln.requested_qty)
+                res_status = "reserved"
+
+            c.execute(
+                """
+                INSERT INTO distribution_package_lines
+                    (org_id, appointment_id, inventory_item_id, item_name, unit, requested_qty, reserved_qty, substituted_for, reservation_status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    org_id,
+                    appointment_id,
+                    int(item["id"]),
+                    item["name"],
+                    item["unit"],
+                    float(ln.requested_qty),
+                    reserved_qty,
+                    ln.substituted_for.strip(),
+                    res_status,
+                ),
+            )
+        c.commit()
+        return _fetch_appointment_detail(c, org_id, appointment_id)
+
+
+@router.post("/appointments/{appointment_id}/reserve")
+def reserve_package_stock(appointment_id: int, request: Request):
+    """Atomically reserve available stock for all unreserved lines on an appointment."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        if row["status"] in ("fulfilled", "partially_fulfilled", "cancelled", "no_show"):
+            raise HTTPException(status_code=409, detail=f"Cannot reserve stock in status '{row['status']}'")
+
+        lines = c.execute(
+            """
+            SELECT * FROM distribution_package_lines
+            WHERE org_id = ? AND appointment_id = ? AND reservation_status != 'reserved'
+            ORDER BY id ASC
+            """,
+            (org_id, appointment_id),
+        ).fetchall()
+        if not lines:
+            return _fetch_appointment_detail(c, org_id, appointment_id)
+
+        for ln in lines:
+            item = c.execute(
+                "SELECT id, name, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                (org_id, int(ln["inventory_item_id"])),
+            ).fetchone()
+            if not item:
+                raise HTTPException(status_code=404, detail=f"Inventory item {ln['inventory_item_id']} not found")
+            req_qty = float(ln["requested_qty"])
+            available = float(item["quantity_on_hand"]) - float(item["reserved_quantity"])
+            if req_qty > available + 1e-9:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Insufficient available stock for '{item['name']}' (requested {req_qty}, available {available})",
+                )
+            req_int = int(round(req_qty))
+            new_reserved = int(item["reserved_quantity"]) + req_int
+            c.execute(
+                "UPDATE food_inventory_items SET reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                (new_reserved, org_id, int(item["id"])),
+            )
+            c.execute(
+                """
+                INSERT INTO food_inventory_ledger
+                    (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                VALUES (?, ?, 'RESERVE', 0, ?, 'distribution_reserve', ?, ?, CURRENT_TIMESTAMP)
+                """,
+                (
+                    org_id,
+                    int(item["id"]),
+                    req_int,
+                    f"Reserved {req_qty} for appointment #{appointment_id}",
+                    actor,
+                ),
+            )
+            c.execute(
+                """
+                UPDATE distribution_package_lines
+                SET reserved_qty = ?, reservation_status = 'reserved'
+                WHERE org_id = ? AND id = ?
+                """,
+                (req_qty, org_id, int(ln["id"])),
+            )
+        c.commit()
+        return _fetch_appointment_detail(c, org_id, appointment_id)
+
+
+@router.post("/appointments/{appointment_id}/release")
+def release_package_stock(appointment_id: int, request: Request):
+    """Release reserved stock for an appointment without cancelling it."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        released = _release_appointment_reservations(c, org_id, appointment_id, actor, "manual_release")
+        c.commit()
+        detail = _fetch_appointment_detail(c, org_id, appointment_id)
+        detail["released_qty"] = released
+        return detail
+
+
+# ---------------------------------------------------------------------------
+# Routes: Fulfillment (idempotent, single-transaction stock decrement)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/appointments/{appointment_id}/fulfill")
+def fulfill_appointment(appointment_id: int, payload: FulfillmentRequest, request: Request):
+    """Record actual distributed quantities, handle partial/substitutions/unavailable, and decrement stock once."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    idem_key = (payload.idempotency_key or "").strip()
+    m = _m()
+    with m.connect() as c:
+        # 1. Idempotency check by key
+        if idem_key:
+            existing_idem = c.execute(
+                "SELECT appointment_id FROM distribution_completions WHERE org_id = ? AND idempotency_key = ?",
+                (org_id, idem_key),
+            ).fetchone()
+            if existing_idem:
+                detail = _fetch_appointment_detail(c, org_id, int(existing_idem["appointment_id"]))
+                detail["idempotent_replay"] = True
+                return detail
+
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+
+        # 2. Prevent duplicate fulfillment / double decrement
+        existing_comp = c.execute(
+            "SELECT id FROM distribution_completions WHERE org_id = ? AND appointment_id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if existing_comp:
+            raise HTTPException(status_code=409, detail="Appointment has already been fulfilled")
+
+        if row["status"] in ("cancelled", "no_show"):
+            raise HTTPException(status_code=409, detail=f"Cannot fulfill appointment in status '{row['status']}'")
+
+        existing_lines = {
+            int(r["id"]): dict(r)
+            for r in c.execute(
+                "SELECT * FROM distribution_package_lines WHERE org_id = ? AND appointment_id = ?",
+                (org_id, appointment_id),
+            ).fetchall()
+        }
+        if not existing_lines:
+            raise HTTPException(status_code=400, detail="Appointment has no package lines to fulfill")
+
+        total_requested = 0.0
+        total_distributed = 0.0
+        substitutions_count = 0
+        unavailable_count = 0
+        line_summaries: List[Dict[str, Any]] = []
+
+        for inp in payload.lines:
+            if inp.line_id not in existing_lines:
+                raise HTTPException(status_code=404, detail=f"Package line {inp.line_id} not found on appointment")
+            ln = existing_lines[inp.line_id]
+            item_id = int(ln["inventory_item_id"])
+            item = c.execute(
+                "SELECT id, name, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                (org_id, item_id),
+            ).fetchone()
+            if not item:
+                raise HTTPException(status_code=404, detail=f"Inventory item {item_id} not found")
+
+            dist_qty = 0.0 if inp.unavailable else float(inp.distributed_qty)
+            prev_reserved = float(ln["reserved_qty"]) if ln["reservation_status"] == "reserved" else 0.0
+            on_hand = float(item["quantity_on_hand"])
+            current_reserved = float(item["reserved_quantity"])
+
+            # Check available stock (current available + this line's own reservation)
+            available_for_line = (on_hand - current_reserved) + prev_reserved
+            if dist_qty > available_for_line + 1e-9:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Insufficient stock to distribute {dist_qty} of '{item['name']}' (available {available_for_line})",
+                )
+
+            dist_int = int(round(dist_qty))
+            prev_res_int = int(round(prev_reserved))
+            new_on_hand = max(0, int(item["quantity_on_hand"]) - dist_int)
+            new_reserved = max(0, int(item["reserved_quantity"]) - prev_res_int)
+            c.execute(
+                "UPDATE food_inventory_items SET quantity_on_hand = ?, reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                (new_on_hand, new_reserved, org_id, item_id),
+            )
+            if dist_int > 0 or prev_res_int > 0:
+                c.execute(
+                    """
+                    INSERT INTO food_inventory_ledger
+                        (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                    VALUES (?, ?, 'DISTRIBUTE', ?, ?, 'distribution_fulfillment', ?, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        org_id,
+                        item_id,
+                        -dist_int,
+                        -prev_res_int,
+                        f"Distributed {dist_qty} for appointment #{appointment_id}",
+                        actor,
+                    ),
+                )
+
+            sub_for = inp.substituted_for if inp.substituted_for is not None else ln["substituted_for"]
+            c.execute(
+                """
+                UPDATE distribution_package_lines
+                SET distributed_qty = ?, reserved_qty = 0, reservation_status = 'fulfilled',
+                    substituted_for = ?, unavailable = ?, unavailable_reason = ?
+                WHERE org_id = ? AND id = ?
+                """,
+                (
+                    dist_qty,
+                    (sub_for or "").strip(),
+                    1 if inp.unavailable else 0,
+                    inp.unavailable_reason.strip(),
+                    org_id,
+                    inp.line_id,
+                ),
+            )
+
+            req_qty = float(ln["requested_qty"])
+            total_requested += req_qty
+            total_distributed += dist_qty
+            if (sub_for or "").strip():
+                substitutions_count += 1
+            if inp.unavailable:
+                unavailable_count += 1
+
+            line_summaries.append(
+                {
+                    "line_id": inp.line_id,
+                    "inventory_item_id": item_id,
+                    "item_name": ln["item_name"],
+                    "requested_qty": req_qty,
+                    "reserved_qty": prev_reserved,
+                    "distributed_qty": dist_qty,
+                    "substituted_for": (sub_for or "").strip(),
+                    "unavailable": inp.unavailable,
+                    "unavailable_reason": inp.unavailable_reason.strip(),
+                }
+            )
+
+        is_partial = (total_distributed + 1e-9 < total_requested) or (unavailable_count > 0)
+        fulfillment_status = "partially_fulfilled" if is_partial else "fulfilled"
+        completion_number = f"DIST-{uuid.uuid4().hex[:10].upper()}"
+        summary_payload = {
+            "lines": line_summaries,
+            "household_name": row["household_name"],
+            "household_size": row["household_size"],
+            "entry_type": row["entry_type"],
+        }
+
+        c.execute(
+            """
+            INSERT INTO distribution_completions
+                (org_id, appointment_id, session_id, completion_number, idempotency_key,
+                 fulfillment_status, total_requested_qty, total_distributed_qty,
+                 substitutions_count, unavailable_count, follow_up_needed, follow_up_notes,
+                 summary_json, completed_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id,
+                appointment_id,
+                int(row["session_id"]),
+                completion_number,
+                idem_key or None,
+                fulfillment_status,
+                total_requested,
+                total_distributed,
+                substitutions_count,
+                unavailable_count,
+                1 if payload.follow_up_needed else 0,
+                payload.follow_up_notes.strip(),
+                json.dumps(summary_payload),
+                actor,
+            ),
+        )
+        c.execute(
+            """
+            UPDATE distribution_appointments
+            SET status = ?, checked_in_at = COALESCE(checked_in_at, CURRENT_TIMESTAMP),
+                follow_up_needed = ?, follow_up_notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (
+                fulfillment_status,
+                1 if payload.follow_up_needed else 0,
+                payload.follow_up_notes.strip(),
+                org_id,
+                appointment_id,
+            ),
+        )
+        _record_history(
+            c,
+            org_id,
+            dict(row),
+            fulfillment_status,
+            {
+                "completion_number": completion_number,
+                "total_requested_qty": total_requested,
+                "total_distributed_qty": total_distributed,
+                "substitutions_count": substitutions_count,
+                "unavailable_count": unavailable_count,
+                "follow_up_needed": payload.follow_up_needed,
+            },
+            actor,
+        )
+        c.commit()
+        detail = _fetch_appointment_detail(c, org_id, appointment_id)
+        detail["idempotent_replay"] = False
+        return detail
+
+
+@router.get("/history")
+def list_household_distribution_history(
+    request: Request,
+    household_id: Optional[int] = None,
+    request_id: Optional[int] = None,
+):
+    """Query distribution and fulfillment history for a household or assistance request."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        sql = "SELECT * FROM distribution_household_history WHERE org_id = ?"
+        params: List[Any] = [org_id]
+        if household_id is not None:
+            sql += " AND household_id = ?"
+            params.append(household_id)
+        if request_id is not None:
+            sql += " AND request_id = ?"
+            params.append(request_id)
+        sql += " ORDER BY id ASC"
+        rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+        for r in rows:
+            r["details"] = json.loads(r.pop("details_json") or "{}")
+        return {"history": rows}
