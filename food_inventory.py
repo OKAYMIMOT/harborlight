@@ -30,12 +30,25 @@ ALLOWED_ADJUSTMENT_REASONS = frozenset(
     {
         "CYCLE_COUNT",
         "CORRECTION",
+        "DATA_ENTRY_ERROR",
+        "AUDIT_CORRECTION",
         "DAMAGE",
         "SPOILAGE",
         "EXPIRED",
         "SHRINKAGE",
         "REPACKAGING",
         "TRANSFER",
+        "OTHER",
+    }
+)
+
+ALLOWED_CORRECTION_REASONS = frozenset(
+    {
+        "CORRECTION",
+        "CYCLE_COUNT",
+        "DATA_ENTRY_ERROR",
+        "AUDIT_CORRECTION",
+        "REPACKAGING",
         "OTHER",
     }
 )
@@ -145,7 +158,7 @@ def ensure_food_inventory_tables() -> None:
                 lot_id INTEGER,
                 reservation_id INTEGER,
                 tx_type TEXT NOT NULL
-                    CHECK(tx_type IN ('RECEIVE', 'ADJUST', 'RESERVE', 'RELEASE', 'DISTRIBUTE', 'WRITE_OFF', 'SUBSTITUTE')),
+                    CHECK(tx_type IN ('RECEIVE', 'ADJUST', 'RESERVE', 'RELEASE', 'DISTRIBUTE', 'WRITE_OFF', 'SUBSTITUTE', 'CORRECTION')),
                 delta_on_hand INTEGER NOT NULL DEFAULT 0,
                 delta_reserved INTEGER NOT NULL DEFAULT 0,
                 reason_code TEXT NOT NULL DEFAULT '',
@@ -161,6 +174,39 @@ def ensure_food_inventory_tables() -> None:
                 WHERE idempotency_key IS NOT NULL AND idempotency_key != '';
             """
         )
+        # Upgrade existing SQLite food_inventory_ledger table if 'CORRECTION' is missing from CHECK constraint
+        if not m.DATABASE_URL:
+            ddl_row = c.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='food_inventory_ledger'"
+            ).fetchone()
+            if ddl_row and ddl_row["sql"] and "'CORRECTION'" not in ddl_row["sql"]:
+                c.executescript(
+                    """
+                    CREATE TABLE food_inventory_ledger_new(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        org_id INTEGER NOT NULL,
+                        item_id INTEGER NOT NULL,
+                        lot_id INTEGER,
+                        reservation_id INTEGER,
+                        tx_type TEXT NOT NULL
+                            CHECK(tx_type IN ('RECEIVE', 'ADJUST', 'RESERVE', 'RELEASE', 'DISTRIBUTE', 'WRITE_OFF', 'SUBSTITUTE', 'CORRECTION')),
+                        delta_on_hand INTEGER NOT NULL DEFAULT 0,
+                        delta_reserved INTEGER NOT NULL DEFAULT 0,
+                        reason_code TEXT NOT NULL DEFAULT '',
+                        note TEXT NOT NULL DEFAULT '',
+                        idempotency_key TEXT,
+                        actor TEXT NOT NULL DEFAULT 'system',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(item_id) REFERENCES food_inventory_items(id)
+                    );
+                    INSERT INTO food_inventory_ledger_new SELECT * FROM food_inventory_ledger;
+                    DROP TABLE food_inventory_ledger;
+                    ALTER TABLE food_inventory_ledger_new RENAME TO food_inventory_ledger;
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_food_ledger_idem
+                        ON food_inventory_ledger(org_id, idempotency_key)
+                        WHERE idempotency_key IS NOT NULL AND idempotency_key != '';
+                    """
+                )
         c.commit()
 
 
@@ -220,6 +266,15 @@ class DistributeReservationIn(BaseModel):
 class WriteOffStockIn(BaseModel):
     quantity: int = Field(..., gt=0)
     reason_code: str = Field(..., min_length=2, max_length=60)
+    lot_id: Optional[int] = None
+    note: str = Field(default="", max_length=500)
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)
+
+
+class CorrectStockIn(BaseModel):
+    delta_on_hand: int
+    reason_code: str = Field(..., min_length=2, max_length=60)
+    reference_ledger_id: Optional[int] = None
     lot_id: Optional[int] = None
     note: str = Field(default="", max_length=500)
     idempotency_key: Optional[str] = Field(default=None, max_length=120)
@@ -1034,6 +1089,137 @@ def write_off_stock(item_id: int, payload: WriteOffStockIn, request: Request) ->
     return {"item": _serialize_item(row), "ledger_entry": entry, "idempotent_replay": False}
 
 
+@router.post("/api/food-inventory/items/{item_id}/correct")
+def correct_stock(item_id: int, payload: CorrectStockIn, request: Request) -> Dict[str, Any]:
+    """Post an auditable CORRECTION transaction to fix a prior posting or count discrepancy."""
+    _require_staff(request)
+    ensure_food_inventory_tables()
+    if payload.delta_on_hand == 0:
+        raise HTTPException(400, "Correction delta_on_hand must be non-zero.")
+    reason = payload.reason_code.strip().upper()
+    if reason not in ALLOWED_CORRECTION_REASONS:
+        raise HTTPException(
+            400,
+            f"Invalid reason_code '{payload.reason_code}'. Allowed: {sorted(ALLOWED_CORRECTION_REASONS)}",
+        )
+    m = _m()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = m.stamp()
+
+    with m.connect() as c:
+        _begin_tx(c)
+        existing = _check_idempotency(c, org_id, payload.idempotency_key)
+        if existing:
+            item_row = _lock_item(c, org_id, item_id)
+            c.commit()
+            return {"item": _serialize_item(item_row), "ledger_entry": existing, "idempotent_replay": True}
+
+        item = _lock_item(c, org_id, item_id)
+        if payload.reference_ledger_id is not None:
+            ref = c.execute(
+                "SELECT id FROM food_inventory_ledger WHERE id=? AND item_id=? AND org_id=?",
+                (payload.reference_ledger_id, item_id, org_id),
+            ).fetchone()
+            if not ref:
+                raise HTTPException(404, "Referenced ledger entry not found for this item.")
+
+        new_on_hand = int(item["quantity_on_hand"]) + payload.delta_on_hand
+        reserved = int(item["reserved_quantity"])
+        if new_on_hand < 0:
+            raise HTTPException(409, "Correction would result in negative stock.")
+        if new_on_hand < reserved:
+            raise HTTPException(409, "Correction cannot reduce on-hand stock below currently reserved quantity.")
+
+        if payload.lot_id is not None:
+            lot = c.execute(
+                "SELECT * FROM food_inventory_lots WHERE id=? AND item_id=? AND org_id=?",
+                (payload.lot_id, item_id, org_id),
+            ).fetchone()
+            if not lot:
+                raise HTTPException(404, "Lot not found for this item.")
+            new_lot_qty = int(lot["quantity_remaining"]) + payload.delta_on_hand
+            if new_lot_qty < 0:
+                raise HTTPException(409, "Correction would result in negative lot quantity.")
+            c.execute(
+                "UPDATE food_inventory_lots SET quantity_remaining=? WHERE id=?",
+                (new_lot_qty, payload.lot_id),
+            )
+
+        c.execute(
+            "UPDATE food_inventory_items SET quantity_on_hand=?, updated_at=? WHERE id=?",
+            (new_on_hand, now, item_id),
+        )
+        note_text = payload.note.strip()
+        if payload.reference_ledger_id is not None:
+            ref_tag = f"[ref_ledger_id={payload.reference_ledger_id}]"
+            note_text = f"{ref_tag} {note_text}".strip()
+
+        ledger_id = _insert_ledger(
+            c,
+            org_id=org_id,
+            item_id=item_id,
+            lot_id=payload.lot_id,
+            tx_type="CORRECTION",
+            delta_on_hand=payload.delta_on_hand,
+            delta_reserved=0,
+            reason_code=reason,
+            note=note_text,
+            idempotency_key=payload.idempotency_key,
+            actor=actor,
+            now=now,
+        )
+        c.commit()
+        row = c.execute("SELECT * FROM food_inventory_items WHERE id=?", (item_id,)).fetchone()
+        entry = dict(c.execute("SELECT * FROM food_inventory_ledger WHERE id=?", (ledger_id,)).fetchone())
+
+    return {"item": _serialize_item(row), "ledger_entry": entry, "idempotent_replay": False}
+
+
+@router.get("/api/food-inventory/ledger")
+def list_inventory_ledger(
+    request: Request,
+    item_id: Optional[int] = Query(default=None),
+    tx_type: str = Query(default=""),
+    reason_code: str = Query(default=""),
+    actor: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    """Return tenant-scoped inventory transaction history across all items."""
+    _require_staff(request)
+    ensure_food_inventory_tables()
+    m = _m()
+    org_id = _org_id(request)
+
+    sql = """
+        SELECT l.*, i.name AS item_name, i.category AS item_category, i.unit AS item_unit
+        FROM food_inventory_ledger l
+        JOIN food_inventory_items i ON i.id = l.item_id
+        WHERE l.org_id=?
+    """
+    params: List[Any] = [org_id]
+    if item_id is not None:
+        sql += " AND l.item_id=?"
+        params.append(item_id)
+    if tx_type.strip():
+        sql += " AND UPPER(l.tx_type)=?"
+        params.append(tx_type.strip().upper())
+    if reason_code.strip():
+        sql += " AND UPPER(l.reason_code)=?"
+        params.append(reason_code.strip().upper())
+    if actor.strip():
+        sql += " AND LOWER(l.actor)=?"
+        params.append(actor.strip().lower())
+
+    sql += " ORDER BY l.id DESC LIMIT ?"
+    params.append(limit)
+
+    with m.connect() as c:
+        entries = [dict(r) for r in c.execute(sql, tuple(params)).fetchall()]
+
+    return {"entries": entries, "count": len(entries)}
+
+
 @router.get("/api/food-inventory/items/{item_id}/ledger")
 def get_item_ledger(item_id: int, request: Request) -> Dict[str, Any]:
     _require_staff(request)
@@ -1127,7 +1313,7 @@ def low_stock_alerts(request: Request) -> Dict[str, Any]:
 
 @router.get("/api/food-inventory/reconcile")
 def reconcile_food_inventory(request: Request) -> Dict[str, Any]:
-    """Prove that summed ledger deltas match displayed on-hand and reserved balances."""
+    """Prove that summed ledger deltas and active reservations match displayed balances."""
     _require_staff(request)
     ensure_food_inventory_tables()
     m = _m()
@@ -1138,10 +1324,27 @@ def reconcile_food_inventory(request: Request) -> Dict[str, Any]:
             "SELECT * FROM food_inventory_items WHERE org_id=? ORDER BY id ASC",
             (org_id,),
         ).fetchall()
+        total_ledger_row = c.execute(
+            "SELECT COUNT(*) AS cnt FROM food_inventory_ledger WHERE org_id=?",
+            (org_id,),
+        ).fetchone()
+        total_ledger_entries = int(total_ledger_row["cnt"]) if total_ledger_row else 0
+
         discrepancies: List[Dict[str, Any]] = []
         checked = 0
+        total_on_hand = 0
+        total_reserved = 0
+        total_available = 0
+
         for item in items:
             checked += 1
+            disp_on_hand = int(item["quantity_on_hand"])
+            disp_reserved = int(item["reserved_quantity"])
+            disp_available = disp_on_hand - disp_reserved
+            total_on_hand += disp_on_hand
+            total_reserved += disp_reserved
+            total_available += max(0, disp_available)
+
             sums = c.execute(
                 """
                 SELECT COALESCE(SUM(delta_on_hand), 0) AS ledger_on_hand,
@@ -1153,21 +1356,43 @@ def reconcile_food_inventory(request: Request) -> Dict[str, Any]:
             ).fetchone()
             ledger_on_hand = int(sums["ledger_on_hand"])
             ledger_reserved = int(sums["ledger_reserved"])
-            if ledger_on_hand != int(item["quantity_on_hand"]) or ledger_reserved != int(item["reserved_quantity"]):
+
+            res_sum_row = c.execute(
+                """
+                SELECT COALESCE(SUM(quantity_reserved - quantity_fulfilled), 0) AS open_reserved
+                FROM food_inventory_reservations
+                WHERE org_id=? AND item_id=? AND status IN ('Reserved', 'Partially Fulfilled')
+                """,
+                (org_id, item["id"]),
+            ).fetchone()
+            open_reserved = int(res_sum_row["open_reserved"])
+
+            if (
+                ledger_on_hand != disp_on_hand
+                or ledger_reserved != disp_reserved
+                or open_reserved != disp_reserved
+                or disp_available < 0
+            ):
                 discrepancies.append(
                     {
                         "item_id": item["id"],
                         "name": item["name"],
-                        "displayed_on_hand": int(item["quantity_on_hand"]),
+                        "displayed_on_hand": disp_on_hand,
                         "ledger_on_hand": ledger_on_hand,
-                        "displayed_reserved": int(item["reserved_quantity"]),
+                        "displayed_reserved": disp_reserved,
                         "ledger_reserved": ledger_reserved,
+                        "open_reservations_reserved": open_reserved,
+                        "displayed_available": disp_available,
                     }
                 )
 
     return {
         "reconciled": len(discrepancies) == 0,
         "items_checked": checked,
+        "total_on_hand": total_on_hand,
+        "total_reserved": total_reserved,
+        "total_available": total_available,
+        "total_ledger_entries": total_ledger_entries,
         "discrepancies": discrepancies,
     }
 
@@ -1267,6 +1492,19 @@ def food_inventory_ui(request: Request) -> HTMLResponse:
         <tbody id="rows"></tbody>
       </table>
     </section>
+    <section class="card" aria-labelledby="reconcile-heading">
+      <h2 id="reconcile-heading" style="margin-top:0;font-size:1.1rem;color:var(--navy);">Ledger Reconciliation &amp; Stock Integrity</h2>
+      <div id="reconcile-status" aria-live="polite" style="font-size:0.9rem;color:#475569;">Checking ledger reconciliation...</div>
+    </section>
+    <section class="card" aria-labelledby="ledger-heading">
+      <h2 id="ledger-heading" style="margin-top:0;font-size:1.1rem;color:var(--navy);">Recent Transaction History</h2>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Type</th><th>Item</th><th>On-Hand &Delta;</th><th>Reserved &Delta;</th><th>Reason</th><th>Actor</th></tr>
+        </thead>
+        <tbody id="ledger-rows"></tbody>
+      </table>
+    </section>
   </main>
   <script>
     fetch('/api/food-inventory/items').then(r => r.json()).then(d => {
@@ -1283,6 +1521,25 @@ def food_inventory_ui(request: Request) -> HTMLResponse:
           <td>${i.is_low_stock ? '<span class="badge-low">Low Stock</span>' : '<span class="badge-ok">OK</span>'}</td>
         </tr>`).join('');
     }).catch(() => { document.getElementById('status').textContent = 'Unable to load inventory.'; });
+    fetch('/api/food-inventory/reconcile').then(r => r.json()).then(r => {
+      const el = document.getElementById('reconcile-status');
+      el.innerHTML = r.reconciled
+        ? `<span class="badge-ok">Reconciled</span> ${r.items_checked} items checked &middot; ${r.total_ledger_entries} ledger entries &middot; On-hand: ${r.total_on_hand}, Reserved: ${r.total_reserved}, Available: ${r.total_available}`
+        : `<span class="badge-low">Discrepancy Detected</span> ${(r.discrepancies || []).length} item(s) out of sync.`;
+    }).catch(() => { document.getElementById('reconcile-status').textContent = 'Unable to load reconciliation status.'; });
+    fetch('/api/food-inventory/ledger?limit=25').then(r => r.json()).then(d => {
+      const tbody = document.getElementById('ledger-rows');
+      tbody.innerHTML = (d.entries || []).map(e => `
+        <tr>
+          <td>${e.created_at}</td>
+          <td><strong>${e.tx_type}</strong></td>
+          <td>${e.item_name || ('#' + e.item_id)}</td>
+          <td>${e.delta_on_hand >= 0 ? '+' : ''}${e.delta_on_hand}</td>
+          <td>${e.delta_reserved >= 0 ? '+' : ''}${e.delta_reserved}</td>
+          <td>${e.reason_code || '-'}</td>
+          <td>${e.actor}</td>
+        </tr>`).join('');
+    }).catch(() => {});
   </script>
 </body>
 </html>"""
