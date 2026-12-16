@@ -17,6 +17,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import html as html_lib
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -799,6 +800,7 @@ def get_printable_receipt(receipt_id: int, request: Request) -> Dict[str, Any]:
         f"Received At: {detail.get('received_at') or 'Pending'}",
         f"Received By: {detail.get('received_by') or 'Pending'}",
     ]
+    item_rows_html: List[str] = []
     if detail["donation_type"] == "In-kind":
         lines.append("Items:")
         for it in detail["items"]:
@@ -808,11 +810,50 @@ def get_printable_receipt(receipt_id: int, request: Request) -> Dict[str, Any]:
                 f"rejected={it['quantity_rejected']} {it['unit']}, "
                 f"lot={it['lot_code'] or 'N/A'}"
             )
+            item_rows_html.append(
+                "<tr>"
+                f"<td>{html_lib.escape(str(it['item_name']))}</td>"
+                f"<td>{html_lib.escape(str(it['category']))}</td>"
+                f"<td>{int(it['quantity_accepted'])} {html_lib.escape(str(it['unit']))}</td>"
+                f"<td>{int(it['quantity_rejected'])} {html_lib.escape(str(it['unit']))}</td>"
+                f"<td>{html_lib.escape(str(it['lot_code'] or 'N/A'))}</td>"
+                "</tr>"
+            )
     elif detail.get("monetary_ledger"):
         ml = detail["monetary_ledger"]
         lines.append(f"Amount: {ml['currency']} {ml['amount']:.2f} ({ml['payment_method'] or 'unspecified'})")
     lines.append("")
     lines.append(NON_ACCOUNTING_DISCLAIMER)
+
+    plain_text = "\n".join(lines)
+    email_subject = f"Harborlight Donation Receipt {detail['receipt_number']}"
+    items_section_html = ""
+    if detail["donation_type"] == "In-kind":
+        items_section_html = (
+            "<table><thead><tr><th>Item</th><th>Category</th><th>Accepted</th>"
+            "<th>Rejected</th><th>Lot</th></tr></thead><tbody>"
+            + "".join(item_rows_html)
+            + "</tbody></table>"
+        )
+    elif detail.get("monetary_ledger"):
+        ml = detail["monetary_ledger"]
+        items_section_html = (
+            f"<p><strong>Amount:</strong> {html_lib.escape(str(ml['currency']))} "
+            f"{ml['amount']:.2f} ({html_lib.escape(str(ml['payment_method'] or 'unspecified'))})</p>"
+        )
+
+    receipt_html = (
+        "<article class='donation-receipt'>"
+        f"<h1>Harborlight Donation Receipt — {html_lib.escape(str(detail['receipt_number']))}</h1>"
+        f"<p><strong>Donor:</strong> {html_lib.escape(str(detail['donor_name']))}</p>"
+        f"<p><strong>Type:</strong> {html_lib.escape(str(detail['donation_type']))} | "
+        f"<strong>Status:</strong> {html_lib.escape(str(detail['status']))}</p>"
+        f"<p><strong>Received At:</strong> {html_lib.escape(str(detail.get('received_at') or 'Pending'))} | "
+        f"<strong>Received By:</strong> {html_lib.escape(str(detail.get('received_by') or 'Pending'))}</p>"
+        f"{items_section_html}"
+        f"<p class='disclaimer'><em>{html_lib.escape(NON_ACCOUNTING_DISCLAIMER)}</em></p>"
+        "</article>"
+    )
 
     return {
         "receipt_number": detail["receipt_number"],
@@ -820,14 +861,81 @@ def get_printable_receipt(receipt_id: int, request: Request) -> Dict[str, Any]:
         "donor_email": detail["donor_email"],
         "donation_type": detail["donation_type"],
         "status": detail["status"],
-        "plain_text": "\n".join(lines),
+        "plain_text": plain_text,
+        "html": receipt_html,
+        "email_subject": email_subject,
+        "email_ready": {
+            "to": detail["donor_email"],
+            "subject": email_subject,
+            "body_text": plain_text,
+            "body_html": receipt_html,
+        },
         "disclaimer": NON_ACCOUNTING_DISCLAIMER,
+    }
+
+
+def _fetch_distribution_trace(c: Any, org_id: int, inv_item_id: int, posted_at: Optional[str]) -> Dict[str, Any]:
+    """Collect outbound inventory movements and fulfillment distributions for an inventory item."""
+    if posted_at:
+        outbound_rows = c.execute(
+            """
+            SELECT id, item_id, delta, reason, note, created_at
+            FROM movements
+            WHERE org_id = ? AND item_id = ? AND delta < 0 AND created_at >= ?
+            ORDER BY id ASC
+            """,
+            (org_id, inv_item_id, posted_at),
+        ).fetchall()
+    else:
+        outbound_rows = c.execute(
+            """
+            SELECT id, item_id, delta, reason, note, created_at
+            FROM movements
+            WHERE org_id = ? AND item_id = ? AND delta < 0
+            ORDER BY id ASC
+            """,
+            (org_id, inv_item_id),
+        ).fetchall()
+    outbound_movements = [dict(r) for r in outbound_rows]
+
+    distributions: List[Dict[str, Any]] = []
+    try:
+        dist_rows = c.execute(
+            """
+            SELECT l.id AS package_line_id,
+                   l.appointment_id,
+                   a.household_id,
+                   a.household_name,
+                   a.status AS appointment_status,
+                   l.distributed_qty,
+                   l.unit,
+                   comp.completion_number,
+                   comp.completed_at
+            FROM distribution_package_lines l
+            JOIN distribution_appointments a ON a.id = l.appointment_id AND a.org_id = l.org_id
+            LEFT JOIN distribution_completions comp ON comp.appointment_id = a.id AND comp.org_id = l.org_id
+            WHERE l.org_id = ? AND l.inventory_item_id = ? AND l.distributed_qty > 0
+            ORDER BY l.id ASC
+            """,
+            (org_id, inv_item_id),
+        ).fetchall()
+        distributions = [dict(r) for r in dist_rows]
+    except Exception:
+        # Distribution tables may not be initialized in isolated unit tests.
+        distributions = []
+
+    qty_from_dist = sum(float(d.get("distributed_qty") or 0) for d in distributions)
+    qty_from_mov = sum(abs(int(mv.get("delta") or 0)) for mv in outbound_movements)
+    return {
+        "outbound_movements": outbound_movements,
+        "distributions": distributions,
+        "quantity_distributed_total": max(qty_from_dist, float(qty_from_mov)),
     }
 
 
 @router.get("/receipts/{receipt_id}/traceability")
 def get_traceability(receipt_id: int, request: Request) -> Dict[str, Any]:
-    """Return donor -> receipt -> lot -> inventory item & movement traceability."""
+    """Return donor -> receipt -> lot -> inventory item & movement -> distribution traceability."""
     ensure_donation_receiving_tables()
     m = _m()
     org_id = _org_id(request)
@@ -837,6 +945,11 @@ def get_traceability(receipt_id: int, request: Request) -> Dict[str, Any]:
         for it in detail["items"]:
             mov = None
             inv = None
+            dist_trace: Dict[str, Any] = {
+                "outbound_movements": [],
+                "distributions": [],
+                "quantity_distributed_total": 0.0,
+            }
             if it["inventory_movement_id"]:
                 mov_row = c.execute(
                     "SELECT id, item_id, delta, reason, note, created_at FROM movements WHERE id = ? AND org_id = ?",
@@ -849,6 +962,9 @@ def get_traceability(receipt_id: int, request: Request) -> Dict[str, Any]:
                     (it["inventory_item_id"], org_id),
                 ).fetchone()
                 inv = dict(inv_row) if inv_row else None
+                dist_trace = _fetch_distribution_trace(
+                    c, org_id, int(it["inventory_item_id"]), it.get("posted_at")
+                )
             trace_items.append(
                 {
                     "receipt_item_id": it["id"],
@@ -860,6 +976,9 @@ def get_traceability(receipt_id: int, request: Request) -> Dict[str, Any]:
                     "quantity_rejected": it["quantity_rejected"],
                     "inventory_item": inv,
                     "inventory_movement": mov,
+                    "outbound_movements": dist_trace["outbound_movements"],
+                    "distributions": dist_trace["distributions"],
+                    "quantity_distributed_total": dist_trace["quantity_distributed_total"],
                 }
             )
     return {
@@ -869,6 +988,66 @@ def get_traceability(receipt_id: int, request: Request) -> Dict[str, Any]:
         "donor_name": detail["donor_name"],
         "status": detail["status"],
         "trace_items": trace_items,
+    }
+
+
+@router.get("/lots/{lot_code}/traceability")
+def get_lot_traceability(lot_code: str, request: Request) -> Dict[str, Any]:
+    """Trace a specific lot code from donor -> receipt -> lot -> inventory -> distribution."""
+    ensure_donation_receiving_tables()
+    m = _m()
+    org_id = _org_id(request)
+    with m.connect() as c:
+        row = c.execute(
+            """
+            SELECT i.*, r.receipt_number, r.donor_id, r.donor_name, r.status AS receipt_status
+            FROM donation_receipt_items i
+            JOIN donation_receipts r ON r.id = i.receipt_id AND r.org_id = i.org_id
+            WHERE i.org_id = ? AND i.lot_code = ?
+            """,
+            (org_id, lot_code),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Lot code not found.")
+        it = dict(row)
+        mov = None
+        inv = None
+        dist_trace: Dict[str, Any] = {
+            "outbound_movements": [],
+            "distributions": [],
+            "quantity_distributed_total": 0.0,
+        }
+        if it["inventory_movement_id"]:
+            mov_row = c.execute(
+                "SELECT id, item_id, delta, reason, note, created_at FROM movements WHERE id = ? AND org_id = ?",
+                (it["inventory_movement_id"], org_id),
+            ).fetchone()
+            mov = dict(mov_row) if mov_row else None
+        if it["inventory_item_id"]:
+            inv_row = c.execute(
+                "SELECT id, name, category, quantity, unit, location FROM inventory WHERE id = ? AND org_id = ?",
+                (it["inventory_item_id"], org_id),
+            ).fetchone()
+            inv = dict(inv_row) if inv_row else None
+            dist_trace = _fetch_distribution_trace(
+                c, org_id, int(it["inventory_item_id"]), it.get("posted_at")
+            )
+    return {
+        "lot_code": lot_code,
+        "donor_id": it["donor_id"],
+        "donor_name": it["donor_name"],
+        "receipt_id": it["receipt_id"],
+        "receipt_number": it["receipt_number"],
+        "receipt_status": it["receipt_status"],
+        "receipt_item_id": it["id"],
+        "item_name": it["item_name"],
+        "quantity_accepted": it["quantity_accepted"],
+        "quantity_rejected": it["quantity_rejected"],
+        "inventory_item": inv,
+        "inventory_movement": mov,
+        "outbound_movements": dist_trace["outbound_movements"],
+        "distributions": dist_trace["distributions"],
+        "quantity_distributed_total": dist_trace["quantity_distributed_total"],
     }
 
 
