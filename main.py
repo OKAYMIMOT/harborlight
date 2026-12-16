@@ -2010,3 +2010,8 @@ app.include_router(mandatory_first_actions_router)
 from execution_contract import router as execution_contract_router
 app.include_router(execution_contract_router)
 
+# PR 1.15 (PR A2): Repository capability and regression audit (capability matrix, known limitations, demo readiness).
+from capability_audit import router as capability_audit_router
+app.include_router(capability_audit_router)
+
+
