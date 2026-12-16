@@ -262,3 +262,95 @@ def test_alerts_disposition_and_optional_inspection_logs(client: TestClient):
     assert insp.json()["temperature_f"] == 37.5
     logs = client.get("/api/food-safety/inspections", params={"storage_location": "Walk-in Cooler"}).json()
     assert logs["count"] == 1
+
+
+def test_sweep_expired_lots_transitions_and_preserves_unknown_expiry(client: TestClient):
+    """PR 1.19 (PR B4): Expired sweep marks past-due lots expired without fabricating unknown dates."""
+
+    past_lot = client.post(
+        "/api/food-safety/lots",
+        json={"item_id": 601, "lot_number": "LOT-PAST", "expiry_date": "2026-01-10", "quantity_on_hand": 8},
+    ).json()
+    future_lot = client.post(
+        "/api/food-safety/lots",
+        json={"item_id": 601, "lot_number": "LOT-FUTURE", "expiry_date": "2026-08-01", "quantity_on_hand": 10},
+    ).json()
+    unknown_lot = client.post(
+        "/api/food-safety/lots",
+        json={
+            "item_id": 601,
+            "lot_number": "LOT-UNK-EXP",
+            "expiry_unknown": True,
+            "unknown_reason": "Label smudged",
+            "quantity_on_hand": 4,
+        },
+    ).json()
+
+    sweep = client.post(
+        "/api/food-safety/lots/sweep-expired",
+        json={"as_of_date": "2026-04-01"},
+    )
+    assert sweep.status_code == 200
+    body = sweep.json()
+    assert body["transitioned_count"] == 1
+    assert body["transitioned_lots"][0]["id"] == past_lot["id"]
+    assert body["transitioned_lots"][0]["status"] == "expired"
+    assert unknown_lot["id"] in body["skipped_unknown_expiry_lot_ids"]
+
+    # Future lot remains available; swept lot is blocked from reservation
+    assert client.get(f"/api/food-safety/lots/{future_lot['id']}").json()["status"] == "available"
+    blocked = client.post(
+        f"/api/food-safety/lots/{past_lot['id']}/reserve",
+        json={"quantity": 1, "as_of_date": "2026-04-01"},
+    )
+    assert blocked.status_code == 409
+
+
+def test_recall_resolution_lifecycle(client: TestClient):
+    """PR 1.19 (PR B4): Active recalls can be resolved once with staff attribution."""
+
+    client.post(
+        "/api/food-safety/lots",
+        json={"item_id": 701, "lot_number": "REC-701", "expiry_date": "2026-12-01", "quantity_on_hand": 5},
+    )
+    created = client.post(
+        "/api/food-safety/recalls",
+        json={
+            "recall_ref": "FDA-2026-701",
+            "title": "Allergen recall",
+            "reason": "Undeclared allergen",
+            "affected_lot_numbers": ["REC-701"],
+            "auto_quarantine": True,
+        },
+    )
+    assert created.status_code == 200
+    recall_id = created.json()["recall"]["id"]
+    assert created.json()["recall"]["status"] == "active"
+
+    resolved = client.post(
+        f"/api/food-safety/recalls/{recall_id}/resolve",
+        json={"resolution_notes": "All affected units disposed and verified."},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "resolved"
+    assert "All affected units disposed" in resolved.json()["reason"]
+
+    # Re-resolving an already resolved recall returns 409
+    again = client.post(f"/api/food-safety/recalls/{recall_id}/resolve", json={})
+    assert again.status_code == 409
+
+    # Unknown recall returns 404
+    missing = client.post("/api/food-safety/recalls/999999/resolve", json={})
+    assert missing.status_code == 404
+
+
+def test_food_safety_ui_route_renders_accessible_controls(client: TestClient):
+    """PR 1.19 (PR B4): /food-safety UI view is mounted cleanly with accessible controls."""
+    resp = client.get("/food-safety")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+    html = resp.text
+    assert "Expiry, Food Safety" in html
+    assert "Skip to main content" in html
+    assert "/api/food-safety/alerts" in html
+    assert "/api/food-safety/recalls" in html

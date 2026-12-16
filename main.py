@@ -1966,9 +1966,11 @@ app.include_router(household_intake_router)
 from food_inventory import router as food_inventory_router
 app.include_router(food_inventory_router)
 
-# PR 1.4: 3.4 Food safety and recalls (lot traceability, expiry/FEFO, quarantine/recall allocation guards & inspection logs).
+# PR 1.4 & PR 1.19 (PR B4): Expiry, food safety, and recall controls (lot traceability, expiry/FEFO, quarantine/recall allocation guards, inspection logs & /food-safety UI).
 from food_safety_recalls import router as food_safety_recalls_router
+from food_safety_recalls import ui_router as food_safety_recalls_ui_router
 app.include_router(food_safety_recalls_router)
+app.include_router(food_safety_recalls_ui_router)
 
 # PR 1.2: Assessment and case workflow (state machine, role matrix, AI guardrail, queues, auditable reopen).
 from assessment_case_workflow import router as assessment_case_workflow_router

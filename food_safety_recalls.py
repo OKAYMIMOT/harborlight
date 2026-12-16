@@ -16,9 +16,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/food-safety", tags=["food-safety-recalls"])
+ui_router = APIRouter(tags=["food-safety-recalls-ui"])
 
 LOT_STATUSES = ("available", "quarantined", "recalled", "expired", "disposed", "returned")
 NON_ALLOCATABLE_STATUSES = frozenset({"quarantined", "recalled", "expired", "disposed", "returned"})
@@ -1075,3 +1077,210 @@ def list_inspection_logs(
         d["passed"] = bool(d["passed"])
         logs.append(d)
     return {"count": len(logs), "inspections": logs}
+
+
+# ---------------------------------------------------------------------------
+# PR 1.19 (PR B4) — Expiry Sweep, Recall Resolution & Staff UI
+# ---------------------------------------------------------------------------
+
+
+class SweepExpiredRequest(BaseModel):
+    as_of_date: Optional[str] = None
+    reason: str = Field(default="Automated expiry sweep: lot past expiry/best-by date")
+
+
+class RecallResolveRequest(BaseModel):
+    resolution_notes: str = Field(default="Recall actions completed and verified by staff.")
+
+
+@router.post("/lots/sweep-expired")
+def sweep_expired_lots(payload: SweepExpiredRequest, request: Request) -> Dict[str, Any]:
+    """Transition available lots whose expiry_date is before as_of_date to 'expired'.
+
+    Lots with unknown or missing expiry dates are never fabricated or auto-expired;
+    they are reported separately for staff inspection.
+    """
+    ensure_food_safety_tables()
+    ref_date = _parse_iso_date(payload.as_of_date) or date.today()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    m = _m()
+
+    transitioned: List[Dict[str, Any]] = []
+    skipped_unknown_expiry: List[int] = []
+
+    with m.connect() as c:
+        rows = c.execute(
+            "SELECT * FROM food_safety_lots WHERE org_id = ? AND status = 'available' ORDER BY id ASC",
+            (org_id,),
+        ).fetchall()
+        for r in rows:
+            lot = _serialize_lot(r, as_of=ref_date)
+            if lot["expiry_unknown"] or not lot["expiry_date"]:
+                skipped_unknown_expiry.append(lot["id"])
+                continue
+            exp_dt = _parse_iso_date(lot["expiry_date"])
+            if exp_dt is not None and exp_dt < ref_date:
+                c.execute(
+                    """
+                    UPDATE food_safety_lots
+                    SET status = 'expired', hold_reason = ?, updated_at = ?
+                    WHERE id = ? AND org_id = ?
+                    """,
+                    (payload.reason.strip(), now, lot["id"], org_id),
+                )
+                _record_event(
+                    c,
+                    org_id=org_id,
+                    lot_id=lot["id"],
+                    event_type="expired_sweep",
+                    previous_status="available",
+                    new_status="expired",
+                    quantity_delta=0,
+                    reason=payload.reason.strip(),
+                    actor=actor,
+                )
+                updated = c.execute("SELECT * FROM food_safety_lots WHERE id = ?", (lot["id"],)).fetchone()
+                transitioned.append(_serialize_lot(updated, as_of=ref_date))
+
+    return {
+        "as_of_date": ref_date.isoformat(),
+        "transitioned_count": len(transitioned),
+        "transitioned_lots": transitioned,
+        "skipped_unknown_expiry_lot_ids": skipped_unknown_expiry,
+    }
+
+
+@router.post("/recalls/{recall_id}/resolve")
+def resolve_recall(recall_id: int, payload: RecallResolveRequest, request: Request) -> Dict[str, Any]:
+    """Mark an active recall as resolved after staff verification."""
+    ensure_food_safety_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    m = _m()
+
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM food_safety_recalls WHERE id = ? AND org_id = ?",
+            (recall_id, org_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Recall not found.")
+        if row["status"] != "active":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Recall #{recall_id} is already '{row['status']}'.",
+            )
+        updated_reason = f"{row['reason']} | Resolved by {actor}: {payload.resolution_notes.strip()}"
+        c.execute(
+            """
+            UPDATE food_safety_recalls
+            SET status = 'resolved', reason = ?, updated_at = ?
+            WHERE id = ? AND org_id = ?
+            """,
+            (updated_reason, now, recall_id, org_id),
+        )
+        updated = c.execute(
+            "SELECT * FROM food_safety_recalls WHERE id = ?", (recall_id,)
+        ).fetchone()
+
+    d = dict(updated)
+    d["affected_lot_numbers"] = json.loads(d.pop("affected_lot_numbers_json"))
+    d["affected_item_ids"] = json.loads(d.pop("affected_item_ids_json"))
+    return d
+
+
+@ui_router.get("/food-safety", response_class=HTMLResponse)
+def food_safety_ui(request: Request) -> HTMLResponse:
+    """Accessible staff UI for Expiry, Food Safety, FEFO, and Recall Controls."""
+    ensure_food_safety_tables()
+    html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harborlight — Expiry, Food Safety &amp; Recall Controls</title>
+  <style>
+    body { font-family: Inter, -apple-system, Segoe UI, sans-serif; background: #F8FAFC; color: #0F2942; margin: 0; }
+    header { background: #0F2942; color: #FFFFFF; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header a { color: #FFFFFF; text-decoration: underline; margin-left: 12px; }
+    header a:focus, button:focus { outline: 3px solid #D97706; outline-offset: 2px; }
+    main { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
+    .banner { background: #FEF3C7; border-left: 4px solid #D97706; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+    .kpi { font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E2E8F0; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+    .badge-ok { background: #DCFCE7; color: #15803D; }
+    .badge-warn { background: #FEF3C7; color: #92400E; }
+    .badge-danger { background: #FEE2E2; color: #991B1B; }
+    .sr-only { position: absolute; left: -9999px; }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="sr-only">Skip to main content</a>
+  <header role="banner">
+    <strong>Harborlight &middot; Expiry, Food Safety &amp; Recall Controls</strong>
+    <nav aria-label="Food Safety Navigation">
+      <a href="/api/food-safety/alerts">Alerts JSON</a>
+      <a href="/api/food-safety/recalls">Recalls JSON</a>
+      <a href="/food-inventory">Food Inventory</a>
+      <a href="/">Workspace</a>
+    </nav>
+  </header>
+  <main id="main-content" role="main">
+    <div class="banner" role="note">
+      <strong>Food Safety &amp; FEFO Control:</strong> Quarantined, recalled, and expired lots are blocked from reservation and distribution across all API paths. Unknown lot numbers or expiry dates are flagged explicitly for physical staff inspection and are never fabricated.
+    </div>
+    <div id="status" aria-live="polite" style="margin-bottom: 12px; font-weight: 600;">Loading food safety telemetry...</div>
+    <section class="grid" aria-label="Food Safety Summary">
+      <div class="card"><div>Expired Lots</div><div id="kpi-expired" class="kpi">0</div></div>
+      <div class="card"><div>Near-Expiry Alerts</div><div id="kpi-near" class="kpi">0</div></div>
+      <div class="card"><div>Active Recalls</div><div id="kpi-recalls" class="kpi">0</div></div>
+      <div class="card"><div>Unknown Metadata</div><div id="kpi-unknown" class="kpi">0</div></div>
+    </section>
+    <section class="card" aria-label="Tracked Lots">
+      <h2 style="margin-top:0;">Lot Traceability &amp; Status</h2>
+      <table>
+        <thead>
+          <tr><th>Lot #</th><th>Item ID</th><th>Expiry</th><th>On Hand</th><th>Reserved</th><th>Status</th><th>Storage</th></tr>
+        </thead>
+        <tbody id="lot-rows"></tbody>
+      </table>
+    </section>
+  </main>
+  <script>
+    Promise.all([
+      fetch('/api/food-safety/alerts').then(r => r.json()),
+      fetch('/api/food-safety/lots').then(r => r.json()),
+      fetch('/api/food-safety/recalls').then(r => r.json())
+    ]).then(([alerts, lotsData, recallsData]) => {
+      document.getElementById('kpi-expired').textContent = (alerts.expired || []).length;
+      document.getElementById('kpi-near').textContent = (alerts.near_expiry || []).length;
+      document.getElementById('kpi-recalls').textContent = (recallsData.recalls || []).filter(r => r.status === 'active').length;
+      const lots = lotsData.lots || [];
+      document.getElementById('kpi-unknown').textContent = lots.filter(l => l.lot_unknown || l.expiry_unknown).length;
+      document.getElementById('status').textContent = lots.length + ' lots loaded.';
+      document.getElementById('lot-rows').innerHTML = lots.map(l => {
+        const cls = l.status === 'available' ? 'badge-ok' : (l.status === 'quarantined' ? 'badge-warn' : 'badge-danger');
+        return `<tr>
+          <td>${l.lot_unknown ? 'Unknown' : (l.lot_number || '—')}</td>
+          <td>${l.item_id}</td>
+          <td>${l.expiry_unknown ? 'Unknown' : (l.expiry_date || '—')}</td>
+          <td>${l.quantity_on_hand}</td>
+          <td>${l.quantity_reserved}</td>
+          <td><span class="badge ${cls}">${l.status}</span></td>
+          <td>${l.storage_location}</td>
+        </tr>`;
+      }).join('');
+    }).catch(() => {
+      document.getElementById('status').textContent = 'Sign in as staff to view food safety lots.';
+    });
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=html)
