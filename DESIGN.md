@@ -37,3 +37,19 @@
 ## 7. PR 1.18 (PR B3) — Inventory Ledger & Stock Integrity Views
 - **Ledger Reconciliation Card (`/food-inventory`, `/api/food-inventory/reconcile`):** Live `aria-live="polite"` integrity status card displaying **Reconciled** (`#DCFCE7` Safe Harbor Green) or **Discrepancy Detected** (`#FEF3C7` Beacon Amber) badge alongside checked item counts, total ledger entries, and aggregate On-Hand / Reserved / Available balances.
 - **Transaction History Table (`/food-inventory`, `/api/food-inventory/ledger`):** Filterable tabular-numeral audit table surfacing recent `RECEIVE`, `ADJUST`, `RESERVE`, `RELEASE`, `DISTRIBUTE`, `WRITE_OFF`, `SUBSTITUTE`, and `CORRECTION` ledger entries with signed deltas, reason codes, actor attribution, and UTC timestamps.
+
+## 8. PR 1.23 (PR B8) — Volunteer Scheduling & Operations
+- **Volunteer Operations Workspace (`/volunteers`, `/api/volunteers/*`):** Accessible staff dashboard (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` KPI grid) displaying **Active Volunteers**, **Daily Shifts**, **Understaffed Shifts**, and **Total Hours Logged** in tabular numerals.
+- **Daily Roster & Staffing Pills:** Tabular shift roster with `assigned / capacity (min)` staffing ratios and semantic status pills (`Staffed` in `#DCFCE7` Safe Harbor Green, `Understaffed` in `#FEF3C7` Beacon Amber) plus a dedicated understaffed-shift alert list.
+- **Role-Based PII Banner & Hours Summary:** Header badge indicates whether volunteer PII is visible (`Authorized PII View`) or redacted (`PII Redacted (Limited Role)`), paired with a tabular volunteer hours summary (completed, cancelled, no-show, and logged hours).
+
+## 9. PR 1.22 (PR B7) — Food Package Allocation & Fulfillment
+- **Distribution & Fulfillment Console (`/distribution`, `/api/distribution/*`):** Clean staff workspace for generating transparent, rule-based food package suggestions (`/api/distribution/suggest-package`) and inspecting appointment reconciliation (`/api/distribution/appointments/{id}/reconciliation`).
+- **Transparent Suggestion Table:** Displays each suggested item, suggested quantity, live available stock, and the exact configurable rule formula applied (`base_qty + per_person_qty * household_size`, need-tag match, and stock cap).
+- **Requested vs. Distributed Reconciliation Table:** Tabular breakdown showing **Requested**, **Reserved**, **Substituted For**, **Distributed**, and **Unmet** quantities alongside a **Reconciled** status badge confirming before/after inventory balances match the ledger.
+
+## 10. PR 1.24 (PR B9) — Community Partner Referrals
+- **Community Partner Referrals Workspace (`/referrals`, `/api/referrals-network/*`):** Accessible staff dashboard (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` status region) displaying **Active Partners**, **Stale Directory Reminders**, **Referrals Sent**, **Confirmed Services**, **Unconfirmed Sent**, and **Overdue Follow-Ups** in tabular-numeral KPI cards.
+- **Sent vs. Confirmed Reporting Integrity Banner:** Prominent `#FEF3C7` / `#D97706` advisory banner clarifying that a referral being *sent* is strictly distinguished from a *confirmed service received* and that unconfirmed referrals are never counted as completed services.
+- **Stale-Directory Reminders & Partner Directory:** Highlights never-verified or overdue partner records with one-click verification (`/api/referrals-network/partners/{id}/verify`) alongside full partner metadata (service categories, service area, contact details, hours, eligibility notes, last-verified date).
+- **Referral Lifecycle & Auditable Outcomes:** Displays consent status (`Granted`, `Pending`, `Not Required`), referral status pills, sent-vs-confirmed indicators, follow-up dates, and outcomes recorded via `/api/referrals-network/referrals/{id}/outcome` with immutable audit history.

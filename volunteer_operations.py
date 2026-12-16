@@ -12,14 +12,17 @@ Supports:
 """
 from __future__ import annotations
 
+import html
 import json
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/volunteers", tags=["volunteer-operations"])
+ui_router = APIRouter(tags=["volunteer-operations-ui"])
 
 ALLOWED_CONTACT_PREFERENCES = frozenset({"email", "sms", "phone", "none"})
 ALLOWED_PROFILE_STATUSES = frozenset({"Active", "Inactive", "On Hold"})
@@ -681,6 +684,8 @@ def update_volunteer_shift(
                 detail="Capacity cannot be reduced below current active assignments.",
             )
 
+        new_status = body.status if body.status is not None else ex["status"]
+        now = m.stamp()
         c.execute(
             """
             UPDATE volunteer_shifts
@@ -696,13 +701,28 @@ def update_volunteer_shift(
                 json.dumps([s.strip() for s in body.required_skills if s.strip()])
                 if body.required_skills is not None
                 else ex["required_skills_json"],
-                body.status if body.status is not None else ex["status"],
+                new_status,
                 body.notes.strip() if body.notes is not None else ex["notes"],
-                m.stamp(),
+                now,
                 shift_id,
                 org_id,
             ),
         )
+        if new_status == "Cancelled" and ex["status"] != "Cancelled":
+            c.execute(
+                """
+                UPDATE volunteer_assignments
+                SET status='Cancelled',
+                    notes=CASE
+                        WHEN notes='' THEN 'Shift cancelled'
+                        ELSE notes || ' | Shift cancelled'
+                    END,
+                    updated_at=?
+                WHERE org_id=? AND shift_id=? AND status IN ('Assigned', 'Confirmed')
+                """,
+                (now, org_id, shift_id),
+            )
+            assigned_count = _active_assigned_count(c, org_id, shift_id)
         c.commit()
         updated = c.execute(
             "SELECT * FROM volunteer_shifts WHERE id=? AND org_id=?",
@@ -1079,3 +1099,319 @@ def get_volunteer_hours_summary(
         "total_hours_logged": total_hours,
         "volunteers": sorted(by_vol.values(), key=lambda x: (-x["hours_logged"], x["display_name"])),
     }
+
+
+class VolunteerCancellationRequest(BaseModel):
+    reason: str = Field(default="Cancelled by coordinator", max_length=300)
+
+
+@router.post("/assignments/{assignment_id}/cancel")
+def cancel_volunteer_assignment(
+    assignment_id: int,
+    request: Request,
+    body: Optional[VolunteerCancellationRequest] = None,
+):
+    """Cancel an open volunteer shift assignment and release its slot."""
+    reason = body.reason if body is not None else "Cancelled by coordinator"
+    return update_volunteer_attendance(
+        assignment_id,
+        VolunteerAttendanceUpdate(status="Cancelled", notes=reason),
+        request,
+    )
+
+
+@router.get("/audit")
+def get_volunteer_operations_audit(request: Request):
+    """Operational audit of volunteer profiles, shifts, staffing gaps, hours, and privacy controls."""
+    ensure_volunteer_operations_tables()
+    m = _m()
+    org_id = _org_id(request)
+    include_pii = _can_view_pii(request)
+
+    with m.connect() as c:
+        active_profiles = int(
+            c.execute(
+                "SELECT COUNT(*) AS cnt FROM volunteer_profiles WHERE org_id=? AND status='Active'",
+                (org_id,),
+            ).fetchone()["cnt"]
+        )
+        total_profiles = int(
+            c.execute(
+                "SELECT COUNT(*) AS cnt FROM volunteer_profiles WHERE org_id=?",
+                (org_id,),
+            ).fetchone()["cnt"]
+        )
+        shift_rows = [
+            dict(r)
+            for r in c.execute(
+                "SELECT * FROM volunteer_shifts WHERE org_id=? AND status='Scheduled'",
+                (org_id,),
+            ).fetchall()
+        ]
+        understaffed_count = 0
+        for s in shift_rows:
+            assigned = _active_assigned_count(c, org_id, int(s["id"]))
+            if assigned < int(s["min_staffing"]):
+                understaffed_count += 1
+
+        assignment_counts = {
+            r["status"]: int(r["cnt"])
+            for r in c.execute(
+                "SELECT status, COUNT(*) AS cnt FROM volunteer_assignments WHERE org_id=? GROUP BY status",
+                (org_id,),
+            ).fetchall()
+        }
+        total_hours = float(
+            c.execute(
+                "SELECT COALESCE(SUM(hours_logged), 0) AS hrs FROM volunteer_assignments WHERE org_id=? AND status='Completed'",
+                (org_id,),
+            ).fetchone()["hrs"]
+            or 0.0
+        )
+
+    return {
+        "org_id": org_id,
+        "viewer_role": _role(request),
+        "pii_access_granted": include_pii,
+        "disallowed_sensitive_fields_enforced": len(DISALLOWED_SENSITIVE_FIELDS),
+        "profiles": {
+            "total": total_profiles,
+            "active": active_profiles,
+        },
+        "shifts": {
+            "scheduled": len(shift_rows),
+            "understaffed": understaffed_count,
+        },
+        "assignments": assignment_counts,
+        "total_hours_logged": round(total_hours, 2),
+    }
+
+
+@ui_router.get("/volunteers", response_class=HTMLResponse)
+def volunteer_operations_ui(
+    request: Request,
+    roster_date: Optional[str] = Query(default=None, alias="date"),
+):
+    """Accessible staff workspace for volunteer scheduling, daily roster, and hours."""
+    ensure_volunteer_operations_tables()
+    target_date = roster_date or date.today().isoformat()
+    roster = get_daily_roster(request, roster_date=target_date)
+    understaffed = list_understaffed_shifts(request)
+    hours = get_volunteer_hours_summary(
+        request, start_date=None, end_date=None, volunteer_id=None
+    )
+    audit = get_volunteer_operations_audit(request)
+
+    summary = roster["summary"]
+    pii_badge = (
+        '<span class="badge badge-ok">Authorized PII View</span>'
+        if not roster["pii_redacted"]
+        else '<span class="badge badge-warn">PII Redacted (Limited Role)</span>'
+    )
+
+    shift_rows_html = ""
+    for s in roster["shifts"]:
+        status_pill = (
+            '<span class="badge badge-warn">Understaffed</span>'
+            if s["is_understaffed"]
+            else '<span class="badge badge-ok">Staffed</span>'
+        )
+        roster_names = ", ".join(
+            f"{html.escape(str(a['display_name']))} ({html.escape(str(a['status']))})"
+            for a in s.get("assignments", [])
+        ) or "<em>No volunteers assigned</em>"
+        shift_rows_html += (
+            "<tr>"
+            f"<td><strong>{html.escape(str(s['title']))}</strong><br>"
+            f"<span class='muted'>{html.escape(str(s['location'] or 'Main Pantry'))}</span></td>"
+            f"<td class='num'>{html.escape(str(s['start_time']))}&ndash;{html.escape(str(s['end_time']))}</td>"
+            f"<td class='num'>{int(s['assigned_count'])} / {int(s['capacity'])} (min {int(s['min_staffing'])})</td>"
+            f"<td>{status_pill}</td>"
+            f"<td>{roster_names}</td>"
+            "</tr>"
+        )
+    if not shift_rows_html:
+        shift_rows_html = (
+            "<tr><td colspan='5' class='muted'>No shifts scheduled for "
+            f"{html.escape(target_date)}.</td></tr>"
+        )
+
+    hours_rows_html = ""
+    for v in hours["volunteers"]:
+        hours_rows_html += (
+            "<tr>"
+            f"<td>{html.escape(str(v['display_name']))}</td>"
+            f"<td>{html.escape(str(v['role_title'] or 'Volunteer'))}</td>"
+            f"<td class='num'>{int(v['completed_shifts'])}</td>"
+            f"<td class='num'>{int(v['cancelled_shifts'])}</td>"
+            f"<td class='num'>{int(v['no_show_shifts'])}</td>"
+            f"<td class='num'><strong>{float(v['hours_logged']):.2f}</strong></td>"
+            "</tr>"
+        )
+    if not hours_rows_html:
+        hours_rows_html = (
+            "<tr><td colspan='6' class='muted'>No completed volunteer hours logged yet.</td></tr>"
+        )
+
+    understaffed_items = ""
+    for u in understaffed["understaffed_shifts"]:
+        understaffed_items += (
+            "<li>"
+            f"<strong>{html.escape(str(u['shift_date']))} {html.escape(str(u['start_time']))}</strong> &mdash; "
+            f"{html.escape(str(u['title']))} "
+            f"(<span class='num'>{int(u['assigned_count'])}/{int(u['min_staffing'])} min</span>)"
+            "</li>"
+        )
+    if not understaffed_items:
+        understaffed_items = "<li class='muted'>All scheduled shifts meet minimum staffing.</li>"
+
+    page = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harborlight — Volunteer Scheduling &amp; Operations</title>
+  <style>
+    :root {{
+      --navy: #0F4C81;
+      --slate: #1E293B;
+      --muted: #64748B;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --ok-bg: #DCFCE7;
+      --ok-fg: #166534;
+      --warn-bg: #FEF3C7;
+      --warn-fg: #92400E;
+    }}
+    body {{
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--slate);
+      line-height: 1.5;
+    }}
+    .skip-link {{
+      position: absolute;
+      left: -999px;
+      top: 0;
+      background: var(--navy);
+      color: #fff;
+      padding: 8px 12px;
+    }}
+    .skip-link:focus {{ left: 8px; top: 8px; }}
+    header {{
+      background: var(--navy);
+      color: #fff;
+      padding: 20px 24px;
+    }}
+    header h1 {{ margin: 0 0 4px 0; font-size: 1.4rem; }}
+    header p {{ margin: 0; opacity: 0.9; font-size: 0.92rem; }}
+    main {{ max-width: 1080px; margin: 24px auto; padding: 0 20px 40px; }}
+    .kpis {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }}
+    .card {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 20px;
+    }}
+    .kpi-label {{ font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
+    .kpi-value {{ font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; }}
+    .num {{ font-variant-numeric: tabular-nums; }}
+    .muted {{ color: var(--muted); }}
+    .badge {{
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }}
+    .badge-ok {{ background: var(--ok-bg); color: var(--ok-fg); }}
+    .badge-warn {{ background: var(--warn-bg); color: var(--warn-fg); }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; }}
+    th, td {{ text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }}
+    th {{ font-size: 0.78rem; text-transform: uppercase; color: var(--muted); }}
+    .links a {{ color: var(--navy); margin-right: 16px; font-weight: 500; text-decoration: none; }}
+    .links a:hover {{ text-decoration: underline; }}
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header>
+    <h1>Volunteer Scheduling &amp; Operations</h1>
+    <p>Daily roster, understaffed-shift indicators, attendance, and hours summary &middot; {pii_badge}</p>
+  </header>
+  <main id="main-content">
+    <section class="kpis" aria-label="Volunteer operations summary" aria-live="polite">
+      <div class="card">
+        <div class="kpi-label">Active Volunteers</div>
+        <div class="kpi-value">{int(audit['profiles']['active'])}</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Shifts ({html.escape(target_date)})</div>
+        <div class="kpi-value">{int(summary['total_shifts'])}</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Understaffed Shifts</div>
+        <div class="kpi-value">{int(understaffed['count'])}</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Total Hours Logged</div>
+        <div class="kpi-value">{float(hours['total_hours_logged']):.2f}</div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="roster-heading">
+      <h2 id="roster-heading">Daily Roster &mdash; {html.escape(target_date)}</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Shift</th>
+            <th>Window</th>
+            <th>Staffing</th>
+            <th>Status</th>
+            <th>Assigned Volunteers</th>
+          </tr>
+        </thead>
+        <tbody>{shift_rows_html}</tbody>
+      </table>
+    </section>
+
+    <section class="card" aria-labelledby="understaffed-heading">
+      <h2 id="understaffed-heading">Understaffed Shift Indicators</h2>
+      <ul>{understaffed_items}</ul>
+    </section>
+
+    <section class="card" aria-labelledby="hours-heading">
+      <h2 id="hours-heading">Volunteer Hours Summary</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Volunteer</th>
+            <th>Role</th>
+            <th>Completed</th>
+            <th>Cancelled</th>
+            <th>No-show</th>
+            <th>Hours</th>
+          </tr>
+        </thead>
+        <tbody>{hours_rows_html}</tbody>
+      </table>
+    </section>
+
+    <nav class="links" aria-label="Volunteer API endpoints">
+      <a href="/api/volunteers/roster?date={html.escape(target_date)}">Roster JSON</a>
+      <a href="/api/volunteers/shifts/understaffed">Understaffed Shifts JSON</a>
+      <a href="/api/volunteers/hours">Hours JSON</a>
+      <a href="/api/volunteers/audit">Operations Audit JSON</a>
+    </nav>
+  </main>
+</body>
+</html>"""
+    return HTMLResponse(content=page)

@@ -1564,46 +1564,83 @@ def _aggregate_ai_context(d:dict)->dict:
 
 @app.post("/api/assistant")
 def staff_assistant(payload:dict):
+    from ai_operations import AI_ADVISORY_LABEL, detect_and_sanitize_injection, minimize_pii_for_provider
     question=str(payload.get("question","")).strip()
     if not question or len(question)>1000: raise HTTPException(400,"Enter a question of 1,000 characters or fewer.")
+    inj=detect_and_sanitize_injection(question)
+    clean_question,redacted_pii=minimize_pii_for_provider(inj.sanitized_text)
     d=report()
-    q=question.lower()
+    q=clean_question.lower()
     low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
+    evidence_sources=[
+        {"record_type":"aggregate_metrics","record_id":"workspace-report","summary":f"{d['total_requests']} total requests, {d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent open."}
+    ]
     if "inventory" in q or "stock" in q or "reorder" in q:
         answer=str(len(low))+" inventory items are at or below reorder level: "+", ".join(x["name"] for x in low[:8])
+        evidence_sources.append({"record_type":"inventory_low_stock","record_id":"low-stock-watch","summary":f"{len(low)} items at or below reorder threshold."})
     elif "urgent" in q or "priority" in q:
         answer=str(d["urgent_open_requests"])+" urgent requests remain open."
     elif "shift" in q or "volunteer" in q or "staff" in q:
         shifts=query("SELECT s.shift_date,s.start_time,s.end_time,s.title,p.name person FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(date.today().isoformat(),))
         answer=str(len(shifts))+" upcoming shifts are scheduled."
+        evidence_sources.append({"record_type":"shifts","record_id":"upcoming-shifts","summary":f"{len(shifts)} upcoming shifts scheduled from {date.today().isoformat()}."})
     else:
         answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
     source="live Harborlight database"
+    used_fallback=True
     ctx=_aggregate_ai_context(d)
-    gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+question)
-    if gem_text:
-        answer=gem_text
-        source=f"Google Gemini ({model}) + live Harborlight aggregates"
-    return {"answer":answer,"generated_at":d["generated_at"],"source":source,"requires_staff_verification":True}
+    if not inj.detected:
+        gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+clean_question)
+        if gem_text:
+            answer=gem_text
+            source=f"Google Gemini ({model}) + live Harborlight aggregates"
+            used_fallback=False
+    return {
+        "answer":answer,
+        "generated_at":d["generated_at"],
+        "source":source,
+        "requires_staff_verification":True,
+        "requires_human_confirmation":True,
+        "ai_generated":True,
+        "ai_label":AI_ADVISORY_LABEL,
+        "used_fallback":used_fallback,
+        "prompt_injection_detected":inj.detected,
+        "pii_redacted_before_egress":bool(redacted_pii),
+        "evidence_sources":evidence_sources,
+    }
 
 @app.post("/api/ai/weekly-report")
 def weekly_report():
+    from ai_operations import AI_ADVISORY_LABEL
     d=report()
     low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
     report_text="Weekly operations snapshot: "+str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days; "+str(d["urgent_open_requests"])+" urgent open requests. Restock watch: "+(", ".join(x["name"] for x in low) if low else "none")+". Review urgent requests, replenishment, and shift coverage. This summary reflects entered records, not independently verified impact."
     source="local database summary"
+    used_fallback=True
     ctx=_aggregate_ai_context(d)
     gem_text,model=_call_gemini("Write a concise, clear weekly operations and board-ready brief (1 short paragraph + 3 bullet priorities) for a community nonprofit using ONLY these live aggregate metrics. Do not invent numbers. End with a note that figures reflect entered records.\n"+json.dumps(ctx))
     if gem_text:
         report_text=gem_text
         source=f"Google Gemini ({model}) executive summary"
-    return {"report":report_text,"source":source,"data":d}
+        used_fallback=False
+    return {
+        "report":report_text,
+        "source":source,
+        "data":d,
+        "ai_generated":True,
+        "ai_label":AI_ADVISORY_LABEL,
+        "requires_human_confirmation":True,
+        "used_fallback":used_fallback,
+        "evidence_sources":[{"record_type":"weekly_aggregates","record_id":f"weekly-{d['period_start']}","summary":f"Period starting {d['period_start']}: {d['total_requests']} requests, {d['fulfilled']} fulfilled."}],
+    }
 
 @app.post("/api/ai/triage")
 def triage(payload:dict):
+    from ai_operations import AI_ADVISORY_LABEL, detect_and_sanitize_injection
     narrative=str(payload.get("text","")).strip()
     if not narrative or len(narrative)>5000:raise HTTPException(400,"Provide a request description up to 5,000 characters.")
-    low=narrative.lower()
+    inj=detect_and_sanitize_injection(narrative)
+    low=inj.sanitized_text.lower()
     categories={
         "Food assistance":("food","hungry","hunger","grocery","groceries","meal","pantry","rice","formula","canned"),
         "Hygiene supplies":("diaper","diapers","soap","hygiene","toothpaste","toothbrush","shampoo","sanitary","wipes"),
@@ -1630,7 +1667,7 @@ def triage(payload:dict):
         "missing_information":missing,"signals":{"need":signals,"urgency":urgency_signals},
         "confidence":round(confidence,2),"suggested_next_step":"Confirm the suggested need, urgency, household size, contact method, and service area with the applicant; then route to an authorized staff reviewer.",
         "staff_summary":"Local rules suggest "+need.lower()+" with "+urgency.lower()+" priority. This is a draft classification, not an eligibility or service decision.",
-        "source":"local rules","requires_staff_review":True,"decision_authority":"human staff"}
+        "source":"local rules","requires_staff_review":True,"requires_human_confirmation":True,"ai_generated":True,"ai_label":AI_ADVISORY_LABEL,"prompt_injection_detected":inj.detected,"decision_authority":"human staff"}
 @app.get("/api/ai/resource-matches/{rid}")
 def resource_matches(rid:int):
     request_row=one("SELECT id,need,notes,household FROM requests WHERE id=?",(rid,))
@@ -1984,21 +2021,27 @@ app.include_router(donation_receiving_router)
 from communications_consent import router as communications_consent_router
 app.include_router(communications_consent_router)
 
-# PR 1.8: 3.8 Referrals and partner network (partner directory, stale reminders, consent-gated referrals, confirmed service tracking).
+# PR 1.8 & PR 1.24 (PR B9): Community partner referrals (partner directory, stale reminders, consent-gated referrals, outcome recording, confirmed service tracking & /referrals UI).
 from referrals_partner_network import router as referrals_partner_network_router
+from referrals_partner_network import ui_router as referrals_partner_network_ui_router
 app.include_router(referrals_partner_network_router)
+app.include_router(referrals_partner_network_ui_router)
 
 # PR 1.10: 3.10 AI operations (bounded intake extraction, case summaries, transparent resource matching, permission-aware Q&A, shift briefs, prompt-injection defense & safe metadata logging).
 from ai_operations import router as ai_operations_router
 app.include_router(ai_operations_router)
 
-# PR 1.7: 3.7 Volunteer operations (profiles, skills/availability, shifts, assignments, attendance, hours, roster & PII controls).
+# PR 1.7 & PR 1.23 (PR B8): Volunteer scheduling and operations (profiles, skills/availability, shifts, assignments, attendance, cancellations, hours, roster, PII controls & /volunteers UI).
 from volunteer_operations import router as volunteer_operations_router
+from volunteer_operations import ui_router as volunteer_operations_ui_router
 app.include_router(volunteer_operations_router)
+app.include_router(volunteer_operations_ui_router)
 
-# PR 1.6: 3.6 Distribution and fulfillment (sessions, capacity, walk-ins, packages, reservations, idempotent fulfillment).
+# PR 1.6 & PR 1.22 (PR B7): Distribution, food package allocation, suggestions, reconciliation & /distribution UI.
 from distribution_fulfillment import router as distribution_fulfillment_router
+from distribution_fulfillment import ui_router as distribution_fulfillment_ui_router
 app.include_router(distribution_fulfillment_router)
+app.include_router(distribution_fulfillment_ui_router)
 
 # PR 1.11: 3.11 Reporting and director dashboard (documented metrics, timezone/date filters, reconciliation & role-gated exports).
 from director_reporting import router as director_reporting_router

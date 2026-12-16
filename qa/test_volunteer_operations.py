@@ -264,3 +264,124 @@ def test_privacy_rejects_sensitive_fields_and_restricts_pii_by_role(client: Test
     entry = roster["shifts"][0]["assignments"][0]
     assert "email" not in entry
     assert "phone" not in entry
+
+
+def test_dedicated_assignment_cancel_and_shift_cancellation_cascade(client):
+    """PR 1.23 (PR B8): dedicated assignment cancel and shift cancellation release open slots."""
+    v1 = _create_volunteer(client, "Priya Patel").json()
+    s1 = _create_shift(
+        client,
+        title="Morning Receiving",
+        shift_date="2026-12-22",
+        start_time="08:00",
+        end_time="11:00",
+        capacity=1,
+        min_staffing=1,
+    ).json()
+    s2 = _create_shift(
+        client,
+        title="Morning Pantry Prep",
+        shift_date="2026-12-22",
+        start_time="09:00",
+        end_time="12:00",
+        capacity=2,
+        min_staffing=1,
+    ).json()
+
+    a1 = client.post(
+        f"/api/volunteers/shifts/{s1['id']}/assignments",
+        json={"volunteer_id": v1["id"]},
+    ).json()
+
+    # Unauthorized role cannot cancel
+    r_forbid = client.post(
+        f"/api/volunteers/assignments/{a1['id']}/cancel",
+        json={"reason": "Not allowed"},
+        headers={"X-User-Role": "viewer"},
+    )
+    assert r_forbid.status_code == 403
+
+    # Dedicated cancel endpoint cancels assignment
+    r_cancel = client.post(
+        f"/api/volunteers/assignments/{a1['id']}/cancel",
+        json={"reason": "Volunteer called out"},
+    )
+    assert r_cancel.status_code == 200
+    assert r_cancel.json()["status"] == "Cancelled"
+
+    # Volunteer can now be assigned to overlapping shift s2
+    a2 = client.post(
+        f"/api/volunteers/shifts/{s2['id']}/assignments",
+        json={"volunteer_id": v1["id"]},
+    )
+    assert a2.status_code == 201
+
+    # Cancelling shift s2 cascades to open assignments and frees volunteer for s3
+    r_shift_cancel = client.patch(
+        f"/api/volunteers/shifts/{s2['id']}",
+        json={"status": "Cancelled"},
+    )
+    assert r_shift_cancel.status_code == 200
+    assert r_shift_cancel.json()["status"] == "Cancelled"
+    assert r_shift_cancel.json()["assigned_count"] == 0
+
+    s3 = _create_shift(
+        client,
+        title="Emergency Restock",
+        shift_date="2026-12-22",
+        start_time="09:30",
+        end_time="11:30",
+        capacity=1,
+        min_staffing=1,
+    ).json()
+    a3 = client.post(
+        f"/api/volunteers/shifts/{s3['id']}/assignments",
+        json={"volunteer_id": v1["id"]},
+    )
+    assert a3.status_code == 201
+
+
+def test_volunteer_audit_endpoint_and_ui_view(client):
+    """PR 1.23 (PR B8): operational audit JSON and /volunteers accessible UI view."""
+    v1 = _create_volunteer(client, "Samira Chen").json()
+    shift = _create_shift(
+        client,
+        title="Afternoon Distribution",
+        shift_date="2026-12-23",
+        start_time="13:00",
+        end_time="16:00",
+        capacity=3,
+        min_staffing=2,
+    ).json()
+    client.post(
+        f"/api/volunteers/shifts/{shift['id']}/assignments",
+        json={"volunteer_id": v1["id"]},
+    )
+
+    # Audit endpoint
+    r_audit = client.get("/api/volunteers/audit")
+    assert r_audit.status_code == 200
+    audit = r_audit.json()
+    assert audit["pii_access_granted"] is True
+    assert audit["profiles"]["active"] >= 1
+    assert audit["shifts"]["understaffed"] >= 1
+    assert audit["disallowed_sensitive_fields_enforced"] >= 10
+
+    # UI view for coordinator
+    r_ui = client.get("/volunteers?date=2026-12-23")
+    assert r_ui.status_code == 200
+    assert "text/html" in r_ui.headers["content-type"]
+    body = r_ui.text
+    assert "Volunteer Scheduling" in body
+    assert "Afternoon Distribution" in body
+    assert "Samira Chen" in body
+    assert "Understaffed" in body
+    assert "Authorized PII View" in body
+
+    # UI view for limited role shows PII redacted badge
+    r_ui_limited = client.get(
+        "/volunteers?date=2026-12-23",
+        headers={"X-User-Role": "viewer"},
+    )
+    assert r_ui_limited.status_code == 200
+    assert "PII Redacted (Limited Role)" in r_ui_limited.text
