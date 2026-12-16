@@ -13,6 +13,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -45,7 +46,7 @@ def encryption_key() -> bytes:
 
 
 def validate_database(path: Path) -> None:
-    with sqlite3.connect(path, timeout=30) as db:
+    with contextlib.closing(sqlite3.connect(path, timeout=30)) as db:
         result = db.execute("PRAGMA integrity_check").fetchone()
         if not result or result[0] != "ok":
             raise RuntimeError(f"SQLite integrity check failed: {result[0] if result else 'no result'}")
@@ -77,8 +78,8 @@ def create_backup(source: Path, destination: Path, overwrite: bool = False) -> N
     try:
         # SQLite's online backup API captures a consistent snapshot, including
         # committed transactions held in the WAL, without copying live DB files.
-        with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30) as src:
-            with sqlite3.connect(db_tmp_name, timeout=30) as target:
+        with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as src:
+            with contextlib.closing(sqlite3.connect(db_tmp_name, timeout=30)) as target:
                 src.backup(target, pages=256, sleep=0.05)
                 target.commit()
 

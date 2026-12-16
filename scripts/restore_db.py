@@ -9,6 +9,7 @@ it is moved to <destination>.pre-restore and retained as a rollback copy.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import hmac
 import json
@@ -55,7 +56,7 @@ def read_backup(path: Path, key: bytes) -> bytes:
 
 def validate_database(path: Path) -> None:
     try:
-        with sqlite3.connect(path, timeout=30) as db:
+        with contextlib.closing(sqlite3.connect(path, timeout=30)) as db:
             result = db.execute("PRAGMA integrity_check").fetchone()
             if not result or result[0] != "ok":
                 raise ValueError("SQLite integrity check failed.")

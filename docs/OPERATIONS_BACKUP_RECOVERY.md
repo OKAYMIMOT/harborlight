@@ -109,6 +109,14 @@ The endpoint intentionally reports configuration indicators only. It does not ca
 - Record the incident, selected backup version, checksums, restore results, operator, approvals, and rollback decision.
 - Do not treat a successful S3 upload as proof of recoverability; only a successful isolated restore drill demonstrates that the backup can be decrypted and restored.
 
+## Recovery Objectives (RPO / RTO) and Demo Isolation (PR 1.31 / PR D4)
+
+- **Recovery Point Objective (RPO):** 24 hours (daily encrypted full database + uploaded object metadata manifest backup at 03:17 UTC, plus on-demand pre-change backups before migrations or cutovers).
+- **Recovery Time Objective (RTO):** 60 minutes (assumes escrowed Fernet `BACKUP_ENCRYPTION_KEY`, AWS KMS access, and clean target host/database availability; covers download, checksum/envelope verification, isolated restore, smoke tests, and cutover).
+- **Rollback Procedure:** `scripts/restore_db.py` never overwrites an existing database without `--confirm` and retains the previous database at `<destination>.pre-restore` (refusing to clobber an existing rollback file). To roll back, stop the application, move `<destination>.pre-restore` back to `<destination>`, restart, and verify `/api/health/ready` and audit chains.
+- **Demo Environment Isolation:** Production backups and real beneficiary or donor records must **never** be copied or restored into demo/sandbox environments. Enforced via `/api/admin/backup-recovery/demo-isolation-check` and `backup_recovery.validate_demo_isolation()`.
+- **Isolated Restore Drill & Audit API:** Administrators can audit IAM least-privilege, TLS/KMS bucket policies, retention lifecycle rules, RPO/RTO assumptions, and run an isolated SQLite + object metadata restore drill via `/api/admin/backup-recovery/{audit,objectives,drill,demo-isolation-check}` and `/backup-recovery`.
+
 ## Remaining production blockers
 
 - AWS resources and the GitHub OIDC role have not been provisioned or verified by this repository change.
