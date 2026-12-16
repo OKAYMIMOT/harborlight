@@ -16,9 +16,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/referrals-network", tags=["referrals-partner-network"])
+ui_router = APIRouter(tags=["referrals-partner-network-ui"])
 
 ALLOWED_CONTACT_METHODS = frozenset({"Phone", "Email", "Portal", "In person", "Fax", "Other"})
 ALLOWED_CONSENT_METHODS = frozenset({"Written", "Verbal", "Digital", "Not required"})
@@ -1257,3 +1259,420 @@ def referrals_network_summary(request: Request) -> Dict[str, Any]:
             "unconfirmed_sent_referrals": "Sent referrals still open and awaiting confirmed service delivery.",
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Dedicated Outcome Recording Endpoint (PR 1.24 / PR B9)
+# ---------------------------------------------------------------------------
+
+
+class ReferralOutcomePayload(BaseModel):
+    outcome: str = Field(..., min_length=1, max_length=1000)
+    confirm_service_delivered: bool = False
+    reason: str = Field("", max_length=500)
+
+
+@router.post("/referrals/{referral_id}/outcome")
+def record_referral_outcome(
+    referral_id: int,
+    payload: ReferralOutcomePayload,
+    request: Request,
+) -> Dict[str, Any]:
+    """Record or update an auditable outcome on a partner referral.
+
+    When ``confirm_service_delivered=True``, transitions an eligible open referral
+    to ``Service Confirmed`` (requiring that the referral was already sent).
+    """
+    _require_role(request, write=True)
+    ensure_referrals_partner_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    m = _m()
+
+    outcome_text = payload.outcome.strip()
+    if not outcome_text:
+        raise HTTPException(status_code=422, detail="Outcome text must not be empty.")
+
+    with m.connect() as c:
+        existing = c.execute(
+            "SELECT * FROM partner_referrals WHERE id=? AND org_id=?",
+            (referral_id, org_id),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Referral not found.")
+
+        old_status = existing["status"]
+        new_status = old_status
+        service_confirmed_at = existing["service_confirmed_at"]
+        closed_at = existing["closed_at"]
+
+        if payload.confirm_service_delivered and old_status != "Service Confirmed":
+            if not existing["sent_at"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot confirm service delivery before the referral has been sent.",
+                )
+            if "Service Confirmed" not in ALLOWED_REFERRAL_TRANSITIONS.get(old_status, frozenset()):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot confirm service delivery from status '{old_status}'.",
+                )
+            new_status = "Service Confirmed"
+            service_confirmed_at = now
+            closed_at = now
+
+        c.execute(
+            """
+            UPDATE partner_referrals
+            SET status=?, outcome=?, outcome_recorded_at=?, outcome_recorded_by=?,
+                service_confirmed_at=?, closed_at=?, updated_at=?
+            WHERE id=? AND org_id=?
+            """,
+            (
+                new_status,
+                outcome_text,
+                now,
+                actor,
+                service_confirmed_at,
+                closed_at,
+                now,
+                referral_id,
+                org_id,
+            ),
+        )
+        _record_audit(
+            c,
+            org_id=org_id,
+            referral_id=referral_id,
+            event_type="outcome_recorded",
+            actor=actor,
+            from_status=old_status,
+            to_status=new_status,
+            reason=payload.reason.strip() or "Outcome recorded",
+            details={
+                "outcome": outcome_text,
+                "previous_outcome": existing["outcome"],
+                "confirm_service_delivered": payload.confirm_service_delivered,
+            },
+        )
+        row = c.execute(
+            """
+            SELECT r.*, p.name AS partner_name
+            FROM partner_referrals r
+            LEFT JOIN community_partners p ON p.id = r.partner_id
+            WHERE r.id=? AND r.org_id=?
+            """,
+            (referral_id, org_id),
+        ).fetchone()
+    return _serialize_referral(row)
+
+
+# ---------------------------------------------------------------------------
+# Accessible Staff UI View (/referrals) — PR 1.24 / PR B9
+# ---------------------------------------------------------------------------
+
+
+_REFERRALS_UI_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Community Partner Referrals — Harborlight</title>
+  <style>
+    :root {
+      --bg: #F9F7F4;
+      --surface: #FFFFFF;
+      --primary: #1E3A5F;
+      --primary-hover: #162B47;
+      --text: #1F2937;
+      --muted: #4B5563;
+      --border: #E5E7EB;
+      --green-bg: #DCFCE7;
+      --green-text: #166534;
+      --amber-bg: #FEF3C7;
+      --amber-text: #92400E;
+      --red-bg: #FEE2E2;
+      --red-text: #991B1B;
+      --blue-bg: #DBEAFE;
+      --blue-text: #1E40AF;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--primary);
+      color: #fff;
+      padding: 0.5rem 1rem;
+      z-index: 100;
+    }
+    .skip-link:focus { left: 0.5rem; top: 0.5rem; }
+    header {
+      background: var(--primary);
+      color: #fff;
+      padding: 1rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+    header h1 { margin: 0; font-size: 1.35rem; }
+    header nav a {
+      color: #E5E7EB;
+      text-decoration: none;
+      margin-left: 1rem;
+      font-size: 0.92rem;
+    }
+    header nav a:hover, header nav a:focus { color: #fff; text-decoration: underline; }
+    main { max-width: 1200px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
+    .advisory {
+      background: var(--amber-bg);
+      color: var(--amber-text);
+      border-left: 4px solid #D97706;
+      padding: 0.85rem 1rem;
+      border-radius: 6px;
+      margin-bottom: 1.25rem;
+      font-size: 0.93rem;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .kpi-label { font-size: 0.82rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .kpi-value { font-size: 1.85rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 0.25rem; color: var(--primary); }
+    section.panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin-bottom: 1.5rem;
+    }
+    section.panel h2 { margin: 0 0 0.75rem; font-size: 1.1rem; color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.6rem 0.65rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 0.8rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.03em; }
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .pill-green { background: var(--green-bg); color: var(--green-text); }
+    .pill-amber { background: var(--amber-bg); color: var(--amber-text); }
+    .pill-red { background: var(--red-bg); color: var(--red-text); }
+    .pill-blue { background: var(--blue-bg); color: var(--blue-text); }
+    .btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.45rem 0.85rem;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn-sm { padding: 0.25rem 0.55rem; font-size: 0.78rem; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    label { display: flex; flex-direction: column; font-size: 0.83rem; color: var(--muted); gap: 0.25rem; }
+    input, select {
+      padding: 0.45rem 0.6rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+    #status-region { margin-bottom: 1rem; font-size: 0.9rem; color: var(--primary); min-height: 1.25rem; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header role="banner">
+    <h1>Harborlight — Community Partner Referrals</h1>
+    <nav aria-label="Primary navigation">
+      <a href="/">Dashboard</a>
+      <a href="/food-inventory">Inventory</a>
+      <a href="/food-safety">Food Safety</a>
+      <a href="/referrals" aria-current="page">Partner Referrals</a>
+    </nav>
+  </header>
+  <main id="main-content" role="main">
+    <div class="advisory" role="note">
+      <strong>Reporting Integrity:</strong> A referral being <em>sent</em> is strictly distinguished from a
+      <em>confirmed service received</em>. Unconfirmed referrals are never counted as completed services in operational or director reports.
+    </div>
+    <div id="status-region" aria-live="polite">Loading partner directory and referrals...</div>
+
+    <section aria-label="Referral summary metrics" class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Active Partners</div><div class="kpi-value" id="kpi-partners">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Stale Directory Reminders</div><div class="kpi-value" id="kpi-stale">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Referrals Sent</div><div class="kpi-value" id="kpi-sent">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Confirmed Services</div><div class="kpi-value" id="kpi-confirmed">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Unconfirmed Sent</div><div class="kpi-value" id="kpi-unconfirmed">0</div></div>
+      <div class="kpi-card"><div class="kpi-label">Overdue Follow-Ups</div><div class="kpi-value" id="kpi-overdue">0</div></div>
+    </section>
+
+    <section class="panel" aria-labelledby="stale-heading">
+      <h2 id="stale-heading">Stale-Directory Reminders</h2>
+      <div id="stale-list">No stale partner records.</div>
+    </section>
+
+    <section class="panel" aria-labelledby="directory-heading">
+      <h2 id="directory-heading">Community Partner Directory</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Partner</th>
+              <th>Categories</th>
+              <th>Service Area</th>
+              <th>Contact &amp; Hours</th>
+              <th>Eligibility</th>
+              <th>Verification</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="partners-tbody">
+            <tr><td colspan="7">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="referrals-heading">
+      <h2 id="referrals-heading">Partner Referrals &amp; Outcomes</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Household</th>
+              <th>Partner</th>
+              <th>Category</th>
+              <th>Consent</th>
+              <th>Status</th>
+              <th>Sent vs Confirmed</th>
+              <th>Follow-Up</th>
+              <th>Outcome</th>
+            </tr>
+          </thead>
+          <tbody id="referrals-tbody">
+            <tr><td colspan="9">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script>
+    async function loadReferralsDashboard() {
+      const statusEl = document.getElementById("status-region");
+      try {
+        const [summaryRes, partnersRes, staleRes, referralsRes] = await Promise.all([
+          fetch("/api/referrals-network/summary"),
+          fetch("/api/referrals-network/partners"),
+          fetch("/api/referrals-network/partners/stale"),
+          fetch("/api/referrals-network/referrals")
+        ]);
+        const summary = await summaryRes.json();
+        const partners = await partnersRes.json();
+        const stale = await staleRes.json();
+        const referrals = await referralsRes.json();
+
+        document.getElementById("kpi-partners").textContent = summary.active_partners_count ?? 0;
+        document.getElementById("kpi-stale").textContent = summary.stale_partners_count ?? 0;
+        document.getElementById("kpi-sent").textContent = summary.referrals_sent ?? 0;
+        document.getElementById("kpi-confirmed").textContent = summary.confirmed_services_delivered ?? 0;
+        document.getElementById("kpi-unconfirmed").textContent = summary.unconfirmed_sent_referrals ?? 0;
+        document.getElementById("kpi-overdue").textContent = summary.overdue_followups_count ?? 0;
+
+        const staleEl = document.getElementById("stale-list");
+        const staleItems = stale.stale_partners || [];
+        if (staleItems.length === 0) {
+          staleEl.innerHTML = '<span class="pill pill-green">All active partners verified</span>';
+        } else {
+          staleEl.innerHTML = staleItems.map(p =>
+            `<div style="margin-bottom:0.4rem;">
+              <span class="pill pill-amber">${p.stale_reason === "never_verified" ? "Never Verified" : "Overdue"}</span>
+              <strong>${p.name}</strong> (${p.service_area || "Area unspecified"})
+              <button class="btn btn-sm" onclick="verifyPartner(${p.id})">Mark Verified</button>
+            </div>`
+          ).join("");
+        }
+
+        const pBody = document.getElementById("partners-tbody");
+        const pList = partners.partners || [];
+        pBody.innerHTML = pList.length ? pList.map(p => `
+          <tr>
+            <td><strong>${p.name}</strong></td>
+            <td>${(p.service_categories || []).join(", ")}</td>
+            <td>${p.service_area || "—"}</td>
+            <td>${p.contact_method || ""} ${p.phone || p.contact_email || ""}<br/><small>${p.operating_hours || ""}</small></td>
+            <td>${p.eligibility_notes || "—"}</td>
+            <td><span class="pill ${p.is_stale ? "pill-amber" : "pill-green"}">${p.is_stale ? "Stale" : "Current"}</span><br/><small>${p.last_verified_at || "Never"}</small></td>
+            <td><button class="btn btn-sm" onclick="verifyPartner(${p.id})">Verify</button></td>
+          </tr>
+        `).join("") : '<tr><td colspan="7">No community partners registered yet.</td></tr>';
+
+        const rBody = document.getElementById("referrals-tbody");
+        const rList = referrals.referrals || [];
+        rBody.innerHTML = rList.length ? rList.map(r => `
+          <tr>
+            <td>#${r.id}</td>
+            <td>${r.household_name || ("Household " + (r.household_id || "—"))}</td>
+            <td>${r.partner_name || ("Partner #" + r.partner_id)}</td>
+            <td>${r.service_category || "—"}</td>
+            <td><span class="pill ${r.consent_granted || !r.consent_required ? "pill-green" : "pill-amber"}">${!r.consent_required ? "Not Required" : (r.consent_granted ? "Granted" : "Pending")}</span></td>
+            <td><span class="pill ${r.status === "Service Confirmed" ? "pill-green" : (r.status === "Declined" || r.status === "Cancelled" ? "pill-red" : "pill-blue")}">${r.status}</span></td>
+            <td>${r.referral_sent ? "Sent" : "Not Sent"} / ${r.service_delivery_confirmed ? "<strong>Confirmed</strong>" : "Unconfirmed"}</td>
+            <td>${r.follow_up_date || "—"}</td>
+            <td>${r.outcome || "—"}</td>
+          </tr>
+        `).join("") : '<tr><td colspan="9">No partner referrals recorded yet.</td></tr>';
+
+        statusEl.textContent = "Partner directory and referrals loaded.";
+      } catch (err) {
+        statusEl.textContent = "Unable to load referrals data: " + err;
+      }
+    }
+
+    async function verifyPartner(partnerId) {
+      await fetch(`/api/referrals-network/partners/${partnerId}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      loadReferralsDashboard();
+    }
+
+    loadReferralsDashboard();
+  </script>
+</body>
+</html>
+"""
+
+
+@ui_router.get("/referrals", response_class=HTMLResponse)
+def referrals_ui_page() -> HTMLResponse:
+    """Serve the accessible Community Partner Referrals staff workspace."""
+    return HTMLResponse(content=_REFERRALS_UI_HTML)
