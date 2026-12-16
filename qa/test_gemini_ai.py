@@ -1,23 +1,8 @@
-import json
 import os
 import unittest
 from unittest.mock import patch
 
 import main
-
-
-class _FakeResponse:
-    def __init__(self, payload: dict):
-        self._raw = json.dumps(payload).encode("utf-8")
-
-    def read(self):
-        return self._raw
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
 
 
 class GeminiIntegrationTests(unittest.TestCase):
@@ -27,25 +12,29 @@ class GeminiIntegrationTests(unittest.TestCase):
             self.assertIsNone(text)
 
     def test_gemini_mode_calls_api_and_parses_text(self):
-        captured = {}
+        from unittest.mock import Mock
 
-        def fake_urlopen(req, timeout=12):
-            captured["url"] = req.full_url
-            captured["key"] = req.get_header("X-goog-api-key")
-            captured["body"] = json.loads(req.data.decode("utf-8"))
-            return _FakeResponse({"candidates": [{"content": {"parts": [{"text": "2 urgent requests need attention."}]}}]})
+        fake_response = Mock()
+        fake_response.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "2 urgent requests need attention."}]}}]
+        }
 
         with patch.dict(os.environ, {"AI_MODE": "gemini", "GEMINI_API_KEY": "secret-key", "GEMINI_MODEL": "gemini-2.5-flash"}, clear=False):
-            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with patch("httpx.post", return_value=fake_response) as send:
                 text, model = main._call_gemini("Summarize metrics")
+
         self.assertEqual(text, "2 urgent requests need attention.")
         self.assertEqual(model, "gemini-2.5-flash")
-        self.assertEqual(captured["key"], "secret-key")
-        self.assertNotIn("secret-key", captured["url"])
+        self.assertEqual(send.call_args.kwargs["headers"]["x-goog-api-key"], "secret-key")
+        self.assertNotIn("secret-key", send.call_args.args[0])
+        self.assertEqual(send.call_args.kwargs["timeout"], 12)
+        self.assertFalse(send.call_args.kwargs["follow_redirects"])
+        self.assertEqual(send.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"], "Summarize metrics")
+        fake_response.raise_for_status.assert_called_once()
 
     def test_gemini_failure_falls_back_cleanly(self):
         with patch.dict(os.environ, {"AI_MODE": "gemini", "GEMINI_API_KEY": "secret-key"}, clear=False):
-            with patch("urllib.request.urlopen", side_effect=RuntimeError("network down")):
+            with patch("httpx.post", side_effect=RuntimeError("network down")):
                 text, _ = main._call_gemini("Summarize metrics")
         self.assertIsNone(text)
 
