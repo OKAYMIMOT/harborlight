@@ -262,3 +262,95 @@ def test_role_based_access_control(tmp_path, monkeypatch):
         # Public intake disclosure still accessible without auth
         r_pub = c.get("/api/public/intake/harborlight-default/disclosure")
         assert r_pub.status_code == 200
+
+
+def test_pr_b1_duplicate_check_intake_detail_validation_and_rate_limit(client):
+    # Create a household and linked intake
+    hh_res = client.post(
+        "/api/households",
+        json={
+            "primary_name": "Maria Gonzalez",
+            "household_size": 4,
+            "phone": "909-555-0188",
+            "email": "maria@example.org",
+            "contact_preference": "phone",
+        },
+    )
+    assert hh_res.status_code == 200
+    hh_id = hh_res.json()["household"]["id"]
+
+    # Safe pre-create duplicate check warns without merging or leaking hashes
+    dup_check = client.post(
+        "/api/households/duplicate-check",
+        json={"primary_name": "Maria G.", "household_size": 4, "phone": "(909) 555-0188"},
+    )
+    assert dup_check.status_code == 200
+    dup_body = dup_check.json()
+    assert dup_body["duplicate_warning"] is True
+    assert dup_body["auto_merged"] is False
+    assert any(d["id"] == hh_id for d in dup_body["potential_duplicates"])
+    for d in dup_body["potential_duplicates"]:
+        assert "phone_hash" not in d
+        assert "email_hash" not in d
+
+    # Staff-created intake linked to household
+    intake_res = client.post(
+        "/api/intake",
+        json={
+            "household_id": hh_id,
+            "applicant_name": "Maria Gonzalez",
+            "household_size": 4,
+            "requested_support": "Weekly groceries and diapers",
+            "urgency": "Urgent",
+            "urgency_indicators": ["children_in_household"],
+            "missing_information": ["proof_of_address"],
+            "source": "walk_in",
+        },
+    )
+    assert intake_res.status_code == 200
+    intake_id = intake_res.json()["intake"]["id"]
+
+    # Single intake review endpoint returns linked household, permitted transitions, and history
+    detail = client.get(f"/api/intake/{intake_id}")
+    assert detail.status_code == 200
+    detail_body = detail.json()
+    assert detail_body["intake"]["id"] == intake_id
+    assert detail_body["household"]["id"] == hh_id
+    assert "Needs Review" in detail_body["permitted_transitions"]
+    assert len(detail_body["history"]) >= 1
+
+    # Server-side validation rejects invalid payloads
+    assert client.post("/api/households", json={"primary_name": "   ", "household_size": 2}).status_code == 422
+    assert client.post("/api/households", json={"primary_name": "Valid", "household_size": 0}).status_code == 422
+    assert client.post(
+        "/api/households",
+        json={"primary_name": "Valid", "household_size": 2, "contact_preference": "carrier_pigeon"},
+    ).status_code == 422
+    assert client.post(
+        "/api/intake",
+        json={"applicant_name": "Valid", "requested_support": "Food", "urgency": "SuperUrgent"},
+    ).status_code == 422
+
+    # Public intake anti-abuse rate limiting triggers 429 after max submissions
+    for idx in range(hi.PUBLIC_INTAKE_MAX_SUBMISSIONS):
+        r = client.post(
+            "/api/public/intake/harborlight-default/household-request",
+            json={
+                "applicant_name": f"Neighbor {idx}",
+                "household_size": 2,
+                "requested_support": "Food box",
+                "privacy_acknowledged": True,
+            },
+        )
+        assert r.status_code == 200, r.text
+    r_blocked = client.post(
+        "/api/public/intake/harborlight-default/household-request",
+        json={
+            "applicant_name": "Neighbor Blocked",
+            "household_size": 2,
+            "requested_support": "Food box",
+            "privacy_acknowledged": True,
+        },
+    )
+    assert r_blocked.status_code == 429
+

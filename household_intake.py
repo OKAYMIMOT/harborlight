@@ -513,6 +513,46 @@ class PublicHouseholdIntakeIn(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class HouseholdDuplicateCheckIn(BaseModel):
+    primary_name: str = Field(..., min_length=1, max_length=160)
+    household_size: int = Field(default=1, ge=1, le=30)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=160)
+
+    @field_validator("primary_name")
+    @classmethod
+    def _clean_dup_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Primary name is required.")
+        return cleaned
+
+
+@router.post("/api/households/duplicate-check")
+def check_household_duplicates(payload: HouseholdDuplicateCheckIn, request: Request):
+    """Safe pre-create duplicate check using permitted matching fields without silent merging."""
+    _require_role(request, STAFF_READ_ROLES)
+    ensure_household_intake_tables()
+    m = _m()
+    org_id = _org_id(request)
+    phone_hash = _hash_contact("phone", payload.phone)
+    email_hash = _hash_contact("email", payload.email)
+    with m.connect() as c:
+        duplicates = _find_potential_duplicates(
+            c,
+            org_id,
+            payload.primary_name,
+            payload.household_size,
+            phone_hash,
+            email_hash,
+        )
+    return {
+        "duplicate_warning": len(duplicates) > 0,
+        "potential_duplicates": duplicates,
+        "auto_merged": False,
+    }
+
+
 @router.post("/api/households")
 def create_household(payload: HouseholdCreate, request: Request):
     _require_role(request, STAFF_WRITE_ROLES)
@@ -986,6 +1026,46 @@ def list_intakes(
     with m.connect() as c:
         rows = c.execute(sql, tuple(params)).fetchall()
     return {"intakes": [_serialize_intake(r) for r in rows], "count": len(rows)}
+
+
+@router.get("/api/intake/{intake_id}")
+def get_intake(intake_id: int, request: Request):
+    """Retrieve a single intake request with linked household summary, permitted transitions, and history."""
+    _require_role(request, STAFF_READ_ROLES)
+    ensure_household_intake_tables()
+    m = _m()
+    org_id = _org_id(request)
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM intake_records WHERE id = ? AND org_id = ?", (intake_id, org_id)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Intake record not found.")
+        intake = _serialize_intake(row)
+        household = None
+        if intake.get("household_id"):
+            hh_row = c.execute(
+                "SELECT id, household_code, primary_name, household_size, contact_preference, preferred_language FROM households WHERE id = ? AND org_id = ?",
+                (intake["household_id"], org_id),
+            ).fetchone()
+            if hh_row:
+                household = dict(hh_row)
+        hist_rows = c.execute(
+            "SELECT * FROM intake_history WHERE org_id = ? AND entity_type = 'intake' AND entity_id = ? ORDER BY id ASC",
+            (org_id, intake_id),
+        ).fetchall()
+    permitted = sorted(PERMITTED_INTAKE_TRANSITIONS.get(intake["status"], frozenset()))
+    history = []
+    for h in hist_rows:
+        item = dict(h)
+        item["field_changes"] = json.loads(item.get("field_changes") or "{}")
+        history.append(item)
+    return {
+        "intake": intake,
+        "household": household,
+        "permitted_transitions": permitted,
+        "history": history,
+    }
 
 
 @router.patch("/api/intake/{intake_id}")
