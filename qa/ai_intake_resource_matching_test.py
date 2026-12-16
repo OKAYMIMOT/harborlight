@@ -81,6 +81,25 @@ assert referral.status_code==200
 no_match=client.get(f"/api/ai/resource-matches/{referral.json()['id']}",headers=headers)
 assert no_match.status_code==200 and no_match.json()["matches"]==[]
 assert client.get("/api/ai/resource-matches/999999",headers=headers).status_code==404
+# Verify the optional Gemini transport without making a network request or exposing real data.
+from unittest.mock import Mock, patch
+import httpx
+os.environ["AI_MODE"]="gemini"
+os.environ["GEMINI_API_KEY"]="fictional-test-key"
+os.environ["GEMINI_MODEL"]="gemini-2.5-flash"
+fake_response=Mock()
+fake_response.json.return_value={"candidates":[{"content":{"parts":[{"text":"Fictional operational summary."}]}}]}
+with patch("httpx.post",return_value=fake_response) as send:
+    generated,model=main._call_gemini("Fictional pantry test prompt.")
+    assert generated=="Fictional operational summary.",generated
+    assert model=="gemini-2.5-flash",model
+    assert send.call_args.args[0].startswith("https://generativelanguage.googleapis.com/")
+    assert send.call_args.kwargs["timeout"]==12
+    assert send.call_args.kwargs["follow_redirects"] is False
+    assert send.call_args.kwargs["headers"]["x-goog-api-key"]=="fictional-test-key"
+fake_response.raise_for_status.assert_called_once()
+os.environ["AI_MODE"]="local"
+os.environ.pop("GEMINI_API_KEY",None)
 print("PASS local triage, household extraction, missing-information prompts, staff-review guard, ranked inventory matches, reservation-aware availability, read-only matching, and referral fallback")
 '''
 try:
