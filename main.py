@@ -5,6 +5,7 @@ import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, ba
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -75,6 +76,7 @@ if APP_ENV=="production":
     if not SMTP_HOST or not SMTP_FROM or not APP_BASE_URL.startswith("https://"): raise RuntimeError("Production requires SMTP_HOST, SMTP_FROM, and an HTTPS APP_BASE_URL for account recovery.")
     if bool(SMTP_USERNAME)!=bool(SMTP_PASSWORD): raise RuntimeError("SMTP_USERNAME and SMTP_PASSWORD must be configured together.")
 app=FastAPI(title="Harborlight Operations",docs_url=None if APP_ENV=="production" else "/docs")
+app.add_middleware(GZipMiddleware, minimum_size=500)
 Path("static").mkdir(exist_ok=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
 
@@ -105,6 +107,7 @@ def connect():
         return PostgresConnection(raw)
     c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
+    c.execute("PRAGMA synchronous=NORMAL"); c.execute("PRAGMA temp_store=MEMORY")
     return c
 def query(sql,args=()):
     with connect() as c: return [dict(x) for x in c.execute(sql,args).fetchall()]
@@ -167,6 +170,9 @@ def verify_audit_chain(org_id):
 
 def init():
     with connect() as c:
+        if not DATABASE_URL:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA cache_size=-16000")
         schema = """
         CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,created_at TEXT);
         CREATE TABLE IF NOT EXISTS login_rate_limits(bucket_hash TEXT PRIMARY KEY,window_started REAL NOT NULL,attempts INTEGER NOT NULL,blocked_until REAL NOT NULL DEFAULT 0);
@@ -557,6 +563,8 @@ def _apply_security_headers(response,path):
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
         response.headers["Expires"]="0"
+    elif path.startswith("/static/"):
+        response.headers["Cache-Control"]="public, max-age=3600"
     return response
 
 @app.middleware("http")
@@ -1930,3 +1938,23 @@ app.include_router(donation_inventory_rules_router)
 # PR 1.17: AI safety and reliability (action boundaries, schema validation, provenance, fallback & human approval).
 from ai_safety_reliability import router as ai_safety_reliability_router
 app.include_router(ai_safety_reliability_router)
+
+# PR 1.1: 3.1 Household and intake operations (identity, duplicate detection, consents, drafts, transitions, public intake).
+from household_intake import router as household_intake_router
+app.include_router(household_intake_router)
+
+# PR 1.3: 3.3 Food inventory (canonical quantities, lot/expiry FEFO, ledger, reservations, partial fulfillment & export).
+from food_inventory import router as food_inventory_router
+app.include_router(food_inventory_router)
+
+# PR 1.4: 3.4 Food safety and recalls (lot traceability, expiry/FEFO, quarantine/recall allocation guards & inspection logs).
+from food_safety_recalls import router as food_safety_recalls_router
+app.include_router(food_safety_recalls_router)
+
+# PR 1.2: Assessment and case workflow (state machine, role matrix, AI guardrail, queues, auditable reopen).
+from assessment_case_workflow import router as assessment_case_workflow_router
+app.include_router(assessment_case_workflow_router)
+
+# PR 1.5: 3.5 Donation receiving (lifecycle, partial/full/rejected inspection, traceable inventory posting, monetary ledger).
+from donation_receiving import router as donation_receiving_router
+app.include_router(donation_receiving_router)
