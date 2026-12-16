@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet
 from email.message import EmailMessage
 from urllib.parse import quote
+import httpx
 
 APP_ENV_VALUE=os.getenv("APP_ENV","development").strip().lower()
 if APP_ENV_VALUE in ("production","prod","staging"):
@@ -1502,6 +1503,16 @@ def report():
     received=sum(x["delta"] for x in movements if x["delta"]>0)
     urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at")
     return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
+_GEMINI_MODEL_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+def _validate_gemini_model(model:str)->str|None:
+    candidate=(model or "").strip()
+    if not candidate or not _GEMINI_MODEL_RE.fullmatch(candidate):
+        return None
+    if ".." in candidate:
+        return None
+    return candidate
+
 def _gemini_config():
     mode=os.environ.get("AI_MODE","local").strip().lower()
     key=os.environ.get("GEMINI_API_KEY","").strip()
@@ -1511,18 +1522,26 @@ def _gemini_config():
 def _call_gemini(prompt:str)->tuple[str|None,str]:
     enabled,key,model=_gemini_config()
     if not enabled:return None,model
-    import urllib.parse,urllib.request,urllib.error
-    url=f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model,safe='')}:generateContent"
-    body=json.dumps({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.2,"maxOutputTokens":512}}).encode("utf-8")
-    req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
+    safe_model=_validate_gemini_model(model)
+    if not safe_model:return None,model
+    url=f"https://generativelanguage.googleapis.com/v1beta/models/{quote(safe_model,safe='')}:generateContent"
+    payload={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.2,"maxOutputTokens":512}}
     try:
-        with urllib.request.urlopen(req,timeout=12) as resp:
-            data=json.loads(resp.read().decode("utf-8"))
-        candidates=data.get("candidates") or []
-        parts=(candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-        text="".join(str(p.get("text","")) for p in parts).strip()
+        resp=httpx.post(url,json=payload,headers={"Content-Type":"application/json","x-goog-api-key":key},timeout=12.0)
+        if not resp.is_success:
+            return None,model
+        data=resp.json()
+        if not isinstance(data,dict):
+            return None,model
+        candidates=data.get("candidates")
+        if not isinstance(candidates,list) or not candidates:
+            return None,model
+        first=candidates[0] if isinstance(candidates[0],dict) else {}
+        content=first.get("content") if isinstance(first.get("content"),dict) else {}
+        parts=content.get("parts") if isinstance(content.get("parts"),list) else []
+        text="".join(str(p.get("text","")) for p in parts if isinstance(p,dict)).strip()
         return (text or None),model
-    except Exception:
+    except (httpx.HTTPError,ValueError,TypeError,KeyError):
         return None,model
 
 def _aggregate_ai_context(d:dict)->dict:
@@ -1978,3 +1997,16 @@ app.include_router(volunteer_operations_router)
 # PR 1.6: 3.6 Distribution and fulfillment (sessions, capacity, walk-ins, packages, reservations, idempotent fulfillment).
 from distribution_fulfillment import router as distribution_fulfillment_router
 app.include_router(distribution_fulfillment_router)
+
+# PR 1.11: 3.11 Reporting and director dashboard (documented metrics, timezone/date filters, reconciliation & role-gated exports).
+from director_reporting import router as director_reporting_router
+app.include_router(director_reporting_router)
+
+# PR 1.13: Mandatory first actions (baseline git/doc/CI inspection, capability matrix, Bandit B310 check & audit report).
+from mandatory_first_actions import router as mandatory_first_actions_router
+app.include_router(mandatory_first_actions_router)
+
+# PR 1.12: Execution contract (git baseline, canonical docs, CI workflow & B310 check, capability matrix, PR duplication guard & audit report).
+from execution_contract import router as execution_contract_router
+app.include_router(execution_contract_router)
+
