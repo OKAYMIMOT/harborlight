@@ -256,3 +256,108 @@ def test_queues_filtering_search_and_pagination(client_and_main):
     q_page = client.get("/api/cases/queues?queue=all&page=1&page_size=2").json()
     assert q_page["total"] >= 3
     assert len(q_page["items"]) == 2
+
+
+def test_pr_b2_dedicated_lifecycle_action_endpoints(client_and_main):
+    """PR 1.17 (PR B2): Dedicated request-info, approve, decline, fulfill, and close flows."""
+    client, _ = client_and_main
+    rid = _create_case(client, name="Lifecycle Family", need="Pantry staples")
+
+    # Start review
+    assert client.post(f"/api/cases/{rid}/transition", json={"target_status": "In review"}).status_code == 200
+
+    # Request info requires reason
+    assert client.post(f"/api/cases/{rid}/request-info", json={}).status_code == 400
+    r_info = client.post(
+        f"/api/cases/{rid}/request-info",
+        json={"reason": "Confirm household size", "notes": "Left voicemail"},
+    )
+    assert r_info.status_code == 200
+    assert r_info.json()["case"]["status"] == "Information needed"
+
+    # Return to In review, assess, and approve via /approve
+    assert client.post(f"/api/cases/{rid}/transition", json={"target_status": "In review"}).status_code == 200
+    assert client.post(
+        f"/api/cases/{rid}/assess",
+        json={"decision": "Assessed", "reason": "Verified local address", "notes": "Eligible household"},
+    ).status_code == 200
+
+    # AI auto-approval blocked on /approve
+    ai_approve = client.post(
+        f"/api/cases/{rid}/approve",
+        json={"reason": "AI auto-approved", "ai_initiated": True},
+    )
+    assert ai_approve.status_code == 403
+
+    # Human approval succeeds
+    r_app = client.post(
+        f"/api/cases/{rid}/approve",
+        json={"reason": "Meets pantry guidelines", "notes": "Approved for pickup"},
+    )
+    assert r_app.status_code == 200
+    assert r_app.json()["case"]["status"] == "Ready"
+
+    # Partial fulfillment then full fulfillment via /fulfill, then /close
+    r_part = client.post(f"/api/cases/{rid}/fulfill", json={"partial": True, "notes": "Produce pending"})
+    assert r_part.status_code == 200
+    assert r_part.json()["case"]["status"] == "Partially fulfilled"
+
+    r_full = client.post(f"/api/cases/{rid}/fulfill", json={"partial": False, "notes": "All items delivered"})
+    assert r_full.status_code == 200
+    assert r_full.json()["case"]["status"] == "Fulfilled"
+
+    r_close = client.post(f"/api/cases/{rid}/close", json={"reason": "Distribution complete"})
+    assert r_close.status_code == 200
+    assert r_close.json()["case"]["status"] == "Closed"
+
+    # Verify decline flow & AI auto-decline rejection on a second case
+    rid2 = _create_case(client, name="Decline Family", need="Non-food item")
+    assert client.post(f"/api/cases/{rid2}/transition", json={"target_status": "In review"}).status_code == 200
+    ai_dec = client.post(
+        f"/api/cases/{rid2}/decline",
+        json={"reason": "AI declined", "ai_auto_decision": True},
+    )
+    assert ai_dec.status_code == 403
+
+    r_dec = client.post(
+        f"/api/cases/{rid2}/decline",
+        json={"reason": "Outside service area", "notes": "Referred to partner pantry"},
+    )
+    assert r_dec.status_code == 200
+    assert r_dec.json()["case"]["status"] == "Declined"
+
+    # History is complete and visible to authorized users
+    detail = client.get(f"/api/cases/{rid}").json()
+    assert len(detail["history"]) >= 5
+    assert detail["can_reopen"] is True
+
+
+def test_pr_b2_role_matrix_enforcement(client_and_main, monkeypatch: pytest.MonkeyPatch):
+    """PR 1.17 (PR B2): Unauthorized roles are blocked from sensitive actions."""
+    client, _ = client_and_main
+    import assessment_case_workflow as wf
+
+    rid = _create_case(client, name="Role Matrix Family", need="Weekly box")
+
+    # Donor cannot view queues or case details
+    monkeypatch.setattr(wf, "_actor_and_role", lambda req: ("donor@pantry.org", "donor"))
+    assert client.get("/api/cases/queues").status_code == 403
+    assert client.get(f"/api/cases/{rid}").status_code == 403
+
+    # Viewer can view, but cannot review, assess, assign, approve, or decline
+    monkeypatch.setattr(wf, "_actor_and_role", lambda req: ("viewer@pantry.org", "viewer"))
+    assert client.get(f"/api/cases/{rid}").status_code == 200
+    assert client.post(f"/api/cases/{rid}/assign", json={"person_id": None}).status_code == 403
+    assert client.post(
+        f"/api/cases/{rid}/assess",
+        json={"decision": "Assessed", "reason": "Unauthorized"},
+    ).status_code == 403
+
+    # Volunteer cannot decline
+    monkeypatch.setattr(wf, "_actor_and_role", lambda req: ("admin@pantry.org", "admin"))
+    assert client.post(f"/api/cases/{rid}/transition", json={"target_status": "In review"}).status_code == 200
+    monkeypatch.setattr(wf, "_actor_and_role", lambda req: ("vol@pantry.org", "volunteer"))
+    assert client.post(
+        f"/api/cases/{rid}/decline",
+        json={"reason": "Attempted by volunteer"},
+    ).status_code == 403

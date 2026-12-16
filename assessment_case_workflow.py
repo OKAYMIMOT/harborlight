@@ -200,7 +200,11 @@ def _require_permission(role: str, permission: str) -> None:
 def _reject_ai_decision(payload: Dict[str, Any]) -> None:
     """Enforce Roadmap 3.2 & PR B2: AI must never auto-approve or auto-decline."""
     source = str(payload.get("source") or "").strip().lower()
-    if source in ("ai", "llm", "model", "automated", "bot") or payload.get("ai_auto_decision") is True:
+    if (
+        source in ("ai", "llm", "model", "automated", "bot")
+        or payload.get("ai_auto_decision") is True
+        or payload.get("ai_initiated") is True
+    ):
         raise HTTPException(
             status_code=403,
             detail="AI recommendations are advisory only and cannot automatically approve, decline, or change case status.",
@@ -709,3 +713,43 @@ def reopen_case(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str
         "reason": reason,
         "timestamp": now,
     }
+
+
+@router.post("/{rid}/request-info")
+def request_case_info(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    """Request additional information from the household (transitions to Information needed)."""
+    body = dict(payload)
+    body["target_status"] = "Information needed"
+    return transition_case(rid, body, request)
+
+
+@router.post("/{rid}/approve")
+def approve_case(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    """Human-only approval flow (transitions to Ready after assessment)."""
+    body = dict(payload)
+    body["target_status"] = "Ready"
+    return transition_case(rid, body, request)
+
+
+@router.post("/{rid}/decline")
+def decline_case(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    """Human-only decline flow (transitions to Declined with required reason)."""
+    body = dict(payload)
+    body["target_status"] = "Declined"
+    return transition_case(rid, body, request)
+
+
+@router.post("/{rid}/fulfill")
+def fulfill_case(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    """Record full or partial fulfillment (transitions to Fulfilled or Partially fulfilled)."""
+    body = dict(payload)
+    body["target_status"] = "Partially fulfilled" if bool(body.get("partial")) else "Fulfilled"
+    return transition_case(rid, body, request)
+
+
+@router.post("/{rid}/close")
+def close_case(rid: int, payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    """Close a fulfilled or partially fulfilled case with required reason."""
+    body = dict(payload)
+    body["target_status"] = "Closed"
+    return transition_case(rid, body, request)
