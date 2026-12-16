@@ -2395,3 +2395,55 @@ tbody tr:hover, tbody tr:hover td {
     margin-right: 16px;
   }
 }
+
+
+/* PR D1 (PR 1.28) — UI/UX & Accessibility Completion */
+.nav-section-divider {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+[tabindex]:focus-visible,
+summary:focus-visible {
+  outline: 3px solid #D97706;
+  outline-offset: 2px;
+}
+
+.ui-state {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+.ui-state.state-empty {
+  background: #F8FAFC;
+  color: #334155;
+  border-style: dashed;
+}
+.ui-state.state-loading {
+  background: #EFF6FF;
+  color: #1E3A8A;
+  border-color: #BFDBFE;
+}
+.ui-state.state-success {
+  background: #DCFCE7;
+  color: #14532D;
+  border-color: #86EFAC;
+}
+.ui-state.state-validation {
+  background: #FEF3C7;
+  color: #78350F;
+  border-color: #FCD34D;
+}
+.ui-state.state-denied {
+  background: #FEE2E2;
+  color: #7F1D1D;
+  border-color: #FCA5A5;
+}
+.ui-state.state-error {
+  background: #FEF2F2;
+  color: #991B1B;
+  border-color: #F87171;
+}

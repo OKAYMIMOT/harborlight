@@ -1466,10 +1466,13 @@ def food_inventory_ui(request: Request) -> HTMLResponse:
     .badge-low { background: #FEF3C7; color: #92400E; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
     .badge-ok { background: #DCFCE7; color: var(--green); padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
     a { color: #fff; text-decoration: underline; }
+    .skip-link { position: absolute; left: -9999px; top: 0; background: var(--navy); color: #fff; padding: 10px 14px; z-index: 1000; }
+    .skip-link:focus { left: 12px; top: 12px; outline: 3px solid var(--amber); }
     :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#food-inventory-main">Skip to inventory</a>
   <header role="banner">
     <strong>Harborlight Food Inventory</strong>
     <nav aria-label="Inventory links">
@@ -1478,7 +1481,7 @@ def food_inventory_ui(request: Request) -> HTMLResponse:
       <a href="/">Back to Workspace</a>
     </nav>
   </header>
-  <main role="main">
+  <main id="food-inventory-main" role="main" tabindex="-1">
     <div class="banner" role="note">
       <strong>Food Safety Notice:</strong> FEFO (First-Expiring-First-Out) ordering is a picking recommendation only and does not establish food safety. Staff must inspect condition before distribution.
     </div>

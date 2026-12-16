@@ -2379,22 +2379,25 @@ def distribution_ui():
     table { width:100%; border-collapse:collapse; font-size:.9rem; margin-top:.75rem; }
     th, td { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); }
     .badge { display:inline-block; padding:.15rem .5rem; border-radius:999px; font-size:.75rem; background:#e2e8f0; }
+    .skip-link { position:absolute; left:-9999px; top:0; background:#0F2942; color:#fff; padding:10px 14px; z-index:1000; }
+    .skip-link:focus { left:12px; top:12px; outline:3px solid #D97706; }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#distribution-main">Skip to distribution workspace</a>
   <header>
     <h1>Harborlight — Food Package Allocation &amp; Fulfillment</h1>
     <a href="/" style="color:#99f6e4;text-decoration:none;">&larr; Dashboard</a>
   </header>
-  <main>
+  <main id="distribution-main" tabindex="-1">
     <section class="card">
       <h2>1. Transparent Package Suggestion (Household Size &amp; Needs)</h2>
       <div class="grid">
-        <div><label>Household Size</label><input id="hhSize" type="number" min="1" value="4" /></div>
-        <div><label>Need Tags (comma-separated)</label><input id="needTags" placeholder="infant, vegetarian, diabetic" /></div>
-        <div style="align-self:end;"><button onclick="loadSuggestions()">Generate Suggestion</button></div>
+        <div><label for="hhSize">Household Size</label><input id="hhSize" type="number" min="1" value="4" /></div>
+        <div><label for="needTags">Need Tags (comma-separated)</label><input id="needTags" placeholder="infant, vegetarian, diabetic" /></div>
+        <div style="align-self:end;"><button type="button" onclick="loadSuggestions()">Generate Suggestion</button></div>
       </div>
-      <div id="suggestOut"></div>
+      <div id="suggestOut" aria-live="polite"></div>
     </section>
     <section class="card">
       <h2>2. Appointment Reconciliation (Requested / Reserved / Substituted / Distributed)</h2>

@@ -570,48 +570,87 @@ def _apply_security_headers(response,path):
 
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
+    from production_observability import (
+        correlation_id_var,
+        error_tracker,
+        log_structured_event,
+        resolve_correlation_id,
+    )
     path=request.url.path; user=None
-    if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
-        raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
-        lookup_token=_auth_lookup.set(True)
-        try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
-        finally: _auth_lookup.reset(lookup_token)
-        now=time.time()
-        if (not session or not session["active"] or session["expires"]<now
-                or session["session_version"]!=session["current_session_version"]
-                or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
-            return _apply_security_headers(JSONResponse({"detail":"Authentication required"},401),path)
-        active_org_id=session["session_org_id"] or session["user_org_id"]
-        from platform_core.memberships import get_membership_role
-        active_role=get_membership_role(session["user_id"],active_org_id) or session["role"]
-        if request.method in ("POST","PUT","PATCH","DELETE"):
-            csrf=request.headers.get("X-CSRF-Token","")
-            if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
-                return _apply_security_headers(JSONResponse({"detail":"CSRF validation failed"},403),path)
-        mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
-        if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
-            return _apply_security_headers(JSONResponse({
-                "detail":"Administrator multi-factor authentication enrollment is required.",
-                "mfa_enrollment_required":True,
-            },403),path)
-        if now-session["last_seen_at"]>300:
-            touch_ctx=_current_org_id.set(active_org_id)
-            try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
-            finally: _current_org_id.reset(touch_ctx)
-        user={"uid":session["user_id"],"email":session["email"],"role":active_role,"org_id":active_org_id}; request.state.user=user
-    ctx=_current_user_id.set(user["uid"] if user else None)
-    org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
+    req_started=time.perf_counter()
+    cid=resolve_correlation_id(request.headers.get("X-Correlation-ID") or request.headers.get("X-Request-ID"))
+    cid_token=correlation_id_var.set(cid)
     try:
-        response=await call_next(request)
-        audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or (path.startswith("/api/requests/") and path.endswith("/workflow")) or path.startswith("/api/admin/privacy/"))
-        audited_write = request.method in ("POST","PUT","PATCH","DELETE")
-        if user and response.status_code<400 and (audited_read or audited_write):
-            with connect() as c:
-                append_audit_event(c,user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp(),user["org_id"])
+        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
+            raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
+            lookup_token=_auth_lookup.set(True)
+            try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
+            finally: _auth_lookup.reset(lookup_token)
+            now=time.time()
+            if (not session or not session["active"] or session["expires"]<now
+                    or session["session_version"]!=session["current_session_version"]
+                    or now-session["last_seen_at"]>SESSION_IDLE_MINUTES*60):
+                resp=_apply_security_headers(JSONResponse({"detail":"Authentication required"},401),path)
+                resp.headers["X-Correlation-ID"]=cid
+                return resp
+            active_org_id=session["session_org_id"] or session["user_org_id"]
+            from platform_core.memberships import get_membership_role
+            active_role=get_membership_role(session["user_id"],active_org_id) or session["role"]
+            if request.method in ("POST","PUT","PATCH","DELETE"):
+                csrf=request.headers.get("X-CSRF-Token","")
+                if not csrf or not hmac.compare_digest(csrf,session["csrf"]):
+                    resp=_apply_security_headers(JSONResponse({"detail":"CSRF validation failed"},403),path)
+                    resp.headers["X-Correlation-ID"]=cid
+                    return resp
+            mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
+            if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
+                resp=_apply_security_headers(JSONResponse({
+                    "detail":"Administrator multi-factor authentication enrollment is required.",
+                    "mfa_enrollment_required":True,
+                },403),path)
+                resp.headers["X-Correlation-ID"]=cid
+                return resp
+            if now-session["last_seen_at"]>300:
+                touch_ctx=_current_org_id.set(active_org_id)
+                try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,token_hash))
+                finally: _current_org_id.reset(touch_ctx)
+            user={"uid":session["user_id"],"email":session["email"],"role":active_role,"org_id":active_org_id}; request.state.user=user
+        ctx=_current_user_id.set(user["uid"] if user else None)
+        org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
+        try:
+            response=await call_next(request)
+            audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or (path.startswith("/api/requests/") and path.endswith("/workflow")) or path.startswith("/api/admin/privacy/"))
+            audited_write = request.method in ("POST","PUT","PATCH","DELETE")
+            if user and response.status_code<400 and (audited_read or audited_write):
+                with connect() as c:
+                    append_audit_event(c,user["uid"],request.method+" "+path,"Successful API access; payload and returned records excluded.",stamp(),user["org_id"])
+        except Exception as exc:
+            error_tracker.record(
+                error_type=type(exc).__name__,
+                message=str(exc),
+                path=path,
+                method=request.method,
+                status_code=500,
+                correlation_id=cid,
+            )
+            raise
+        finally:
+            _current_user_id.reset(ctx)
+            _current_org_id.reset(org_ctx)
+        response=_apply_security_headers(response,path)
+        response.headers["X-Correlation-ID"]=cid
+        if path.startswith("/api/"):
+            log_structured_event(
+                "http_request",
+                method=request.method,
+                path=path,
+                status_code=response.status_code,
+                duration_ms=round((time.perf_counter()-req_started)*1000,2),
+                correlation_id=cid,
+            )
+        return response
     finally:
-        _current_user_id.reset(ctx)
-        _current_org_id.reset(org_ctx)
-    return _apply_security_headers(response,path)
+        correlation_id_var.reset(cid_token)
 
 @app.post("/api/auth/login")
 def auth_login(payload:dict,request:Request):
@@ -1037,13 +1076,11 @@ def favicon():
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/health/ready")
 def readiness():
-    try:
-        with connect() as c:
-            row=c.execute("SELECT 1 AS ready").fetchone()
-            if not row or row["ready"]!=1:raise RuntimeError("Database readiness query returned an unexpected result.")
-    except Exception:
-        raise HTTPException(503,"Application database is not ready.")
-    return {"status":"ready"}
+    from production_observability import get_readiness_status
+    ready, payload = get_readiness_status()
+    if not ready:
+        return JSONResponse(status_code=503, content={"detail": "Application is not ready.", **payload})
+    return payload
 
 @app.get("/api/admin/operations/status")
 def operations_status(request:Request):
@@ -2060,5 +2097,31 @@ app.include_router(execution_contract_router)
 # PR 1.15 (PR A2): Repository capability and regression audit (capability matrix, known limitations, demo readiness).
 from capability_audit import router as capability_audit_router
 app.include_router(capability_audit_router)
+
+# PR 1.30 (PR D3): Production observability and configuration (liveness/readiness, startup config validation, structured logs with correlation IDs & redaction, error tracking, alerts & secret hygiene).
+from production_observability import router as production_observability_router
+app.include_router(production_observability_router)
+
+# PR 1.29 (PR D2): Connectivity resilience and safe recovery (idempotency keys, server-authoritative inventory guard, status & /resilience UI).
+from connectivity_resilience import (
+    connectivity_resilience_middleware,
+    router as connectivity_resilience_router,
+    ui_router as connectivity_resilience_ui_router,
+)
+app.middleware("http")(connectivity_resilience_middleware)
+app.include_router(connectivity_resilience_router)
+app.include_router(connectivity_resilience_ui_router)
+
+# PR 1.27 (PR C3): Daily operations brief and exception queue (deterministic brief, grounded AI summary, auditable exception queue & /operations-brief UI).
+from daily_operations_brief import router as daily_operations_brief_router
+from daily_operations_brief import ui_router as daily_operations_brief_ui_router
+app.include_router(daily_operations_brief_router)
+app.include_router(daily_operations_brief_ui_router)
+
+# PR 1.28 (PR D1): UI/UX and accessibility completion (task-based navigation manifest, WCAG 2.1 AA smoke audit & /accessibility UI).
+from ui_accessibility import router as ui_accessibility_router
+from ui_accessibility import ui_router as ui_accessibility_ui_router
+app.include_router(ui_accessibility_router)
+app.include_router(ui_accessibility_ui_router)
 
 

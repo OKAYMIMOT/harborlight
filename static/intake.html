@@ -14,6 +14,7 @@
   <script src="/static/public-intake.js?v=20261208k" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#public-intake-form">Skip to intake form</a>
   <main class="public-shell">
     <section class="public-card" aria-labelledby="public-title">
       <div class="public-brand" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
@@ -44,9 +45,9 @@
         <p class="wide muted" data-i18n="contactHelp">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
         <label class="wide"><span><input type="checkbox" name="privacy_acknowledged" required> <span data-i18n="privacyAck">I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></span></label>
         <label class="wide" aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden"><span>Leave this field blank<input name="website" type="text" tabindex="-1" autocomplete="off"></span></label>
-        <div class="wide"><button type="submit" data-i18n="submitBtn">Submit assistance request</button><p id="public-status" role="status" aria-live="polite"></p></div>
+        <div class="wide"><button type="submit" data-i18n="submitBtn">Submit assistance request</button><p id="public-status" role="status" aria-live="polite" aria-atomic="true"></p></div>
       </form>
-      <div id="public-success" role="status" aria-live="polite">
+      <div id="public-success" role="status" aria-live="polite" aria-atomic="true">
         <p><strong data-i18n="successTitle">Your request was submitted.</strong></p>
         <p id="reference-number"></p>
         <p data-i18n="successNote">Keep this reference number if you contact the organization about this request.</p>
