@@ -1503,13 +1503,20 @@ def _gemini_config():
 def _call_gemini(prompt:str)->tuple[str|None,str]:
     enabled,key,model=_gemini_config()
     if not enabled:return None,model
-    import urllib.parse,urllib.request,urllib.error
+    import urllib.parse
+    import httpx
     url=f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model,safe='')}:generateContent"
-    body=json.dumps({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.2,"maxOutputTokens":512}}).encode("utf-8")
-    req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json","x-goog-api-key":key},method="POST")
+    payload={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.2,"maxOutputTokens":512}}
     try:
-        with urllib.request.urlopen(req,timeout=12) as resp:
-            data=json.loads(resp.read().decode("utf-8"))
+        response=httpx.post(
+            url,
+            json=payload,
+            headers={"Content-Type":"application/json","x-goog-api-key":key},
+            timeout=12,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        data=response.json()
         candidates=data.get("candidates") or []
         parts=(candidates[0].get("content") or {}).get("parts") or [] if candidates else []
         text="".join(str(p.get("text","")) for p in parts).strip()
