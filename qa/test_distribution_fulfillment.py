@@ -367,3 +367,184 @@ def test_cancel_no_show_and_reschedule_release_reservations(client: TestClient):
     assert ns.json()["status"] == "no_show"
     assert ns.json()["released_qty"] == 3.0
     assert _get_item_qty(soup_id) == (12.0, 0.0)
+
+
+def test_b7_allocation_rules_and_transparent_package_suggestions(client):
+    """PR 1.22 (PR B7): Configurable allocation rules & transparent household-size/need-based suggestions."""
+    rice_id = _seed_item("Brown Rice", 20.0, "bags")
+    formula_id = _seed_item("Infant Formula", 5.0, "cans")
+    beans_id = _seed_item("Black Beans", 3.0, "cans")
+
+    # 1. Create configurable rules
+    r1 = client.post(
+        "/api/distribution/allocation-rules",
+        json={
+            "name": "Staple Grains per Household",
+            "inventory_item_id": rice_id,
+            "base_qty": 1,
+            "per_person_qty": 0.5,
+            "max_qty": 6,
+            "priority": 10,
+        },
+    )
+    assert r1.status_code == 201
+    rule1_id = r1.json()["id"]
+
+    r2 = client.post(
+        "/api/distribution/allocation-rules",
+        json={
+            "name": "Infant Formula Need Rule",
+            "inventory_item_id": formula_id,
+            "base_qty": 2,
+            "per_person_qty": 0,
+            "need_tags": ["infant"],
+            "priority": 20,
+        },
+    )
+    assert r2.status_code == 201
+
+    r3 = client.post(
+        "/api/distribution/allocation-rules",
+        json={
+            "name": "Canned Protein (Stock-Capped)",
+            "inventory_item_id": beans_id,
+            "base_qty": 1,
+            "per_person_qty": 1,
+            "priority": 30,
+        },
+    )
+    assert r3.status_code == 201
+    rule3_id = r3.json()["id"]
+
+    # List & update rule
+    listed = client.get("/api/distribution/allocation-rules")
+    assert listed.status_code == 200
+    assert len(listed.json()["rules"]) >= 3
+
+    upd = client.put(f"/api/distribution/allocation-rules/{rule1_id}", json={"notes": "Updated pantry policy"})
+    assert upd.status_code == 200
+    assert upd.json()["notes"] == "Updated pantry policy"
+
+    # 2. Suggest package WITHOUT infant tag (size=4)
+    s_no_infant = client.post(
+        "/api/distribution/suggest-package",
+        json={"household_size": 4, "need_tags": []},
+    )
+    assert s_no_infant.status_code == 200
+    items_no_infant = {s["inventory_item_id"]: s for s in s_no_infant.json()["suggestions"]}
+    assert rice_id in items_no_infant
+    assert items_no_infant[rice_id]["suggested_qty"] == 3.0  # 1 + 0.5 * 4
+    assert "Rule 'Staple Grains per Household'" in items_no_infant[rice_id]["explanation"]
+    assert formula_id not in items_no_infant  # infant need tag not present
+    assert items_no_infant[beans_id]["ideal_qty"] == 5.0
+    assert items_no_infant[beans_id]["suggested_qty"] == 3.0  # capped by available stock
+    assert items_no_infant[beans_id]["stock_constrained"] is True
+    assert items_no_infant[beans_id]["shortfall_qty"] == 2.0
+
+    # 3. Suggest & apply to an appointment WITH infant tag and reserve_immediately=True
+    sess_id = client.post(
+        "/api/distribution/sessions",
+        json={"title": "B7 Suggestion Session", "session_date": "2026-06-15", "start_time": "09:00", "end_time": "12:00"},
+    ).json()["id"]
+    appt_id = client.post(
+        f"/api/distribution/sessions/{sess_id}/appointments",
+        json={"household_name": "Garcia Family", "household_size": 4},
+    ).json()["id"]
+
+    applied = client.post(
+        f"/api/distribution/appointments/{appt_id}/suggest-package",
+        json={"household_size": 4, "need_tags": ["infant"], "apply_to_appointment": True, "reserve_immediately": True},
+    )
+    assert applied.status_code == 200
+    app_data = applied.json()
+    suggested_ids = {s["inventory_item_id"] for s in app_data["suggestions"]}
+    assert formula_id in suggested_ids
+    assert len(app_data["appointment"]["package_lines"]) == 3
+    # Verify atomic reservations took effect
+    assert _get_item_qty(rice_id) == (20.0, 3.0)
+    assert _get_item_qty(formula_id) == (5.0, 2.0)
+    assert _get_item_qty(beans_id) == (3.0, 3.0)
+
+    # Delete rule
+    dl = client.delete(f"/api/distribution/allocation-rules/{rule3_id}")
+    assert dl.status_code == 200
+    assert dl.json()["deleted"] is True
+
+
+def test_b7_reconciliation_before_after_and_omitted_line_release(client):
+    """PR 1.22 (PR B7): Stock balances reconcile before/after distribution & omitted lines release reservations."""
+    pasta_id = _seed_item("Whole Wheat Pasta", 15.0, "boxes")
+    milk_id = _seed_item("Oat Milk", 10.0, "cartons")
+
+    sess_id = client.post(
+        "/api/distribution/sessions",
+        json={"title": "B7 Recon Session", "session_date": "2026-06-16", "start_time": "10:00", "end_time": "13:00"},
+    ).json()["id"]
+    appt_id = client.post(
+        f"/api/distribution/sessions/{sess_id}/appointments",
+        json={"household_name": "Kim Family", "household_size": 3},
+    ).json()["id"]
+
+    pkg = client.put(
+        f"/api/distribution/appointments/{appt_id}/package",
+        json={
+            "lines": [
+                {"inventory_item_id": pasta_id, "requested_qty": 4, "substituted_for": "White Pasta"},
+                {"inventory_item_id": milk_id, "requested_qty": 2},
+            ],
+            "reserve_immediately": True,
+        },
+    ).json()
+    pasta_line_id = pkg["package_lines"][0]["id"]
+    assert _get_item_qty(pasta_id) == (15.0, 4.0)
+    assert _get_item_qty(milk_id) == (10.0, 2.0)
+
+    # Fulfill only the pasta line (3 of 4 distributed); omit milk line at checkout
+    ful = client.post(
+        f"/api/distribution/appointments/{appt_id}/fulfill",
+        json={
+            "idempotency_key": "b7-recon-001",
+            "lines": [{"line_id": pasta_line_id, "distributed_qty": 3, "substituted_for": "White Pasta"}],
+            "follow_up_needed": True,
+            "follow_up_notes": "Deliver milk next visit",
+        },
+    )
+    assert ful.status_code == 200
+    assert ful.json()["status"] == "partially_fulfilled"
+
+    # Stock balances: pasta 15 - 3 = 12 (reserved 0); milk 10 - 0 = 10 (reserved 0, not leaked!)
+    assert _get_item_qty(pasta_id) == (12.0, 0.0)
+    assert _get_item_qty(milk_id) == (10.0, 0.0)
+
+    # Reconciliation endpoint confirms requested, reserved, substituted, distributed, unmet & before/after balances
+    rec = client.get(f"/api/distribution/appointments/{appt_id}/reconciliation")
+    assert rec.status_code == 200
+    rdata = rec.json()
+    assert rdata["all_reconciled"] is True
+    assert rdata["status"] == "partially_fulfilled"
+    by_item = {r["inventory_item_id"]: r for r in rdata["requested_vs_distributed"]}
+    assert by_item[pasta_id]["requested_qty"] == 4.0
+    assert by_item[pasta_id]["reserved_qty"] == 4.0
+    assert by_item[pasta_id]["substituted_for"] == "White Pasta"
+    assert by_item[pasta_id]["distributed_qty"] == 3.0
+    assert by_item[pasta_id]["unmet_qty"] == 1.0
+    assert by_item[milk_id]["distributed_qty"] == 0.0
+    assert by_item[milk_id]["unmet_qty"] == 2.0
+    assert by_item[milk_id]["unavailable"] is True
+
+    stock_by_item = {s["inventory_item_id"]: s for s in rdata["stock_reconciliation"]}
+    assert stock_by_item[pasta_id]["before_on_hand"] == 15
+    assert stock_by_item[pasta_id]["after_on_hand"] == 12
+    assert stock_by_item[pasta_id]["reconciled"] is True
+    assert stock_by_item[milk_id]["before_on_hand"] == 10
+    assert stock_by_item[milk_id]["after_on_hand"] == 10
+    assert stock_by_item[milk_id]["reconciled"] is True
+    assert len(rdata["ledger_entries"]) >= 3
+
+
+def test_b7_distribution_ui_view(client):
+    """PR 1.22 (PR B7): /distribution UI route renders Food Package Allocation & Fulfillment Console."""
+    resp = client.get("/distribution")
+    assert resp.status_code == 200
+    assert "Food Package Allocation" in resp.text
+    assert "/api/distribution/suggest-package" in resp.text

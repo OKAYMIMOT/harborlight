@@ -1653,8 +1653,10 @@ def fulfill_appointment(appointment_id: int, payload: FulfillmentRequest, reques
 
             dist_int = int(round(dist_qty))
             prev_res_int = int(round(prev_reserved))
-            new_on_hand = max(0, int(item["quantity_on_hand"]) - dist_int)
-            new_reserved = max(0, int(item["reserved_quantity"]) - prev_res_int)
+            before_on_hand = int(item["quantity_on_hand"])
+            before_reserved = int(item["reserved_quantity"])
+            new_on_hand = max(0, before_on_hand - dist_int)
+            new_reserved = max(0, before_reserved - prev_res_int)
             c.execute(
                 "UPDATE food_inventory_items SET quantity_on_hand = ?, reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
                 (new_on_hand, new_reserved, org_id, item_id),
@@ -1695,6 +1697,7 @@ def fulfill_appointment(appointment_id: int, payload: FulfillmentRequest, reques
             )
 
             req_qty = float(ln["requested_qty"])
+            unmet_qty = max(0.0, round(req_qty - dist_qty, 4))
             total_requested += req_qty
             total_distributed += dist_qty
             if (sub_for or "").strip():
@@ -1710,9 +1713,78 @@ def fulfill_appointment(appointment_id: int, payload: FulfillmentRequest, reques
                     "requested_qty": req_qty,
                     "reserved_qty": prev_reserved,
                     "distributed_qty": dist_qty,
+                    "unmet_qty": unmet_qty,
+                    "before_on_hand": before_on_hand,
+                    "after_on_hand": new_on_hand,
+                    "before_reserved": before_reserved,
+                    "after_reserved": new_reserved,
                     "substituted_for": (sub_for or "").strip(),
                     "unavailable": inp.unavailable,
                     "unavailable_reason": inp.unavailable_reason.strip(),
+                }
+            )
+
+        # Release any reservations on omitted lines so reserved stock never leaks
+        submitted_line_ids = {inp.line_id for inp in payload.lines}
+        for omitted_id, omitted_ln in existing_lines.items():
+            if omitted_id in submitted_line_ids:
+                continue
+            omitted_req = float(omitted_ln["requested_qty"])
+            omitted_res = float(omitted_ln["reserved_qty"]) if omitted_ln["reservation_status"] == "reserved" else 0.0
+            total_requested += omitted_req
+            unavailable_count += 1
+            omitted_item_id = int(omitted_ln["inventory_item_id"])
+            omitted_item = c.execute(
+                "SELECT id, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                (org_id, omitted_item_id),
+            ).fetchone()
+            before_oh = int(omitted_item["quantity_on_hand"]) if omitted_item else 0
+            before_res = int(omitted_item["reserved_quantity"]) if omitted_item else 0
+            after_res = max(0, before_res - int(round(omitted_res)))
+            if omitted_item and omitted_res > 0:
+                c.execute(
+                    "UPDATE food_inventory_items SET reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                    (after_res, org_id, omitted_item_id),
+                )
+                c.execute(
+                    """
+                    INSERT INTO food_inventory_ledger
+                        (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                    VALUES (?, ?, 'RELEASE', 0, ?, 'distribution_omitted_release', ?, ?, CURRENT_TIMESTAMP)
+                    """,
+                    (
+                        org_id,
+                        omitted_item_id,
+                        -int(round(omitted_res)),
+                        f"Released omitted line for appointment #{appointment_id}",
+                        actor,
+                    ),
+                )
+            c.execute(
+                """
+                UPDATE distribution_package_lines
+                SET distributed_qty = 0, reserved_qty = 0, reservation_status = 'fulfilled',
+                    unavailable = 1, unavailable_reason = 'omitted_at_checkout'
+                WHERE org_id = ? AND id = ?
+                """,
+                (org_id, omitted_id),
+            )
+            line_summaries.append(
+                {
+                    "line_id": omitted_id,
+                    "inventory_item_id": omitted_item_id,
+                    "item_name": omitted_ln["item_name"],
+                    "requested_qty": omitted_req,
+                    "reserved_qty": omitted_res,
+                    "distributed_qty": 0.0,
+                    "unmet_qty": omitted_req,
+                    "before_on_hand": before_oh,
+                    "after_on_hand": before_oh,
+                    "before_reserved": before_res,
+                    "after_reserved": after_res,
+                    "substituted_for": (omitted_ln["substituted_for"] or "").strip(),
+                    "unavailable": True,
+                    "unavailable_reason": "omitted_at_checkout",
                 }
             )
 
@@ -1812,3 +1884,556 @@ def list_household_distribution_history(
         for r in rows:
             r["details"] = json.loads(r.pop("details_json") or "{}")
         return {"history": rows}
+
+
+# ---------------------------------------------------------------------------
+# PR 1.22 (PR B7): Configurable allocation rules, transparent package
+# suggestions, stock reconciliation, and /distribution UI
+# ---------------------------------------------------------------------------
+
+
+def _serialize_allocation_rule(row: Dict[str, Any]) -> Dict[str, Any]:
+    tags_raw = str(row.get("need_tags") or "")
+    tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+    return {
+        "id": int(row["id"]),
+        "org_id": int(row["org_id"]),
+        "name": row["name"],
+        "category": row.get("category") or "",
+        "inventory_item_id": row.get("inventory_item_id"),
+        "base_qty": float(row["base_qty"]),
+        "per_person_qty": float(row["per_person_qty"]),
+        "max_qty": float(row["max_qty"]) if row.get("max_qty") is not None else None,
+        "need_tags": tags,
+        "priority": int(row["priority"]),
+        "active": bool(row["active"]),
+        "notes": row.get("notes") or "",
+        "created_by": row.get("created_by") or "",
+        "updated_at": row.get("updated_at") or "",
+    }
+
+
+@router.get("/allocation-rules")
+def list_allocation_rules(request: Request, active_only: bool = True):
+    """List transparent, configurable household-size and need-based allocation rules."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        sql = "SELECT * FROM distribution_allocation_rules WHERE org_id = ?"
+        params: List[Any] = [org_id]
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY priority ASC, id ASC"
+        rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+        return {"rules": [_serialize_allocation_rule(r) for r in rows]}
+
+
+@router.post("/allocation-rules", status_code=201)
+def create_allocation_rule(payload: AllocationRuleCreate, request: Request):
+    """Create a configurable allocation rule for household-size/need-based package suggestions."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    tags_str = ",".join(sorted({t.strip().lower() for t in payload.need_tags if t.strip()}))
+    m = _m()
+    with m.connect() as c:
+        if payload.inventory_item_id is not None:
+            item = c.execute(
+                "SELECT id FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                (org_id, payload.inventory_item_id),
+            ).fetchone()
+            if not item:
+                raise HTTPException(status_code=404, detail="Inventory item not found")
+        cur = c.execute(
+            """
+            INSERT INTO distribution_allocation_rules
+                (org_id, name, category, inventory_item_id, base_qty, per_person_qty,
+                 max_qty, need_tags, priority, active, notes, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id,
+                payload.name.strip(),
+                payload.category.strip(),
+                payload.inventory_item_id,
+                float(payload.base_qty),
+                float(payload.per_person_qty),
+                float(payload.max_qty) if payload.max_qty is not None else None,
+                tags_str,
+                int(payload.priority),
+                1 if payload.active else 0,
+                payload.notes.strip(),
+                actor,
+            ),
+        )
+        c.commit()
+        row = dict(
+            c.execute(
+                "SELECT * FROM distribution_allocation_rules WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+        )
+        return _serialize_allocation_rule(row)
+
+
+@router.put("/allocation-rules/{rule_id}")
+def update_allocation_rule(rule_id: int, payload: AllocationRuleUpdate, request: Request):
+    """Update a configurable allocation rule."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        existing = c.execute(
+            "SELECT * FROM distribution_allocation_rules WHERE org_id = ? AND id = ?",
+            (org_id, rule_id),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Allocation rule not found")
+        ex = dict(existing)
+        name = payload.name.strip() if payload.name is not None else ex["name"]
+        category = payload.category.strip() if payload.category is not None else ex["category"]
+        inv_id = payload.inventory_item_id if payload.inventory_item_id is not None else ex["inventory_item_id"]
+        base_qty = float(payload.base_qty) if payload.base_qty is not None else float(ex["base_qty"])
+        per_person_qty = float(payload.per_person_qty) if payload.per_person_qty is not None else float(ex["per_person_qty"])
+        max_qty = float(payload.max_qty) if payload.max_qty is not None else ex["max_qty"]
+        need_tags = (
+            ",".join(sorted({t.strip().lower() for t in payload.need_tags if t.strip()}))
+            if payload.need_tags is not None
+            else ex["need_tags"]
+        )
+        priority = int(payload.priority) if payload.priority is not None else int(ex["priority"])
+        active = (1 if payload.active else 0) if payload.active is not None else int(ex["active"])
+        notes = payload.notes.strip() if payload.notes is not None else ex["notes"]
+        c.execute(
+            """
+            UPDATE distribution_allocation_rules
+            SET name = ?, category = ?, inventory_item_id = ?, base_qty = ?, per_person_qty = ?,
+                max_qty = ?, need_tags = ?, priority = ?, active = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ?
+            """,
+            (name, category, inv_id, base_qty, per_person_qty, max_qty, need_tags, priority, active, notes, org_id, rule_id),
+        )
+        c.commit()
+        row = dict(
+            c.execute("SELECT * FROM distribution_allocation_rules WHERE id = ?", (rule_id,)).fetchone()
+        )
+        return _serialize_allocation_rule(row)
+
+
+@router.delete("/allocation-rules/{rule_id}")
+def delete_allocation_rule(rule_id: int, request: Request):
+    """Deactivate/delete an allocation rule."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            "DELETE FROM distribution_allocation_rules WHERE org_id = ? AND id = ?",
+            (org_id, rule_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Allocation rule not found")
+        c.commit()
+        return {"deleted": True, "id": rule_id}
+
+
+def _compute_package_suggestions(
+    c, org_id: int, household_size: int, need_tags: List[str]
+) -> Dict[str, Any]:
+    """Compute transparent, stock-aware food package suggestions from configurable rules."""
+    normalized_needs = {t.strip().lower() for t in need_tags if t.strip()}
+    rules = [
+        _serialize_allocation_rule(dict(r))
+        for r in c.execute(
+            """
+            SELECT * FROM distribution_allocation_rules
+            WHERE org_id = ? AND active = 1
+            ORDER BY priority ASC, id ASC
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    inventory_items = [
+        dict(r)
+        for r in c.execute(
+            """
+            SELECT id, name, category, unit, quantity_on_hand, reserved_quantity
+            FROM food_inventory_items
+            WHERE org_id = ?
+            ORDER BY id ASC
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    suggestions: List[Dict[str, Any]] = []
+    seen_item_ids: set[int] = set()
+
+    for rule in rules:
+        rule_tags = set(rule["need_tags"])
+        # If rule specifies need_tags, require at least one matching household need tag
+        if rule_tags and not (rule_tags & normalized_needs):
+            continue
+
+        raw_qty = rule["base_qty"] + rule["per_person_qty"] * household_size
+        if rule["max_qty"] is not None:
+            raw_qty = min(raw_qty, rule["max_qty"])
+        ideal_qty = max(1, int(round(raw_qty))) if raw_qty > 0 else 0
+        if ideal_qty <= 0:
+            continue
+
+        # Match specific item or category
+        candidates = []
+        if rule["inventory_item_id"] is not None:
+            candidates = [it for it in inventory_items if int(it["id"]) == int(rule["inventory_item_id"])]
+        elif rule["category"]:
+            cat_lower = rule["category"].lower()
+            candidates = [it for it in inventory_items if (it.get("category") or "").lower() == cat_lower]
+        else:
+            candidates = list(inventory_items)
+
+        # Pick first candidate not yet suggested that has available stock (or highest available)
+        candidates.sort(
+            key=lambda it: float(it["quantity_on_hand"]) - float(it["reserved_quantity"]),
+            reverse=True,
+        )
+        chosen = None
+        for cand in candidates:
+            if int(cand["id"]) not in seen_item_ids:
+                chosen = cand
+                break
+        if not chosen:
+            continue
+
+        available = max(0.0, float(chosen["quantity_on_hand"]) - float(chosen["reserved_quantity"]))
+        suggested_qty = min(float(ideal_qty), available)
+        shortfall_qty = max(0.0, float(ideal_qty) - suggested_qty)
+        seen_item_ids.add(int(chosen["id"]))
+
+        formula = f"base({rule['base_qty']}) + per_person({rule['per_person_qty']}) * size({household_size})"
+        if rule["max_qty"] is not None:
+            formula += f", capped at {rule['max_qty']}"
+        suggestions.append(
+            {
+                "inventory_item_id": int(chosen["id"]),
+                "item_name": chosen["name"],
+                "category": chosen.get("category") or "",
+                "unit": chosen.get("unit") or "units",
+                "ideal_qty": float(ideal_qty),
+                "suggested_qty": float(suggested_qty),
+                "available_qty": float(available),
+                "shortfall_qty": float(shortfall_qty),
+                "stock_constrained": shortfall_qty > 0,
+                "rule_id": rule["id"],
+                "rule_name": rule["name"],
+                "matched_need_tags": sorted(rule_tags & normalized_needs),
+                "explanation": f"Rule '{rule['name']}': {formula} -> ideal {ideal_qty}, available {available}",
+            }
+        )
+
+    # Fallback transparent default rule if no org-specific rules matched
+    if not rules:
+        for it in inventory_items:
+            available = max(0.0, float(it["quantity_on_hand"]) - float(it["reserved_quantity"]))
+            if available <= 0:
+                continue
+            ideal_qty = max(1, min(6, household_size))
+            suggested_qty = min(float(ideal_qty), available)
+            shortfall_qty = max(0.0, float(ideal_qty) - suggested_qty)
+            suggestions.append(
+                {
+                    "inventory_item_id": int(it["id"]),
+                    "item_name": it["name"],
+                    "category": it.get("category") or "",
+                    "unit": it.get("unit") or "units",
+                    "ideal_qty": float(ideal_qty),
+                    "suggested_qty": float(suggested_qty),
+                    "available_qty": float(available),
+                    "shortfall_qty": float(shortfall_qty),
+                    "stock_constrained": shortfall_qty > 0,
+                    "rule_id": None,
+                    "rule_name": "default_household_size_rule",
+                    "matched_need_tags": [],
+                    "explanation": f"Default rule: 1 unit per household member (size={household_size}, cap=6) -> ideal {ideal_qty}, available {available}",
+                }
+            )
+
+    return {
+        "household_size": household_size,
+        "need_tags": sorted(normalized_needs),
+        "rules_evaluated": len(rules),
+        "suggestions": suggestions,
+    }
+
+
+@router.post("/suggest-package")
+def suggest_package(payload: PackageSuggestionRequest, request: Request):
+    """Generate a transparent, stock-aware food package suggestion from configurable rules."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        return _compute_package_suggestions(c, org_id, payload.household_size, payload.need_tags)
+
+
+@router.post("/appointments/{appointment_id}/suggest-package")
+def suggest_appointment_package(
+    appointment_id: int, payload: PackageSuggestionRequest, request: Request
+):
+    """Generate (and optionally apply) a transparent package suggestion for an appointment."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute(
+            "SELECT * FROM distribution_appointments WHERE org_id = ? AND id = ?",
+            (org_id, appointment_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Appointment not found")
+        hsize = payload.household_size or int(row["household_size"])
+        result = _compute_package_suggestions(c, org_id, hsize, payload.need_tags)
+        if payload.apply_to_appointment:
+            if row["status"] in ("fulfilled", "partially_fulfilled", "cancelled", "no_show"):
+                raise HTTPException(
+                    status_code=409, detail=f"Cannot apply package in status '{row['status']}'"
+                )
+            applicable = [s for s in result["suggestions"] if s["suggested_qty"] > 0]
+            _release_appointment_reservations(c, org_id, appointment_id, actor, "suggestion_applied")
+            c.execute(
+                "DELETE FROM distribution_package_lines WHERE org_id = ? AND appointment_id = ?",
+                (org_id, appointment_id),
+            )
+            for s in applicable:
+                reserved_qty = 0.0
+                res_status = "unreserved"
+                if payload.reserve_immediately:
+                    item = c.execute(
+                        "SELECT id, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                        (org_id, s["inventory_item_id"]),
+                    ).fetchone()
+                    req_int = int(round(s["suggested_qty"]))
+                    new_res = int(item["reserved_quantity"]) + req_int
+                    c.execute(
+                        "UPDATE food_inventory_items SET reserved_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
+                        (new_res, org_id, s["inventory_item_id"]),
+                    )
+                    c.execute(
+                        """
+                        INSERT INTO food_inventory_ledger
+                            (org_id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at)
+                        VALUES (?, ?, 'RESERVE', 0, ?, 'distribution_reserve', ?, ?, CURRENT_TIMESTAMP)
+                        """,
+                        (
+                            org_id,
+                            s["inventory_item_id"],
+                            req_int,
+                            f"Reserved {s['suggested_qty']} via suggestion for appointment #{appointment_id}",
+                            actor,
+                        ),
+                    )
+                    reserved_qty = float(s["suggested_qty"])
+                    res_status = "reserved"
+                c.execute(
+                    """
+                    INSERT INTO distribution_package_lines
+                        (org_id, appointment_id, inventory_item_id, item_name, unit, requested_qty, reserved_qty, substituted_for, reservation_status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+                    """,
+                    (
+                        org_id,
+                        appointment_id,
+                        s["inventory_item_id"],
+                        s["item_name"],
+                        s["unit"],
+                        float(s["suggested_qty"]),
+                        reserved_qty,
+                        res_status,
+                    ),
+                )
+            c.commit()
+            result["appointment"] = _fetch_appointment_detail(c, org_id, appointment_id)
+        return result
+
+
+@router.get("/appointments/{appointment_id}/reconciliation")
+def get_appointment_reconciliation(appointment_id: int, request: Request):
+    """Return requested, reserved, substituted, distributed, unmet, and before/after stock reconciliation."""
+    ensure_distribution_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        detail = _fetch_appointment_detail(c, org_id, appointment_id)
+        comp = detail.get("completion")
+        line_audit: List[Dict[str, Any]] = []
+        stock_reconciliation: List[Dict[str, Any]] = []
+        all_reconciled = True
+
+        if comp and comp.get("summary", {}).get("lines"):
+            for ln in comp["summary"]["lines"]:
+                item = c.execute(
+                    "SELECT id, name, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND id = ?",
+                    (org_id, int(ln["inventory_item_id"])),
+                ).fetchone()
+                before_oh = ln.get("before_on_hand")
+                after_oh = ln.get("after_on_hand")
+                dist_int = int(round(float(ln["distributed_qty"])))
+                expected_after = (before_oh - dist_int) if before_oh is not None else None
+                reconciled = (expected_after == after_oh) if (expected_after is not None and after_oh is not None) else True
+                if not reconciled:
+                    all_reconciled = False
+                line_audit.append(
+                    {
+                        "line_id": ln["line_id"],
+                        "inventory_item_id": ln["inventory_item_id"],
+                        "item_name": ln["item_name"],
+                        "requested_qty": float(ln["requested_qty"]),
+                        "reserved_qty": float(ln.get("reserved_qty", 0)),
+                        "substituted_for": ln.get("substituted_for", ""),
+                        "distributed_qty": float(ln["distributed_qty"]),
+                        "unmet_qty": float(ln.get("unmet_qty", max(0.0, float(ln["requested_qty"]) - float(ln["distributed_qty"])))),
+                        "unavailable": bool(ln.get("unavailable", False)),
+                        "unavailable_reason": ln.get("unavailable_reason", ""),
+                    }
+                )
+                stock_reconciliation.append(
+                    {
+                        "inventory_item_id": ln["inventory_item_id"],
+                        "item_name": ln["item_name"],
+                        "before_on_hand": before_oh,
+                        "distributed_qty": dist_int,
+                        "expected_after_on_hand": expected_after,
+                        "after_on_hand": after_oh,
+                        "current_on_hand": int(item["quantity_on_hand"]) if item else None,
+                        "current_reserved": int(item["reserved_quantity"]) if item else None,
+                        "reconciled": reconciled,
+                    }
+                )
+        else:
+            for ln in detail["package_lines"]:
+                line_audit.append(
+                    {
+                        "line_id": ln["id"],
+                        "inventory_item_id": ln["inventory_item_id"],
+                        "item_name": ln["item_name"],
+                        "requested_qty": float(ln["requested_qty"]),
+                        "reserved_qty": float(ln["reserved_qty"]),
+                        "substituted_for": ln.get("substituted_for") or "",
+                        "distributed_qty": float(ln["distributed_qty"]),
+                        "unmet_qty": max(0.0, float(ln["requested_qty"]) - float(ln["distributed_qty"])),
+                        "unavailable": bool(ln["unavailable"]),
+                        "unavailable_reason": ln.get("unavailable_reason") or "",
+                    }
+                )
+
+        ledger_rows = [
+            dict(r)
+            for r in c.execute(
+                """
+                SELECT id, item_id, tx_type, delta_on_hand, delta_reserved, reason_code, note, actor, created_at
+                FROM food_inventory_ledger
+                WHERE org_id = ? AND note LIKE ?
+                ORDER BY id ASC
+                """,
+                (org_id, f"%appointment #{appointment_id}%"),
+            ).fetchall()
+        ]
+        return {
+            "appointment_id": appointment_id,
+            "household_name": detail["household_name"],
+            "household_size": detail["household_size"],
+            "status": detail["status"],
+            "completion_number": comp["completion_number"] if comp else None,
+            "follow_up_needed": bool(detail["follow_up_needed"]),
+            "follow_up_notes": detail["follow_up_notes"],
+            "requested_vs_distributed": line_audit,
+            "stock_reconciliation": stock_reconciliation,
+            "all_reconciled": all_reconciled,
+            "ledger_entries": ledger_rows,
+        }
+
+
+@ui_router.get("/distribution", response_class=HTMLResponse)
+def distribution_ui():
+    """Staff UI for Food Package Allocation, Suggestions, Substitutions, and Fulfillment Reconciliation."""
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harborlight — Food Package Allocation &amp; Fulfillment</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#ffffff; --ink:#0f172a; --muted:#475569; --accent:#0f766e; --border:#e2e8f0; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+    header { background:var(--ink); color:#fff; padding:1rem 1.5rem; display:flex; justify-content:space-between; align-items:center; }
+    main { max-width:1120px; margin:1.5rem auto; padding:0 1rem; display:grid; gap:1.25rem; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:1rem 1.25rem; }
+    h1 { font-size:1.25rem; margin:0; }
+    h2 { font-size:1.05rem; margin:0 0 .75rem 0; color:var(--accent); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:.75rem; }
+    label { display:block; font-size:.85rem; color:var(--muted); margin-bottom:.25rem; }
+    input, button { font:inherit; padding:.45rem .65rem; border-radius:6px; border:1px solid var(--border); }
+    button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+    table { width:100%; border-collapse:collapse; font-size:.9rem; margin-top:.75rem; }
+    th, td { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); }
+    .badge { display:inline-block; padding:.15rem .5rem; border-radius:999px; font-size:.75rem; background:#e2e8f0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Harborlight — Food Package Allocation &amp; Fulfillment</h1>
+    <a href="/" style="color:#99f6e4;text-decoration:none;">&larr; Dashboard</a>
+  </header>
+  <main>
+    <section class="card">
+      <h2>1. Transparent Package Suggestion (Household Size &amp; Needs)</h2>
+      <div class="grid">
+        <div><label>Household Size</label><input id="hhSize" type="number" min="1" value="4" /></div>
+        <div><label>Need Tags (comma-separated)</label><input id="needTags" placeholder="infant, vegetarian, diabetic" /></div>
+        <div style="align-self:end;"><button onclick="loadSuggestions()">Generate Suggestion</button></div>
+      </div>
+      <div id="suggestOut"></div>
+    </section>
+    <section class="card">
+      <h2>2. Appointment Reconciliation (Requested / Reserved / Substituted / Distributed)</h2>
+      <div class="grid">
+        <div><label>Appointment ID</label><input id="apptId" type="number" min="1" value="1" /></div>
+        <div style="align-self:end;"><button onclick="loadReconciliation()">Inspect Reconciliation</button></div>
+      </div>
+      <div id="reconOut"></div>
+    </section>
+  </main>
+  <script>
+    async function loadSuggestions() {
+      const size = Number(document.getElementById('hhSize').value || 1);
+      const tags = document.getElementById('needTags').value.split(',').map(s => s.trim()).filter(Boolean);
+      const r = await fetch('/api/distribution/suggest-package', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({household_size: size, need_tags: tags})
+      });
+      const data = await r.json();
+      const rows = (data.suggestions || []).map(s =>
+        `<tr><td>${s.item_name}</td><td>${s.suggested_qty} ${s.unit}</td><td>${s.available_qty}</td><td>${s.explanation}</td></tr>`
+      ).join('');
+      document.getElementById('suggestOut').innerHTML = rows
+        ? `<table><thead><tr><th>Item</th><th>Suggested</th><th>Available</th><th>Rule / Explanation</th></tr></thead><tbody>${rows}</tbody></table>`
+        : '<p>No stock-available suggestions found.</p>';
+    }
+    async function loadReconciliation() {
+      const id = Number(document.getElementById('apptId').value || 1);
+      const r = await fetch(`/api/distribution/appointments/${id}/reconciliation`);
+      if (!r.ok) { document.getElementById('reconOut').innerHTML = '<p>Appointment not found.</p>'; return; }
+      const d = await r.json();
+      const rows = (d.requested_vs_distributed || []).map(l =>
+        `<tr><td>${l.item_name}</td><td>${l.requested_qty}</td><td>${l.reserved_qty}</td><td>${l.substituted_for || '-'}</td><td>${l.distributed_qty}</td><td>${l.unmet_qty}</td></tr>`
+      ).join('');
+      document.getElementById('reconOut').innerHTML =
+        `<p>Status: <span class="badge">${d.status}</span> | Reconciled: <strong>${d.all_reconciled ? 'YES' : 'NO'}</strong></p>` +
+        `<table><thead><tr><th>Item</th><th>Requested</th><th>Reserved</th><th>Substituted For</th><th>Distributed</th><th>Unmet</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+  </script>
+</body>
+</html>"""
+    )
