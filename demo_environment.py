@@ -175,6 +175,25 @@ def _clear_demo_org_data(org_id: int) -> None:
     m.run("DELETE FROM movements WHERE org_id=?", (org_id,))
     m.run("DELETE FROM inventory WHERE org_id=?", (org_id,))
     m.run("DELETE FROM requests WHERE org_id=?", (org_id,))
+    demo_users = m.query(
+        "SELECT id FROM users WHERE org_id=? AND email LIKE ?",
+        (org_id, f"%@{DEMO_EMAIL_DOMAIN}"),
+    )
+    for u in demo_users:
+        uid = u["id"]
+        for dep_tbl in (
+            "organization_memberships",
+            "memberships",
+            "user_memberships",
+            "password_reset_tokens",
+            "sessions",
+            "mfa_challenges",
+            "mfa_recovery_codes",
+        ):
+            try:
+                m.run(f"DELETE FROM {dep_tbl} WHERE user_id=?", (uid,))
+            except Exception:
+                pass
     m.run(
         "DELETE FROM users WHERE org_id=? AND email LIKE ?",
         (org_id, f"%@{DEMO_EMAIL_DOMAIN}"),

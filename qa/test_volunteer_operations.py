@@ -10,14 +10,21 @@ import volunteer_operations as vo
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    import sys
+
+    active_m = sys.modules.get("main", m)
     db_file = tmp_path / "test_volunteer_operations.db"
-    monkeypatch.setattr(m, "DB", db_file)
-    monkeypatch.setattr(m, "DATABASE_URL", "")
-    monkeypatch.setattr(m, "AUTH_DISABLED", True)
+    for mod in {m, active_m}:
+        monkeypatch.setattr(mod, "DB", db_file)
+        monkeypatch.setattr(mod, "DATABASE_URL", "")
+        monkeypatch.setattr(mod, "AUTH_DISABLED", True)
+        monkeypatch.setattr(mod, "SEED_DEMO_DATA", False)
     monkeypatch.setenv("SEED_DEMO_DATA", "false")
-    m.init()
+    active_m.init()
     vo.ensure_volunteer_operations_tables()
-    with TestClient(m.app) as c:
+    with TestClient(active_m.app) as c:
+        active_m.run("DELETE FROM volunteer_shift_assignments")
+        active_m.run("DELETE FROM shifts")
         yield c
 
 

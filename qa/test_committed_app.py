@@ -19,7 +19,18 @@ import main
 class HarborlightAPITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._prev_auth_disabled = main.AUTH_DISABLED
+        cls._prev_db = main.DB
+        main.AUTH_DISABLED = True
+        main.DB = Path(_DB.name)
+        main.init()
         cls.client = TestClient(main.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        main.AUTH_DISABLED = cls._prev_auth_disabled
+        main.DB = cls._prev_db
 
     def test_health_and_frontend(self):
         self.assertEqual(self.client.get("/api/health").status_code, 200)

@@ -83,3 +83,10 @@ generated:
   * Built PostgreSQL-native encrypted backup/restore (`scripts/pg_backup.py`, `scripts/pg_restore.py`, `qa/test_pg_backup.py`) in **PR #14** and wired `DATABASE_URL` routing into `scripts/s3_backup.py` and `scripts/restore_s3_backup.py` in **PR #15**; both passed CI and merged into `main`.
   * Merged Dependabot PRs **#1**, **#3**, **#4**, **#5** and requested `@dependabot rebase` on **#2**, **#6**, **#8**.
   * **Next Immediate Task (When Ready for Paid Hosting)**: Provision Render (web app + PostgreSQL) and AWS (`infra/aws/terraform` S3 + KMS), configure production secrets, run a live smoke + backup/restore drill, and complete an independent security/privacy review.
+
+## 2026-12-13 — PR-HL-1 through PR-HL-5 & Persona/Story PRD Sync
+- **PR-HL-1 (XSS):** Verified `.innerHTML` injections in `static/app.js` and `static/pilot_ui.js` use `esc()`.
+- **PR-HL-2 (Pilot Auth):** Verified `GET /api/pilot/metrics` and `POST /api/pilot/feedback` in `pilot_sandbox.py` enforce session auth (`401` when unauthenticated).
+- **PR-HL-3 (Styled Modals):** Replaced native `prompt()`/`alert()` in `#mfaEnable` and `#mfaDisable` (`static/app.js`) with styled `openForm()` / `openModal()` / `toast()`.
+- **PR-HL-5 (Docs):** Updated `knowledge/app/ui_design_system.md` with Editorial Light Theme and `$0` local SQLite + `cloudflared` pilot workflow.
+- **Persona & Persona Story:** Harborlight's 1st-pass nonprofit coordinator & director workflows now run end-to-end with styled in-app modals, authenticated pilot metrics, and zero-cost local pilot hosting.

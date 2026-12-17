@@ -26,3 +26,7 @@ All UI updates must preserve these IDs, attributes, and headings verified by CI:
 * Auth: `#hl-login`, `#hl-login-form`, `#hl-forgot-password`, `#hl-mfa-field`, `#hl-login-error`, `#hl-logout`.
 * Navigation & views: `#page-title`, `[data-view="overview|requests|inventory|people|donors|messages|reports|providers|privacy"]`.
 * Reports & assistant: `#staffAssistantForm`, `#staffQuestion`, `#staffAnswer`, `#weeklyBriefButton`, `#weeklyBriefText`.
+
+## 2026-12-13 — Editorial Light Theme & $0 Local Pilot Workflow (PR-HL-5)
+- **Editorial Light Theme:** Warm cream/paper canvas (`#f7f5f0`, `#f5f2eb`) paired with sage-green primary accents (`#315c4b`), styled `<dialog id="modal">` forms, and toast notifications (zero native `prompt()`/`alert()` in MFA/auth flows).
+- **$0 Local Pilot Workflow:** Run FastAPI + SQLite locally and expose via `cloudflared` tunnel for zero-cost nonprofit pilots; keep AWS KMS/S3 Terraform for Stage 2 production.

@@ -21,7 +21,8 @@ import connectivity_resilience as cr  # noqa: E402
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(app_main, "AUTH_DISABLED", True)
     with TestClient(app_main.app) as c:
         yield c
 

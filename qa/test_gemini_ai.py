@@ -7,17 +7,12 @@ import main
 
 
 class _FakeResponse:
-    def __init__(self, payload: dict):
-        self._raw = json.dumps(payload).encode("utf-8")
+    def __init__(self, payload: dict, is_success: bool = True):
+        self._payload = payload
+        self.is_success = is_success
 
-    def read(self):
-        return self._raw
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
+    def json(self):
+        return self._payload
 
 
 class GeminiIntegrationTests(unittest.TestCase):
@@ -29,14 +24,14 @@ class GeminiIntegrationTests(unittest.TestCase):
     def test_gemini_mode_calls_api_and_parses_text(self):
         captured = {}
 
-        def fake_urlopen(req, timeout=12):
-            captured["url"] = req.full_url
-            captured["key"] = req.get_header("X-goog-api-key")
-            captured["body"] = json.loads(req.data.decode("utf-8"))
+        def fake_post(url, json=None, headers=None, timeout=12.0):
+            captured["url"] = url
+            captured["key"] = (headers or {}).get("x-goog-api-key")
+            captured["body"] = json
             return _FakeResponse({"candidates": [{"content": {"parts": [{"text": "2 urgent requests need attention."}]}}]})
 
         with patch.dict(os.environ, {"AI_MODE": "gemini", "GEMINI_API_KEY": "secret-key", "GEMINI_MODEL": "gemini-2.5-flash"}, clear=False):
-            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with patch("main.httpx.post", side_effect=fake_post):
                 text, model = main._call_gemini("Summarize metrics")
         self.assertEqual(text, "2 urgent requests need attention.")
         self.assertEqual(model, "gemini-2.5-flash")
@@ -45,7 +40,7 @@ class GeminiIntegrationTests(unittest.TestCase):
 
     def test_gemini_failure_falls_back_cleanly(self):
         with patch.dict(os.environ, {"AI_MODE": "gemini", "GEMINI_API_KEY": "secret-key"}, clear=False):
-            with patch("urllib.request.urlopen", side_effect=RuntimeError("network down")):
+            with patch("main.httpx.post", side_effect=main.httpx.ConnectError("network down")):
                 text, _ = main._call_gemini("Summarize metrics")
         self.assertIsNone(text)
 
