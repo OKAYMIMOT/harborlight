@@ -2,7 +2,7 @@
 Local-first pilot application. Use fictional data until security/privacy review.
 """
 import os, sqlite3, secrets, hashlib, hmac, time, csv, io, contextvars, json, base64, struct, smtplib, ssl, re
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -123,7 +123,7 @@ def run(sql,args=()):
         cur=c.execute(sql,args)
         if DATABASE_URL: return None
         return cur.lastrowid
-def stamp():return datetime.utcnow().isoformat(timespec="seconds")+"Z"
+def stamp():return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")+"Z"
 
 def _normalize_email_recipient(value):
     address=str(value or "").strip().lower()
@@ -1942,205 +1942,10 @@ def export_requests():
     return StreamingResponse(iter([out.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=harborlight-requests.csv"})
 
 
-# External resource coordination routes are isolated from the core API module.
-from resource_coordination import router as resource_coordination_router
-app.include_router(resource_coordination_router)
-
-# Pilot-in-a-Box sandbox, timing metrics, and feedback routes.
-from pilot_sandbox import router as pilot_sandbox_router
-app.include_router(pilot_sandbox_router)
-
-# Phase 2: Zero-friction structured intake parser.
-from smart_intake import router as smart_intake_router
-app.include_router(smart_intake_router)
-
-# Phase 3: Smart fulfillment bundling & warm-handoff referrals.
-from smart_fulfillment import router as smart_fulfillment_router
-app.include_router(smart_fulfillment_router)
-
-# Phase 4: Grant-ready impact reporting.
-from impact_reporting import router as impact_reporting_router
-app.include_router(impact_reporting_router)
-
-# PR #3 & #4: Opt-in SMS notifications & off-host audit NDJSON export.
-from sms_notifications import router as sms_notifications_router
-from audit_replication import router as audit_replication_router
-from resource_network import router as resource_network_router
-from security_ops import router as security_ops_router
-app.include_router(sms_notifications_router)
-app.include_router(audit_replication_router)
-
-# Phase 4 (PR 1.4): MovingOn integration gateway, outbox/inbox, and donation lifecycle.
-from movingon_integration import router as movingon_integration_router
-app.include_router(movingon_integration_router)
-app.include_router(resource_network_router)
-app.include_router(security_ops_router)
-
-# Phase 6 (PR 1.6): Intelligence engine, operational command center, and accessible UX.
-from intelligence_ux import router as intelligence_ux_router
-app.include_router(intelligence_ux_router)
-
-# Phase 3 (PR 1.3): Reusable platform architecture (memberships, org config, module registry).
-from platform_core import platform_router
-app.include_router(platform_router)
-
-# Phase 7 (PR 1.7): Production certification, SLO benchmarks, security gate, drills & operational sign-off.
-from production_certification import router as production_certification_router
-app.include_router(production_certification_router)
-
-# PR 1.8: Repository truth over assumptions (capability inventory & defects register).
-from repo_truth import router as repo_truth_router
-app.include_router(repo_truth_router)
-
-# PR 1.10: Security is part of correctness (log redaction, cross-tenant guard, invariants).
-from security_correctness import (
-    install_log_redaction,
-    router as security_correctness_router,
-)
-install_log_redaction()
-app.include_router(security_correctness_router)
-
-# PR 1.9: Preserve before replacing (API contract registry, schema guard, compatibility aliases).
-from compatibility_preservation import router as compatibility_preservation_router
-app.include_router(compatibility_preservation_router)
-
-# PR 1.12: Modular monolith first (explicit module boundaries, acyclic dependency & service registry).
-from modular_monolith import router as modular_monolith_router
-app.include_router(modular_monolith_router)
-
-# PR 1.11: Evidence over optimism (anti-optimism claim validator & verification ledger).
-from evidence_verification import router as evidence_verification_router
-app.include_router(evidence_verification_router)
-
-# PR 1.13: Tenant ownership (explicit org_id governance, forced PostgreSQL RLS & role checks).
-from tenant_ownership import router as tenant_ownership_router
-app.include_router(tenant_ownership_router)
-
-# PR 1.14: Database changes (versioned migrations, no runtime DDL, restricted roles, constraints & PG parity).
+# Centralized feature router & Big Bear Production Suite registration.
 from database_changes import router as database_changes_router
-app.include_router(database_changes_router)
-
-# PR 1.15: Integration design (signed versioned events, replay protection, idempotency, retry/DLQ, isolation).
-from integration_design import router as integration_design_router
-app.include_router(integration_design_router)
-
-# PR 1.16: Donation and inventory rules (intake-to-stock invariants, item lifecycle ledger & compliance audit).
-from donation_inventory_rules import router as donation_inventory_rules_router
-app.include_router(donation_inventory_rules_router)
-
-# PR 1.17: AI safety and reliability (action boundaries, schema validation, provenance, fallback & human approval).
-from ai_safety_reliability import router as ai_safety_reliability_router
-app.include_router(ai_safety_reliability_router)
-
-# PR 1.1: 3.1 Household and intake operations (identity, duplicate detection, consents, drafts, transitions, public intake).
-from household_intake import router as household_intake_router
-app.include_router(household_intake_router)
-
-# PR 1.3: 3.3 Food inventory (canonical quantities, lot/expiry FEFO, ledger, reservations, partial fulfillment & export).
-from food_inventory import router as food_inventory_router
-app.include_router(food_inventory_router)
-
-# PR 1.4 & PR 1.19 (PR B4): Expiry, food safety, and recall controls (lot traceability, expiry/FEFO, quarantine/recall allocation guards, inspection logs & /food-safety UI).
-from food_safety_recalls import router as food_safety_recalls_router
-from food_safety_recalls import ui_router as food_safety_recalls_ui_router
-app.include_router(food_safety_recalls_router)
-app.include_router(food_safety_recalls_ui_router)
-
-# PR 1.2: Assessment and case workflow (state machine, role matrix, AI guardrail, queues, auditable reopen).
-from assessment_case_workflow import router as assessment_case_workflow_router
-app.include_router(assessment_case_workflow_router)
-
-# PR 1.5: 3.5 Donation receiving (lifecycle, partial/full/rejected inspection, traceable inventory posting, monetary ledger).
-from donation_receiving import router as donation_receiving_router
-app.include_router(donation_receiving_router)
-
-# PR 1.9: 3.9 Communications and consent (per-channel/purpose consent, staff-reviewed templates, AI guardrail, delivery & opt-out audit).
-from communications_consent import router as communications_consent_router
-app.include_router(communications_consent_router)
-
-# PR 1.8 & PR 1.24 (PR B9): Community partner referrals (partner directory, stale reminders, consent-gated referrals, outcome recording, confirmed service tracking & /referrals UI).
-from referrals_partner_network import router as referrals_partner_network_router
-from referrals_partner_network import ui_router as referrals_partner_network_ui_router
-app.include_router(referrals_partner_network_router)
-app.include_router(referrals_partner_network_ui_router)
-
-# PR 1.10: 3.10 AI operations (bounded intake extraction, case summaries, transparent resource matching, permission-aware Q&A, shift briefs, prompt-injection defense & safe metadata logging).
-from ai_operations import router as ai_operations_router
-app.include_router(ai_operations_router)
-
-# PR 1.7 & PR 1.23 (PR B8): Volunteer scheduling and operations (profiles, skills/availability, shifts, assignments, attendance, cancellations, hours, roster, PII controls & /volunteers UI).
-from volunteer_operations import router as volunteer_operations_router
-from volunteer_operations import ui_router as volunteer_operations_ui_router
-app.include_router(volunteer_operations_router)
-app.include_router(volunteer_operations_ui_router)
-
-# PR 1.6 & PR 1.22 (PR B7): Distribution, food package allocation, suggestions, reconciliation & /distribution UI.
-from distribution_fulfillment import router as distribution_fulfillment_router
-from distribution_fulfillment import ui_router as distribution_fulfillment_ui_router
-app.include_router(distribution_fulfillment_router)
-app.include_router(distribution_fulfillment_ui_router)
-
-# PR 1.11 & PR 1.26 (PR C2): Director dashboard and operational reports (documented metrics, timezone/date filters, volunteer coverage, reconciliation, role-gated exports & /director-dashboard UI).
-from director_reporting import router as director_reporting_router
-from director_reporting import ui_router as director_reporting_ui_router
-app.include_router(director_reporting_router)
-app.include_router(director_reporting_ui_router)
-
-# PR 1.13: Mandatory first actions (baseline git/doc/CI inspection, capability matrix, Bandit B310 check & audit report).
-from mandatory_first_actions import router as mandatory_first_actions_router
-app.include_router(mandatory_first_actions_router)
-
-# PR 1.12: Execution contract (git baseline, canonical docs, CI workflow & B310 check, capability matrix, PR duplication guard & audit report).
-from execution_contract import router as execution_contract_router
-app.include_router(execution_contract_router)
-
-# PR 1.15 (PR A2): Repository capability and regression audit (capability matrix, known limitations, demo readiness).
-from capability_audit import router as capability_audit_router
-app.include_router(capability_audit_router)
-
-# PR 1.30 (PR D3): Production observability and configuration (liveness/readiness, startup config validation, structured logs with correlation IDs & redaction, error tracking, alerts & secret hygiene).
-from production_observability import router as production_observability_router
-app.include_router(production_observability_router)
-
-# PR 1.29 (PR D2): Connectivity resilience and safe recovery (idempotency keys, server-authoritative inventory guard, status & /resilience UI).
-from connectivity_resilience import (
-    connectivity_resilience_middleware,
-    router as connectivity_resilience_router,
-    ui_router as connectivity_resilience_ui_router,
-)
-app.middleware("http")(connectivity_resilience_middleware)
-app.include_router(connectivity_resilience_router)
-app.include_router(connectivity_resilience_ui_router)
-
-# PR 1.27 (PR C3): Daily operations brief and exception queue (deterministic brief, grounded AI summary, auditable exception queue & /operations-brief UI).
-from daily_operations_brief import router as daily_operations_brief_router
-from daily_operations_brief import ui_router as daily_operations_brief_ui_router
-app.include_router(daily_operations_brief_router)
-app.include_router(daily_operations_brief_ui_router)
-
-# PR 1.28 (PR D1): UI/UX and accessibility completion (task-based navigation manifest, WCAG 2.1 AA smoke audit & /accessibility UI).
-from ui_accessibility import router as ui_accessibility_router
-from ui_accessibility import ui_router as ui_accessibility_ui_router
-app.include_router(ui_accessibility_router)
-app.include_router(ui_accessibility_ui_router)
-
-# PR 1.31 (PR D4): Backup, restore, and disaster recovery validation (config/IAM audit, RPO/RTO objectives, isolated restore drill, demo-isolation guard & /backup-recovery UI).
-from backup_recovery import router as backup_recovery_router
-from backup_recovery import ui_router as backup_recovery_ui_router
-app.include_router(backup_recovery_router)
-app.include_router(backup_recovery_ui_router)
-
-# PR 1.32 (PR D5): Demo environment and resettable fictional dataset (Big Bear pantry seed, role-specific demo accounts, guarded reset, 5-step walkthrough & /demo UI).
-from demo_environment import router as demo_environment_router
-from demo_environment import ui_router as demo_environment_ui_router
-app.include_router(demo_environment_router)
-app.include_router(demo_environment_ui_router)
-
-# PR 1.33 (PR D6): Release candidate certification (commit SHA & gate tracking, evidence runs, docs/RELEASE_CANDIDATE_REPORT.md & /release-candidate UI).
-from release_candidate_certification import router as release_candidate_certification_router
-from release_candidate_certification import ui_router as release_candidate_certification_ui_router
-app.include_router(release_candidate_certification_router)
-app.include_router(release_candidate_certification_ui_router)
+from router_registry import register_all_routers
+big_bear_production_app = register_all_routers(app)
 
 
 
