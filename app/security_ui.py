@@ -272,6 +272,10 @@ SECURITY_UI_HTML = """<!DOCTYPE html>
 
     refreshAll();
   </script>
+  <section style="margin-top:16px;padding:12px 16px;border:1px solid #cbd5e1;border-radius:8px;">
+    <strong>CI &amp; Transport Security Gate (PR 1.1):</strong>
+    <code>bandit-b310-transport</code> — HTTPS-only URL validation &amp; host allowlist active.
+  </section>
 </body>
 </html>
 """

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -10,7 +12,7 @@ from app.intake_ui import intake_ui_router
 from app.ui import ui_router
 
 
-def create_app() -> FastAPI:
+def create_app(rate_limit_max: int = 100, rate_limit_window: float = 60.0) -> FastAPI:
     application = FastAPI(
         title="Harborlight — Big Bear Food Bank",
         version="0.25.0",
@@ -24,6 +26,17 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def add_security_headers(request, call_next):
+        correlation_id = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault("X-Correlation-ID", correlation_id)
+        return response
 
     application.include_router(intake_router)
     application.include_router(intake_ui_router)
@@ -41,6 +54,15 @@ def create_app() -> FastAPI:
         from app.inventory_routes import router as inventory_router
 
         application.include_router(inventory_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_workflow_discovery import router as workflow_discovery_router
+        from app.ui_workflow_discovery import router as workflow_discovery_ui_router
+
+        application.include_router(workflow_discovery_router)
+        application.include_router(workflow_discovery_ui_router)
     except Exception:
         pass
 
@@ -217,6 +239,70 @@ def create_app() -> FastAPI:
 
         application.include_router(certification_router)
         application.include_router(certification_ui_router)
+    except Exception:
+        pass
+
+    # Phase 0 routers and UI views
+    try:
+        from app.ci_security import router as ci_security_router
+
+        application.include_router(ci_security_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_audit import router as audit_router, ui_router as audit_ui_router
+
+        application.include_router(audit_router)
+        application.include_router(audit_ui_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_correctness import create_correctness_router
+
+        correctness_router, correctness_engine = create_correctness_router(
+            rate_limit_max=rate_limit_max,
+            rate_limit_window=rate_limit_window,
+        )
+        application.state.correctness_engine = correctness_engine
+        application.include_router(correctness_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_execution_rules import router as execution_rules_router
+        from app.ui_execution_rules import router as execution_rules_ui_router
+
+        application.include_router(execution_rules_router)
+        application.include_router(execution_rules_ui_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_phase0_discovery import router as phase0_discovery_router
+        from app.ui_phase0_discovery import router as phase0_discovery_ui_router
+
+        application.include_router(phase0_discovery_router)
+        application.include_router(phase0_discovery_ui_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_ci_recovery import router as ci_recovery_router
+        from app.ui_ci_recovery import router as ci_recovery_ui_router
+
+        application.include_router(ci_recovery_router)
+        application.include_router(ci_recovery_ui_router)
+    except Exception:
+        pass
+
+    try:
+        from app.routes_test_architecture import router as test_architecture_router
+        from app.ui_test_architecture import router as test_architecture_ui_router
+
+        application.include_router(test_architecture_router)
+        application.include_router(test_architecture_ui_router)
     except Exception:
         pass
 
