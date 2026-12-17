@@ -2,14 +2,26 @@
  * Uses Harborlight's native #modal <dialog> and #toast for cohesive styling.
  */
 (function () {
-  function getCsrfToken() {
+  async function getCsrfToken() {
+    if (typeof window.__hlGetCsrfToken === "function") {
+      const t = window.__hlGetCsrfToken();
+      if (t) return t;
+    }
     const m = document.cookie.match(/(?:^|;\s*)(?:hl_csrf|csrf_token)=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : "";
+    if (m) return decodeURIComponent(m[1]);
+    try {
+      const r = await fetch("/api/auth/me", { credentials: "same-origin" });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.csrf_token) return d.csrf_token;
+      }
+    } catch (_) {}
+    return "";
   }
 
-  function postHeaders() {
+  async function postHeaders() {
     const h = { "Content-Type": "application/json" };
-    const tok = getCsrfToken();
+    const tok = await getCsrfToken();
     if (tok) h["X-CSRF-Token"] = tok;
     return h;
   }
@@ -75,17 +87,35 @@
 
     // 1. Load Pilot Data
     bar.appendChild(
-      makeBtn("Load Pilot Data", async () => {
+      makeBtn("Load Pilot Data", async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        const orig = btn.textContent;
+        btn.textContent = "Loading…";
         try {
-          const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin", headers: postHeaders() });
-          const data = await res.json();
+          const headers = await postHeaders();
+          const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin", headers });
+          const rawText = await res.text();
+          let data = {};
+          try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = { detail: rawText || "Server error" }; }
           if (!res.ok) throw new Error(data.detail || "Sign in first to seed pilot data.");
-          showToast(
-            "Pilot data loaded (" + data.seeded.inventory + " inventory, " + data.seeded.requests + " requests)."
-          );
-          setTimeout(() => window.location.reload(), 900);
+          if (data.already_seeded) {
+            showToast("Pilot data is already loaded in this workspace.");
+          } else {
+            showToast(
+              "Pilot data loaded (" + data.seeded.inventory + " inventory, " + data.seeded.requests + " requests)."
+            );
+          }
+          if (typeof window.__hlRefreshView === "function") {
+            window.__hlRefreshView();
+          } else {
+            setTimeout(() => window.location.reload(), 600);
+          }
         } catch (err) {
           showToast(err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = orig;
         }
       })
     );
@@ -112,7 +142,7 @@
               const res = await fetch("/api/intake/parse", {
                 method: "POST",
                 credentials: "same-origin",
-                headers: postHeaders(),
+                headers: await postHeaders(),
                 body: JSON.stringify({ raw_text: raw, language: "auto" }),
               });
               const data = await res.json();
@@ -159,7 +189,7 @@
               const res = await fetch("/api/referrals/warm-handoff", {
                 method: "POST",
                 credentials: "same-origin",
-                headers: postHeaders(),
+                headers: await postHeaders(),
                 body: JSON.stringify({ request_id: rid, partner_name: partner, consent_confirmed: consent }),
               });
               const data = await res.json();
@@ -207,7 +237,7 @@
               const res = await fetch("/api/pilot/feedback", {
                 method: "POST",
                 credentials: "same-origin",
-                headers: postHeaders(),
+                headers: await postHeaders(),
                 body: JSON.stringify({
                   reviewer_role: "Pilot Reviewer",
                   workflow_tested: wf,

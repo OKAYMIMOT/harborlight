@@ -38,11 +38,13 @@ def _ensure_feedback_table():
 @router.post("/seed")
 def seed_pilot_sandbox(request: Request):
     """Seed realistic fictional data for a 10-minute Pilot-in-a-Box walkthrough."""
+    import main as m
     query, one, run, stamp, auth_disabled = _get_db_helpers()
     user = getattr(request.state, "user", None)
     if not auth_disabled and not user:
         raise HTTPException(401, "Sign in before seeding pilot sandbox data.")
 
+    org_id = user["org_id"] if user else m.DEFAULT_ORG_ID
     now = stamp()
     seeded = {"inventory": 0, "requests": 0}
 
@@ -53,28 +55,29 @@ def seed_pilot_sandbox(request: Request):
         ("Hygiene Kit", "Hygiene", 25, "kits", 10, "Pantry"),
     ]
     for name, cat, qty, unit, reorder, loc in sample_items:
-        if not one("SELECT id FROM inventory WHERE name=?", (name,)):
+        if not one("SELECT id FROM inventory WHERE name=? AND org_id=?", (name, org_id)):
             run(
-                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (name, cat, qty, unit, reorder, loc, now),
+                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (name, cat, qty, unit, reorder, loc, now, org_id),
             )
             seeded["inventory"] += 1
 
     sample_requests = [
-        ("HL-PILOT-101", "Fictional Household A", "555-0101", "", 4, "Food", "Urgent", "Needs produce and infant formula.", "Open"),
-        ("HL-PILOT-102", "Fictional Household B", "555-0102", "", 2, "Hygiene", "Normal", "Monthly hygiene kit pickup.", "In Review"),
+        (f"HL-PILOT-{org_id}-101", "Fictional Household A", "555-0101", "", 4, "Food", "Urgent", "Needs produce and infant formula.", "New"),
+        (f"HL-PILOT-{org_id}-102", "Fictional Household B", "555-0102", "", 2, "Hygiene", "Standard", "Monthly hygiene kit pickup.", "In review"),
     ]
     for ref, name, phone, email, hh, need, urg, notes, status in sample_requests:
-        if not one("SELECT id FROM requests WHERE ref=?", (ref,)):
+        if not one("SELECT id FROM requests WHERE (ref=? OR (name=? AND org_id=?))", (ref, name, org_id)):
             run(
-                """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (ref, name, phone, email, hh, need, urg, notes, status, now, now),
+                """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ref, name, phone, email, hh, need, urg, notes, status, now, now, org_id),
             )
             seeded["requests"] += 1
 
-    return {"ok": True, "mode": "fictional_pilot_sandbox", "seeded": seeded}
+    already_seeded = seeded["inventory"] == 0 and seeded["requests"] == 0
+    return {"ok": True, "mode": "fictional_pilot_sandbox", "seeded": seeded, "already_seeded": already_seeded}
 
 
 @router.get("/metrics")
