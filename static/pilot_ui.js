@@ -66,21 +66,39 @@
     bar.id = "hl-pilot-bar";
     bar.setAttribute("aria-label", "Pilot and Impact Tools");
     bar.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px;margin:0 0 16px 0;background:#153c32;color:#f6f3ec;border-radius:14px;font-size:14px;box-shadow:0 4px 14px rgba(21,60,50,0.12);";
+      "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:12px 16px;margin:0 0 20px 0;background:var(--surface,#ffffff);color:var(--ink,#132522);border:1px solid var(--line,#e2e9e3);border-radius:14px;font-size:13px;box-shadow:0 2px 10px rgba(17,42,35,0.04);";
 
-    const label = document.createElement("strong");
-    label.textContent = "Pilot & Impact";
-    label.style.cssText = "margin-right:6px;letter-spacing:0.02em;font-weight:700;";
+    const label = document.createElement("div");
+    label.style.cssText = "display:flex;align-items:center;gap:8px;margin-right:auto;";
+    label.innerHTML =
+      '<span style="width:8px;height:8px;border-radius:999px;background:#1f5446;display:inline-block;"></span>' +
+      '<strong style="letter-spacing:-0.01em;font-weight:700;color:#132522;font-size:13px;">Quick Actions</strong>' +
+      '<span style="color:#667a72;font-size:12px;">Pilot &amp; Impact</span>';
     bar.appendChild(label);
 
-    function makeBtn(text, onClick) {
+    function makeBtn(text, onClick, isPrimary) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = text;
-      btn.style.cssText =
-        "min-height:38px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:#c5a46d;color:#153c32;cursor:pointer;font-weight:700;font-size:13px;transition:filter 0.15s;";
-      btn.addEventListener("mouseenter", () => (btn.style.filter = "brightness(1.06)"));
-      btn.addEventListener("mouseleave", () => (btn.style.filter = "none"));
+      btn.style.cssText = isPrimary
+        ? "min-height:34px;padding:6px 14px;border-radius:9px;border:1px solid #153c32;background:#153c32;color:#ffffff;cursor:pointer;font-weight:600;font-size:12.5px;transition:all 0.15s ease;box-shadow:0 1px 2px rgba(21,60,50,0.12);"
+        : "min-height:34px;padding:6px 13px;border-radius:9px;border:1px solid #d5e0d8;background:#f8fbf8;color:#132522;cursor:pointer;font-weight:600;font-size:12.5px;transition:all 0.15s ease;";
+      btn.addEventListener("mouseenter", () => {
+        if (isPrimary) {
+          btn.style.background = "#1f5446";
+        } else {
+          btn.style.background = "#edf5ef";
+          btn.style.borderColor = "#b9cdc0";
+        }
+      });
+      btn.addEventListener("mouseleave", () => {
+        if (isPrimary) {
+          btn.style.background = "#153c32";
+        } else {
+          btn.style.background = "#f8fbf8";
+          btn.style.borderColor = "#d5e0d8";
+        }
+      });
       btn.addEventListener("click", onClick);
       return btn;
     }
@@ -117,7 +135,7 @@
           btn.disabled = false;
           btn.textContent = orig;
         }
-      })
+      }, true)
     );
 
     // 2. Quick Smart Intake (Styled Modal)
