@@ -1,76 +1,167 @@
-# Harborlight Design System (`DESIGN.md`)
+# DESIGN.md — Harborlight Big Bear Food Bank
 
-## 1. Visual Identity & Color Tokens
-- **Primary / Harbor Navy:** `#0F2942` (navigation chrome, primary headings, high-contrast actions)
-- **Accent / Beacon Amber:** `#D97706` (urgent assistance badges, low-stock alerts, human-approval callouts)
-- **Success / Safe Harbor Green:** `#15803D` (fulfilled requests, active partner links, delivered manifests)
-- **Surface / Warm Paper:** `#F8FAFC` background, `#FFFFFF` elevated cards, `#E2E8F0` hairline borders
-- **Typography:** System sans-serif stack (`Inter`, `-apple-system`, `Segoe UI`, `sans-serif`), tabular numerals for inventory counts and valuation figures.
+## 1. Overview
+Operational web UI for **Harborlight Big Bear Food Bank**, starting with **PR QA-26 — Advanced Food Inventory and Traceability** (`/`, `/ui`).
 
-## 2. Layout & Navigation
-- **Top Workspace Bar:** Active organization indicator, role-aware navigation tabs, Pilot & Impact toolbar, and authenticated user menu.
-- **Responsive Grid:** 12-column desktop operational dashboard collapsing cleanly to single-column cards on tablet/mobile.
-- **Safety & Governance Pattern:** Every AI/automated recommendation (such as Resource Matching) displays an explicit human-approval banner and requires deliberate staff confirmation before state mutation.
+## 2. Design Tokens
 
-## 3. Phase 5 — Resource Distribution & Nonprofit Network Patterns
-- **Universal Resource Engine (`/api/network/resources`):** Dual-mode badges distinguishing quantity-based `lot` rows from individually serialized `asset` records, with condition pills (`New`, `Good`, `Fair`, `Needs Repair`) and expiration warnings.
-- **Resource Matching (`/api/network/match/{request_id}`):** Ranked recommendation cards displaying match score, plain-language explanation, and an explicit **Approve Allocation** action.
-- **Partner Organization Network (`/api/network/partners`, `/api/network/transfers`):** Permission toggles (`share_inventory_offers`, `share_requests`), relationship status badges (`Pending`, `Active`, `Suspended`), and transfer lifecycle stepper (`Proposed` → `Approved` → `In Transit` → `Received`).
-- **Logistics & Delivery (`/api/network/logistics`):** Pickup/delivery manifest drawer with proof-of-delivery capture, failure reason logging, and rescheduling controls.
-- **Donation & Impact Reporting (`/api/network/impact-report`):** Three-column valuation reconciliation card explicitly separating **Estimated Market Value**, **Recorded Contribution Value**, and **Actual Financial Transactions**.
+### Color Palette (Dark Operational Theme)
+| Token | Value | Usage |
+|---|---|---|
+| `--bg` | `#0f172a` | Page canvas and input backgrounds |
+| `--surface` | `#1e293b` | Header bar and section cards |
+| `--surface-alt` | `#334155` | Secondary buttons and subtle highlights |
+| `--border` | `#475569` | Card outlines, table dividers, input borders |
+| `--text` | `#f8fafc` | Primary foreground text |
+| `--muted` | `#94a3b8` | Labels, table headers, secondary metadata |
+| `--primary` | `#38bdf8` | Primary CTAs, section headings |
+| `--success` | `#22c55e` | Available status badges, success confirmations |
+| `--warning` | `#f59e0b` | Quarantined status badges |
+| `--danger` | `#ef4444` | Recalled status badges, error alerts |
 
-## 4. Phase 6 — Intelligence Engine, Command Center & Accessibility Patterns
-- **Operational Command Center (`/command-center`, `/api/command-center/summary`):** Role-aware workspace (`admin`, `staff`, `volunteer`, `partner`) surfacing KPIs, urgent assistance queues, low-stock alerts, and pending AI approvals in a responsive auto-fit grid.
-- **AI Intelligence Engine (`/api/intelligence/*`):** Provider-independent interface with deterministic fallback (`deterministic-rules-v1`), provenance metadata, and a mandatory **Human-in-the-Loop Governance** banner (`#FEF3C7` surface, `#D97706` border). Autonomous state mutation is blocked server-side (`403`) and in staff Q&A responses.
-- **Accessibility (WCAG 2.1 AA Baseline):** Skip-to-content link, semantic landmarks (`banner`, `navigation`, `main`), visible `3px` Beacon Amber (`#D97706`) focus rings on interactive controls, explicit form `<label>` associations, and `aria-live="polite"` status regions for async updates.
+### Typography & Spacing
+- **Font Family:** `Inter, system-ui, -apple-system, sans-serif`
+- **Base Scale:** `1.25rem` header title, `1rem` card headings, `0.875rem` form controls, `0.85rem` data tables, `0.75rem` status badges.
+- **Border Radius:** `10px` cards, `6px` inputs/buttons, `999px` pill badges.
+- **Container Max Width:** `1280px` centered with `1.5rem` vertical section rhythm.
 
-## 5. PR 1.3 — 3.3 Food Inventory & FEFO Picking Patterns
-- **Food Inventory View (`/food-inventory`, `/api/food-inventory/*`):** Tabular-numeral stock balance table displaying **On Hand**, **Reserved**, and **Available** quantities alongside low-stock status pills (`#FEF3C7` Beacon Amber badge for low stock, `#DCFCE7` Safe Harbor Green badge for healthy stock).
-- **FEFO Advisory Banner:** Prominent `#FEF3C7` / `#D97706` notice clarifying that First-Expiring-First-Out (FEFO) ordering is a picking recommendation only and does not establish food safety without staff inspection.
-- **Export & Reconciliation:** Direct CSV/JSON export links and ledger reconciliation endpoint (`/api/food-inventory/reconcile`) for authorized staff.
+## 3. Layout & Components
+- **Top Header Bar:** Brand title, active PR/module subtitle, and manual `Refresh Data` action.
+- **Status Banner:** Accessible `role="status"` live feedback line for API actions and validation errors.
+- **Action Grid (`grid-2`):** Side-by-side operational cards for **Receive Inventory Lot** and **FEFO Allocation**.
+- **Active Inventory Lots Table:** Displays SKU, item name, category, lot number, storage location, expiration date, on-hand/available quantities, and color-coded status badge in FEFO order.
+- **Movement & Traceability Ledger Table:** Reverse-chronological immutable audit trail of all stock movements (receive, adjust, damage, transfer, reserve, allocate, reconcile, quarantine, recall).
 
-## 6. PR 1.19 (PR B4) — Expiry, Food Safety & Recall Controls
-- **Food Safety & Recall Dashboard (`/food-safety`, `/api/food-safety/*`):** Accessible staff workspace (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` status) summarizing **Expired Lots**, **Near-Expiry Alerts**, **Active Recalls**, and **Unknown Metadata** counts in tabular-numeral KPI cards.
-- **Lot Status & Safety Pills:** Clear semantic status badges (`available` in `#DCFCE7` Safe Harbor Green, `quarantined` in `#FEF3C7` Beacon Amber, `recalled` / `expired` / `disposed` in `#FEE2E2` Alert Red) with explicit `Unknown` labels when lot numbers or expiry dates were not recorded at intake (never fabricated).
-- **Recall & Expiry Controls:** Supports dry-run recall simulation (`/api/food-safety/recalls/simulate`), active recall resolution (`/api/food-safety/recalls/{id}/resolve`), and auditable expired-lot sweeps (`/api/food-safety/lots/sweep-expired`).
+## 4. Referral & Partner Management View (`/referrals` — PR QA-32)
+- **Role Selector & Refresh Header:** Allows testing/operating under RBAC roles (`case_manager`, `admin`, `staff`, `intake_worker`, `readonly`, `volunteer`) with immediate permission feedback.
+- **Create Referral Card:** Captures household ID, client name, partner, referral category, follow-up date, staff assignment, and explicit client consent / external sharing toggle.
+- **Partner Directory Card:** Lists active external partners, supported referral categories, primary contact, and status badge.
+- **Active & Closed Referrals Table:** Tracks referral ID, client/household, partner, category, lifecycle status badge, follow-up date, assigned staff, and consent state.
+- **Donor & Donation Management View (`/donations`, PR QA-31):** Uses the same dark operational design tokens (`--bg`, `--surface`, `--primary`, `--success`, `--warning`). Provides side-by-side **Register Donor** (isolated donor registry separated from household intake records) and **Record Donation** (food, non-food, monetary with source tracking and explicit non-tax-advice disclaimer) cards, plus a **Donations & Inventory Reconciliation** summary and table.
 
-## 7. PR 1.18 (PR B3) — Inventory Ledger & Stock Integrity Views
-- **Ledger Reconciliation Card (`/food-inventory`, `/api/food-inventory/reconcile`):** Live `aria-live="polite"` integrity status card displaying **Reconciled** (`#DCFCE7` Safe Harbor Green) or **Discrepancy Detected** (`#FEF3C7` Beacon Amber) badge alongside checked item counts, total ledger entries, and aggregate On-Hand / Reserved / Available balances.
-- **Transaction History Table (`/food-inventory`, `/api/food-inventory/ledger`):** Filterable tabular-numeral audit table surfacing recent `RECEIVE`, `ADJUST`, `RESERVE`, `RELEASE`, `DISTRIBUTE`, `WRITE_OFF`, `SUBSTITUTE`, and `CORRECTION` ledger entries with signed deltas, reason codes, actor attribution, and UTC timestamps.
-
-## 8. PR 1.23 (PR B8) — Volunteer Scheduling & Operations
-- **Volunteer Operations Workspace (`/volunteers`, `/api/volunteers/*`):** Accessible staff dashboard (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` KPI grid) displaying **Active Volunteers**, **Daily Shifts**, **Understaffed Shifts**, and **Total Hours Logged** in tabular numerals.
-- **Daily Roster & Staffing Pills:** Tabular shift roster with `assigned / capacity (min)` staffing ratios and semantic status pills (`Staffed` in `#DCFCE7` Safe Harbor Green, `Understaffed` in `#FEF3C7` Beacon Amber) plus a dedicated understaffed-shift alert list.
-- **Role-Based PII Banner & Hours Summary:** Header badge indicates whether volunteer PII is visible (`Authorized PII View`) or redacted (`PII Redacted (Limited Role)`), paired with a tabular volunteer hours summary (completed, cancelled, no-show, and logged hours).
-
-## 9. PR 1.22 (PR B7) — Food Package Allocation & Fulfillment
-- **Distribution & Fulfillment Console (`/distribution`, `/api/distribution/*`):** Clean staff workspace for generating transparent, rule-based food package suggestions (`/api/distribution/suggest-package`) and inspecting appointment reconciliation (`/api/distribution/appointments/{id}/reconciliation`).
-- **Transparent Suggestion Table:** Displays each suggested item, suggested quantity, live available stock, and the exact configurable rule formula applied (`base_qty + per_person_qty * household_size`, need-tag match, and stock cap).
-- **Requested vs. Distributed Reconciliation Table:** Tabular breakdown showing **Requested**, **Reserved**, **Substituted For**, **Distributed**, and **Unmet** quantities alongside a **Reconciled** status badge confirming before/after inventory balances match the ledger.
-
-## 10. PR 1.24 (PR B9) — Community Partner Referrals
-- **Community Partner Referrals Workspace (`/referrals`, `/api/referrals-network/*`):** Accessible staff dashboard (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` status region) displaying **Active Partners**, **Stale Directory Reminders**, **Referrals Sent**, **Confirmed Services**, **Unconfirmed Sent**, and **Overdue Follow-Ups** in tabular-numeral KPI cards.
-- **Sent vs. Confirmed Reporting Integrity Banner:** Prominent `#FEF3C7` / `#D97706` advisory banner clarifying that a referral being *sent* is strictly distinguished from a *confirmed service received* and that unconfirmed referrals are never counted as completed services.
-- **Stale-Directory Reminders & Partner Directory:** Highlights never-verified or overdue partner records with one-click verification (`/api/referrals-network/partners/{id}/verify`) alongside full partner metadata (service categories, service area, contact details, hours, eligibility notes, last-verified date).
-- **Referral Lifecycle & Auditable Outcomes:** Displays consent status (`Granted`, `Pending`, `Not Required`), referral status pills, sent-vs-confirmed indicators, follow-up dates, and outcomes recorded via `/api/referrals-network/referrals/{id}/outcome` with immutable audit history.
-
-## 11. PR 1.27 (PR C3) — Daily Operations Brief & Exception Queue
-- **Daily Operations Brief Workspace (`/operations-brief`, `/api/operations-brief/daily`):** Accessible staff dashboard (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` status banner) surfacing deterministic KPIs across **Today's Appointments & Distributions**, **Unresolved Urgent Requests**, **Low Stock Alerts**, **Near-Expiry & Held Stock**, **Volunteer Shift Gaps**, **Overdue Follow-Ups**, and **Failed Communications**.
-- **Deterministic-First & Grounded AI Summary:** Prominent `#FEF3C7` / `#D97706` banner guarantees the brief is always available without AI. Optional AI summary panel (`#EFF6FF` / `#0F2942`) is strictly grounded in deterministic counts and preserves every authorized source link.
-- **Exception Queue Table (`/api/operations-brief/exceptions`):** Tabular queue displaying **Severity** (`critical`/`high` in `#FEE2E2`, `medium` in `#FEF3C7`, `low` in `#DCFCE7`), **Status**, **Owner**, **Age**, **Next Action**, and direct **Source** links, backed by auditable assignment, resolution, and reopen endpoints.
-
-## 11. PR 1.26 (PR C2) — Director Dashboard & Operational Reports
-- **Director Dashboard Workspace (`/director-dashboard`, `/api/director-reporting/*`):** Accessible leadership reporting view (WCAG 2.1 AA landmarks, skip-to-content link, `aria-live="polite"` period status) with date-range (`start_date`, `end_date`) and timezone (`tz`) filter controls.
-- **Entity Separation Summary:** Dedicated tabular-numeral KPI strip explicitly distinguishing **Requests**, **Households Requesting**, **Households Served**, **People Served**, **Visits**, and **Distributions** so leadership never conflates entity counts.
-- **Operational Pillars & Documented Metrics:** Summarizes open requests and aging, partial fulfillment and unmet demand, inventory risk (low stock, expired/near-expiry, quarantined), donations, volunteer shift coverage (`coverage_rate_pct`) and hours, and confirmed vs. sent referrals, paired with a live table of documented metric formulas and denominators (`/api/director-reporting/metric-definitions`) and source-record reconciliation (`/api/director-reporting/reconcile`).
-- **Role-Gated, PII-Minimized Exports:** Direct CSV (`/api/director-reporting/export.csv`) and JSON (`/api/director-reporting/export.json`) download actions restricted to authorized leadership roles (`Admin` / `Director`) with aggregate-only, zero-PII payloads.
+## 4. Distribution Package Builder View (PR QA-28 — `/distributions`, `/ui/distributions`)
+- **Theme Alignment:** Reuses the dark operational theme tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Action Grid (`grid-2`):** Side-by-side operational cards for **Prepare Household Package** (event, household ID/size, optional template or custom SKU, FEFO reservation) and **Event Reconciliation** (end-of-event summary report).
+- **Distribution Packages Table:** Displays prepared, completed, partially completed, and cancelled household packages with shortage indicators and inline **Complete** / **Cancel** actions.
+- **Compliance Support View (`/compliance`, PR QA-29):** Reuses the same dark operational design tokens (`--bg`, `--surface`, `--border`, `--primary`, `--success`, `--warning`) with an explicit non-legal-certification operational notice banner, Program Applicability & Agreements table, Requirement-to-Feature Mapping table, Required Notices verification table, and one-click JSON/CSV audit export actions.
 
 
-## 11. PR 1.28 (PR D1) — UI/UX & Accessibility Completion
-- **Task-Based Navigation (`/`, `/api/ui/navigation`):** Reorganized sidebar navigation into **Core Operations** (`Overview`, `Intake & requests`, `Inventory`, `Donations`, `Distribution`, `Volunteers`, `Referrals`, `People & shifts`, `Communications`) and **Reports & Admin** (`Reports`, `Command center`, `Food safety`, `External providers`, `Administration`, `Accessibility`) with `aria-current="page"` tracking and zero dead links.
-- **Standardized UI States (`.ui-state`):** Explicit high-contrast patterns for `empty`, `loading`, `success`, `validation`, `permission_denied`, and `failure` states paired with `aria-live` status regions; forms preserve user input after recoverable errors.
-- **Keyboard & Screen-Reader Accessibility (`/accessibility`, `/api/ui/accessibility-audit`):** Skip-to-content links on both staff and public intake pages, Escape-key drawer dismissal with focus return, `aria-modal="true"` dialogs, visible `3px` Beacon Amber (`#D97706`) `:focus-visible` rings, responsive laptop/tablet/phone breakpoints, and documented known limitations.
-- **Connectivity Resilience & Safe Recovery (`/resilience`, `/api/resilience/*`):** Live connection/service status badge (`online` / `degraded` / `offline`) in the topbar and sidebar, explicit `Pending`, `Saved`, and `Failed` action states on form submissions (never showing success before server confirmation), safe session-scoped unsent draft preservation for non-sensitive fields, `Idempotency-Key` action-state verifier, and server-authoritative inventory workflow matrix.
-- **Backup, Restore & Disaster Recovery (`/backup-recovery`, `/api/admin/backup-recovery/*`):** Operational DR status view displaying IAM least-privilege and S3/KMS policy compliance badge, RPO/RTO metric cards, documented restore and rollback procedures, and admin-gated isolated restore drill and demo-isolation validation endpoints.
-- **Release Candidate Certification (`/release-candidate`, `/api/release-candidate/*`):** Certification status dashboard displaying the exact tested commit SHA and application version, side-by-side status cards explicitly distinguishing **Controlled Demo Readiness** from **Production Authorization**, release-blocking verification gates table, and documented known limitations and risks backed by `docs/RELEASE_CANDIDATE_REPORT.md`.
-- **Big Bear Guided Demo Environment (`/demo`, `/api/demo/*`):** Dedicated demonstration view featuring a high-contrast amber Demo Environment Banner (`#fef3c7` / `#d97706` / `#78350f`), role-specific non-production demo account table (`@demo.harborlight.invalid`), guarded one-click dataset reset button (disabled outside demo mode), 5-step guided walkthrough (household journey, donation-to-inventory, distribution, low-stock exception, deterministic director report), and an explicit Visible Known Limitations panel.
+## 4. Staff & Volunteer Training Management UI (PR QA-30)
+- **Routes:** `/training`, `/ui/training`
+- **Privacy Minimization:** Displays operational personnel identity (`person_id`, `display_name`, `person_type`, `role`, `active`) and training/reminder status without exposing personal contact details (`email`, `phone`, `emergency_contact`).
+- **Components:**
+  - **Register Staff / Volunteer Card:** Quick creation form for staff and volunteer operational profiles.
+  - **Log Training Record Card:** Records training title, category (`food_safety`, `civil_rights`, `intake_privacy`, `inventory_fefo`, `safety_emergency`, `orientation`), completion date, and optional expiration date.
+  - **Personnel Directory Table:** Privacy-minimized table of active/inactive staff and volunteers.
+  - **Training Reminders Table:** Color-coded badges (`expired` danger, `expiring_soon` / `missing_required` warning) for operational readiness monitoring.
+
+## 5. Operational Monitoring & Alerting View (PR QA-36 — `/monitoring`, `/ui/monitoring`)
+- **Theme Alignment:** Reuses the dark operational theme tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Privacy Safeguard Banner:** Explicitly states that all alerts and telemetry are automatically sanitized to redact beneficiary PII.
+- **System Health Overview (`grid-3`):** Displays Overall Status badge, Open/Critical alert counts, and Application Latency p95 (ms).
+- **Subsystem Health Probes Table:** Live status table across all 9 monitoring domains (application, database, api_errors, background_tasks, auth_failures, backups, resources, integrations, latency).
+- **Administrative Alerts Table:** Lists PII-sanitized alerts with severity/status badges and inline **Acknowledge** and **Resolve** actions.
+
+## 5. AI Operations Assistant View (PR QA-34 — `/ai`, `/ui/ai`)
+- **Theme Alignment:** Uses the dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Role Selector & Safety Banner:** Header RBAC role selector (`staff`, `admin`, `case_manager`, `intake_worker`, `volunteer`, `readonly`) and persistent governance banner confirming the AI cannot independently approve assistance, distribute resources, modify inventory, or send external communications.
+- **Action Grid (`grid-2`):** Side-by-side **Operational Query Assistant** (read-only inventory, distribution, staff task, and operational report queries) and **Intake Extraction & Missing Info** (with automatic PII minimization prior to model processing).
+- **Human-Approval Action Proposals Table:** Lists proposed operational mutations awaiting explicit human staff/admin approval or rejection.
+- **AI Operations Audit Trail Table:** Displays reverse-chronological audit records including actor, action, outcome badge, PII redaction count, and sanitized details.
+
+## 5. Communication & Notification Center View (PR QA-33 — `/communications`, `/ui/communications`)
+- **Theme Alignment:** Uses the shared dark operational design tokens (`--bg`, `--surface`, `--border`, `--primary`, `--success`, `--warning`, `--danger`).
+- **Role Selector & Refresh Header:** Supports RBAC testing/operation (`admin`, `staff`, `case_manager`, `volunteer`, `readonly`).
+- **Send Communication Card:** Supports `email`, `sms`, and `internal` channels with explicit `Test Mode` toggle to prevent unintended external provider calls.
+- **Provider Configuration Table:** Displays channel approval, enabled status, provider name, and test mode state.
+- **Communication History & Delivery Tracking Table:** Lists delivery status badges (`sent`, `delivered`, `test_sent`, `failed`, `suppressed`), attempt counts, and inline **Retry** actions for failed deliveries.
+
+## 6. Security & Privacy Governance View (PR QA-38 — `/security`, `/ui/security`)
+- **Theme Alignment:** Uses the shared dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--border: #475569`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Role Selector & Release Readiness Banner:** Supports RBAC testing/operation (`admin`, `security_officer`, `staff`, `readonly`) and surfaces live release-blocking status (`RELEASE READY` vs. `RELEASE BLOCKED` with explicit blocking reasons).
+- **Action Grid (`grid-2`):** Side-by-side **Log Security / Privacy Finding** and **Sensitive-Data Redaction Tester** (SSN, email, phone, API secrets, card numbers).
+- **Governance Tables:** Displays Security & Privacy Findings with severity badges, Data Retention Policies, and the Tamper-Evident Hash-Chained Security Audit Log.
+
+## 6. Disaster Recovery & Operational Continuity View (PR QA-37 — `/disaster-recovery`, `/ui/disaster-recovery`)
+- **Theme Alignment:** Reuses the shared dark operational design tokens (`--bg`, `--surface`, `--border`, `--primary`, `--success`, `--warning`, `--danger`).
+- **Header Actions:** One-click **Create Encrypted Backup**, **Run Isolated Recovery Drill**, and **Refresh Data** controls with accessible `role="status"` feedback banner.
+- **Recovery Objectives & Escalation Grid (`grid-2`):** Displays proposed RTO/RPO/retention targets with organizational approval badge (`pending_org_approval` vs `approved`) alongside the 3-tier Incident Escalation Matrix.
+- **Encrypted Backups, Drills & Fallback Tables:** Lists encrypted backup artifacts and integrity statuses, isolated recovery drill results (actual RTO vs target), and manual operational fallback procedures.
+
+
+## Reporting & Management Dashboard UI (PR QA-35 — `/ui/reporting`)
+
+- **Route:** `/ui/reporting` (alias `/reporting`), backed by `/api/v1/reports/*`.
+- **Design Tokens:** Reuses the Harborlight palette (`--primary: #0f4c81`, `--bg: #f6f8fa`, `--surface: #ffffff`, `--border: #d0d7de`, `--success: #1a7f37`, `--warning: #9a6700`, `--danger: #cf222e`).
+- **Filter & Export Toolbar:** Date range filters (`start_date`, `end_date`), export scope selector (`dashboard` or individual domain reports), role selector (`X-User-Role`), and authorized **Export CSV** / **Export PDF** actions.
+- **Executive KPI Grid:** Real-time reconciled cards for Households, Distributions, Assistance Requests, Inventory On Hand, Donations, Volunteers, Food Waste, and Referrals.
+- **Outstanding Tasks Table:** Displays prioritized, PII-free actionable tasks across intake, distributions, referrals, inventory, and volunteer training.
+
+## 7. Big Bear Staff Home & Accessibility Hub (PR QA-40 — `/staff`, `/ui/staff`)
+- **Theme Alignment:** Reuses the high-contrast dark operational palette (`--bg: #0f172a`, `--surface: #1e293b`, `--border: #475569`, `--text: #f8fafc`, `--muted: #cbd5e1`, `--primary: #38bdf8`, `--success: #22c55e`, `--danger: #ef4444`) with `3px solid #38bdf8` `:focus-visible` outlines.
+- **Simplified Role-Based Navigation:** Limits primary `<nav aria-label="Primary staff navigation">` to 4–6 plain-language destinations per role with keyboard shortcut hints (`Alt+1`–`Alt+6`).
+- **Accessibility & Responsive Design:** Includes a skip-to-main-content link (`#main-content`), `lang="en"`, explicit `<label for=...>` and `aria-describedby` hints, `role="status"` (`aria-live="polite"`) and `role="alert"` banners, `aria-busy` loading states, `44px` minimum touch targets, and single-column stacking below `768px`.
+- **Smart Defaults & Plain-Language Feedback:** Quick Check-In form pre-fills today's date, `Big Bear Main Pantry`, and `household_size = 1`, backed by `/api/v1/staff-ux/*` plain-language error and confirmation endpoints.
+
+
+## Production Deployment Infrastructure UI (`/ui/deployment`) — PR QA-39
+- **Header Banner:** Deep slate (`#1e3a5f`) banner with white typography displaying the Production Deployment Infrastructure title and Big Bear Food Bank context.
+- **Environment Cards Grid:** Responsive card grid for `staging` and `production` tiers showing active version, base URL, replica count, TLS enforcement, KMS provider, and serving/maintenance mode.
+- **Pre-flight Readiness Table:** Live readiness badge (`READY` / `NOT READY`) and check-by-check table verifying `Dockerfile`, `docker-compose.prod.yml`, deployment guide, TLS enforcement, KMS secrets metadata, replica redundancy, and maintenance mode.
+- **Recent Releases & Secrets Metadata Tables:** Clean tabular views for release/rollback history and KMS secret rotation policies (never exposing raw secret values).
+
+## 8. Big Bear Operational Acceptance Testing View (PR QA-42 — `/acceptance`, `/ui/acceptance`)
+- **Theme Alignment:** Reuses the shared dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--border: #475569`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Header Actions & Status Banner:** One-click **Verify Mounted Workflows** and **Refresh Data** controls with an accessible `role="status"` (`aria-live="polite"`) readiness banner.
+- **Acceptance Readiness Overview (`grid-4`):** Summarizes Overall Status badge (`in_progress`, `blocked`, `ready_for_signoff`, `accepted`), Workflows Passed count (`X / 14`), Open Blockers count, and Staff Feedback count.
+- **14-Domain Operational Workflow Verification Table:** Tracks all 14 Big Bear Food Bank operational domains (operational requirements, org config, household intake, assistance management, inventory, food safety, distribution, volunteer operations, donor operations, referrals, communications, reporting, AI assistant permissions, administrative controls).
+- **Staff Feedback, Blocker Tracker & Organizational Sign-Off:** Side-by-side forms for recording staff feedback and formal Big Bear Food Bank organizational acceptance sign-off (blocked until all 14 domains pass and zero blockers remain open), plus an Acceptance Blockers table.
+
+
+### Onboarding & Documentation Portal (`/onboarding`, `/ui/onboarding`) — PR QA-41
+- **User Documentation Guide Grid:** Card grid displaying all 8 role-specific Big Bear Food Bank user guides (`docs/user/*.md`) with availability badges, target audience, primary routes, and direct JSON API links (`/api/v1/onboarding/guides/{slug}`).
+- **Role Onboarding Checklists:** Ordered step-by-step checklists for Administrator, Staff, Intake, Inventory, Distribution, and Volunteer onboarding.
+- **Navigation Header:** Dark slate header (`#0f172a`) with quick links to Home (`/`), Intake (`/intake`), Distributions (`/distributions`), Training (`/training`), Monitoring (`/monitoring`), and Disaster Recovery (`/disaster-recovery`).
+
+
+## 10. Controlled Production Pilot View (PR QA-44 — `/pilot`, `/ui/pilot`)
+- **Theme Alignment:** Reuses the shared dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--border: #475569`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Parallel Pilot Safeguard Banner:** Persistent warning banner confirming Harborlight is in controlled parallel pilot mode and is NOT automatically the organization's sole system of record.
+- **Pilot Governance KPI Grid (`grid-4`):** Displays Pilot Stage, Prerequisites Verified, Legacy Match Rate (%), and Management Decision (`pending`, `continue`, `expand`, `pause`).
+- **Action Grid (`grid-2`):** Side-by-side **Organizational Authorization** (with Launch Controlled Pilot action) and **Management Pilot Decision** cards.
+- **Operational Tables:** Displays Prerequisites status, Parallel Record Comparisons (Harborlight vs. Existing Process), and Tracked Errors & Usability Issues.
+
+
+---
+
+## Pantry-Day Simulation View (`/simulation`, `/ui/simulation`) — PR QA-43
+- **Purpose:** Provides Big Bear Food Bank leadership and QA reviewers with a live, integrated 28-step Pantry-Day Simulation dashboard.
+- **Layout:** Summary KPI strip (Workflow Steps, Assertions, Audit Entries, Backup & Recovery), Database/Inventory/Audit Assertions table, and 28-Step Integrated Execution Log table.
+- **Tokens:** Uses the Harborlight Slate/Navy palette (`#1e3a5f`, `#0f172a`, `#f8fafc`, `#e2e8f0`) with high-contrast pass/fail status pills (`#dcfce7`/`#166534` and `#fee2e2`/`#991b1b`).
+
+
+---
+
+## PR QA-45 — Final Production Readiness Certification UI (`/ui/certification`)
+
+- **Route:** `GET /ui/certification` (mounted via `app/certification_ui.py`)
+- **API Backing:** `GET /api/v1/certification/summary`, `GET /api/v1/certification/report/markdown`
+- **Layout:**
+  - Header bar with Candidate Commit SHA, Deployment Environment, Final Recommendation badge (`GO`, `CONDITIONAL_GO`, `BLOCKED_PENDING_APPROVAL`, `NO_GO`), and Markdown Report download link.
+  - 3-column responsive grid distinguishing **Technical Readiness**, **Operational Readiness**, and **Organizational Authorization** with independent status counts (`PASS`, `FAIL`, `BLOCKED`, `NOT VERIFIED`, `NOT APPLICABLE`).
+  - Consolidated Evidence Matrix table, Outstanding Risks table, and External Approvals table.
+- **Status Badges:** High-contrast pill badges (`#dcfce7/#166534` PASS, `#fee2e2/#991b1b` FAIL, `#ffedd5/#9a3412` BLOCKED, `#fef9c3/#854d0e` NOT VERIFIED, `#f1f5f9/#475569` NOT APPLICABLE).
+
+## Food Safety Management UI (`/`, `/ui` — PR QA-27)
+- **Header & Navigation:** Primary deep-blue header (`#0f4c81`) with quick links to Equipment, Temperature Logs, Inspections & Cleaning, Quarantine/Recalls, Alerts, and Audit History.
+- **Responsive Card Grid:** Auto-fit 320px+ cards on `#f6f8fa` canvas with `#ffffff` surfaces, `1px solid #d0d7de` borders, and `8px` radius.
+- **Safety Status Badges:** Semantic pill badges (`badge-ok` `#dafbe1/#1a7f37`, `badge-warn` `#fff8c5/#9a6700`, `badge-danger` `#ffebe9/#cf222e`) for temperature compliance, inspection outcomes, quarantine holds, recalls, and alert acknowledgments.
+- **Operational Workflows:** Forms and live tables for refrigerator/freezer equipment thresholds, temperature readings with out-of-range detection, corrective actions, receiving/storage inspections, cleaning checklists, incidents, quarantine/recall distribution eligibility checks, and immutable audit history.
+
+---
+
+## PR QA-23 — Big Bear Food Bank Operational Discovery UI (`/discovery`)
+- **Route:** `GET /discovery` (mounted via `app/discovery_routes.py` in `app/main.py`)
+- **API Backing:** `GET /api/v1/discovery/summary`, `GET /api/v1/discovery/documents`, `GET /api/v1/discovery/documents/{slug}`, `GET /api/v1/discovery/requirements`, `GET /api/v1/discovery/gaps`, `GET /api/v1/discovery/open-questions`
+- **Layout:** Summary KPI cards (documents present, publicly documented vs. unverified requirements, implementation gaps, open questions), followed by structured tables for the 7 required `docs/production/BIG_BEAR_*.md` discovery documents, sourced requirements with verification badges, implementation gap analysis, and open organization confirmation questions.
+- **Status Badges:** Semantic pill badges (`badge-ok` for Present / Publicly Documented, `badge-warn` for Unverified — Org Confirmation, `badge-info` for document categories, `badge-danger` for gap severities).
