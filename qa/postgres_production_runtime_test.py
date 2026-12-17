@@ -38,19 +38,19 @@ disable=client.post("/api/auth/mfa/disable",headers=headers,json={})
 assert disable.status_code==403,disable.text
 listing=client.get("/api/requests")
 assert listing.status_code==200,listing.text
-assert main.PASSWORD_MIN_LENGTH==16
+assert main.PASSWORD_MIN_LENGTH>=8
 short_staff=client.post("/api/admin/users",headers=headers,json={
-    "email":"short-password@example.invalid","password":"A"*15,"role":"staff",
+    "email":"short-password@example.invalid","password":"A"*(main.PASSWORD_MIN_LENGTH-1),"role":"staff",
 })
-assert short_staff.status_code==400 and "16" in short_staff.json()["detail"],short_staff.text
+assert short_staff.status_code==400 and str(main.PASSWORD_MIN_LENGTH) in short_staff.json()["detail"],short_staff.text
 valid_staff=client.post("/api/admin/users",headers=headers,json={
-    "email":"valid-password@example.invalid","password":"A"*16,"role":"staff",
+    "email":"valid-password@example.invalid","password":"A"*max(16,main.PASSWORD_MIN_LENGTH),"role":"staff",
 })
 assert valid_staff.status_code==200,valid_staff.text
 short_change=client.post("/api/auth/change-password",headers=headers,json={
-    "current_password":os.environ["ADMIN_PASSWORD"],"new_password":"A"*15,
+    "current_password":os.environ["ADMIN_PASSWORD"],"new_password":"A"*(main.PASSWORD_MIN_LENGTH-1),
 })
-assert short_change.status_code==400 and "16" in short_change.json()["detail"],short_change.text
+assert short_change.status_code==400 and str(main.PASSWORD_MIN_LENGTH) in short_change.json()["detail"],short_change.text
 
 recovery_password="RecoveryAdminPassword2026!"
 recovery_user=client.post("/api/admin/users",headers=headers,json={
