@@ -49,6 +49,7 @@ TABLE_PRIVILEGES={
     "partner_organizations":("SELECT","INSERT","UPDATE"),
     "partner_transfers":("SELECT","INSERT","UPDATE"),
     "logistics_deliveries":("SELECT","INSERT","UPDATE"),
+    "organization_memberships":("SELECT","INSERT","UPDATE"),
 }
 
 with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
