@@ -165,3 +165,21 @@ Operational web UI for **Harborlight Big Bear Food Bank**, starting with **PR QA
 - **API Backing:** `GET /api/v1/discovery/summary`, `GET /api/v1/discovery/documents`, `GET /api/v1/discovery/documents/{slug}`, `GET /api/v1/discovery/requirements`, `GET /api/v1/discovery/gaps`, `GET /api/v1/discovery/open-questions`
 - **Layout:** Summary KPI cards (documents present, publicly documented vs. unverified requirements, implementation gaps, open questions), followed by structured tables for the 7 required `docs/production/BIG_BEAR_*.md` discovery documents, sourced requirements with verification badges, implementation gap analysis, and open organization confirmation questions.
 - **Status Badges:** Semantic pill badges (`badge-ok` for Present / Publicly Documented, `badge-warn` for Unverified — Org Confirmation, `badge-info` for document categories, `badge-danger` for gap severities).
+
+---
+
+## PR QA-25 — Household and Walk-In Intake Console (`/intake`, `/ui/intake`)
+- **Routes:** `GET /intake`, `GET /ui/intake` (mounted via `app/intake_ui.py` in `app/main.py`)
+- **API Backing:** `POST /api/v1/intake/walk-in`, `GET/POST /api/v1/households`, `POST /api/v1/households/check-duplicates`, `PATCH /api/v1/households/{household_id}/correct`, `GET /api/v1/households/{household_id}/requests`, `GET/POST /api/v1/intake/requests`, `GET /api/v1/intake/summary`, `POST /api/v1/intake/requests/{request_id}/review`, `POST /api/v1/intake/requests/{request_id}/request-info`, `POST /api/v1/intake/requests/{request_id}/resolve-info`
+- **Design Tokens:** Light high-contrast intake desk palette (`--bg: #f6f8f7`, `--surface: #ffffff`, `--border: #d8e1dc`, `--text: #1b2a24`, `--primary: #1f6f54`, `--warn: #b45309`, `--radius: 10px`).
+- **Minimal-PII Safeguard:** Persistent notice banner confirming that no government ID or unnecessary documentation is required unless confirmed by organizational policy.
+- **Workflows:** Single-step Walk-In Intake form with household size breakdown and consent/contact preferences, live Household Lookup & Duplicate Detection (phone normalization including `+1` country code, email, exact/partial/fuzzy name + zip), Request History, Staff Review, Missing-Information requests/resolution, and audited Record Corrections.
+
+---
+
+## PR QA-24 — Organization Configuration UI (`/organization`)
+- **Routes:** `GET /organization` and `GET /api/v1/organization/ui` (mounted via `app/org_routes.py` in `app/main.py`)
+- **API Backing:** `GET /api/v1/organization/sections`, `GET /api/v1/organization/config`, `GET /api/v1/organization/config/{section}`, `PUT /api/v1/organization/config`, `PATCH /api/v1/organization/config/{section}`, `POST /api/v1/organization/validate`, `GET /api/v1/organization/audit`
+- **Theme Alignment:** Reuses the shared dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--surface-alt: #334155`, `--border: #475569`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
+- **Layout:** Header with Refresh Config / Refresh Audit Log controls, accessible `role="status"` feedback banner, 2-column responsive grid (`grid-2`) for Administrator Credentials (`X-Actor-Id`, `X-Admin-Role`, Change Reason) and Full Organization Configuration JSON Editor with Validate & Save actions, followed by the immutable Configuration Change Audit Log table.
+- **Organization-Agnostic Design:** Supports configuring profile, branding, contact information, operating hours, IANA time zone, distribution locations/schedules, inventory categories, storage locations, language settings, and operational policies dynamically without hardcoding Big Bear-specific rules into application logic.
