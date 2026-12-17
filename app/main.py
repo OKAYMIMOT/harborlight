@@ -30,9 +30,10 @@ def create_app() -> FastAPI:
     application.include_router(ui_router)
 
     try:
-        from app.org_routes import router as org_router
+        from app.org_routes import org_ui_router, router as org_router
 
         application.include_router(org_router)
+        application.include_router(org_ui_router)
     except Exception:
         pass
 
