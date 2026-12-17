@@ -108,6 +108,7 @@ def set_rls(db, enabled: bool) -> None:
 def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
         set_rls(db, False)
+        db.execute("DELETE FROM organization_memberships")
         for table in reversed(TABLES):
             if table == "audit_log":
                 # Audit rows are append-only; TRUNCATE is reserved for this
