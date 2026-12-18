@@ -1,0 +1,73 @@
+name: CD - Build & Push to ECR
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**.py"
+      - "app/**"
+      - "platform_core/**"
+      - "static/**"
+      - "Dockerfile"
+      - "requirements.txt"
+      - ".github/workflows/cd-ecr.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: us-west-2
+      ECR_REGISTRY: 528965473467.dkr.ecr.us-west-2.amazonaws.com
+      ECR_REPOSITORY: harborlight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        if: vars.AWS_ROLE_TO_ASSUME != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: vars.AWS_ROLE_TO_ASSUME != ''
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Ensure ECR repository exists
+        if: vars.AWS_ROLE_TO_ASSUME != ''
+        run: |
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" --region "$AWS_REGION" >/dev/null 2>&1 || \
+            aws ecr create-repository --repository-name "$ECR_REPOSITORY" --region "$AWS_REGION" >/dev/null
+
+      - name: Build Harborlight image
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} -t $ECR_REGISTRY/$ECR_REPOSITORY:latest -f Dockerfile .
+
+      - name: Scan Harborlight image (Trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          severity: CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Push Harborlight image
+        if: vars.AWS_ROLE_TO_ASSUME != ''
+        run: |
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Roll out ECS service (if configured)
+        if: vars.AWS_ROLE_TO_ASSUME != '' && vars.HARBORLIGHT_ECS_CLUSTER != '' && vars.HARBORLIGHT_ECS_SERVICE != ''
+        run: |
+          aws ecs update-service \
+            --cluster "${{ vars.HARBORLIGHT_ECS_CLUSTER }}" \
+            --service "${{ vars.HARBORLIGHT_ECS_SERVICE }}" \
+            --force-new-deployment \
+            --region "$AWS_REGION" > /dev/null
