@@ -268,3 +268,27 @@ def test_pr02_to_pr21_complete_st_josephs_operating_day():
     r_home = client.get("/api/st-josephs/home", headers=_headers("director"))
     assert r_home.status_code == 200
     assert r_home.json()["system_connected"] is True
+
+
+def test_pr22_st_josephs_browser_ui_wiring():
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    assert "/static/st_josephs_ui.js" in r_index.text
+
+    r_js = client.get("/static/st_josephs_ui.js")
+    assert r_js.status_code == 200
+    for marker in (
+        "st-josephs-ops-btn",
+        "/households",
+        "/neighbor-pickups",
+        "/deliveries",
+        "/inventory/receive",
+        "/package-batches",
+        "/holidays",
+        "/expenses",
+        "/contacts",
+        "/ai/food-photo-draft",
+        "/reports/summary",
+    ):
+        assert marker in r_js.text
+

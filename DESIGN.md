@@ -220,3 +220,10 @@ Primary navigation in `static/index.html` has been consolidated from 25+ links i
 - **Primary Navigation (5 work areas):** `Home`, `Households & Visits`, `Food & Donations`, `Volunteers`, `Reports`, plus admin-only `Settings` and secondary `Pantry Assistant`.
 - **Topbar:** `height: auto; min-height: 68px; flex-wrap: wrap` with wrapping `.topbar-right` so controls never overflow or float over content.
 - **Canonical Workflow Panels (`static/pantry_workflows.js`):** Standardized `.pantry-workflow-panel`, `.pantry-priority-list`, `.pantry-badges`, `.pantry-table`, and `@media print` rules for printable Most Needed Items and Daily Summary reports.
+
+
+## St. Joseph's Food Pantry Operations Hub (PR-21 / PR-22)
+
+- **Topbar Launcher (`#st-josephs-ops-btn`):** Uses the standard `.secondary.topbar-action-btn` token to open the unified St. Joseph's Daily Operations modal (`static/st_josephs_ui.js`).
+- **Priority Cards:** Live counts for Today's Visits, Donations Awaiting Inspection, Food Expiring Soon, and Deliveries Waiting Assignment using `.card` tokens.
+- **Workflow Modals:** Standardized form dialogs for County/ZIP Household Intake, Authorized Neighbor Pickup, Volunteer Delivery Assignment, Donated/Purchased Food Receiving, General Household Bags, Holiday Events (Easter/Thanksgiving/Christmas), Pantry Expenses, Organization Contacts, Human-in-the-Loop AI Drafts, and Reconciled Reports.

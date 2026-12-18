@@ -1,0 +1,449 @@
+/* St. Joseph's Food Pantry — Browser UI Workflows (PR-21 & PR-22)
+ * Wires all /api/st-josephs/* endpoints into the Harborlight workspace
+ * using the existing modal, toast, and card design system.
+ */
+(function () {
+  "use strict";
+
+  const API = "/api/st-josephs";
+
+  async function sjFetch(path, options = {}) {
+    const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+    const res = await fetch(`${API}${path}`, Object.assign({}, options, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(el._sjTimer);
+    el._sjTimer = setTimeout(() => el.classList.remove("show"), 3500);
+  }
+
+  function openModal(title, html) {
+    const modal = document.getElementById("modal");
+    const body = document.getElementById("modal-content");
+    if (!modal || !body) return;
+    body.innerHTML = `<h2 id="modal-title" style="margin-top:0">${title}</h2>${html}`;
+    if (typeof modal.showModal === "function" && !modal.open) {
+      modal.showModal();
+    }
+  }
+
+  function closeModal() {
+    const modal = document.getElementById("modal");
+    if (modal && modal.open) modal.close();
+  }
+
+  async function openStJosephsHub() {
+    let home = { priorities: { donations_awaiting_inspection: 0, food_expiring_soon: 0, deliveries_waiting_assignment: 0, todays_visits: 0 } };
+    let needs = { needs: [] };
+    try {
+      home = await sjFetch("/home");
+      needs = await sjFetch("/needs");
+    } catch (_) {
+      // Render hub even if offline/restricted
+    }
+
+    const p = home.priorities || {};
+    const html = `
+      <div style="display:grid;gap:12px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+          <div class="card" style="padding:10px"><strong>${p.todays_visits ?? 0}</strong><div>Today's Visits</div></div>
+          <div class="card" style="padding:10px"><strong>${p.donations_awaiting_inspection ?? 0}</strong><div>Awaiting Inspection</div></div>
+          <div class="card" style="padding:10px"><strong>${p.food_expiring_soon ?? 0}</strong><div>Expiring Soon</div></div>
+          <div class="card" style="padding:10px"><strong>${p.deliveries_waiting_assignment ?? 0}</strong><div>Deliveries Waiting</div></div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" id="sj-btn-household">New Household (County/ZIP)</button>
+          <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
+          <button type="button" id="sj-btn-delivery" class="secondary">Assign Delivery</button>
+          <button type="button" id="sj-btn-receive" class="secondary">Receive Food / Purchase</button>
+          <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
+          <button type="button" id="sj-btn-holiday" class="secondary">Holiday Event</button>
+          <button type="button" id="sj-btn-expense" class="secondary">Record Expense</button>
+          <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
+          <button type="button" id="sj-btn-ai" class="secondary">Camera / AI Draft</button>
+          <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
+        </div>
+        <div>
+          <h3 style="margin:8px 0 4px">Pantry Needs List (Donor-Safe, Zero PII)</h3>
+          <div id="sj-needs-list" style="font-size:0.9rem">
+            ${
+              (needs.needs || []).length
+                ? needs.needs.map((n) => `<div>• <strong>${n.item_name}</strong>: ${n.available_quantity} / ${n.target_quantity} (Shortage: ${n.shortage}, ${n.priority})</div>`).join("")
+                : "<em>No active shortages recorded.</em>"
+            }
+          </div>
+        </div>
+      </div>
+    `;
+    openModal("St. Joseph's Food Pantry — Daily Operations", html);
+
+    document.getElementById("sj-btn-household")?.addEventListener("click", openHouseholdForm);
+    document.getElementById("sj-btn-neighbor")?.addEventListener("click", openNeighborPickupForm);
+    document.getElementById("sj-btn-delivery")?.addEventListener("click", openDeliveryForm);
+    document.getElementById("sj-btn-receive")?.addEventListener("click", openReceiveFoodForm);
+    document.getElementById("sj-btn-bags")?.addEventListener("click", openBagsForm);
+    document.getElementById("sj-btn-holiday")?.addEventListener("click", openHolidayForm);
+    document.getElementById("sj-btn-expense")?.addEventListener("click", openExpenseForm);
+    document.getElementById("sj-btn-contact")?.addEventListener("click", openContactForm);
+    document.getElementById("sj-btn-ai")?.addEventListener("click", openAiDraftForm);
+    document.getElementById("sj-btn-report")?.addEventListener("click", openReconciledReport);
+  }
+
+  function openHouseholdForm() {
+    openModal(
+      "New Household Intake (County & ZIP)",
+      `<form id="sj-hh-form" style="display:grid;gap:8px">
+        <label>Primary Contact <input name="primary_contact" required></label>
+        <label>County <input name="county" value="San Bernardino" required></label>
+        <label>ZIP Code <input name="zip_code" placeholder="92315" required></label>
+        <label>Household Size <input name="household_size" type="number" min="1" value="1" required></label>
+        <label>Notes <input name="notes"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Save Household</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-hh-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/households", {
+          method: "POST",
+          body: JSON.stringify({
+            primary_contact: fd.get("primary_contact"),
+            county: fd.get("county"),
+            zip_code: fd.get("zip_code"),
+            household_size: Number(fd.get("household_size")),
+            notes: fd.get("notes") || "",
+          }),
+        });
+        showToast(`Saved household #${res.id} (${res.zip_code})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openNeighborPickupForm() {
+    openModal(
+      "Authorized Neighbor Pickup",
+      `<form id="sj-np-form" style="display:grid;gap:8px">
+        <label>Household ID <input name="household_id" type="number" min="1" required></label>
+        <label>Authorized Representative Name <input name="representative_name" required></label>
+        <label>Authorization Details <input name="authorization_details" placeholder="Signed proxy form"></label>
+        <label>Packages Provided <input name="package_quantity" type="number" min="1" value="1" required></label>
+        <div style="display:flex;gap:8px"><button type="submit">Verify &amp; Record Pickup</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-np-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const auth = await sjFetch("/neighbor-authorizations", {
+          method: "POST",
+          body: JSON.stringify({
+            household_id: Number(fd.get("household_id")),
+            representative_name: fd.get("representative_name"),
+            authorization_details: fd.get("authorization_details") || "",
+          }),
+        });
+        const pickup = await sjFetch("/neighbor-pickups", {
+          method: "POST",
+          body: JSON.stringify({
+            authorization_id: auth.id,
+            package_quantity: Number(fd.get("package_quantity")),
+          }),
+        });
+        showToast(`Recorded neighbor pickup (Visit #${pickup.visit_id})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openDeliveryForm() {
+    openModal(
+      "Assign Volunteer Delivery",
+      `<form id="sj-del-form" style="display:grid;gap:8px">
+        <label>Household ID <input name="household_id" type="number" min="1" required></label>
+        <label>Delivery Address (Restricted) <input name="delivery_address" required></label>
+        <label>Assigned Volunteer Email <input name="assigned_volunteer" placeholder="volunteer@stjosephs.local"></label>
+        <label>Package Quantity <input name="package_quantity" type="number" min="1" value="1" required></label>
+        <div style="display:flex;gap:8px"><button type="submit">Create Delivery</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-del-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/deliveries", {
+          method: "POST",
+          body: JSON.stringify({
+            household_id: Number(fd.get("household_id")),
+            delivery_address: fd.get("delivery_address"),
+            assigned_volunteer: fd.get("assigned_volunteer") || "",
+            package_quantity: Number(fd.get("package_quantity")),
+          }),
+        });
+        showToast(`Delivery #${res.id} (${res.status})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openReceiveFoodForm() {
+    openModal(
+      "Receive Donated or Purchased Food",
+      `<form id="sj-inv-form" style="display:grid;gap:8px">
+        <label>Source <select name="source_type"><option value="donated">Donated</option><option value="purchased">Purchased</option><option value="other">Other</option></select></label>
+        <label>Donor or Vendor <input name="donor_or_vendor" required></label>
+        <label>Item Name <input name="item_name" required></label>
+        <label>Quantity <input name="quantity" type="number" min="1" step="0.5" value="10" required></label>
+        <label>Use-By / Expiration Date <input name="use_by_date" type="date"></label>
+        <label>Best-By Date <input name="best_by_date" type="date"></label>
+        <label>Inspection Status <select name="inspection_status"><option value="accepted">Accepted</option><option value="pending">Pending</option><option value="quarantined">Quarantined</option></select></label>
+        <div style="display:flex;gap:8px"><button type="submit">Post to Inventory</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-inv-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/inventory/receive", {
+          method: "POST",
+          body: JSON.stringify({
+            source_type: fd.get("source_type"),
+            donor_or_vendor: fd.get("donor_or_vendor"),
+            item_name: fd.get("item_name"),
+            quantity: Number(fd.get("quantity")),
+            use_by_date: fd.get("use_by_date") || "",
+            best_by_date: fd.get("best_by_date") || "",
+            inspection_status: fd.get("inspection_status"),
+          }),
+        });
+        showToast(`Received lot #${res.id} (${res.item_name})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openBagsForm() {
+    openModal(
+      "Record Prepared General Household Bags",
+      `<form id="sj-bags-form" style="display:grid;gap:8px">
+        <label>Package Type <input name="package_type" value="Standard Household Bag" required></label>
+        <label>Number Prepared <input name="prepared_qty" type="number" min="1" value="20" required></label>
+        <div style="display:flex;gap:8px"><button type="submit">Save Batch</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-bags-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/package-batches", {
+          method: "POST",
+          body: JSON.stringify({
+            package_type: fd.get("package_type"),
+            prepared_qty: Number(fd.get("prepared_qty")),
+          }),
+        });
+        showToast(`Recorded ${res.prepared_qty} prepared bags (Batch #${res.id})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openHolidayForm() {
+    openModal(
+      "Create Holiday Distribution Event",
+      `<form id="sj-hol-form" style="display:grid;gap:8px">
+        <label>Template <select name="template_type"><option value="easter">Easter</option><option value="thanksgiving">Thanksgiving</option><option value="christmas">Christmas</option></select></label>
+        <label>Event Name <input name="name" placeholder="Thanksgiving Distribution" required></label>
+        <label>Event Date <input name="event_date" type="date" required></label>
+        <label>Package Type <input name="package_type" value="Holiday Food Box" required></label>
+        <label>Planned Packages <input name="planned_packages" type="number" min="1" value="50" required></label>
+        <div style="display:flex;gap:8px"><button type="submit">Create Event</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-hol-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/holidays", {
+          method: "POST",
+          body: JSON.stringify({
+            template_type: fd.get("template_type"),
+            name: fd.get("name"),
+            event_date: fd.get("event_date"),
+            package_type: fd.get("package_type"),
+            planned_packages: Number(fd.get("planned_packages")),
+          }),
+        });
+        showToast(`Created holiday event #${res.id}`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openExpenseForm() {
+    openModal(
+      "Record Pantry Expense",
+      `<form id="sj-exp-form" style="display:grid;gap:8px">
+        <label>Vendor <input name="vendor" required></label>
+        <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required></label>
+        <label>Category <input name="category" value="Food Purchase" required></label>
+        <label>Purpose <input name="purpose"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Save Expense</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-exp-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/expenses", {
+          method: "POST",
+          body: JSON.stringify({
+            vendor: fd.get("vendor"),
+            amount: Number(fd.get("amount")),
+            category: fd.get("category"),
+            purpose: fd.get("purpose") || "",
+          }),
+        });
+        showToast(`Recorded $${res.amount} expense (#${res.id})`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openContactForm() {
+    openModal(
+      "Add Organization Contact",
+      `<form id="sj-con-form" style="display:grid;gap:8px">
+        <label>Organization Name <input name="organization_name" required></label>
+        <label>Contact Person <input name="contact_name" required></label>
+        <label>Category <select name="category"><option value="donor">Donor</option><option value="supplier">Supplier</option><option value="partner">Partner</option><option value="church">Church</option><option value="agency">Agency</option></select></label>
+        <label>Email <input name="email" type="email"></label>
+        <label>Phone <input name="phone"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Save Contact</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-con-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch("/contacts", {
+          method: "POST",
+          body: JSON.stringify({
+            organization_name: fd.get("organization_name"),
+            contact_name: fd.get("contact_name"),
+            category: fd.get("category"),
+            email: fd.get("email") || "",
+            phone: fd.get("phone") || "",
+          }),
+        });
+        showToast(`Saved contact ${res.organization_name}`);
+        closeModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openAiDraftForm() {
+    openModal(
+      "Camera / AI Assisted Draft (Human Review Required)",
+      `<form id="sj-ai-form" style="display:grid;gap:8px">
+        <label>Draft Type <select name="mode"><option value="/ai/food-photo-draft">Food Photo Recognition</option><option value="/ai/bag-count-draft">General Bag Counting</option><option value="/ai/receipt-ocr-draft">Receipt OCR</option></select></label>
+        <label>Image Reference / Filename <input name="image_ref" placeholder="photo-001.jpg" required></label>
+        <label>Optional Hint <input name="hint" placeholder="e.g., Canned Beans"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Generate Draft (No Auto-Save)</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>`
+    );
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-ai-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await sjFetch(String(fd.get("mode")), {
+          method: "POST",
+          body: JSON.stringify({ image_ref: fd.get("image_ref"), hint: fd.get("hint") || "" }),
+        });
+        showToast(`Draft ready (human confirmation required)`);
+        openModal("AI Draft Result (Not Yet Saved)", `<pre style="white-space:pre-wrap;font-size:0.85rem">${JSON.stringify(res, null, 2)}</pre><button type="button" id="sj-back">Back</button>`);
+        document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  async function openReconciledReport() {
+    try {
+      const rep = await sjFetch("/reports/summary");
+      openModal(
+        "Reconciled Pantry Report",
+        `<div style="display:grid;gap:8px">
+          <div><strong>Unique Households Served:</strong> ${rep.households.unique_households}</div>
+          <div><strong>Total Visits:</strong> ${rep.households.total_visits}</div>
+          <div><strong>Total Individuals Served:</strong> ${rep.households.total_individuals_served}</div>
+          <div><strong>Total Packages Distributed:</strong> ${rep.households.total_packages_distributed}</div>
+          <hr>
+          <div><strong>Donated Inventory Received:</strong> ${rep.inventory.donated_qty}</div>
+          <div><strong>Purchased Inventory Received:</strong> ${rep.inventory.purchased_qty}</div>
+          <div><strong>Current Available Inventory:</strong> ${rep.inventory.current_available_qty}</div>
+          <button type="button" id="sj-back" class="secondary">Back</button>
+        </div>`
+      );
+      document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function mountLauncherButton() {
+    const topbarRight = document.querySelector(".topbar-right");
+    if (!topbarRight || document.getElementById("st-josephs-ops-btn")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "st-josephs-ops-btn";
+    btn.className = "secondary topbar-action-btn";
+    btn.textContent = "St. Joseph's Ops";
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.addEventListener("click", openStJosephsHub);
+    topbarRight.insertBefore(btn, topbarRight.firstChild);
+  }
+
+  window.HarborlightStJosephsUI = { openStJosephsHub };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountLauncherButton);
+  } else {
+    mountLauncherButton();
+  }
+})();
