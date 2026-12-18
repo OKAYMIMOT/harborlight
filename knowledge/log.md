@@ -122,3 +122,11 @@ generated:
   - **Harborlight CI (`50389826147`):** 40/40 steps **PASSED** (Terraform, Docker, `pip-audit`, `bandit`, 353+ pytest tests, Auth/Privacy/MFA/Audit/Backup/Concurrency, Chromium Playwright E2E, PostgreSQL runtime, controlled migration, restricted runtime role, backup role, and SQLite-to-PostgreSQL migration recovery).
   - **CD - Build & Push to ECR (`50389826145`):** **PASSED** (50s).
   - **Live ECS (`envior-prod / harborlight-prod`):** `ACTIVE`, `running: 1 / desired: 1`, `PRIMARY rolloutState: COMPLETED` at `https://harborlightpantry.com`.
+
+
+## 2026-12-18 — OKF Summary: Big Bear Food Pantry Roadmap (PR-00..PR-14)
+- **Live Deployments:** Harborlight `CD - Build & Push to ECR` succeeded (`50395714169`, `50399599812`, `50400920404`).
+- **Architecture & Data Integrity:** Documented current workflow map and canonical domain decisions (`docs/architecture/`). Wired donation receiving (`donation_receiving.py`) directly into canonical `food_inventory` ledger/lots with server-side food-safety allocation blocks (`Quarantined`, `Recalled`, `Expired`, `Disposed`) and idempotent guided check-in/distribution (`pantry_operations.py`).
+- **UI/UX Simplification:** Streamlined primary navigation to 5 work areas (`Home`, `Households & Visits`, `Food & Donations`, `Volunteers`, `Reports`) + admin-only `Settings`, fixed topbar wrapping overlap (`styles.css`), replaced hardcoded readiness text with truthful ledger-backed Home priorities, and added `@media print` operational printouts (`pantry_workflows.js`).
+- **Verification:** `pytest -q tests/test_big_bear_roadmap_e2e.py tests/test_pr_spec_01_director_ui.py` → 8 passed (including full simulated pantry day E2E + SQLite backup/restore drill).
+- **Persona & PRD Docs:** Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md`.

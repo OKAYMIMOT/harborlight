@@ -1,0 +1,34 @@
+# Harborlight — Big Bear Food Pantry Persona PRD
+
+**Product:** Harborlight — Simple daily operations for a community food pantry  
+**Repository:** https://github.com/OKAYMIMOT/harborlight  
+**Updated:** 2026-12-18
+
+---
+
+## Primary Personas
+
+### 1. Pantry Director ("Elena", non-technical operations lead)
+- **Context:** Runs daily operations at Big Bear Food Pantry with a small team of staff and rotating community volunteers. Uses a desktop or tablet; limited time for complex software.
+- **Core Jobs-to-be-Done:**
+  - Open **Home** and immediately see what needs attention today (food-safety issues, donations awaiting inspection, low-stock items, volunteer coverage) without digging through multiple reports.
+  - Ensure unsafe, expired, quarantined, or recalled food can never be distributed.
+  - Keep inventory counts accurate across receiving, reservations, distributions, and end-of-day closeout.
+  - Print a clean **Most Needed Items** list for donors and a reconciled **Daily Summary** report.
+- **Pain Points Solved:** Duplicate data entry, paper chasing, hardcoded "ready" banners that hide real issues, and parallel spreadsheets/tables that disagree on stock counts.
+
+### 2. Pantry Staff & Volunteers ("Sam", occasional volunteer with limited computer experience)
+- **Context:** Helps 1–2 shifts per week sorting donations, stocking shelves, checking in households, and handing out food packages.
+- **Core Jobs-to-be-Done:**
+  - Find a returning household without accidentally creating a duplicate record.
+  - Complete a guided check-in and distribution in one plain-language flow with clear saved/error confirmation.
+  - See today's simple volunteer task checklist and mark tasks complete or flag issues.
+- **Pain Points Solved:** Confusing developer jargon, multi-screen jumping, accidental double-clicks deducting stock twice, and unclear forms.
+
+---
+
+## Problem Statements
+1. **Fragmented Operations:** Legacy inventory, donation, household, and volunteer forms risked creating parallel records and inconsistent counts.
+2. **Food Safety Enforcement:** Unstructured text filters could not reliably block expired, quarantined, or recalled lots from allocation.
+3. **Volunteer Friction:** Complex navigation and multi-step screens slowed down non-technical volunteers during busy distribution windows.
+4. **Trustworthy Daily Oversight:** Directors needed truthful, data-driven Home priorities and reconciled, print-friendly reports.
