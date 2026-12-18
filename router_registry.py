@@ -50,6 +50,7 @@ _ROUTER_SPECS: list[tuple[str, tuple[str, ...]]] = [
     ("demo_environment", ("router", "ui_router")),
     ("release_candidate_certification", ("router", "ui_router")),
     ("director_intelligence", ("router",)),
+    ("pantry_operations", ("router",)),
 ]
 
 

@@ -672,6 +672,84 @@ def _post_accepted_items_in_tx(c, org_id: int, receipt_id: int, receipt_number: 
             """,
             (lot_code, inv_id, mov_id, now, now, int(item["id"]), org_id),
         )
+
+        # Also post accepted quantity into canonical food_inventory ledger & lots (PR-01/PR-02)
+        fi_item = c.execute(
+            "SELECT id, quantity_on_hand, reserved_quantity FROM food_inventory_items WHERE org_id = ? AND name = ? AND category = ?",
+            (org_id, item["item_name"], item["category"]),
+        ).fetchone()
+        if fi_item:
+            fi_item_id = int(fi_item["id"])
+            new_on_hand = int(fi_item["quantity_on_hand"]) + qty_accepted
+            c.execute(
+                "UPDATE food_inventory_items SET quantity_on_hand = ?, updated_at = ? WHERE id = ? AND org_id = ?",
+                (new_on_hand, now, fi_item_id, org_id),
+            )
+        else:
+            fi_cur = c.execute(
+                """
+                INSERT INTO food_inventory_items(
+                    org_id, name, category, description, unit, location,
+                    quantity_on_hand, reserved_quantity, low_stock_threshold,
+                    donation_source, received_at, created_at, updated_at
+                ) VALUES(?,?,?,?,?,?,?,0,10,?,?,?,?)
+                """,
+                (
+                    org_id,
+                    item["item_name"],
+                    item["category"],
+                    "",
+                    item["unit"],
+                    item["location"],
+                    qty_accepted,
+                    donor_name,
+                    now[:10],
+                    now,
+                    now,
+                ),
+            )
+            fi_item_id = int(fi_cur.lastrowid)
+
+        lot_cur = c.execute(
+            """
+            INSERT INTO food_inventory_lots(
+                org_id, item_id, lot_code, expires_at, quantity_remaining,
+                donation_source, received_at, created_at, status, notes
+            ) VALUES(?,?,?,?,?,?,?,?,'Available',?)
+            """,
+            (
+                org_id,
+                fi_item_id,
+                lot_code,
+                dict(item).get("expiration_date") or dict(item).get("expires_at") or None,
+                qty_accepted,
+                donor_name,
+                now[:10],
+                now,
+                note,
+            ),
+        )
+        fi_lot_id = int(lot_cur.lastrowid)
+        idem_key = f"donation-receipt:{receipt_id}:item:{int(item['id'])}"
+        c.execute(
+            """
+            INSERT INTO food_inventory_ledger(
+                org_id, item_id, lot_id, tx_type, delta_on_hand, delta_reserved,
+                reason_code, note, idempotency_key, actor, created_at
+            ) VALUES(?,?,?,'RECEIVE',?,0,'DONATION_RECEIVED',?,?,?,?)
+            """,
+            (
+                org_id,
+                fi_item_id,
+                fi_lot_id,
+                qty_accepted,
+                note,
+                idem_key,
+                actor,
+                now,
+            ),
+        )
+
         posted_records.append(
             {
                 "receipt_item_id": int(item["id"]),
@@ -688,6 +766,9 @@ def _post_accepted_items_in_tx(c, org_id: int, receipt_id: int, receipt_number: 
 @router.post("/receipts/{receipt_id}/post-inventory")
 def post_inventory(receipt_id: int, request: Request) -> Dict[str, Any]:
     ensure_donation_receiving_tables()
+    from food_inventory import ensure_food_inventory_tables
+
+    ensure_food_inventory_tables()
     m = _m()
     org_id = _org_id(request)
     actor = _actor(request)

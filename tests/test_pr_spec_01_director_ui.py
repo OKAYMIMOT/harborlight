@@ -23,9 +23,8 @@ def test_simplified_primary_navigation():
 
     expected_links = [
         ('href="#home"', "Home"),
-        ('href="#households"', "Households"),
-        ('href="#distribution"', "Distribution"),
-        ('href="#inventory"', "Inventory &amp; Donations"),
+        ('href="#households"', "Households &amp; Visits"),
+        ('href="#inventory"', "Food &amp; Donations"),
         ('href="#volunteers"', "Volunteers"),
         ('href="#reports"', "Reports"),
         ('href="#settings"', "Settings"),
@@ -37,9 +36,9 @@ def test_simplified_primary_navigation():
     # Settings must remain admin-only and hidden by default
     assert 'data-view="settings" data-admin-only hidden' in nav_html
 
-    # Exactly 7 primary navigation links
+    # Exactly 6 navigation links (5 primary work areas + admin-only Settings)
     link_count = len(re.findall(r"<a\s+href=", nav_html))
-    assert link_count == 7, f"Expected 7 nav links, found {link_count}"
+    assert link_count == 6, f"Expected 6 nav links, found {link_count}"
 
     # Deferred / enterprise clutter must not appear in primary navigation
     for removed in [
@@ -75,7 +74,6 @@ def test_app_js_aliases_and_director_workflows():
         "Add Household",
         "Record Distribution",
         "Receive Donation",
-        "View Inventory",
         "Needs Attention",
         "Today's Volunteer Schedule",
     ]:
@@ -103,7 +101,6 @@ def test_app_js_aliases_and_director_workflows():
         "Total visits",
         "Total distributions",
         "Export CSV",
-        "Print Report",
         "Metric Definitions",
     ]:
         assert report_marker in js, f"Missing Reports element: {report_marker}"

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -174,6 +175,14 @@ def ensure_food_inventory_tables() -> None:
                 WHERE idempotency_key IS NOT NULL AND idempotency_key != '';
             """
         )
+        for col_ddl in (
+            "ALTER TABLE food_inventory_lots ADD COLUMN status TEXT NOT NULL DEFAULT 'Available'",
+            "ALTER TABLE food_inventory_lots ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                c.execute(col_ddl)
+            except Exception:
+                pass
         # Upgrade existing SQLite food_inventory_ledger table if 'CORRECTION' is missing from CHECK constraint
         if not m.DATABASE_URL:
             ddl_row = c.execute(
@@ -699,6 +708,48 @@ def adjust_stock(item_id: int, payload: AdjustStockIn, request: Request) -> Dict
     return {"item": _serialize_item(row), "ledger_entry": entry, "idempotent_replay": False}
 
 
+BLOCKED_LOT_STATUSES = frozenset({"Quarantined", "Recalled", "Expired", "Disposed", "Blocked"})
+
+
+def _assert_lot_distributable(c, org_id: int, lot) -> None:
+    """Server-side food-safety gate: block expired, quarantined, recalled, or disposed lots."""
+    lot_dict = dict(lot)
+    status = str(lot_dict.get("status") or "Available").strip()
+    if status in BLOCKED_LOT_STATUSES:
+        raise HTTPException(
+            409,
+            f"Lot '{lot_dict.get('lot_code', '')}' is blocked from allocation (status: {status}).",
+        )
+    exp = str(lot_dict.get("expires_at") or "").strip()
+    if exp and len(exp) >= 10:
+        today_iso = date.today().isoformat()
+        if exp[:10] < today_iso:
+            raise HTTPException(
+                409,
+                f"Lot '{lot_dict.get('lot_code', '')}' is expired ({exp[:10]}) and cannot be allocated or distributed.",
+            )
+    try:
+        fs_lot = c.execute(
+            "SELECT status FROM food_safety_lots WHERE org_id=? AND lot_code=?",
+            (org_id, lot["lot_code"]),
+        ).fetchone()
+        if fs_lot and str(fs_lot["status"] or "").strip().lower() in {
+            "quarantined",
+            "recalled",
+            "expired",
+            "disposed",
+            "blocked",
+        }:
+            raise HTTPException(
+                409,
+                f"Lot '{lot['lot_code']}' is blocked by food safety ({fs_lot['status']}).",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+
 @router.post("/api/food-inventory/items/{item_id}/reserve", status_code=201)
 def reserve_stock(item_id: int, payload: ReserveStockIn, request: Request) -> Dict[str, Any]:
     _require_staff(request)
@@ -739,6 +790,7 @@ def reserve_stock(item_id: int, payload: ReserveStockIn, request: Request) -> Di
             ).fetchone()
             if not lot:
                 raise HTTPException(404, "Lot not found for this item.")
+            _assert_lot_distributable(c, org_id, lot)
             if int(lot["quantity_remaining"]) < payload.quantity:
                 raise HTTPException(409, "Insufficient quantity remaining in selected lot.")
 
@@ -1547,3 +1599,178 @@ def food_inventory_ui(request: Request) -> HTMLResponse:
 </body>
 </html>"""
     return HTMLResponse(content=html)
+
+
+class LotSafetyStatusIn(BaseModel):
+    status: str = Field(..., description="Available | Quarantined | Recalled | Expired | Disposed")
+    reason: str = Field(..., min_length=2, max_length=240)
+
+
+@router.post("/api/food-inventory/lots/{lot_id}/safety-status")
+def update_lot_safety_status(
+    lot_id: int, payload: LotSafetyStatusIn, request: Request
+) -> Dict[str, Any]:
+    """PR-03: Update a lot's food-safety status with auditable ledger record."""
+    _require_staff(request)
+    ensure_food_inventory_tables()
+    allowed = {"Available", "Quarantined", "Recalled", "Expired", "Disposed"}
+    target = payload.status.strip()
+    if target not in allowed:
+        raise HTTPException(422, f"Status must be one of: {', '.join(sorted(allowed))}")
+    m = _m()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = m.stamp()
+
+    with m.connect() as c:
+        _begin_tx(c)
+        lot = c.execute(
+            "SELECT * FROM food_inventory_lots WHERE id=? AND org_id=?",
+            (lot_id, org_id),
+        ).fetchone()
+        if not lot:
+            raise HTTPException(404, "Lot not found.")
+        prev_status = str(dict(lot).get("status") or "Available")
+        c.execute(
+            "UPDATE food_inventory_lots SET status=?, notes=? WHERE id=? AND org_id=?",
+            (target, payload.reason.strip(), lot_id, org_id),
+        )
+        c.execute(
+            """
+            INSERT INTO food_inventory_ledger(
+                org_id, item_id, lot_id, tx_type, delta_on_hand, delta_reserved,
+                reason_code, note, actor, created_at
+            ) VALUES(?,?,?,'CORRECTION',0,0,'SAFETY_STATUS',?,?,?)
+            """,
+            (
+                org_id,
+                int(lot["item_id"]),
+                lot_id,
+                f"{prev_status} -> {target}: {payload.reason.strip()}",
+                actor,
+                now,
+            ),
+        )
+        updated = c.execute(
+            "SELECT * FROM food_inventory_lots WHERE id=? AND org_id=?",
+            (lot_id, org_id),
+        ).fetchone()
+        return {"lot": dict(updated), "previous_status": prev_status, "status": target}
+
+
+@router.get("/api/food-inventory/needs-attention")
+def get_inventory_needs_attention(
+    request: Request,
+    near_expiry_days: int = Query(default=7, ge=1, le=90),
+) -> Dict[str, Any]:
+    """PR-03: Structured date/status Needs Attention list (expired, near-expiry, quarantined, recalled, low-stock)."""
+    ensure_food_inventory_tables()
+    m = _m()
+    org_id = _org_id(request)
+    today_iso = date.today().isoformat()
+    soon_iso = (date.today() + timedelta(days=near_expiry_days)).isoformat()
+
+    with m.connect() as c:
+        lots = c.execute(
+            """
+            SELECT l.*, i.name AS item_name, i.category AS item_category, i.unit AS unit
+            FROM food_inventory_lots l
+            JOIN food_inventory_items i ON i.id = l.item_id
+            WHERE l.org_id = ? AND l.quantity_remaining > 0
+            ORDER BY l.expires_at ASC, l.id ASC
+            """,
+            (org_id,),
+        ).fetchall()
+        items = c.execute(
+            "SELECT * FROM food_inventory_items WHERE org_id = ? ORDER BY name ASC",
+            (org_id,),
+        ).fetchall()
+
+    expired, near_expiry, quarantined, recalled = [], [], [], []
+    for r in lots:
+        d = dict(r)
+        st = str(d.get("status") or "Available")
+        exp = str(d.get("expires_at") or "").strip()[:10]
+        if st == "Recalled":
+            recalled.append(d)
+        elif st == "Quarantined":
+            quarantined.append(d)
+        elif st == "Expired" or (exp and exp < today_iso):
+            expired.append(d)
+        elif exp and today_iso <= exp <= soon_iso:
+            near_expiry.append(d)
+
+    low_stock = []
+    for r in items:
+        d = dict(r)
+        avail = int(d["quantity_on_hand"]) - int(d["reserved_quantity"])
+        if avail <= int(d["low_stock_threshold"]):
+            d["available_quantity"] = avail
+            low_stock.append(d)
+
+    return {
+        "as_of": today_iso,
+        "near_expiry_days": near_expiry_days,
+        "expired": expired,
+        "near_expiry": near_expiry,
+        "quarantined": quarantined,
+        "recalled": recalled,
+        "low_stock": low_stock,
+        "total_attention_items": len(expired) + len(near_expiry) + len(quarantined) + len(recalled) + len(low_stock),
+    }
+
+
+@router.get("/api/food-inventory/restock-watch")
+def get_restock_watch(request: Request) -> Dict[str, Any]:
+    """PR-09: Restock watch & printable Most Needed Items list based on available stock."""
+    ensure_food_inventory_tables()
+    m = _m()
+    org_id = _org_id(request)
+    today_iso = date.today().isoformat()
+
+    with m.connect() as c:
+        items = c.execute(
+            "SELECT * FROM food_inventory_items WHERE org_id = ? ORDER BY name ASC",
+            (org_id,),
+        ).fetchall()
+        blocked_rows = c.execute(
+            """
+            SELECT item_id, COALESCE(SUM(quantity_remaining), 0) AS blocked_qty
+            FROM food_inventory_lots
+            WHERE org_id = ? AND (status IN ('Quarantined','Recalled','Expired','Disposed','Blocked')
+              OR (expires_at IS NOT NULL AND expires_at != '' AND substr(expires_at,1,10) < ?))
+            GROUP BY item_id
+            """,
+            (org_id, today_iso),
+        ).fetchall()
+    blocked_by_item = {int(r["item_id"]): int(r["blocked_qty"]) for r in blocked_rows}
+
+    watch = []
+    for r in items:
+        d = dict(r)
+        item_id = int(d["id"])
+        on_hand = int(d["quantity_on_hand"])
+        reserved = int(d["reserved_quantity"])
+        blocked = blocked_by_item.get(item_id, 0)
+        usable_available = max(0, on_hand - reserved - blocked)
+        target = int(d["low_stock_threshold"])
+        if target > 0 and usable_available <= target:
+            watch.append(
+                {
+                    "item_id": item_id,
+                    "name": d["name"],
+                    "category": d["category"],
+                    "unit": d["unit"],
+                    "available_quantity": usable_available,
+                    "minimum_target": target,
+                    "suggested_quantity": max(1, (target * 2) - usable_available),
+                    "last_received_date": d.get("received_at") or "",
+                    "donation_source": d.get("donation_source") or "",
+                }
+            )
+    return {
+        "generated_at": m.stamp(),
+        "as_of": today_iso,
+        "count": len(watch),
+        "items": watch,
+    }
