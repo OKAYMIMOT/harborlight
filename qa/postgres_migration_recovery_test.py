@@ -108,6 +108,12 @@ def set_rls(db, enabled: bool) -> None:
 def clear_target(url: str) -> None:
     with psycopg.connect(url) as db:
         set_rls(db, False)
+        for extra in ("attention_dismissals", "knowledge_documents", "nl_action_drafts"):
+            db.execute(sql.SQL("ALTER TABLE {} NO FORCE ROW LEVEL SECURITY").format(sql.Identifier(extra)))
+            db.execute(sql.SQL("ALTER TABLE {} DISABLE ROW LEVEL SECURITY").format(sql.Identifier(extra)))
+            db.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(extra)))
+            db.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(sql.Identifier(extra)))
+            db.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(sql.Identifier(extra)))
         db.execute("DELETE FROM organization_memberships")
         for table in reversed(TABLES):
             if table == "audit_log":
