@@ -97,3 +97,19 @@ generated:
 - Refactored `static/app.js` to consolidate daily pantry workflows, add backward-compatible hash aliases (`#overview`, `#requests`, `#donors`, `#people`, `#privacy`), remove AI clutter from Home/Reports, and reuse all existing backend APIs.
 - Updated `static/styles.css` to 16px base typography and 44px+ touch/click targets.
 - Updated `DESIGN.md`, `README.md`, `docs/CAPABILITY_MATRIX.md`, `docs/KNOWN_LIMITATIONS.md`, and `docs/DEMO_READINESS.md`.
+
+
+## 2026-12-18 — v2.3.0 Intelligence & Director-First Usability Release (PR-00..PR-13, Live on https://harborlightpantry.com)
+- **Commits:** `c8459be`, `8f5eb7a`, `86a1a9f`, `5da6b09`, `e81d3b1`, `32734dc`.
+- **Accomplished:**
+  - **PR-00 (Audit):** Published `docs/IMPLEMENTATION_GAP_AUDIT.md` and root `log.md`; pinned all `.github/workflows/cd-ecr.yml` actions to 40-character commit SHAs.
+  - **PR-01 & PR-02 (Design System & Director Home):** Standardized modals, `.ui-state` banners, `44px` controls, `16px` text, `:focus-visible` outlines, 200% zoom reflow, and live deterministic Daily Briefing on Home; moved mobile drawer handler out of inline `<script>` into `static/app.js` for strict CSP compliance.
+  - **PR-03 & PR-04 (Global Search & Action Launcher):** Added org- and role-scoped `GET /api/search` across households, requests, inventory, donors, donations, volunteers, and shifts (`/` or `Ctrl+K`), plus the **"What would you like to do?"** launcher linking directly to existing workflows.
+  - **PR-05, PR-06, PR-08 (Grounded AI Assistant, NL Operations & Voice):** Extended `POST /api/assistant` with shortages, donations, daily activity, source timestamps, and Knowledge Center citations (`AI_MODE=local` default); added `POST /api/assistant/nl-draft`, `/nl-confirm`, and `/nl-cancel` (preview-first, explicit human confirmation, idempotency, audit logging, strict refusal of eligibility/denial/merge actions); added optional Web Speech API voice input (editable before submission, no audio retained).
+  - **PR-07 & PR-09 (Proactive Attention Queue & Inventory Intelligence):** Added deterministic `GET /api/attention-queue` with safe dismiss/snooze/restore history (no auto-merge), configurable stock thresholds (`PATCH /api/inventory/{iid}`), and `GET /api/inventory/intelligence` showing On-Hand/Reserved/Available, 30d usage, and estimate-only forecasts gated on `>=3` outbound movements.
+  - **PR-10 & PR-11 (Knowledge Center & Deterministic Reporting):** Added admin-managed `/api/knowledge` SOP library with PII guard and AI citations, plus deterministic `GET /api/reports/summary` (Today, This Week, This Month, This Year, Custom) with incomplete-data notes and Printable/PDF output.
+  - **PR-12 & PR-13 (Accessibility, PostgreSQL & Production Readiness):** Published `docs/ACCESSIBILITY_VALIDATION_REPORT.md`, fixed `PostgresConnection.executemany` for `psycopg` v3, gated starter `knowledge_documents` seed on `SEED_DEMO_DATA`, updated `scripts/grant_runtime_permissions.py`, expanded `qa/test_director_intelligence.py` and `qa/browser_e2e.py`.
+- **Verification & Live Status:**
+  - **Harborlight CI (`50389826147`):** 40/40 steps **PASSED** (Terraform, Docker, `pip-audit`, `bandit`, 353+ pytest tests, Auth/Privacy/MFA/Audit/Backup/Concurrency, Chromium Playwright E2E, PostgreSQL runtime, controlled migration, restricted runtime role, backup role, and SQLite-to-PostgreSQL migration recovery).
+  - **CD - Build & Push to ECR (`50389826145`):** **PASSED** (50s).
+  - **Live ECS (`envior-prod / harborlight-prod`):** `ACTIVE`, `running: 1 / desired: 1`, `PRIMARY rolloutState: COMPLETED` at `https://harborlightpantry.com`.
