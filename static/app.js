@@ -717,4 +717,32 @@ content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>openForm("Adjust Stock",field("delta","Quantity change (+ add, − remove)","number")+field("reason","Reason (e.g., Restock, Spoilage, Count correction)")+field("note","Note","text",true,false),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
 function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}
-window.addEventListener("hashchange",syncViewFromHash);initGlobalSearch();if(location.hash)syncViewFromHash();initAuth();
+function initMobileMenu(){
+const menuButton=document.getElementById("mobile-menu");
+const sidebar=document.getElementById("sidebar");
+const backdrop=document.getElementById("sidebar-backdrop");
+if(!menuButton||!sidebar||menuButton.dataset.bound)return;
+menuButton.dataset.bound="1";
+function setMenu(open){
+sidebar.classList.toggle("is-open",open);
+if(backdrop)backdrop.hidden=!open;
+menuButton.setAttribute("aria-expanded",String(open));
+menuButton.setAttribute("aria-label",open?"Close navigation":"Open navigation");
+}
+menuButton.addEventListener("click",()=>setMenu(!sidebar.classList.contains("is-open")));
+backdrop?.addEventListener("click",()=>setMenu(false));
+document.addEventListener("keydown",event=>{
+if(event.key==="Escape"&&sidebar.classList.contains("is-open")){
+setMenu(false);
+menuButton.focus();
+}
+});
+sidebar.querySelectorAll("nav a").forEach(link=>link.addEventListener("click",()=>{
+setMenu(false);
+if(link.hasAttribute("data-view")){
+sidebar.querySelectorAll("nav a[aria-current]").forEach(a=>a.removeAttribute("aria-current"));
+link.setAttribute("aria-current","page");
+}
+}));
+}
+window.addEventListener("hashchange",syncViewFromHash);initMobileMenu();initGlobalSearch();if(location.hash)syncViewFromHash();initAuth();

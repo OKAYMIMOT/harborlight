@@ -109,7 +109,8 @@ def test_static_index_has_task_based_navigation_and_keyboard_support():
         assert label in html
     assert 'aria-current="page"' in html
     assert 'aria-modal="true"' in html
-    assert 'event.key==="Escape"' in html
+    js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'event.key==="Escape"' in js
     assert 'id="global-search-input"' in html
     assert 'What would you like to do?' in html
 

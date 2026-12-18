@@ -79,33 +79,7 @@
   </div>
   <dialog id="modal" aria-labelledby="modal-title" aria-modal="true"><form method="dialog"><button class="close" aria-label="Close dialog">×</button></form><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="/static/app.js?v=20261218b"></script>
+  <script src="/static/app.js?v=20261218c"></script>
   <script src="/static/pilot_ui.js?v=20261215a"></script>
-  <script>
-    const menuButton=document.getElementById("mobile-menu");
-    const sidebar=document.getElementById("sidebar");
-    const backdrop=document.getElementById("sidebar-backdrop");
-    function setMenu(open){
-      sidebar.classList.toggle("is-open",open);
-      backdrop.hidden=!open;
-      menuButton?.setAttribute("aria-expanded",String(open));
-      menuButton?.setAttribute("aria-label",open?"Close navigation":"Open navigation");
-    }
-    menuButton?.addEventListener("click",()=>setMenu(!sidebar.classList.contains("is-open")));
-    backdrop?.addEventListener("click",()=>setMenu(false));
-    document.addEventListener("keydown",(event)=>{
-      if(event.key==="Escape"&&sidebar?.classList.contains("is-open")){
-        setMenu(false);
-        menuButton?.focus();
-      }
-    });
-    sidebar?.querySelectorAll("nav a").forEach(link=>link.addEventListener("click",()=>{
-      setMenu(false);
-      if(link.hasAttribute("data-view")){
-        sidebar.querySelectorAll("nav a[aria-current]").forEach(a=>a.removeAttribute("aria-current"));
-        link.setAttribute("aria-current","page");
-      }
-    }));
-  </script>
 </body>
 </html>
