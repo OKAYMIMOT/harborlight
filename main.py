@@ -303,7 +303,7 @@ def init():
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
-        if c.execute("SELECT count(*) AS total FROM knowledge_documents").fetchone()["total"]==0:
+        if c.execute("SELECT count(*) AS total FROM knowledge_documents").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             now_ts=stamp()
             c.executemany("INSERT INTO knowledge_documents(slug,title,category,body,status,updated_by,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?)",[
                 ("intake-dignity-guidelines","Household Intake & Dignity Guidelines","Intake","Greet every household warmly. Collect only the minimum information required for pantry service (household name, household size, food need, and optional contact details). Government ID is not required unless explicitly specified by an approved program policy. Staff — never software — make all service decisions.","Published","system",now_ts,now_ts,DEFAULT_ORG_ID),
