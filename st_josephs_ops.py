@@ -1,0 +1,1421 @@
+"""St. Joseph's Food Pantry — Canonical Operations Module (PR-01 through PR-21).
+
+Implements the complete St. Joseph's Food Pantry daily operating system on top of
+Harborlight's canonical SQLite database and security controls without duplicating
+or breaking existing endpoints.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/st-josephs", tags=["st-josephs-pantry"])
+
+# ---------------------------------------------------------------------------
+# PR-01: 8-Role RBAC & Permission Matrix
+# ---------------------------------------------------------------------------
+
+ROLE_ALIASES: Dict[str, str] = {
+    "admin": "director",
+    "staff": "intake_staff",
+    "volunteer": "distribution_volunteer",
+}
+
+ROLE_PERMISSIONS: Dict[str, set[str]] = {
+    "director": {
+        "rbac:manage", "households:read", "households:write", "eligibility:read", "eligibility:write",
+        "visits:write", "neighbor:write", "deliveries:assign", "deliveries:view_all", "deliveries:update",
+        "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
+        "reports:read", "reports:export", "expenses:read", "expenses:write", "contacts:read", "contacts:write",
+        "ai:draft", "home:read",
+    },
+    "intake_staff": {
+        "households:read", "households:write", "eligibility:read", "eligibility:write",
+        "visits:write", "neighbor:write", "deliveries:assign", "reports:read", "contacts:read", "home:read",
+    },
+    "inventory_staff": {
+        "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
+        "contacts:read", "ai:draft", "home:read",
+    },
+    "distribution_volunteer": {
+        "households:read", "visits:write", "neighbor:write", "inventory:read", "packages:write",
+        "ai:draft", "home:read",
+    },
+    "delivery_volunteer": {
+        "deliveries:view_assigned", "deliveries:update", "home:read",
+    },
+    "volunteer_coordinator": {
+        "deliveries:assign", "deliveries:view_all", "deliveries:update", "holidays:write",
+        "contacts:read", "home:read",
+    },
+    "finance_staff": {
+        "expenses:read", "expenses:write", "reports:read", "reports:export",
+        "inventory:read", "contacts:read", "contacts:write", "ai:draft", "home:read",
+    },
+    "partner_auditor": {
+        "reports:read", "home:read",
+    },
+}
+
+ZIP_RE = re.compile(r"^\d{5}(?:-\d{4})?$")
+
+
+def _m():
+    import main as m
+    return m
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _org_id(request: Request) -> int:
+    m = _m()
+    org = m._current_org_id.get()
+    return int(org) if org is not None else int(m.DEFAULT_ORG_ID)
+
+
+def _actor(request: Request) -> str:
+    u = getattr(request.state, "user", None)
+    if isinstance(u, dict) and u.get("email"):
+        return str(u["email"])
+    return request.headers.get("X-Actor", "director@stjosephs.local")
+
+
+def _resolve_role(request: Request) -> str:
+    header_role = request.headers.get("X-StJosephs-Role", "").strip().lower()
+    if header_role:
+        return ROLE_ALIASES.get(header_role, header_role)
+    u = getattr(request.state, "user", None)
+    if isinstance(u, dict) and u.get("role"):
+        r = str(u["role"]).strip().lower()
+        return ROLE_ALIASES.get(r, r)
+    m = _m()
+    if m.AUTH_DISABLED:
+        return "director"
+    return ""
+
+
+def _require_permission(request: Request, permission: str) -> str:
+    role = _resolve_role(request)
+    if not role or role not in ROLE_PERMISSIONS:
+        raise HTTPException(403, f"Unauthorized role for permission '{permission}'.")
+    if permission not in ROLE_PERMISSIONS[role]:
+        raise HTTPException(403, f"Role '{role}' is not permitted to perform '{permission}'.")
+    return role
+
+
+def _audit(conn, org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: str = "") -> None:
+    conn.execute(
+        """
+        INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (org_id, actor, action, target_type, str(target_id), detail, _now_iso()),
+    )
+
+
+def ensure_st_josephs_tables() -> None:
+    """Create canonical St. Joseph's Food Pantry tables safely (idempotent)."""
+    m = _m()
+    with m.connect() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS sj_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                detail TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_role_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                user_email TEXT NOT NULL,
+                role TEXT NOT NULL,
+                assigned_by TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(org_id, user_email)
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_households (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                primary_contact TEXT NOT NULL,
+                county TEXT NOT NULL,
+                zip_code TEXT NOT NULL,
+                contact_info TEXT DEFAULT '',
+                household_size INTEGER NOT NULL DEFAULT 1,
+                intake_date TEXT NOT NULL,
+                eligibility_status TEXT NOT NULL DEFAULT 'awaiting_review',
+                notes TEXT DEFAULT '',
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_visits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                household_id INTEGER NOT NULL,
+                visit_date TEXT NOT NULL,
+                individuals_served INTEGER NOT NULL,
+                package_type TEXT NOT NULL DEFAULT 'Standard Household Bag',
+                package_quantity INTEGER NOT NULL DEFAULT 1,
+                service_method TEXT NOT NULL DEFAULT 'in_person',
+                representative_name TEXT DEFAULT '',
+                holiday_event_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'completed',
+                recorded_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_eligibility_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                household_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'awaiting_review',
+                income_details TEXT DEFAULT '',
+                document_ref TEXT DEFAULT '',
+                reviewer TEXT NOT NULL,
+                review_date TEXT NOT NULL,
+                renewal_date TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_neighbor_authorizations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                household_id INTEGER NOT NULL,
+                representative_name TEXT NOT NULL,
+                authorization_details TEXT DEFAULT '',
+                expires_on TEXT DEFAULT '',
+                verified_by TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_deliveries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                household_id INTEGER NOT NULL,
+                delivery_address TEXT NOT NULL,
+                delivery_instructions TEXT DEFAULT '',
+                assigned_volunteer TEXT DEFAULT '',
+                package_type TEXT NOT NULL DEFAULT 'Standard Household Bag',
+                package_quantity INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'waiting_for_assignment',
+                issue_note TEXT DEFAULT '',
+                visit_id INTEGER,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_inventory_lots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                source_type TEXT NOT NULL,
+                donor_or_vendor TEXT NOT NULL,
+                item_name TEXT NOT NULL,
+                category TEXT DEFAULT 'General',
+                quantity REAL NOT NULL,
+                available_quantity REAL NOT NULL,
+                unit TEXT NOT NULL DEFAULT 'units',
+                lot_number TEXT DEFAULT '',
+                storage_location TEXT DEFAULT 'Main Pantry',
+                best_by_date TEXT DEFAULT '',
+                sell_by_date TEXT DEFAULT '',
+                use_by_date TEXT DEFAULT '',
+                received_date TEXT NOT NULL,
+                inspection_status TEXT NOT NULL DEFAULT 'accepted',
+                idempotency_key TEXT,
+                recorded_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_sj_inv_idem
+            ON sj_inventory_lots(org_id, idempotency_key)
+            WHERE idempotency_key IS NOT NULL AND idempotency_key != '';
+
+            CREATE TABLE IF NOT EXISTS sj_inventory_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                lot_id INTEGER NOT NULL,
+                delta REAL NOT NULL,
+                reason TEXT NOT NULL,
+                destination TEXT DEFAULT '',
+                actor TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_package_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                UNIQUE(org_id, name)
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_package_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                package_type TEXT NOT NULL,
+                prepared_qty INTEGER NOT NULL,
+                distributed_qty INTEGER NOT NULL DEFAULT 0,
+                remaining_qty INTEGER NOT NULL,
+                prepared_date TEXT NOT NULL,
+                prepared_by TEXT NOT NULL,
+                holiday_event_id INTEGER,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_pantry_needs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                item_name TEXT NOT NULL,
+                target_quantity REAL NOT NULL,
+                priority TEXT NOT NULL DEFAULT 'medium',
+                updated_by TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(org_id, item_name)
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_holiday_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                template_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                event_date TEXT NOT NULL,
+                package_type TEXT NOT NULL,
+                planned_packages INTEGER NOT NULL,
+                prepared_packages INTEGER NOT NULL DEFAULT 0,
+                distributed_packages INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'planned',
+                closed_at TEXT DEFAULT '',
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                purchase_date TEXT NOT NULL,
+                vendor TEXT NOT NULL,
+                amount REAL NOT NULL,
+                category TEXT NOT NULL,
+                purpose TEXT DEFAULT '',
+                funding_source TEXT DEFAULT '',
+                receipt_ref TEXT DEFAULT '',
+                inventory_lot_id INTEGER,
+                review_status TEXT NOT NULL DEFAULT 'recorded',
+                recorded_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_contacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                organization_name TEXT NOT NULL,
+                contact_name TEXT NOT NULL,
+                role TEXT DEFAULT '',
+                email TEXT DEFAULT '',
+                phone TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                website TEXT DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'partner',
+                preferred_contact TEXT DEFAULT 'email',
+                notes TEXT DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_partner_exports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                partner_name TEXT NOT NULL,
+                period_start TEXT NOT NULL,
+                period_end TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                missing_fields_json TEXT NOT NULL,
+                partner_certified INTEGER NOT NULL DEFAULT 0,
+                exported_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+
+# ---------------------------------------------------------------------------
+# Request Schemas
+# ---------------------------------------------------------------------------
+
+class RoleAssignRequest(BaseModel):
+    user_email: str
+    role: str
+
+
+class HouseholdCreateRequest(BaseModel):
+    primary_contact: str
+    county: str
+    zip_code: str
+    contact_info: str = ""
+    household_size: int = Field(default=1, ge=1)
+    intake_date: Optional[str] = None
+    notes: str = ""
+
+
+class HouseholdUpdateRequest(BaseModel):
+    household_size: Optional[int] = Field(default=None, ge=1)
+    county: Optional[str] = None
+    zip_code: Optional[str] = None
+    contact_info: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class VisitCreateRequest(BaseModel):
+    household_id: int
+    visit_date: Optional[str] = None
+    individuals_served: Optional[int] = Field(default=None, ge=1)
+    package_type: str = "Standard Household Bag"
+    package_quantity: int = Field(default=1, ge=1)
+    service_method: str = "in_person"
+    holiday_event_id: Optional[int] = None
+
+
+class EligibilityReviewRequest(BaseModel):
+    household_id: int
+    status: str = "awaiting_review"
+    income_details: str = ""
+    document_ref: str = ""
+    renewal_date: str = ""
+    notes: str = ""
+    ai_decided: bool = False
+
+
+class NeighborAuthRequest(BaseModel):
+    household_id: int
+    representative_name: str
+    authorization_details: str = ""
+    expires_on: str = ""
+
+
+class NeighborPickupRequest(BaseModel):
+    authorization_id: int
+    package_type: str = "Standard Household Bag"
+    package_quantity: int = Field(default=1, ge=1)
+    visit_date: Optional[str] = None
+
+
+class DeliveryCreateRequest(BaseModel):
+    household_id: int
+    delivery_address: str
+    delivery_instructions: str = ""
+    assigned_volunteer: str = ""
+    package_type: str = "Standard Household Bag"
+    package_quantity: int = Field(default=1, ge=1)
+
+
+class DeliveryStatusUpdateRequest(BaseModel):
+    status: str
+    assigned_volunteer: Optional[str] = None
+    issue_note: str = ""
+
+
+class InventoryReceiveRequest(BaseModel):
+    source_type: str = "donated"
+    donor_or_vendor: str
+    item_name: str
+    category: str = "General"
+    quantity: float = Field(gt=0)
+    unit: str = "units"
+    lot_number: str = ""
+    storage_location: str = "Main Pantry"
+    best_by_date: str = ""
+    sell_by_date: str = ""
+    use_by_date: str = ""
+    received_date: Optional[str] = None
+    inspection_status: str = "accepted"
+    idempotency_key: Optional[str] = None
+
+
+class InventoryAllocateRequest(BaseModel):
+    lot_id: int
+    quantity: float = Field(gt=0)
+    destination: str = "general_household_bags"
+
+
+class PackageTemplateRequest(BaseModel):
+    name: str
+    description: str = ""
+
+
+class PackageBatchRequest(BaseModel):
+    package_type: str = "Standard Household Bag"
+    prepared_qty: int = Field(ge=1)
+    prepared_date: Optional[str] = None
+    holiday_event_id: Optional[int] = None
+
+
+class PantryNeedRequest(BaseModel):
+    item_name: str
+    target_quantity: float = Field(ge=0)
+    priority: str = "medium"
+
+
+class HolidayEventRequest(BaseModel):
+    template_type: str  # easter, thanksgiving, christmas
+    name: str
+    event_date: str
+    package_type: str
+    planned_packages: int = Field(ge=1)
+
+
+class ExpenseCreateRequest(BaseModel):
+    purchase_date: Optional[str] = None
+    vendor: str
+    amount: float = Field(gt=0)
+    category: str
+    purpose: str = ""
+    funding_source: str = ""
+    receipt_ref: str = ""
+    inventory_lot_id: Optional[int] = None
+
+
+class ContactCreateRequest(BaseModel):
+    organization_name: str
+    contact_name: str
+    role: str = ""
+    email: str = ""
+    phone: str = ""
+    address: str = ""
+    website: str = ""
+    category: str = "partner"
+    preferred_contact: str = "email"
+    notes: str = ""
+
+
+class PartnerExportRequest(BaseModel):
+    partner_name: str = "Feeding America Partner"
+    period_start: str
+    period_end: str
+
+
+class AiDraftRequest(BaseModel):
+    image_ref: str
+    hint: str = ""
+
+
+# ---------------------------------------------------------------------------
+# PR-01 Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/rbac/matrix")
+def get_rbac_matrix(request: Request):
+    role = _require_permission(request, "home:read")
+    return {
+        "current_role": role,
+        "roles": {k: sorted(v) for k, v in ROLE_PERMISSIONS.items()},
+    }
+
+
+@router.post("/rbac/assign")
+def assign_role(payload: RoleAssignRequest, request: Request):
+    _require_permission(request, "rbac:manage")
+    if payload.role not in ROLE_PERMISSIONS:
+        raise HTTPException(400, f"Unknown role '{payload.role}'.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        c.execute(
+            """
+            INSERT INTO sj_role_assignments (org_id, user_email, role, assigned_by, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(org_id, user_email) DO UPDATE SET role=excluded.role, assigned_by=excluded.assigned_by, updated_at=excluded.updated_at
+            """,
+            (org_id, payload.user_email.strip().lower(), payload.role, actor, _now_iso()),
+        )
+        _audit(c, org_id, actor, "role_assign", "user", payload.user_email, f"role={payload.role}")
+    return {"status": "assigned", "user_email": payload.user_email, "role": payload.role}
+
+
+# ---------------------------------------------------------------------------
+# PR-02, PR-03, PR-04 Endpoints: Households, Repeat Search, Visits
+# ---------------------------------------------------------------------------
+
+@router.post("/households")
+def create_household(payload: HouseholdCreateRequest, request: Request):
+    _require_permission(request, "households:write")
+    zip_clean = payload.zip_code.strip()
+    if not ZIP_RE.match(zip_clean):
+        raise HTTPException(422, "Invalid ZIP code format. Expected 5-digit or ZIP+4.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    intake_dt = payload.intake_date or date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        dup_rows = c.execute(
+            "SELECT id, primary_contact, zip_code FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
+            (org_id, payload.primary_contact.strip()),
+        ).fetchall()
+        cur = c.execute(
+            """
+            INSERT INTO sj_households
+            (org_id, primary_contact, county, zip_code, contact_info, household_size, intake_date, notes, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id,
+                payload.primary_contact.strip(),
+                payload.county.strip(),
+                zip_clean,
+                payload.contact_info.strip(),
+                payload.household_size,
+                intake_dt,
+                payload.notes.strip(),
+                actor,
+                now,
+                now,
+            ),
+        )
+        hh_id = cur.lastrowid
+        _audit(c, org_id, actor, "household_create", "household", hh_id, f"zip={zip_clean}")
+    return {
+        "id": hh_id,
+        "primary_contact": payload.primary_contact.strip(),
+        "county": payload.county.strip(),
+        "zip_code": zip_clean,
+        "household_size": payload.household_size,
+        "possible_duplicates": [dict(r) for r in dup_rows],
+        "auto_merged": False,
+    }
+
+
+@router.get("/households/search")
+def search_households(request: Request, q: str = Query(default="")):
+    _require_permission(request, "households:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    like = f"%{q.strip()}%"
+    with m.connect() as c:
+        rows = c.execute(
+            """
+            SELECT id, primary_contact, county, zip_code, household_size, intake_date, eligibility_status
+            FROM sj_households
+            WHERE org_id=? AND (primary_contact LIKE ? OR zip_code LIKE ? OR county LIKE ?)
+            ORDER BY id DESC LIMIT 50
+            """,
+            (org_id, like, like, like),
+        ).fetchall()
+    return {"households": [dict(r) for r in rows]}
+
+
+@router.patch("/households/{household_id}")
+def update_household(household_id: int, payload: HouseholdUpdateRequest, request: Request):
+    _require_permission(request, "households:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (household_id, org_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Household not found.")
+        zip_clean = payload.zip_code.strip() if payload.zip_code is not None else row["zip_code"]
+        if not ZIP_RE.match(zip_clean):
+            raise HTTPException(422, "Invalid ZIP code format.")
+        c.execute(
+            """
+            UPDATE sj_households
+            SET household_size=?, county=?, zip_code=?, contact_info=?, notes=?, updated_at=?
+            WHERE id=? AND org_id=?
+            """,
+            (
+                payload.household_size if payload.household_size is not None else row["household_size"],
+                payload.county if payload.county is not None else row["county"],
+                zip_clean,
+                payload.contact_info if payload.contact_info is not None else row["contact_info"],
+                payload.notes if payload.notes is not None else row["notes"],
+                _now_iso(),
+                household_id,
+                org_id,
+            ),
+        )
+        updated = c.execute("SELECT * FROM sj_households WHERE id=?", (household_id,)).fetchone()
+    return dict(updated)
+
+
+@router.post("/visits")
+def create_visit(payload: VisitCreateRequest, request: Request):
+    _require_permission(request, "visits:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        hh = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        individuals = payload.individuals_served if payload.individuals_served is not None else int(hh["household_size"])
+        vdate = payload.visit_date or date.today().isoformat()
+        cur = c.execute(
+            """
+            INSERT INTO sj_visits
+            (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, holiday_event_id, status, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?)
+            """,
+            (
+                org_id,
+                payload.household_id,
+                vdate,
+                individuals,
+                payload.package_type,
+                payload.package_quantity,
+                payload.service_method,
+                payload.holiday_event_id,
+                actor,
+                _now_iso(),
+            ),
+        )
+        visit_id = cur.lastrowid
+    return {
+        "id": visit_id,
+        "household_id": payload.household_id,
+        "visit_date": vdate,
+        "individuals_served": individuals,
+        "package_type": payload.package_type,
+        "package_quantity": payload.package_quantity,
+        "service_method": payload.service_method,
+    }
+
+
+@router.get("/households/{household_id}/history")
+def household_history(household_id: int, request: Request):
+    _require_permission(request, "households:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        hh = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (household_id, org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        visits = c.execute(
+            "SELECT * FROM sj_visits WHERE household_id=? AND org_id=? ORDER BY id DESC",
+            (household_id, org_id),
+        ).fetchall()
+    return {"household": dict(hh), "visits": [dict(v) for v in visits]}
+
+
+# ---------------------------------------------------------------------------
+# PR-05: Eligibility & Income Verification
+# ---------------------------------------------------------------------------
+
+VALID_ELIGIBILITY_STATUSES = {
+    "awaiting_review", "approved", "not_approved", "additional_info_required", "renewal_required"
+}
+
+
+@router.post("/eligibility")
+def record_eligibility(payload: EligibilityReviewRequest, request: Request):
+    _require_permission(request, "eligibility:write")
+    if payload.ai_decided:
+        raise HTTPException(400, "AI must never make final eligibility decisions.")
+    if payload.status not in VALID_ELIGIBILITY_STATUSES:
+        raise HTTPException(422, f"Invalid eligibility status '{payload.status}'.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    today = date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        cur = c.execute(
+            """
+            INSERT INTO sj_eligibility_reviews
+            (org_id, household_id, status, income_details, document_ref, reviewer, review_date, renewal_date, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id, payload.household_id, payload.status, payload.income_details,
+                payload.document_ref, actor, today, payload.renewal_date, payload.notes, _now_iso(),
+            ),
+        )
+        c.execute(
+            "UPDATE sj_households SET eligibility_status=?, updated_at=? WHERE id=? AND org_id=?",
+            (payload.status, _now_iso(), payload.household_id, org_id),
+        )
+        _audit(c, org_id, actor, "eligibility_review", "household", payload.household_id, f"status={payload.status}")
+    return {"id": cur.lastrowid, "household_id": payload.household_id, "status": payload.status, "reviewer": actor, "review_date": today}
+
+
+@router.get("/eligibility/{household_id}")
+def get_eligibility(household_id: int, request: Request):
+    _require_permission(request, "eligibility:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        rows = c.execute(
+            "SELECT * FROM sj_eligibility_reviews WHERE household_id=? AND org_id=? ORDER BY id DESC",
+            (household_id, org_id),
+        ).fetchall()
+    return {"reviews": [dict(r) for r in rows]}
+
+
+# ---------------------------------------------------------------------------
+# PR-06: Authorized Neighbor Pickup
+# ---------------------------------------------------------------------------
+
+@router.post("/neighbor-authorizations")
+def create_neighbor_auth(payload: NeighborAuthRequest, request: Request):
+    _require_permission(request, "neighbor:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        cur = c.execute(
+            """
+            INSERT INTO sj_neighbor_authorizations
+            (org_id, household_id, representative_name, authorization_details, expires_on, verified_by, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (org_id, payload.household_id, payload.representative_name.strip(), payload.authorization_details, payload.expires_on, actor, _now_iso()),
+        )
+    return {"id": cur.lastrowid, "household_id": payload.household_id, "representative_name": payload.representative_name.strip()}
+
+
+@router.post("/neighbor-pickups")
+def record_neighbor_pickup(payload: NeighborPickupRequest, request: Request):
+    _require_permission(request, "neighbor:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    today = date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        auth = c.execute(
+            "SELECT * FROM sj_neighbor_authorizations WHERE id=? AND org_id=? AND active=1",
+            (payload.authorization_id, org_id),
+        ).fetchone()
+        if not auth:
+            raise HTTPException(404, "Active neighbor authorization not found.")
+        if auth["expires_on"] and auth["expires_on"] < today:
+            raise HTTPException(409, "Neighbor pickup authorization has expired.")
+        hh = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (auth["household_id"], org_id)).fetchone()
+        vdate = payload.visit_date or today
+        # Representative is NOT counted as a recipient — only household_size is recorded.
+        cur = c.execute(
+            """
+            INSERT INTO sj_visits
+            (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, representative_name, status, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'neighbor_pickup', ?, 'completed', ?, ?)
+            """,
+            (
+                org_id, auth["household_id"], vdate, int(hh["household_size"]),
+                payload.package_type, payload.package_quantity, auth["representative_name"], actor, _now_iso(),
+            ),
+        )
+    return {
+        "visit_id": cur.lastrowid,
+        "household_id": auth["household_id"],
+        "representative_name": auth["representative_name"],
+        "individuals_served": int(hh["household_size"]),
+        "representative_counted_as_recipient": False,
+    }
+
+
+# ---------------------------------------------------------------------------
+# PR-07: Volunteer Delivery Management
+# ---------------------------------------------------------------------------
+
+VALID_DELIVERY_STATUSES = {
+    "waiting_for_assignment", "assigned", "out_for_delivery", "delivered", "unsuccessful", "returned"
+}
+
+
+@router.post("/deliveries")
+def create_delivery(payload: DeliveryCreateRequest, request: Request):
+    _require_permission(request, "deliveries:assign")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    status = "assigned" if payload.assigned_volunteer.strip() else "waiting_for_assignment"
+    m = _m()
+    with m.connect() as c:
+        hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        cur = c.execute(
+            """
+            INSERT INTO sj_deliveries
+            (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id, payload.household_id, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
+                payload.assigned_volunteer.strip(), payload.package_type, payload.package_quantity, status, actor, now, now,
+            ),
+        )
+    return {"id": cur.lastrowid, "status": status, "assigned_volunteer": payload.assigned_volunteer.strip()}
+
+
+@router.get("/deliveries")
+def list_deliveries(request: Request):
+    role = _resolve_role(request)
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        if role in ROLE_PERMISSIONS and "deliveries:view_all" in ROLE_PERMISSIONS[role]:
+            rows = c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()
+        elif role in ROLE_PERMISSIONS and "deliveries:view_assigned" in ROLE_PERMISSIONS[role]:
+            rows = c.execute(
+                "SELECT * FROM sj_deliveries WHERE org_id=? AND lower(assigned_volunteer)=lower(?) ORDER BY id DESC",
+                (org_id, actor),
+            ).fetchall()
+        else:
+            raise HTTPException(403, "Not permitted to view deliveries.")
+    return {"deliveries": [dict(r) for r in rows]}
+
+
+@router.patch("/deliveries/{delivery_id}/status")
+def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateRequest, request: Request):
+    _require_permission(request, "deliveries:update")
+    if payload.status not in VALID_DELIVERY_STATUSES:
+        raise HTTPException(422, f"Invalid delivery status '{payload.status}'.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+        if not d:
+            raise HTTPException(404, "Delivery not found.")
+        visit_id = d["visit_id"]
+        if payload.status == "delivered" and not visit_id:
+            hh = c.execute("SELECT household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
+            cur = c.execute(
+                """
+                INSERT INTO sj_visits
+                (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?)
+                """,
+                (org_id, d["household_id"], date.today().isoformat(), int(hh["household_size"]), d["package_type"], d["package_quantity"], actor, _now_iso()),
+            )
+            visit_id = cur.lastrowid
+        volunteer = payload.assigned_volunteer if payload.assigned_volunteer is not None else d["assigned_volunteer"]
+        c.execute(
+            "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
+            (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),
+        )
+    return {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "courier_counted_as_recipient": False}
+
+
+# ---------------------------------------------------------------------------
+# PR-08, PR-09, PR-10: Unified Donation & Purchase Inventory + Food Safety
+# ---------------------------------------------------------------------------
+
+@router.post("/inventory/receive")
+def receive_inventory(payload: InventoryReceiveRequest, request: Request):
+    _require_permission(request, "inventory:write")
+    if payload.source_type not in ("donated", "purchased", "other"):
+        raise HTTPException(422, "source_type must be donated, purchased, or other.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    rdate = payload.received_date or date.today().isoformat()
+    avail = payload.quantity if payload.inspection_status == "accepted" else 0.0
+    m = _m()
+    with m.connect() as c:
+        if payload.idempotency_key:
+            existing = c.execute(
+                "SELECT * FROM sj_inventory_lots WHERE org_id=? AND idempotency_key=?",
+                (org_id, payload.idempotency_key),
+            ).fetchone()
+            if existing:
+                return dict(existing)
+        cur = c.execute(
+            """
+            INSERT INTO sj_inventory_lots
+            (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity, unit, lot_number,
+             storage_location, best_by_date, sell_by_date, use_by_date, received_date, inspection_status, idempotency_key, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id, payload.source_type, payload.donor_or_vendor.strip(), payload.item_name.strip(), payload.category,
+                payload.quantity, avail, payload.unit, payload.lot_number, payload.storage_location,
+                payload.best_by_date, payload.sell_by_date, payload.use_by_date, rdate,
+                payload.inspection_status, payload.idempotency_key, actor, _now_iso(),
+            ),
+        )
+        lot_id = cur.lastrowid
+        c.execute(
+            "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (org_id, lot_id, payload.quantity, f"receive_{payload.source_type}", payload.storage_location, actor, _now_iso()),
+        )
+    return {"id": lot_id, "item_name": payload.item_name.strip(), "available_quantity": avail, "inspection_status": payload.inspection_status}
+
+
+@router.get("/inventory/lots")
+def list_inventory_lots(request: Request, filter: str = Query(default="all")):
+    _require_permission(request, "inventory:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    today = date.today().isoformat()
+    soon = (date.today() + timedelta(days=7)).isoformat()
+    m = _m()
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_inventory_lots WHERE org_id=? ORDER BY COALESCE(NULLIF(use_by_date,''), NULLIF(best_by_date,''), '9999-12-31') ASC", (org_id,)).fetchall()]
+
+    def _is_expired(r: Dict[str, Any]) -> bool:
+        return bool(r["use_by_date"] and r["use_by_date"] < today)
+
+    if filter == "expired":
+        rows = [r for r in rows if _is_expired(r)]
+    elif filter == "expiring_soon":
+        rows = [r for r in rows if r["use_by_date"] and today <= r["use_by_date"] <= soon]
+    elif filter == "missing_date":
+        rows = [r for r in rows if not r["use_by_date"] and not r["best_by_date"] and not r["sell_by_date"]]
+    elif filter == "quarantined":
+        rows = [r for r in rows if r["inspection_status"] == "quarantined"]
+    elif filter == "recalled":
+        rows = [r for r in rows if r["inspection_status"] == "recalled"]
+    elif filter == "available":
+        rows = [r for r in rows if r["inspection_status"] == "accepted" and not _is_expired(r) and r["available_quantity"] > 0]
+    return {"lots": rows}
+
+
+@router.post("/inventory/allocate")
+def allocate_inventory(payload: InventoryAllocateRequest, request: Request):
+    _require_permission(request, "inventory:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    today = date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        lot = c.execute("SELECT * FROM sj_inventory_lots WHERE id=? AND org_id=?", (payload.lot_id, org_id)).fetchone()
+        if not lot:
+            raise HTTPException(404, "Inventory lot not found.")
+        if lot["inspection_status"] in ("quarantined", "recalled", "rejected", "pending"):
+            raise HTTPException(409, f"Lot {payload.lot_id} is blocked from distribution (status={lot['inspection_status']}).")
+        if lot["use_by_date"] and lot["use_by_date"] < today:
+            raise HTTPException(409, f"Lot {payload.lot_id} is expired (use_by_date={lot['use_by_date']}) and blocked from distribution.")
+        if float(lot["available_quantity"]) < payload.quantity:
+            raise HTTPException(409, "Insufficient available stock in lot.")
+        new_avail = float(lot["available_quantity"]) - payload.quantity
+        c.execute("UPDATE sj_inventory_lots SET available_quantity=? WHERE id=?", (new_avail, payload.lot_id))
+        c.execute(
+            "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, 'allocate', ?, ?, ?)",
+            (org_id, payload.lot_id, -payload.quantity, payload.destination, actor, _now_iso()),
+        )
+    return {"lot_id": payload.lot_id, "allocated": payload.quantity, "remaining_available": new_avail}
+
+
+# ---------------------------------------------------------------------------
+# PR-11 & PR-12: General Household Bags & Pantry Needs List
+# ---------------------------------------------------------------------------
+
+@router.post("/package-templates")
+def create_package_template(payload: PackageTemplateRequest, request: Request):
+    _require_permission(request, "packages:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO sj_package_templates (org_id, name, description, created_at) VALUES (?, ?, ?, ?)",
+            (org_id, payload.name.strip(), payload.description.strip(), _now_iso()),
+        )
+    return {"name": payload.name.strip(), "description": payload.description.strip()}
+
+
+@router.post("/package-batches")
+def create_package_batch(payload: PackageBatchRequest, request: Request):
+    _require_permission(request, "packages:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    pdate = payload.prepared_date or date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_package_batches
+            (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, holiday_event_id, created_at)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
+            """,
+            (org_id, payload.package_type, payload.prepared_qty, payload.prepared_qty, pdate, actor, payload.holiday_event_id, _now_iso()),
+        )
+        if payload.holiday_event_id:
+            c.execute(
+                "UPDATE sj_holiday_events SET prepared_packages = prepared_packages + ? WHERE id=? AND org_id=?",
+                (payload.prepared_qty, payload.holiday_event_id, org_id),
+            )
+    return {"id": cur.lastrowid, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
+
+
+@router.post("/needs")
+def upsert_pantry_need(payload: PantryNeedRequest, request: Request):
+    _require_permission(request, "needs:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        c.execute(
+            """
+            INSERT INTO sj_pantry_needs (org_id, item_name, target_quantity, priority, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(org_id, item_name) DO UPDATE SET target_quantity=excluded.target_quantity, priority=excluded.priority, updated_by=excluded.updated_by, updated_at=excluded.updated_at
+            """,
+            (org_id, payload.item_name.strip(), payload.target_quantity, payload.priority, actor, _now_iso()),
+        )
+    return {"item_name": payload.item_name.strip(), "target_quantity": payload.target_quantity, "priority": payload.priority}
+
+
+@router.get("/needs")
+def get_pantry_needs(request: Request):
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    today = date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        needs = c.execute("SELECT * FROM sj_pantry_needs WHERE org_id=? ORDER BY item_name ASC", (org_id,)).fetchall()
+        items = []
+        for n in needs:
+            avail_row = c.execute(
+                """
+                SELECT COALESCE(SUM(available_quantity), 0) AS avail
+                FROM sj_inventory_lots
+                WHERE org_id=? AND lower(item_name)=lower(?)
+                  AND inspection_status='accepted'
+                  AND (use_by_date='' OR use_by_date >= ?)
+                """,
+                (org_id, n["item_name"], today),
+            ).fetchone()
+            avail = float(avail_row["avail"])
+            shortage = max(0.0, float(n["target_quantity"]) - avail)
+            items.append({
+                "item_name": n["item_name"],
+                "available_quantity": avail,
+                "target_quantity": float(n["target_quantity"]),
+                "shortage": shortage,
+                "priority": n["priority"],
+                "last_updated": n["updated_at"],
+            })
+    return {"needs": items, "contains_household_pii": False}
+
+
+# ---------------------------------------------------------------------------
+# PR-13: Holiday Distributions
+# ---------------------------------------------------------------------------
+
+@router.post("/holidays")
+def create_holiday_event(payload: HolidayEventRequest, request: Request):
+    _require_permission(request, "holidays:write")
+    if payload.template_type not in ("easter", "thanksgiving", "christmas"):
+        raise HTTPException(422, "template_type must be easter, thanksgiving, or christmas.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_holiday_events
+            (org_id, template_type, name, event_date, package_type, planned_packages, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (org_id, payload.template_type, payload.name.strip(), payload.event_date, payload.package_type, payload.planned_packages, actor, _now_iso()),
+        )
+    return {"id": cur.lastrowid, "template_type": payload.template_type, "status": "planned"}
+
+
+@router.post("/holidays/{event_id}/closeout")
+def closeout_holiday_event(event_id: int, request: Request):
+    _require_permission(request, "holidays:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        ev = c.execute("SELECT * FROM sj_holiday_events WHERE id=? AND org_id=?", (event_id, org_id)).fetchone()
+        if not ev:
+            raise HTTPException(404, "Holiday event not found.")
+        stats = c.execute(
+            """
+            SELECT COUNT(DISTINCT household_id) AS hh, COUNT(*) AS visits,
+                   COALESCE(SUM(individuals_served), 0) AS inds, COALESCE(SUM(package_quantity), 0) AS pkgs
+            FROM sj_visits WHERE org_id=? AND holiday_event_id=?
+            """,
+            (org_id, event_id),
+        ).fetchone()
+        if ev["status"] != "closed":
+            c.execute(
+                "UPDATE sj_holiday_events SET distributed_packages=?, status='closed', closed_at=? WHERE id=?",
+                (int(stats["pkgs"]), _now_iso(), event_id),
+            )
+    return {
+        "event_id": event_id,
+        "status": "closed",
+        "households_served": int(stats["hh"]),
+        "individuals_served": int(stats["inds"]),
+        "packages_distributed": int(stats["pkgs"]),
+        "idempotent": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# PR-14 & PR-15: Reconciled Reports & Partner Reporting
+# ---------------------------------------------------------------------------
+
+@router.get("/reports/summary")
+def get_reconciled_summary(request: Request):
+    _require_permission(request, "reports:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        v = c.execute(
+            """
+            SELECT COUNT(DISTINCT household_id) AS unique_households,
+                   COUNT(*) AS total_visits,
+                   COALESCE(SUM(individuals_served), 0) AS total_individuals_served,
+                   COALESCE(SUM(package_quantity), 0) AS total_packages_distributed
+            FROM sj_visits WHERE org_id=?
+            """,
+            (org_id,),
+        ).fetchone()
+        inv = c.execute(
+            """
+            SELECT COALESCE(SUM(CASE WHEN source_type='donated' THEN quantity ELSE 0 END), 0) AS donated_qty,
+                   COALESCE(SUM(CASE WHEN source_type='purchased' THEN quantity ELSE 0 END), 0) AS purchased_qty,
+                   COALESCE(SUM(available_quantity), 0) AS current_available_qty
+            FROM sj_inventory_lots WHERE org_id=?
+            """,
+            (org_id,),
+        ).fetchone()
+    return {
+        "households": {
+            "unique_households": int(v["unique_households"]),
+            "total_visits": int(v["total_visits"]),
+            "total_individuals_served": int(v["total_individuals_served"]),
+            "total_packages_distributed": int(v["total_packages_distributed"]),
+        },
+        "inventory": {
+            "donated_qty": float(inv["donated_qty"]),
+            "purchased_qty": float(inv["purchased_qty"]),
+            "current_available_qty": float(inv["current_available_qty"]),
+        },
+    }
+
+
+@router.post("/reports/partner-export")
+def create_partner_export(payload: PartnerExportRequest, request: Request):
+    _require_permission(request, "reports:export")
+    summary = get_reconciled_summary(request)
+    missing: List[str] = []
+    if summary["households"]["total_visits"] == 0:
+        missing.append("no_visits_in_period")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_partner_exports
+            (org_id, partner_name, period_start, period_end, payload_json, missing_fields_json, partner_certified, exported_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (org_id, payload.partner_name, payload.period_start, payload.period_end, json.dumps(summary), json.dumps(missing), actor, _now_iso()),
+        )
+    return {
+        "export_id": cur.lastrowid,
+        "partner_name": payload.partner_name,
+        "partner_certified": False,
+        "missing_fields": missing,
+        "summary": summary,
+    }
+
+
+# ---------------------------------------------------------------------------
+# PR-16 & PR-17: Expenses & Central Organization Contact Directory
+# ---------------------------------------------------------------------------
+
+@router.post("/expenses")
+def create_expense(payload: ExpenseCreateRequest, request: Request):
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    pdate = payload.purchase_date or date.today().isoformat()
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_expenses
+            (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, inventory_lot_id, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
+                payload.purpose, payload.funding_source, payload.receipt_ref, payload.inventory_lot_id, actor, _now_iso(),
+            ),
+        )
+    return {"id": cur.lastrowid, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip()}
+
+
+@router.get("/expenses/summary")
+def expenses_summary(request: Request):
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        total = c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"]
+        by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
+    return {"total_spending": float(total), "by_category": [dict(r) for r in by_cat]}
+
+
+@router.post("/contacts")
+def create_contact(payload: ContactCreateRequest, request: Request):
+    _require_permission(request, "contacts:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_contacts
+            (org_id, organization_name, contact_name, role, email, phone, address, website, category, preferred_contact, notes, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (
+                org_id, payload.organization_name.strip(), payload.contact_name.strip(), payload.role,
+                payload.email, payload.phone, payload.address, payload.website, payload.category,
+                payload.preferred_contact, payload.notes, _now_iso(),
+            ),
+        )
+    return {"id": cur.lastrowid, "organization_name": payload.organization_name.strip(), "active": True}
+
+
+@router.get("/contacts")
+def list_contacts(request: Request, q: str = Query(default="")):
+    _require_permission(request, "contacts:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    like = f"%{q.strip()}%"
+    m = _m()
+    with m.connect() as c:
+        rows = c.execute(
+            "SELECT * FROM sj_contacts WHERE org_id=? AND active=1 AND (organization_name LIKE ? OR contact_name LIKE ?) ORDER BY organization_name ASC",
+            (org_id, like, like),
+        ).fetchall()
+    return {"contacts": [dict(r) for r in rows]}
+
+
+# ---------------------------------------------------------------------------
+# PR-18, PR-19, PR-20: MovingOn-Style Camera & AI Drafts (Human-Controlled)
+# ---------------------------------------------------------------------------
+
+@router.post("/ai/food-photo-draft")
+def ai_food_photo_draft(payload: AiDraftRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    return {
+        "draft": True,
+        "auto_committed": False,
+        "requires_human_confirmation": True,
+        "suggested_item": payload.hint or "Unverified Food Item",
+        "suggested_quantity": None,
+        "visible_expiration_date": None,
+        "image_ref": payload.image_ref,
+    }
+
+
+@router.post("/ai/bag-count-draft")
+def ai_bag_count_draft(payload: AiDraftRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    return {
+        "draft": True,
+        "auto_committed": False,
+        "requires_human_confirmation": True,
+        "package_type": payload.hint or "Standard Household Bag",
+        "estimated_bag_count": None,
+        "confidence": "manual_review_required",
+        "image_ref": payload.image_ref,
+    }
+
+
+@router.post("/ai/receipt-ocr-draft")
+def ai_receipt_ocr_draft(payload: AiDraftRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    return {
+        "draft": True,
+        "auto_approved": False,
+        "requires_human_confirmation": True,
+        "vendor": payload.hint or "",
+        "total": None,
+        "image_ref": payload.image_ref,
+    }
+
+
+# ---------------------------------------------------------------------------
+# PR-21: Director Home Screen Operational Priorities
+# ---------------------------------------------------------------------------
+
+@router.get("/home")
+def get_director_home(request: Request):
+    _require_permission(request, "home:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    today = date.today().isoformat()
+    soon = (date.today() + timedelta(days=7)).isoformat()
+    m = _m()
+    with m.connect() as c:
+        pending_inspections = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_inventory_lots WHERE org_id=? AND inspection_status='pending'", (org_id,)
+        ).fetchone()["cnt"]
+        expiring_soon = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_inventory_lots WHERE org_id=? AND use_by_date >= ? AND use_by_date <= ?",
+            (org_id, today, soon),
+        ).fetchone()["cnt"]
+        unassigned_deliveries = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status='waiting_for_assignment'", (org_id,)
+        ).fetchone()["cnt"]
+        todays_visits = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today)
+        ).fetchone()["cnt"]
+    return {
+        "date": today,
+        "system_connected": True,
+        "priorities": {
+            "donations_awaiting_inspection": int(pending_inspections),
+            "food_expiring_soon": int(expiring_soon),
+            "deliveries_waiting_assignment": int(unassigned_deliveries),
+            "todays_visits": int(todays_visits),
+        },
+    }
