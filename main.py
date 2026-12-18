@@ -97,7 +97,9 @@ class PostgresConnection:
     def executescript(self,script):
         for statement in script.split(";"):
             if statement.strip(): self.execute(statement)
-    def executemany(self,sql,rows): return self.raw.executemany(sql.replace('?', '%s'),rows)
+    def executemany(self,sql,rows):
+        with self.raw.cursor() as cur:
+            return cur.executemany(sql.replace('?', '%s'),rows)
     def commit(self): self.raw.commit()
     def __enter__(self): return self
     def __exit__(self,exc_type,exc,tb):
