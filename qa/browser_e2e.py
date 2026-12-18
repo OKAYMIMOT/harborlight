@@ -129,6 +129,7 @@ try:
 
         # 9. Accessibility & 200% zoom reflow check (640px viewport simulates 200% zoom on 1280px)
         page.set_viewport_size({"width": 640, "height": 720})
+        page.locator("#mobile-menu").click()
         page.locator('[data-view="home"]').click()
         expect(page.locator("#page-title")).to_have_text("Home", timeout=10000)
         skip_href = page.locator(".skip-link").get_attribute("href")
