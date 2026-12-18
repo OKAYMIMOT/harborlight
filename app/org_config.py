@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DAYS_OF_WEEK = (
     "monday",
     "tuesday",
@@ -187,7 +189,19 @@ def validate_organization_config(config: OrganizationConfig) -> ValidationResult
     """Validate an organization configuration for consistency and correctness."""
     issues: list[ValidationIssue] = []
 
-    # 1. Time zone validation
+    # 1. Profile slug & time zone validation
+    if not SLUG_RE.match(config.profile.slug):
+        issues.append(
+            ValidationIssue(
+                field="profile.slug",
+                severity="error",
+                message=(
+                    f"Invalid organization slug '{config.profile.slug}' "
+                    "(use lowercase letters, digits, and hyphens)."
+                ),
+            )
+        )
+
     try:
         ZoneInfo(config.profile.time_zone)
     except (ZoneInfoNotFoundError, KeyError, ValueError):
@@ -196,6 +210,16 @@ def validate_organization_config(config: OrganizationConfig) -> ValidationResult
                 field="profile.time_zone",
                 severity="error",
                 message=f"Invalid IANA time zone: '{config.profile.time_zone}'.",
+            )
+        )
+
+    # 1b. Contact email validation (when provided)
+    if config.contact.email and not EMAIL_RE.match(config.contact.email):
+        issues.append(
+            ValidationIssue(
+                field="contact.email",
+                severity="error",
+                message=f"Invalid contact email address: '{config.contact.email}'.",
             )
         )
 

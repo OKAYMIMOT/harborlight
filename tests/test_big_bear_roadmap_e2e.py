@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def test_simplified_five_item_navigation_and_truthful_home() -> None:
     """PR-06 & PR-07: 5 primary nav items, admin-only Settings, no hardcoded Pantry Open & Ready."""
     index_html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    for label in ("Home", "Households &amp; Visits", "Food &amp; Donations", "Volunteers", "Reports"):
+    for label in ("Home", "Households", "Distribution", "Inventory &amp; Donations", "Volunteers", "Reports"):
         assert label in index_html, f"Missing primary nav item: {label}"
     assert 'data-view="settings" data-admin-only hidden' in index_html
 

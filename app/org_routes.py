@@ -398,8 +398,9 @@ def organization_admin_ui() -> HTMLResponse:
 
 
 @org_ui_router.get("/organization", response_class=HTMLResponse)
+@org_ui_router.get("/ui/organization", response_class=HTMLResponse)
 def organization_admin_ui_page() -> HTMLResponse:
-    """Serve the Organization Configuration Admin UI at /organization."""
+    """Serve the Organization Configuration Admin UI at /organization and /ui/organization."""
     return HTMLResponse(content=ORG_ADMIN_UI_HTML)
 
 
