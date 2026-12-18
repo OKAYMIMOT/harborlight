@@ -1,0 +1,1258 @@
+"""Harborlight Director-First Intelligence, Search, NL Operations, Attention Queue,
+Inventory Intelligence, Knowledge Center, and Deterministic Reporting (PR-03..PR-11).
+
+Reuses Harborlight's core database connection, org scoping, authentication, CSRF,
+validation, and SHA-256 tamper-evident audit logging from main.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+router = APIRouter(tags=["director-intelligence"])
+
+
+def _m():
+    import main as m
+
+    return m
+
+
+def _org_id() -> int:
+    m = _m()
+    oid = m._current_org_id.get() or m.DEFAULT_ORG_ID
+    if oid is None:
+        raise HTTPException(500, "Organization context is unavailable.")
+    return int(oid)
+
+
+def _actor_label(request: Request) -> str:
+    user = getattr(request.state, "user", None)
+    if user and user.get("email"):
+        return str(user["email"])
+    return "staff"
+
+
+def _require_admin(request: Request) -> dict[str, Any] | None:
+    m = _m()
+    user = getattr(request.state, "user", None)
+    if not m.AUTH_DISABLED and (not user or user.get("role") != "admin"):
+        raise HTTPException(403, "Administrator access required.")
+    return user
+
+
+# =============================================================================
+# PR-03: Global Search (org-scoped, role-enforced, partial matching)
+# =============================================================================
+
+
+@router.get("/api/search")
+def global_search(
+    request: Request,
+    q: str = Query("", max_length=200),
+    limit: int = Query(20, ge=1, le=50),
+):
+    m = _m()
+    org_id = _org_id()
+    term = (q or "").strip()
+    if len(term) < 2:
+        return {
+            "query": term,
+            "total": 0,
+            "results": [],
+            "message": "Enter at least 2 characters to search pantry records.",
+        }
+    like = f"%{term.lower()}%"
+    per_group = max(3, min(10, limit // 2))
+    results: list[dict[str, Any]] = []
+
+    # 1. Households & Assistance Requests
+    reqs = m.query(
+        """SELECT id, ref, name, household, need, urgency, status, created_at
+           FROM requests
+           WHERE org_id = ?
+             AND (lower(name) LIKE ? OR lower(ref) LIKE ? OR lower(need) LIKE ?
+                  OR lower(status) LIKE ? OR lower(notes) LIKE ?)
+           ORDER BY id DESC LIMIT ?""",
+        (org_id, like, like, like, like, like, per_group),
+    )
+    for r in reqs:
+        results.append(
+            {
+                "type": "household",
+                "type_label": "Household / Request",
+                "id": r["id"],
+                "title": r["name"],
+                "subtitle": f"{r['ref']} · Household of {r['household']} · {r['need']} ({r['status']})",
+                "status": r["status"],
+                "nav_view": "households",
+                "action": "open_workflow",
+                "record_id": r["id"],
+            }
+        )
+
+    # 2. Inventory
+    inv = m.query(
+        """SELECT i.id, i.name, i.category, i.quantity, i.unit, i.reorder_at, i.location,
+                  COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a
+                            WHERE a.item_id = i.id AND a.status = 'Reserved'), 0) AS reserved_quantity
+           FROM inventory i
+           WHERE i.org_id = ?
+             AND (lower(i.name) LIKE ? OR lower(i.category) LIKE ? OR lower(i.location) LIKE ?)
+           ORDER BY i.name LIMIT ?""",
+        (org_id, like, like, like, per_group),
+    )
+    for item in inv:
+        avail = max(0, int(item["quantity"]) - int(item["reserved_quantity"]))
+        results.append(
+            {
+                "type": "inventory",
+                "type_label": "Inventory",
+                "id": item["id"],
+                "title": item["name"],
+                "subtitle": f"{avail} {item['unit']} available ({item['quantity']} on hand) · {item['category']} · {item['location']}",
+                "status": "Low stock" if avail <= int(item["reorder_at"] or 0) else "In stock",
+                "nav_view": "inventory",
+                "action": "navigate",
+                "record_id": item["id"],
+            }
+        )
+
+    # 3. Donors
+    donors = m.query(
+        """SELECT id, name, donor_type, contribution, last_gift
+           FROM donors
+           WHERE org_id = ?
+             AND (lower(name) LIKE ? OR lower(donor_type) LIKE ? OR lower(contribution) LIKE ?)
+           ORDER BY name LIMIT ?""",
+        (org_id, like, like, like, per_group),
+    )
+    for d in donors:
+        results.append(
+            {
+                "type": "donor",
+                "type_label": "Donor",
+                "id": d["id"],
+                "title": d["name"],
+                "subtitle": f"{d['donor_type']} · Last gift: {d['last_gift'] or '—'}",
+                "status": d["donor_type"],
+                "nav_view": "inventory",
+                "action": "navigate",
+                "record_id": d["id"],
+            }
+        )
+
+    # 4. Donations
+    donations = m.query(
+        """SELECT dn.id, dn.receipt_ref, dn.donation_type, dn.amount, dn.currency,
+                  dn.received_at, dn.in_kind_description, dn.acknowledgement_status,
+                  d.name AS donor_name
+           FROM donations dn
+           JOIN donors d ON d.id = dn.donor_id
+           WHERE dn.org_id = ?
+             AND (lower(dn.receipt_ref) LIKE ? OR lower(dn.in_kind_description) LIKE ?
+                  OR lower(dn.notes) LIKE ? OR lower(d.name) LIKE ?)
+           ORDER BY dn.id DESC LIMIT ?""",
+        (org_id, like, like, like, like, per_group),
+    )
+    for g in donations:
+        detail = g["in_kind_description"] or f"{g['amount']} {g['currency']}"
+        results.append(
+            {
+                "type": "donation",
+                "type_label": "Donation",
+                "id": g["id"],
+                "title": f"{g['receipt_ref']} — {g['donor_name']}",
+                "subtitle": f"{g['donation_type']} · {detail} · {g['received_at']}",
+                "status": g["acknowledgement_status"],
+                "nav_view": "inventory",
+                "action": "navigate",
+                "record_id": g["id"],
+            }
+        )
+
+    # 5. Volunteers / Staff
+    people = m.query(
+        """SELECT id, name, role, availability, status
+           FROM people
+           WHERE org_id = ?
+             AND (lower(name) LIKE ? OR lower(role) LIKE ? OR lower(availability) LIKE ? OR lower(skills) LIKE ?)
+           ORDER BY name LIMIT ?""",
+        (org_id, like, like, like, like, per_group),
+    )
+    for p in people:
+        results.append(
+            {
+                "type": "volunteer",
+                "type_label": "Volunteer / Staff",
+                "id": p["id"],
+                "title": p["name"],
+                "subtitle": f"{p['role']} · {p['availability'] or 'Availability not listed'}",
+                "status": p["status"],
+                "nav_view": "volunteers",
+                "action": "navigate",
+                "record_id": p["id"],
+            }
+        )
+
+    # 6. Shifts
+    shifts = m.query(
+        """SELECT id, title, shift_date, start_time, end_time, location, status
+           FROM shifts
+           WHERE org_id = ?
+             AND (lower(title) LIKE ? OR lower(location) LIKE ? OR lower(shift_date) LIKE ?)
+           ORDER BY shift_date DESC LIMIT ?""",
+        (org_id, like, like, like, per_group),
+    )
+    for s in shifts:
+        results.append(
+            {
+                "type": "shift",
+                "type_label": "Volunteer Shift",
+                "id": s["id"],
+                "title": s["title"],
+                "subtitle": f"{s['shift_date']} · {s['start_time']}–{s['end_time']} · {s['location']}",
+                "status": s["status"],
+                "nav_view": "volunteers",
+                "action": "navigate",
+                "record_id": s["id"],
+            }
+        )
+
+    return {
+        "query": term,
+        "total": len(results[:limit]),
+        "results": results[:limit],
+        "generated_at": m.stamp(),
+    }
+
+
+# =============================================================================
+# PR-06: Natural-Language Operations (Draft Preview + Explicit Human Confirm)
+# =============================================================================
+
+_FORBIDDEN_NL_RE = re.compile(
+    r"\b(deny\s+assistance|reject\s+eligibility|determine\s+eligibility|auto[- ]?approve|merge\s+household|delete\s+household|drop\s+table)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str, Any], list[str], str]:
+    m = _m()
+    text = instruction.strip()
+    low = text.lower()
+    warnings: list[str] = []
+
+    if _FORBIDDEN_NL_RE.search(text):
+        raise HTTPException(
+            400,
+            "Harborlight AI cannot determine eligibility, deny assistance, or merge/delete beneficiary records. Staff must review and complete those actions manually.",
+        )
+
+    # 1. Donation record detection
+    if any(w in low for w in ("donat", "gift from", "contributed", "monetary gift")):
+        money_match = re.search(r"\$\s*([0-9]+(?:\.[0-9]{1,2})?)", text)
+        qty_match = re.search(r"\b(\d{1,5})\s+([a-zA-Z]+(?:\s+of\s+[a-zA-Z0-9\s-]{2,40})?)", text)
+        donor_match = re.search(
+            r"(?:from|by)\s+([A-Z][A-Za-z0-9\s&'.-]{1,60}?)(?:\s+(?:for|of|with|on|today|,|\.)|$)",
+            text,
+        )
+        if not donor_match:
+            donor_match = re.search(
+                r"^([A-Z][A-Za-z0-9\s&'.-]{1,50}?)\s+donated\b",
+                text,
+            )
+        donor_name = donor_match.group(1).strip() if donor_match else "Community Donor"
+        if not donor_match:
+            warnings.append("Donor name was not clearly detected; please verify before confirming.")
+
+        existing_donors = m.query("SELECT id, name FROM donors WHERE org_id = ?", (org_id,))
+        matched_donor = next(
+            (d for d in existing_donors if d["name"].lower() in low or donor_name.lower() in d["name"].lower()),
+            None,
+        )
+        if matched_donor:
+            donor_name = matched_donor["name"]
+
+        if money_match:
+            amount = float(money_match.group(1))
+            fields = {
+                "donor_id": matched_donor["id"] if matched_donor else None,
+                "donor_name": donor_name,
+                "donation_type": "Monetary",
+                "amount": amount,
+                "currency": "USD",
+                "payment_method": "Other",
+                "received_at": date.today().isoformat(),
+                "in_kind_description": "",
+                "item_id": None,
+                "quantity": 0,
+                "notes": text[:400],
+            }
+            summary = f"Record ${amount:,.2f} monetary donation from {donor_name}."
+            return "donation_record", fields, warnings, summary
+
+        qty = int(qty_match.group(1)) if qty_match else 1
+        item_phrase = qty_match.group(2).strip() if qty_match else "food items"
+        inv_items = m.query("SELECT id, name, unit FROM inventory WHERE org_id = ?", (org_id,))
+        matched_item = next(
+            (
+                it
+                for it in inv_items
+                if any(tok in item_phrase.lower() or tok in low for tok in re.findall(r"[a-z]{3,}", it["name"].lower()))
+            ),
+            inv_items[0] if inv_items else None,
+        )
+        if not matched_item:
+            warnings.append("No matching inventory item found; donation will be logged without an inventory receipt.")
+        fields = {
+            "donor_id": matched_donor["id"] if matched_donor else None,
+            "donor_name": donor_name,
+            "donation_type": "In-kind",
+            "amount": float(qty),
+            "currency": "USD",
+            "payment_method": "In-kind",
+            "received_at": date.today().isoformat(),
+            "in_kind_description": f"{qty} {item_phrase}"[:200],
+            "item_id": matched_item["id"] if matched_item else None,
+            "item_name": matched_item["name"] if matched_item else "",
+            "quantity": qty,
+            "notes": text[:400],
+        }
+        summary = f"Record in-kind donation of {qty} {item_phrase} from {donor_name}" + (
+            f" and add +{qty} to '{matched_item['name']}' inventory." if matched_item else "."
+        )
+        return "donation_record", fields, warnings, summary
+
+    # 2. Inventory receipt detection
+    if any(w in low for w in ("received", "restock", "stock", "add inventory", "delivered", "cans", "bags", "boxes", "jars", "lbs", "pounds")):
+        qty_match = re.search(r"\b(\d{1,5})\b", text)
+        qty = int(qty_match.group(1)) if qty_match else 0
+        if qty <= 0:
+            qty = 1
+            warnings.append("Quantity was not clearly specified; defaulted to 1. Please verify before confirming.")
+        inv_items = m.query("SELECT id, name, unit, category FROM inventory WHERE org_id = ?", (org_id,))
+        matched_item = None
+        best_score = 0
+        for it in inv_items:
+            tokens = [t for t in re.findall(r"[a-z]{3,}", it["name"].lower())]
+            score = sum(1 for t in tokens if t in low)
+            if score > best_score:
+                best_score = score
+                matched_item = it
+        if not matched_item:
+            # Extract a clean new item name
+            cleaned = re.sub(r"^(?:received|restocked|restock|add|added|got|delivered)\s+\d+\s*", "", text, flags=re.IGNORECASE).strip(" .,")
+            item_name = (cleaned or "Pantry Food Item")[:80]
+            warnings.append(f"No existing inventory item matched; confirming will create a new item '{item_name}'.")
+            fields = {
+                "item_id": None,
+                "item_name": item_name,
+                "category": "Food pantry",
+                "unit": "items",
+                "delta": qty,
+                "reason": "Inventory receipt",
+                "note": text[:400],
+            }
+            summary = f"Create new inventory item '{item_name}' with opening stock of {qty} items."
+            return "inventory_receipt", fields, warnings, summary
+
+        fields = {
+            "item_id": matched_item["id"],
+            "item_name": matched_item["name"],
+            "unit": matched_item["unit"],
+            "delta": qty,
+            "reason": "Inventory receipt",
+            "note": text[:400],
+        }
+        summary = f"Add +{qty} {matched_item['unit']} to existing inventory item '{matched_item['name']}'."
+        return "inventory_receipt", fields, warnings, summary
+
+    # 3. Household assistance request draft
+    hh_match = re.search(r"(?:family|household)\s+of\s+(\d{1,2})|(\d{1,2})\s+(?:people|persons|members)", low)
+    hh_size = int(next(g for g in hh_match.groups() if g)) if hh_match else 1
+    if not hh_match:
+        warnings.append("Household size was not specified; defaulted to 1.")
+    phone_match = re.search(r"(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\d{3}-\d{4})", text)
+    email_match = re.search(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", text)
+    name_match = re.search(
+        r"(?:household|for|add|intake|request\s+for)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})",
+        text,
+    )
+    name = name_match.group(1).strip() if name_match else "New Household"
+    if not name_match:
+        warnings.append("Household name could not be extracted confidently; please enter the name before confirming.")
+    urgency = "Urgent" if any(u in low for u in ("urgent", "emergency", "today", "tonight", "no food")) else "Standard"
+    need = "Food pantry box"
+    if "hygiene" in low or "diaper" in low:
+        need = "Hygiene supplies"
+    elif "formula" in low or "baby" in low:
+        need = "Infant formula & food"
+    elif "produce" in low:
+        need = "Fresh produce & food box"
+    fields = {
+        "name": name,
+        "household": max(1, min(50, hh_size)),
+        "need": need,
+        "urgency": urgency,
+        "phone": phone_match.group(1) if phone_match else "",
+        "email": email_match.group(1) if email_match else "",
+        "notes": text[:1000],
+    }
+    summary = f"Create assistance request draft for {name} (household of {fields['household']}, {need}, {urgency} priority)."
+    return "household_request", fields, warnings, summary
+
+
+@router.post("/api/assistant/nl-draft")
+def create_nl_draft(payload: dict, request: Request):
+    from ai_operations import detect_and_sanitize_injection
+
+    m = _m()
+    org_id = _org_id()
+    instruction = str(payload.get("instruction", "")).strip()
+    source = str(payload.get("source", "text")).strip().lower()
+    if source not in ("text", "voice"):
+        source = "text"
+    if not instruction or len(instruction) > 1000:
+        raise HTTPException(400, "Enter an instruction between 1 and 1,000 characters.")
+
+    inj = detect_and_sanitize_injection(instruction)
+    if inj.detected:
+        raise HTTPException(
+            400,
+            "Instruction contained disallowed prompt-injection patterns and was blocked. Please describe the pantry record in plain language.",
+        )
+
+    action_type, fields, warnings, summary = _parse_nl_instruction(inj.sanitized_text, org_id)
+    token = "nld_" + secrets.token_urlsafe(12)
+    now = m.stamp()
+    actor = _actor_label(request)
+    m.run(
+        """INSERT INTO nl_action_drafts(draft_token, action_type, raw_instruction, parsed_json, status, created_by, created_at, org_id)
+           VALUES(?,?,?,?,?,?,?,?)""",
+        (token, action_type, inj.sanitized_text, json.dumps(fields), "Pending", actor, now, org_id),
+    )
+    return {
+        "draft_token": token,
+        "action_type": action_type,
+        "source": source,
+        "summary": summary,
+        "fields": fields,
+        "warnings": warnings,
+        "status": "Pending",
+        "requires_confirmation": True,
+        "direct_write_allowed": False,
+        "created_at": now,
+    }
+
+
+@router.post("/api/assistant/nl-confirm")
+def confirm_nl_draft(payload: dict, request: Request):
+    m = _m()
+    org_id = _org_id()
+    draft_token = str(payload.get("draft_token", "")).strip()
+    confirmed = payload.get("confirmed") is True
+    overrides = payload.get("overrides") if isinstance(payload.get("overrides"), dict) else {}
+    idem_key = (
+        str(payload.get("idempotency_key") or request.headers.get("Idempotency-Key") or "").strip()[:120]
+    )
+
+    if not confirmed:
+        raise HTTPException(
+            400,
+            "Explicit human confirmation (confirmed=true) is required before any database change.",
+        )
+    if not draft_token:
+        raise HTTPException(400, "draft_token is required.")
+
+    draft = m.one(
+        "SELECT * FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?",
+        (draft_token, org_id),
+    )
+    if not draft:
+        raise HTTPException(404, "Draft not found.")
+    if draft["status"] == "Cancelled":
+        raise HTTPException(409, "This draft was cancelled and cannot be confirmed.")
+    if draft["status"] == "Confirmed":
+        return {
+            "ok": True,
+            "idempotent_replay": True,
+            "draft_token": draft_token,
+            "action_type": draft["action_type"],
+            "result": json.loads(draft["result_json"] or "{}"),
+            "confirmed_at": draft["confirmed_at"],
+        }
+    if idem_key:
+        existing_idem = m.one(
+            "SELECT * FROM nl_action_drafts WHERE org_id = ? AND idempotency_key = ? AND status = 'Confirmed'",
+            (org_id, idem_key),
+        )
+        if existing_idem:
+            return {
+                "ok": True,
+                "idempotent_replay": True,
+                "draft_token": existing_idem["draft_token"],
+                "action_type": existing_idem["action_type"],
+                "result": json.loads(existing_idem["result_json"] or "{}"),
+                "confirmed_at": existing_idem["confirmed_at"],
+            }
+
+    fields = json.loads(draft["parsed_json"] or "{}")
+    fields.update({k: v for k, v in overrides.items() if v is not None})
+    action_type = draft["action_type"]
+    actor = _actor_label(request)
+    user = getattr(request.state, "user", None)
+    now = m.stamp()
+    result: dict[str, Any] = {}
+
+    if action_type == "inventory_receipt":
+        delta = int(fields.get("delta") or 0)
+        if delta <= 0 or delta > 100000:
+            raise HTTPException(400, "Inventory receipt quantity must be between 1 and 100,000.")
+        item_id = fields.get("item_id")
+        if item_id:
+            mv = m.Movement(
+                delta=delta,
+                reason=str(fields.get("reason") or "Inventory receipt")[:120],
+                note=str(fields.get("note") or "")[:500],
+            )
+            updated_item = m.movement(int(item_id), mv)
+            result = {"inventory_item": updated_item, "delta": delta}
+        else:
+            item_model = m.Item(
+                name=str(fields.get("item_name") or "Pantry Item").strip()[:120],
+                category=str(fields.get("category") or "Food pantry").strip()[:80],
+                quantity=delta,
+                unit=str(fields.get("unit") or "items").strip()[:40],
+                reorder_at=int(fields.get("reorder_at") or 10),
+                location=str(fields.get("location") or "Pantry").strip()[:80],
+            )
+            created_item = m.add_item(item_model)
+            result = {"inventory_item": created_item, "delta": delta}
+
+    elif action_type == "donation_record":
+        donor_id = fields.get("donor_id")
+        donor_name = str(fields.get("donor_name") or "Community Donor").strip()[:120]
+        if not donor_id:
+            donor_model = m.Donor(
+                name=donor_name,
+                donor_type="Food donor" if fields.get("donation_type") == "In-kind" else "Individual",
+                contribution=str(fields.get("in_kind_description") or "Donation")[:120],
+                amount=0,
+                last_gift=str(fields.get("received_at") or date.today().isoformat()),
+            )
+            created_donor = m.add_donor(donor_model)
+            donor_id = created_donor["id"]
+        donation_type = str(fields.get("donation_type") or "In-kind")
+        if donation_type not in ("Monetary", "In-kind"):
+            donation_type = "In-kind"
+        donation_model = m.DonationCreate(
+            donation_type=donation_type,
+            amount=float(fields.get("amount") or 0),
+            currency=str(fields.get("currency") or "USD")[:10],
+            payment_method=str(fields.get("payment_method") or ("In-kind" if donation_type == "In-kind" else "Other"))[:60],
+            received_at=str(fields.get("received_at") or date.today().isoformat()),
+            in_kind_description=str(fields.get("in_kind_description") or "")[:300],
+            notes=str(fields.get("notes") or "")[:500],
+        )
+        created_donation = m.record_donation(int(donor_id), donation_model, request)
+        inv_result = None
+        if donation_type == "In-kind" and fields.get("item_id") and int(fields.get("quantity") or 0) > 0:
+            mv = m.Movement(
+                delta=int(fields["quantity"]),
+                reason="Donation received",
+                note=f"Donor: {donor_name} · {fields.get('in_kind_description', '')}"[:500],
+            )
+            inv_result = m.movement(int(fields["item_id"]), mv)
+        result = {"donation": created_donation, "inventory_item": inv_result}
+
+    elif action_type == "household_request":
+        req_model = m.Intake(
+            name=str(fields.get("name") or "").strip()[:120],
+            phone=str(fields.get("phone") or "").strip()[:40],
+            email=str(fields.get("email") or "").strip()[:120],
+            household=max(1, min(50, int(fields.get("household") or 1))),
+            need=str(fields.get("need") or "Food pantry box").strip()[:120],
+            urgency="Urgent" if str(fields.get("urgency") or "Standard") == "Urgent" else "Standard",
+            notes=str(fields.get("notes") or "").strip()[:2000],
+        )
+        if len(req_model.name) < 2:
+            raise HTTPException(400, "Household name must be at least 2 characters.")
+        created_req = m.add_request(req_model, request)
+        result = {"request": created_req}
+    else:
+        raise HTTPException(400, "Unsupported draft action type.")
+
+    with m.connect() as c:
+        c.execute(
+            """UPDATE nl_action_drafts
+               SET status = 'Confirmed', idempotency_key = ?, result_json = ?, confirmed_by = ?, confirmed_at = ?
+               WHERE id = ? AND org_id = ?""",
+            (idem_key, json.dumps(result, default=str), actor, now, draft["id"], org_id),
+        )
+        m.append_audit_event(
+            c,
+            user.get("uid") if user else None,
+            "NL_ACTION_CONFIRMED",
+            f"action_type={action_type}; draft_token={draft_token}",
+            now,
+            org_id,
+        )
+    return {
+        "ok": True,
+        "idempotent_replay": False,
+        "draft_token": draft_token,
+        "action_type": action_type,
+        "result": result,
+        "confirmed_at": now,
+    }
+
+
+@router.post("/api/assistant/nl-cancel")
+def cancel_nl_draft(payload: dict):
+    m = _m()
+    org_id = _org_id()
+    draft_token = str(payload.get("draft_token", "")).strip()
+    if not draft_token:
+        raise HTTPException(400, "draft_token is required.")
+    draft = m.one("SELECT id, status FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?", (draft_token, org_id))
+    if not draft:
+        raise HTTPException(404, "Draft not found.")
+    if draft["status"] == "Confirmed":
+        raise HTTPException(409, "Confirmed drafts cannot be cancelled.")
+    m.run("UPDATE nl_action_drafts SET status = 'Cancelled' WHERE id = ? AND org_id = ?", (draft["id"], org_id))
+    return {"ok": True, "draft_token": draft_token, "status": "Cancelled"}
+
+
+# =============================================================================
+# PR-07: Proactive Attention Queue (deterministic rules + safe dismiss/snooze)
+# =============================================================================
+
+
+@router.get("/api/attention-queue")
+def get_attention_queue(include_dismissed: bool = False):
+    m = _m()
+    org_id = _org_id()
+    now_dt = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_iso = now_dt.isoformat(timespec="seconds") + "Z"
+    overdue_cutoff = (now_dt - timedelta(days=3)).isoformat(timespec="seconds") + "Z"
+    today_str = date.today().isoformat()
+
+    items: list[dict[str, Any]] = []
+
+    # 1. Overdue or Urgent open requests
+    open_reqs = m.query(
+        """SELECT id, ref, name, phone, email, household, need, urgency, status, notes, created_at
+           FROM requests
+           WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled')
+           ORDER BY created_at ASC""",
+        (org_id,),
+    )
+    for r in open_reqs:
+        is_overdue = bool(r["created_at"] and str(r["created_at"]) < overdue_cutoff)
+        if r["urgency"] == "Urgent" or is_overdue:
+            reason_txt = (
+                f"Urgent request open since {str(r['created_at'])[:10]}."
+                if r["urgency"] == "Urgent"
+                else f"Open for more than 3 days (created {str(r['created_at'])[:10]})."
+            )
+            items.append(
+                {
+                    "item_key": f"request-overdue-{r['id']}",
+                    "category": "overdue_request",
+                    "severity": "high" if r["urgency"] == "Urgent" else "medium",
+                    "title": f"{'Urgent' if r['urgency'] == 'Urgent' else 'Overdue'} request: {r['name']}",
+                    "explanation": f"{reason_txt} Household of {r['household']} · {r['need']} ({r['status']}).",
+                    "record_type": "request",
+                    "record_id": r["id"],
+                    "nav_view": "households",
+                    "action": "open_workflow",
+                }
+            )
+        # 2. Incomplete household records
+        if not (r["phone"] or "").strip() and not (r["email"] or "").strip():
+            items.append(
+                {
+                    "item_key": f"request-incomplete-{r['id']}",
+                    "category": "incomplete_record",
+                    "severity": "low",
+                    "title": f"Incomplete contact info: {r['name']}",
+                    "explanation": f"Request {r['ref']} has no phone number or email on file for follow-up.",
+                    "record_type": "request",
+                    "record_id": r["id"],
+                    "nav_view": "households",
+                    "action": "open_workflow",
+                }
+            )
+
+    # 3. Potential duplicate households (never auto-merged)
+    all_reqs = m.query(
+        "SELECT id, ref, name, status FROM requests WHERE org_id = ? AND status != 'Cancelled' ORDER BY id DESC",
+        (org_id,),
+    )
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for r in all_reqs:
+        key = str(r["name"] or "").strip().lower()
+        if key and key != "redacted individual":
+            by_name.setdefault(key, []).append(r)
+    for norm_name, group in by_name.items():
+        if len(group) > 1:
+            sample = group[0]
+            slug = re.sub(r"[^a-z0-9]+", "-", norm_name).strip("-")[:40]
+            items.append(
+                {
+                    "item_key": f"duplicate-household-{slug}",
+                    "category": "potential_duplicate",
+                    "severity": "medium",
+                    "title": f"Potential duplicate household: {sample['name']}",
+                    "explanation": f"{len(group)} records share this name ({', '.join(x['ref'] for x in group[:3])}). Review manually — Harborlight never automatically merges beneficiary records.",
+                    "record_type": "request",
+                    "record_id": sample["id"],
+                    "nav_view": "households",
+                    "action": "open_workflow",
+                }
+            )
+
+    # 4. Low inventory
+    inv_rows = m.query(
+        """SELECT i.id, i.name, i.unit, i.quantity, i.reorder_at,
+                  COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a
+                            WHERE a.item_id = i.id AND a.status = 'Reserved'), 0) AS reserved_quantity
+           FROM inventory i WHERE i.org_id = ? ORDER BY i.name""",
+        (org_id,),
+    )
+    for it in inv_rows:
+        avail = max(0, int(it["quantity"]) - int(it["reserved_quantity"]))
+        if avail <= int(it["reorder_at"] or 0):
+            items.append(
+                {
+                    "item_key": f"low-stock-{it['id']}",
+                    "category": "low_stock",
+                    "severity": "high" if avail == 0 else "medium",
+                    "title": f"{'Out of stock' if avail == 0 else 'Low stock'}: {it['name']}",
+                    "explanation": f"{avail} {it['unit']} available ({it['quantity']} on hand, {it['reserved_quantity']} reserved; threshold {it['reorder_at']}).",
+                    "record_type": "inventory",
+                    "record_id": it["id"],
+                    "nav_view": "inventory",
+                    "action": "navigate",
+                }
+            )
+
+    # 5. Incomplete / unacknowledged donations
+    pending_donations = m.query(
+        """SELECT dn.id, dn.receipt_ref, dn.received_at, dn.donation_type, d.name AS donor_name
+           FROM donations dn
+           JOIN donors d ON d.id = dn.donor_id
+           WHERE dn.org_id = ? AND dn.acknowledgement_status = 'Pending'
+           ORDER BY dn.received_at ASC LIMIT 15""",
+        (org_id,),
+    )
+    for dn in pending_donations:
+        items.append(
+            {
+                "item_key": f"donation-ack-{dn['id']}",
+                "category": "incomplete_donation",
+                "severity": "low",
+                "title": f"Pending donation acknowledgement: {dn['donor_name']}",
+                "explanation": f"{dn['donation_type']} gift {dn['receipt_ref']} received {dn['received_at']} has not been marked acknowledged.",
+                "record_type": "donation",
+                "record_id": dn["id"],
+                "nav_view": "inventory",
+                "action": "navigate",
+            }
+        )
+
+    # 6. Unassigned / understaffed volunteer shifts
+    shifts = m.query(
+        """SELECT s.id, s.title, s.shift_date, s.start_time, s.capacity,
+                  (SELECT COUNT(*) FROM volunteer_shift_assignments a
+                   WHERE a.shift_id = s.id AND a.status != 'Cancelled') AS assigned_count
+           FROM shifts s
+           WHERE s.org_id = ? AND s.status = 'Scheduled' AND s.shift_date >= ?
+           ORDER BY s.shift_date ASC LIMIT 20""",
+        (org_id, today_str),
+    )
+    for sh in shifts:
+        assigned = int(sh["assigned_count"] or 0)
+        cap = int(sh["capacity"] or 1)
+        if assigned < cap:
+            items.append(
+                {
+                    "item_key": f"shift-gap-{sh['id']}",
+                    "category": "unassigned_shift",
+                    "severity": "medium",
+                    "title": f"Volunteer shift needs coverage: {sh['title']}",
+                    "explanation": f"{sh['shift_date']} at {sh['start_time']} has {assigned} of {cap} volunteer slots filled.",
+                    "record_type": "shift",
+                    "record_id": sh["id"],
+                    "nav_view": "volunteers",
+                    "action": "navigate",
+                }
+            )
+
+    # Attach dismissal/snooze history
+    dismissal_rows = m.query(
+        "SELECT * FROM attention_dismissals WHERE org_id = ? ORDER BY id DESC",
+        (org_id,),
+    )
+    history_by_key: dict[str, list[dict[str, Any]]] = {}
+    for row in dismissal_rows:
+        history_by_key.setdefault(row["item_key"], []).append(row)
+
+    visible: list[dict[str, Any]] = []
+    dismissed_count = 0
+    for item in items:
+        hist = history_by_key.get(item["item_key"], [])
+        latest = hist[0] if hist else None
+        is_hidden = False
+        snoozed_until = ""
+        if latest:
+            if latest["action"] == "dismissed":
+                is_hidden = True
+            elif latest["action"] == "snoozed" and latest["snooze_until"] and latest["snooze_until"] > now_iso:
+                is_hidden = True
+                snoozed_until = latest["snooze_until"]
+        item["dismissed"] = is_hidden
+        item["snoozed_until"] = snoozed_until
+        item["history_count"] = len(hist)
+        item["last_action"] = latest["action"] if latest else None
+        if is_hidden:
+            dismissed_count += 1
+        if include_dismissed or not is_hidden:
+            visible.append(item)
+
+    return {
+        "generated_at": now_iso,
+        "active_count": sum(1 for x in items if not x["dismissed"]),
+        "dismissed_count": dismissed_count,
+        "items": visible,
+        "auto_merge_enabled": False,
+    }
+
+
+@router.post("/api/attention-queue/{item_key}/dismiss")
+def dismiss_attention_item(item_key: str, payload: dict, request: Request):
+    m = _m()
+    org_id = _org_id()
+    safe_key = re.sub(r"[^a-zA-Z0-9._-]", "", item_key)[:100]
+    if not safe_key:
+        raise HTTPException(400, "Invalid attention item key.")
+    action = str(payload.get("action", "dismissed")).strip().lower()
+    if action not in ("dismissed", "snoozed"):
+        raise HTTPException(400, "Action must be 'dismissed' or 'snoozed'.")
+    reason = str(payload.get("reason", "")).strip()[:300]
+    snooze_until = ""
+    if action == "snoozed":
+        hours = max(1, min(168, int(payload.get("snooze_hours") or 24)))
+        snooze_until = (
+            datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=hours)
+        ).isoformat(timespec="seconds") + "Z"
+    now = m.stamp()
+    actor = _actor_label(request)
+    m.run(
+        """INSERT INTO attention_dismissals(item_key, action, reason, snooze_until, actor, created_at, org_id)
+           VALUES(?,?,?,?,?,?,?)""",
+        (safe_key, action, reason, snooze_until, actor, now, org_id),
+    )
+    return {"ok": True, "item_key": safe_key, "action": action, "snooze_until": snooze_until, "created_at": now}
+
+
+@router.post("/api/attention-queue/{item_key}/restore")
+def restore_attention_item(item_key: str, request: Request):
+    m = _m()
+    org_id = _org_id()
+    safe_key = re.sub(r"[^a-zA-Z0-9._-]", "", item_key)[:100]
+    if not safe_key:
+        raise HTTPException(400, "Invalid attention item key.")
+    now = m.stamp()
+    actor = _actor_label(request)
+    m.run(
+        """INSERT INTO attention_dismissals(item_key, action, reason, snooze_until, actor, created_at, org_id)
+           VALUES(?,?,?,?,?,?,?)""",
+        (safe_key, "restored", "Restored by staff", "", actor, now, org_id),
+    )
+    return {"ok": True, "item_key": safe_key, "action": "restored", "created_at": now}
+
+
+# =============================================================================
+# PR-09: Inventory Intelligence (Thresholds, Availability, Consumption, Forecasts)
+# =============================================================================
+
+
+@router.patch("/api/inventory/{iid}")
+def update_inventory_settings(iid: int, payload: dict):
+    m = _m()
+    org_id = _org_id()
+    item = m.one("SELECT * FROM inventory WHERE id = ? AND org_id = ?", (iid, org_id))
+    if not item:
+        raise HTTPException(404, "Inventory item not found.")
+    reorder_at = item["reorder_at"]
+    if "reorder_at" in payload and payload["reorder_at"] is not None:
+        reorder_at = int(payload["reorder_at"])
+        if reorder_at < 0 or reorder_at > 100000:
+            raise HTTPException(400, "Reorder threshold must be between 0 and 100,000.")
+    location = str(payload.get("location", item["location"])).strip()[:80] or item["location"]
+    category = str(payload.get("category", item["category"])).strip()[:80] or item["category"]
+    unit = str(payload.get("unit", item["unit"])).strip()[:40] or item["unit"]
+    m.run(
+        "UPDATE inventory SET reorder_at = ?, location = ?, category = ?, unit = ?, updated_at = ? WHERE id = ? AND org_id = ?",
+        (reorder_at, location, category, unit, m.stamp(), iid, org_id),
+    )
+    return m.one("SELECT * FROM inventory WHERE id = ? AND org_id = ?", (iid, org_id))
+
+
+@router.get("/api/inventory/intelligence")
+def inventory_intelligence():
+    m = _m()
+    org_id = _org_id()
+    since_7d = (date.today() - timedelta(days=6)).isoformat()
+    since_30d = (date.today() - timedelta(days=29)).isoformat()
+
+    items = m.query(
+        """SELECT i.id, i.name, i.category, i.quantity, i.unit, i.reorder_at, i.location, i.updated_at,
+                  COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a
+                            WHERE a.item_id = i.id AND a.status = 'Reserved'), 0) AS reserved_quantity
+           FROM inventory i
+           WHERE i.org_id = ?
+           ORDER BY i.name""",
+        (org_id,),
+    )
+    moves = m.query(
+        """SELECT item_id, delta, created_at
+           FROM movements
+           WHERE org_id = ? AND substr(created_at, 1, 10) >= ?""",
+        (org_id, since_30d),
+    )
+    by_item: dict[int, list[dict[str, Any]]] = {}
+    for mv in moves:
+        by_item.setdefault(int(mv["item_id"]), []).append(mv)
+
+    enriched: list[dict[str, Any]] = []
+    for it in items:
+        on_hand = int(it["quantity"])
+        reserved = int(it["reserved_quantity"])
+        available = max(0, on_hand - reserved)
+        threshold = int(it["reorder_at"] or 0)
+        status = "Out of stock" if available <= 0 else ("Low stock" if available <= threshold else "In stock")
+
+        item_moves = by_item.get(int(it["id"]), [])
+        consumed_7d = sum(abs(int(x["delta"])) for x in item_moves if int(x["delta"]) < 0 and str(x["created_at"])[:10] >= since_7d)
+        consumed_30d = sum(abs(int(x["delta"])) for x in item_moves if int(x["delta"]) < 0)
+        received_30d = sum(int(x["delta"]) for x in item_moves if int(x["delta"]) > 0)
+        outbound_events_30d = sum(1 for x in item_moves if int(x["delta"]) < 0)
+
+        avg_daily = round(consumed_30d / 30.0, 2) if consumed_30d > 0 else 0.0
+        if outbound_events_30d >= 3 and avg_daily > 0:
+            days_supply = round(available / avg_daily, 1)
+            weekly_need = round(avg_daily * 7.0, 1)
+            forecast = {
+                "available": True,
+                "is_estimate": True,
+                "estimated_days_of_supply": days_supply,
+                "estimated_weekly_need": weekly_need,
+                "label": "Estimate only — based on 30-day historical distribution usage. Staff must verify before ordering.",
+            }
+        else:
+            forecast = {
+                "available": False,
+                "is_estimate": True,
+                "estimated_days_of_supply": None,
+                "estimated_weekly_need": None,
+                "label": "Insufficient historical data for a demand estimate (requires at least 3 outbound distributions in the last 30 days).",
+            }
+
+        enriched.append(
+            {
+                "id": it["id"],
+                "name": it["name"],
+                "category": it["category"],
+                "unit": it["unit"],
+                "location": it["location"],
+                "on_hand": on_hand,
+                "reserved": reserved,
+                "available": available,
+                "reorder_at": threshold,
+                "status": status,
+                "consumed_7d": consumed_7d,
+                "consumed_30d": consumed_30d,
+                "received_30d": received_30d,
+                "outbound_movements_30d": outbound_events_30d,
+                "avg_daily_usage_30d": avg_daily,
+                "forecast": forecast,
+            }
+        )
+
+    return {
+        "generated_at": m.stamp(),
+        "period_30d_start": since_30d,
+        "total_items": len(enriched),
+        "low_stock_count": sum(1 for x in enriched if x["status"] in ("Low stock", "Out of stock")),
+        "automatic_ordering_enabled": False,
+        "items": enriched,
+    }
+
+
+# =============================================================================
+# PR-10: Approved Knowledge Center (Admin-managed, Staff-searchable, Cited)
+# =============================================================================
+
+_PII_GUARD_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
+
+@router.get("/api/knowledge")
+def list_knowledge_docs(
+    request: Request,
+    q: str = Query("", max_length=200),
+    include_all: bool = False,
+):
+    m = _m()
+    org_id = _org_id()
+    user = getattr(request.state, "user", None)
+    is_admin = m.AUTH_DISABLED or (user and user.get("role") == "admin")
+    show_all = include_all and is_admin
+
+    params: list[Any] = [org_id]
+    sql = "SELECT id, slug, title, category, body, status, updated_by, created_at, updated_at FROM knowledge_documents WHERE org_id = ?"
+    if not show_all:
+        sql += " AND status = 'Published'"
+    term = (q or "").strip().lower()
+    if term:
+        like = f"%{term}%"
+        sql += " AND (lower(title) LIKE ? OR lower(category) LIKE ? OR lower(body) LIKE ?)"
+        params.extend([like, like, like])
+    sql += " ORDER BY updated_at DESC, id DESC"
+    docs = m.query(sql, tuple(params))
+    return {"documents": docs, "total": len(docs), "generated_at": m.stamp()}
+
+
+@router.post("/api/knowledge")
+def create_knowledge_doc(payload: dict, request: Request):
+    _require_admin(request)
+    m = _m()
+    org_id = _org_id()
+    title = str(payload.get("title", "")).strip()[:160]
+    category = str(payload.get("category", "Operations")).strip()[:80] or "Operations"
+    body = str(payload.get("body", "")).strip()[:10000]
+    status = str(payload.get("status", "Published")).strip()
+    if len(title) < 3 or len(body) < 10:
+        raise HTTPException(400, "Provide a title (3+ chars) and approved procedure text (10+ chars).")
+    if status not in ("Draft", "Published", "Archived"):
+        raise HTTPException(400, "Status must be Draft, Published, or Archived.")
+    if _PII_GUARD_RE.search(body):
+        raise HTTPException(400, "Knowledge Center documents must not contain beneficiary SSNs or personal records.")
+    slug_base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "procedure"
+    slug = f"{slug_base}-{secrets.token_hex(3)}"
+    now = m.stamp()
+    actor = _actor_label(request)
+    doc_id = m.run(
+        """INSERT INTO knowledge_documents(slug, title, category, body, status, updated_by, created_at, updated_at, org_id)
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        (slug, title, category, body, status, actor, now, now, org_id),
+    )
+    return m.one("SELECT * FROM knowledge_documents WHERE id = ? AND org_id = ?", (doc_id, org_id))
+
+
+@router.patch("/api/knowledge/{doc_id}")
+def update_knowledge_doc(doc_id: int, payload: dict, request: Request):
+    _require_admin(request)
+    m = _m()
+    org_id = _org_id()
+    existing = m.one("SELECT * FROM knowledge_documents WHERE id = ? AND org_id = ?", (doc_id, org_id))
+    if not existing:
+        raise HTTPException(404, "Knowledge document not found.")
+    title = str(payload.get("title", existing["title"])).strip()[:160]
+    category = str(payload.get("category", existing["category"])).strip()[:80] or existing["category"]
+    body = str(payload.get("body", existing["body"])).strip()[:10000]
+    status = str(payload.get("status", existing["status"])).strip()
+    if len(title) < 3 or len(body) < 10:
+        raise HTTPException(400, "Title and body are required.")
+    if status not in ("Draft", "Published", "Archived"):
+        raise HTTPException(400, "Status must be Draft, Published, or Archived.")
+    if _PII_GUARD_RE.search(body):
+        raise HTTPException(400, "Knowledge Center documents must not contain beneficiary SSNs or personal records.")
+    now = m.stamp()
+    actor = _actor_label(request)
+    m.run(
+        """UPDATE knowledge_documents
+           SET title = ?, category = ?, body = ?, status = ?, updated_by = ?, updated_at = ?
+           WHERE id = ? AND org_id = ?""",
+        (title, category, body, status, actor, now, doc_id, org_id),
+    )
+    return m.one("SELECT * FROM knowledge_documents WHERE id = ? AND org_id = ?", (doc_id, org_id))
+
+
+@router.delete("/api/knowledge/{doc_id}")
+def delete_knowledge_doc(doc_id: int, request: Request):
+    _require_admin(request)
+    m = _m()
+    org_id = _org_id()
+    existing = m.one("SELECT id FROM knowledge_documents WHERE id = ? AND org_id = ?", (doc_id, org_id))
+    if not existing:
+        raise HTTPException(404, "Knowledge document not found.")
+    m.run("DELETE FROM knowledge_documents WHERE id = ? AND org_id = ?", (doc_id, org_id))
+    return {"ok": True, "deleted_id": doc_id}
+
+
+# =============================================================================
+# PR-11: Deterministic Daily, Weekly, Monthly, Yearly & Custom Reporting
+# =============================================================================
+
+
+def _resolve_period(period: str, start_date: str, end_date: str) -> tuple[str, str, str]:
+    today = date.today()
+    p = (period or "week").strip().lower()
+    if p == "today":
+        iso = today.isoformat()
+        return iso, iso, f"Today ({iso})"
+    if p == "week":
+        start = (today - timedelta(days=6)).isoformat()
+        end = today.isoformat()
+        return start, end, f"Last 7 Days ({start} to {end})"
+    if p == "month":
+        start = today.replace(day=1).isoformat()
+        end = today.isoformat()
+        return start, end, f"This Month ({start} to {end})"
+    if p == "year":
+        start = today.replace(month=1, day=1).isoformat()
+        end = today.isoformat()
+        return start, end, f"This Year ({start} to {end})"
+    if p == "custom" and start_date and end_date:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start_date) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", end_date):
+            raise HTTPException(400, "Custom dates must use YYYY-MM-DD format.")
+        if start_date > end_date:
+            raise HTTPException(400, "Start date must be on or before end date.")
+        return start_date, end_date, f"Custom Range ({start_date} to {end_date})"
+    start = (today - timedelta(days=6)).isoformat()
+    end = today.isoformat()
+    return start, end, f"Last 7 Days ({start} to {end})"
+
+
+@router.get("/api/reports/summary")
+def reports_summary(
+    period: str = Query("week"),
+    start_date: str = Query(""),
+    end_date: str = Query(""),
+):
+    m = _m()
+    org_id = _org_id()
+    p_start, p_end, p_label = _resolve_period(period, start_date, end_date)
+
+    reqs = m.query(
+        """SELECT id, name, household, status, urgency, created_at, updated_at
+           FROM requests
+           WHERE org_id = ?
+             AND (
+               (substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?)
+               OR (substr(updated_at, 1, 10) >= ? AND substr(updated_at, 1, 10) <= ?)
+             )""",
+        (org_id, p_start, p_end, p_start, p_end),
+    )
+    fulfilled = [r for r in reqs if r["status"] == "Fulfilled"]
+    households_served = len({str(r["name"] or "").strip().lower() for r in fulfilled if str(r["name"] or "").strip()})
+    individuals_served = sum(int(r["household"] or 1) for r in fulfilled)
+    total_visits = len(reqs)
+    total_distributions = len(fulfilled)
+
+    all_open = m.query(
+        "SELECT id, urgency FROM requests WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled')",
+        (org_id,),
+    )
+    open_requests = len(all_open)
+    urgent_open = sum(1 for r in all_open if r["urgency"] == "Urgent")
+
+    moves = m.query(
+        """SELECT delta FROM movements
+           WHERE org_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?""",
+        (org_id, p_start, p_end),
+    )
+    food_received = sum(int(x["delta"]) for x in moves if int(x["delta"]) > 0)
+    food_distributed = sum(abs(int(x["delta"])) for x in moves if int(x["delta"]) < 0)
+
+    inv_rows = m.query(
+        """SELECT i.quantity, i.reorder_at,
+                  COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a
+                            WHERE a.item_id = i.id AND a.status = 'Reserved'), 0) AS reserved_quantity
+           FROM inventory i WHERE i.org_id = ?""",
+        (org_id,),
+    )
+    low_stock_count = sum(
+        1 for x in inv_rows if max(0, int(x["quantity"]) - int(x["reserved_quantity"])) <= int(x["reorder_at"] or 0)
+    )
+
+    donations = m.query(
+        """SELECT donation_type, amount, acknowledgement_status
+           FROM donations
+           WHERE org_id = ? AND received_at >= ? AND received_at <= ?""",
+        (org_id, p_start, p_end),
+    )
+    donations_count = len(donations)
+    monetary_total = round(sum(float(x["amount"] or 0) for x in donations if x["donation_type"] == "Monetary"), 2)
+    in_kind_count = sum(1 for x in donations if x["donation_type"] == "In-kind")
+    pending_ack_count = sum(1 for x in donations if x["acknowledgement_status"] == "Pending")
+
+    shifts = m.query(
+        """SELECT s.id,
+                  (SELECT COUNT(*) FROM volunteer_shift_assignments a
+                   WHERE a.shift_id = s.id AND a.status != 'Cancelled') AS assigned_count
+           FROM shifts s
+           WHERE s.org_id = ? AND s.shift_date >= ? AND s.shift_date <= ?""",
+        (org_id, p_start, p_end),
+    )
+    shifts_count = len(shifts)
+    volunteer_assignments = sum(int(x["assigned_count"] or 0) for x in shifts)
+    est_volunteer_hours = volunteer_assignments * 3
+
+    incomplete_notes: list[str] = []
+    if volunteer_assignments > 0:
+        incomplete_notes.append(
+            "Volunteer hours are estimated at 3 hours per shift assignment when exact check-in/check-out timestamps are not recorded."
+        )
+    if in_kind_count > 0:
+        incomplete_notes.append(
+            "In-kind donation counts reflect recorded receipts and are not independently appraised financial valuations."
+        )
+    if total_visits == 0 and food_received == 0 and donations_count == 0:
+        incomplete_notes.append(
+            f"No pantry transactions were recorded during {p_label}. Verify whether records were entered outside this date window."
+        )
+
+    daily_briefing = (
+        f"During {p_label}, the pantry served {households_served} unique household(s) "
+        f"({individuals_served} individual(s)) across {total_distributions} completed distribution(s). "
+        f"{food_received} stock unit(s) were received and {food_distributed} unit(s) were distributed. "
+        f"There are currently {open_requests} open request(s) ({urgent_open} urgent) and {low_stock_count} low-stock item(s)."
+    )
+
+    return {
+        "generated_at": m.stamp(),
+        "period": period,
+        "period_start": p_start,
+        "period_end": p_end,
+        "period_label": p_label,
+        "deterministic": True,
+        "metrics": {
+            "households_served": households_served,
+            "individuals_served": individuals_served,
+            "total_visits": total_visits,
+            "total_distributions": total_distributions,
+            "open_requests": open_requests,
+            "urgent_open_requests": urgent_open,
+            "food_received": food_received,
+            "food_distributed": food_distributed,
+            "low_stock_count": low_stock_count,
+            "donations_count": donations_count,
+            "monetary_donations_total": monetary_total,
+            "in_kind_donations_count": in_kind_count,
+            "pending_acknowledgements": pending_ack_count,
+            "shifts_count": shifts_count,
+            "volunteer_assignments": volunteer_assignments,
+            "estimated_volunteer_hours": est_volunteer_hours,
+        },
+        "daily_briefing": daily_briefing,
+        "incomplete_data_notes": incomplete_notes,
+    }

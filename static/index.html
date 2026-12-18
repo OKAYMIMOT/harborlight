@@ -7,7 +7,7 @@
   <meta name="description" content="Harborlight — Big Bear Food Pantry Operations">
   <title>Harborlight | Big Bear Food Pantry</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/styles.css?v=20261218a">
+  <link rel="stylesheet" href="/static/styles.css?v=20261218b">
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to workspace</a>
@@ -61,19 +61,25 @@
       <header class="topbar" role="banner">
         <button class="mobile-menu" id="mobile-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>
         <div class="breadcrumb"><span>Harborlight</span><span class="crumb-separator">/</span><h1 id="page-title">Home</h1></div>
+        <div class="global-search-wrap" role="search" aria-label="Global pantry search">
+          <input id="global-search-input" class="global-search-input" type="search" placeholder="Search households, inventory, donors, volunteers… (/)" aria-label="Search all pantry records" autocomplete="off" aria-expanded="false" aria-controls="global-search-results">
+          <div id="global-search-results" class="global-search-results" role="listbox" aria-label="Search results" hidden></div>
+        </div>
         <div class="topbar-right">
+          <button type="button" id="universal-launcher-btn" class="secondary topbar-action-btn" aria-haspopup="dialog">What would you like to do?</button>
+          <button type="button" id="open-assistant-btn" class="topbar-action-btn" aria-haspopup="dialog">Pantry Assistant</button>
           <span class="status" id="connection-status" aria-live="polite"><i></i>Pantry ready</span>
           <div class="topbar-divider"></div>
           <div class="user-chip"><span class="user-avatar" id="user-avatar" aria-hidden="true">H</span><span class="user-label" id="user-label">Pantry Director</span></div>
         </div>
       </header>
       <main id="content" tabindex="-1"><div class="loading"><span class="loader"></span>Preparing your pantry workspace…</div></main>
-      <footer class="app-footer" role="contentinfo"><span>Harborlight</span><span>Big Bear Food Pantry Operations</span></footer>
+      <footer class="app-footer" role="contentinfo"><span>Harborlight</span><span>Big Bear Food Pantry Operations · <a href="/resilience" style="color:inherit;text-decoration:underline">Connectivity &amp; Recovery</a></span></footer>
     </div>
   </div>
   <dialog id="modal" aria-labelledby="modal-title" aria-modal="true"><form method="dialog"><button class="close" aria-label="Close dialog">×</button></form><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="/static/app.js?v=20261218a"></script>
+  <script src="/static/app.js?v=20261218b"></script>
   <script src="/static/pilot_ui.js?v=20261215a"></script>
   <script>
     const menuButton=document.getElementById("mobile-menu");

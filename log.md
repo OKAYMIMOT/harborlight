@@ -1,0 +1,21 @@
+# Harborlight Operations Engineering Log
+
+## 2026-12-18 — PR-00: Repository Audit & Baseline Verification
+- Audited `main.py`, `static/index.html`, `static/app.js`, `static/styles.css`, `router_registry.py`, `scripts/grant_runtime_permissions.py`, `.github/workflows/`, and `qa/`.
+- Published [docs/IMPLEMENTATION_GAP_AUDIT.md](docs/IMPLEMENTATION_GAP_AUDIT.md) classifying PR-00 through PR-13 against existing functionality.
+- Baseline `pytest qa/ -q`: 343 passed, 3 failed (`test_connectivity_resilience.py`, `test_pr_d1_ui_accessibility.py`, `test_workflow_action_pins.py`).
+- Identified outdated pre-SPEC-01 selectors in `qa/browser_e2e.py` to be updated alongside PR-01..PR-12.
+
+## 2026-12-18 — PR-01 through PR-13: Harborlight Intelligence & Director-First Usability Implementation
+- **PR-01 (Shared Design System):** Standardized modal dialogs, `.ui-state` banners, `44px` controls, `16px` text, `:focus-visible` focus rings, and 200% zoom reflow in `static/styles.css`; updated `DESIGN.md`.
+- **PR-02 (Director Home Screen):** Added live data-grounded Daily Briefing, pending requests & today's donations metrics, and direct record-level links for every attention item in `static/app.js`.
+- **PR-03 (Global Search):** Added org-scoped, auth-enforced, audited `GET /api/search` in `director_intelligence.py` and keyboard-accessible topbar search (`/` / `Ctrl+K`) in `static/index.html` and `static/app.js`.
+- **PR-04 (Universal Action Launcher):** Added **"What would you like to do?"** launcher control in topbar and Home linking directly to existing workflows without duplicating forms.
+- **PR-05 (Grounded AI Assistant):** Extended `POST /api/assistant` in `main.py` with live inventory shortages, donations, daily activity, source timestamps, and approved Knowledge Center citations while keeping `AI_MODE=local` by default.
+- **PR-06 (Natural-Language Operations):** Added `nl_action_drafts` table (org-scoped + RLS + runtime grants), `POST /api/assistant/nl-draft`, `POST /api/assistant/nl-confirm`, and `POST /api/assistant/nl-cancel` with structured previews, explicit human confirmation, idempotency, audit logging, and strict refusal of eligibility/denial/merge instructions.
+- **PR-07 (Proactive Attention Queue):** Added `attention_dismissals` table (org-scoped + RLS + runtime grants), deterministic `GET /api/attention-queue`, and dismiss/snooze/restore endpoints with history (no automatic beneficiary merging).
+- **PR-08 (Optional Voice Input):** Added Web Speech API voice input in `static/app.js` displaying recognized text for review/edit before submission, never auto-executing and never retaining audio; updated `Permissions-Policy` to `microphone=(self)`.
+- **PR-09 (Inventory Intelligence):** Added `PATCH /api/inventory/{iid}` and `GET /api/inventory/intelligence` exposing On-Hand/Reserved/Available, 30-day usage, and estimate-only demand forecasts gated on >=3 historical outbound movements; wired into Inventory & Donations UI.
+- **PR-10 (Approved Knowledge Center):** Added `knowledge_documents` table (org-scoped + RLS + runtime grants), admin-managed `/api/knowledge` CRUD + staff search, PII guard, starter SOPs, AI citations, and Knowledge Center UI tab.
+- **PR-11 (Daily Briefing & Reporting):** Added deterministic `GET /api/reports/summary` for Today, This Week, This Month, This Year, and Custom ranges with incomplete-data notes; wired real recalculation, Weekly Operations Snapshot, and Printable/PDF output in Reports UI.
+- **PR-12 & PR-13 (Accessibility & Production Readiness):** Published `docs/ACCESSIBILITY_VALIDATION_REPORT.md`, pinned all `.github/workflows/cd-ecr.yml` actions to 40-char commit SHAs, updated `scripts/grant_runtime_permissions.py`, added `qa/test_director_intelligence.py`, and updated `qa/browser_e2e.py`.

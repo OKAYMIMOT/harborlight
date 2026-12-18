@@ -199,6 +199,17 @@ Primary navigation in `static/index.html` has been consolidated from 25+ links i
 6. **Reports** (`#reports`) — Date range filters (Today, This Week, This Month, This Year, Custom), distinct counts for Households served / Individuals served / Total visits / Total distributions, printable report, CSV export, and metric definitions.
 7. **Settings** (`#settings`, alias `#privacy`, admin-only) — Account administration, MFA, system & security status, backup/recovery link, audit verification, and privacy export/redaction.
 
+---
+
+## PR-01..PR-12 — Director-First Intelligence & Shared Design System (2026-12-18)
+
+- **Shared Design System (PR-01):** Standardized `dialog#modal`, `.ui-state` status/loading/empty/error/success banners, `44px` minimum control height, `16px` readable inputs/buttons, `3px solid #D97706` `:focus-visible` focus rings, and 200% zoom reflow (`@media (max-width: 960px)`).
+- **Global Search (PR-03):** Keyboard-accessible topbar search (`/` or `Ctrl+K`) with `role="listbox"` popover (`#global-search-results`) searching authorized org-scoped records across households, inventory, donors, donations, volunteers, and shifts.
+- **Universal Action Launcher (PR-04):** Topbar and Home **"What would you like to do?"** control opening a large-card task launcher linking directly to existing workflows.
+- **Pantry Assistant, NL Operations, Voice & Knowledge Center (PR-05, PR-06, PR-08, PR-10):** Unified accessible modal with 3 tabs (`Ask a Question`, `Describe an Action`, `Knowledge Center`), optional browser voice input that populates editable text before submission, structured NL draft previews requiring explicit human confirmation, and cited approved procedures.
+- **Attention Queue & Inventory Intelligence (PR-07, PR-09):** Severity-accented attention items (`sev-high`, `sev-medium`, `sev-low`) with direct record links and safe Dismiss/Snooze/Restore controls; inventory table displays On-Hand / Reserved / Available, configurable thresholds, 30-day usage, and `.estimate-badge` demand estimates.
+- **Deterministic Reporting (PR-11):** True period recalculation (Today, This Week, This Month, This Year, Custom) with deterministic briefing, data completeness notes, Weekly Operations Snapshot, CSV export, and Printable/PDF output.
+
 ### Typography & Accessibility Tokens
 - Base body font size increased from `14px` to `16px` (`line-height: 1.55`).
 - Interactive controls (`button`, `.btn`, `input`, `select`, `textarea`) enforce `min-height: 44px` and `font-size: 16px`.

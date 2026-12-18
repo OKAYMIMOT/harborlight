@@ -146,6 +146,280 @@ await api("/donors/"+d.donor_id+"/donations",{method:"POST",body:JSON.stringify(
 });
 }
 
+// PR-08: Optional browser speech-to-text (displays transcript before submission, never auto-executes, no audio retained)
+function attachVoiceInput(btnEl,inputEl,statusEl){
+if(!btnEl||!inputEl)return;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){
+btnEl.disabled=true;
+btnEl.title="Voice input is not supported in this browser; please type normally.";
+if(statusEl)statusEl.textContent="Voice input is unavailable in this browser. Ordinary text input is ready.";
+return;
+}
+let recognition=null,listening=false;
+btnEl.onclick=()=>{
+if(listening&&recognition){recognition.stop();return}
+recognition=new SR();
+recognition.lang="en-US";
+recognition.interimResults=false;
+recognition.continuous=false;
+listening=true;
+btnEl.classList.add("is-listening");
+btnEl.textContent="Stop listening";
+if(statusEl)statusEl.textContent="Listening… Speak clearly. Recognized text will appear for your review before anything is submitted. Audio is not saved.";
+recognition.onresult=ev=>{
+const transcript=Array.from(ev.results).map(r=>r[0]?.transcript||"").join(" ").trim();
+if(transcript){
+inputEl.value=(inputEl.value?inputEl.value.trim()+" ":"")+transcript;
+inputEl.focus();
+if(statusEl)statusEl.textContent="Recognized text added above. Review or edit it, then click Submit when ready.";
+}
+};
+recognition.onerror=ev=>{
+if(statusEl)statusEl.textContent="Voice input stopped ("+(ev.error||"cancelled")+"). You can type or edit your message normally.";
+};
+recognition.onend=()=>{
+listening=false;
+btnEl.classList.remove("is-listening");
+btnEl.textContent="Voice Input";
+};
+try{recognition.start()}catch(_){listening=false;btnEl.classList.remove("is-listening");btnEl.textContent="Voice Input"}
+};
+}
+
+// PR-04: Universal Action Launcher ("What would you like to do?")
+async function openActionLauncher(){
+openModal("What would you like to do?",
+'<p class="muted" style="margin-top:0">Choose a pantry task below. Every button opens the single standard Harborlight workflow.</p>'+
+'<div class="launcher-grid">'+
+'<button type="button" class="launcher-card" id="ln-add-household"><strong>Add Household / Intake</strong><span>Register a household or assistance request</span></button>'+
+'<button type="button" class="launcher-card" id="ln-record-dist"><strong>Record Distribution</strong><span>Log a walk-in or scheduled food package</span></button>'+
+'<button type="button" class="launcher-card" id="ln-receive-donation"><strong>Receive Donation</strong><span>Record food or monetary gift into ledger</span></button>'+
+'<button type="button" class="launcher-card" id="ln-add-inventory"><strong>Manage Inventory</strong><span>Check stock levels, thresholds, or add items</span></button>'+
+'<button type="button" class="launcher-card" id="ln-volunteers"><strong>Volunteers &amp; Shifts</strong><span>Assign volunteers and record attendance</span></button>'+
+'<button type="button" class="launcher-card" id="ln-ask-ai"><strong>Ask Pantry Assistant</strong><span>Ask live questions with source citations</span></button>'+
+'<button type="button" class="launcher-card" id="ln-nl-action"><strong>Describe an Action</strong><span>Turn plain English into a previewed draft</span></button>'+
+'<button type="button" class="launcher-card" id="ln-knowledge"><strong>Pantry Knowledge Center</strong><span>Search approved procedures and guides</span></button>'+
+'<button type="button" class="launcher-card" id="ln-reports"><strong>Daily, Weekly &amp; Monthly Reports</strong><span>View deterministic totals and print summaries</span></button>'+
+'</div>',()=>{
+$("#ln-add-household").onclick=()=>{closeModal();openIntakeForm()};
+$("#ln-record-dist").onclick=()=>{closeModal();location.hash="#distribution"};
+$("#ln-receive-donation").onclick=async()=>{closeModal();try{const [inv,donors]=await Promise.all([api("/inventory"),api("/donors")]);openReceiveDonationModal(inv,donors)}catch(err){toast(err.message)}};
+$("#ln-add-inventory").onclick=()=>{closeModal();location.hash="#inventory"};
+$("#ln-volunteers").onclick=()=>{closeModal();location.hash="#volunteers"};
+$("#ln-ask-ai").onclick=()=>openAssistantModal("ask");
+$("#ln-nl-action").onclick=()=>openAssistantModal("nl");
+$("#ln-knowledge").onclick=()=>openAssistantModal("knowledge");
+$("#ln-reports").onclick=()=>{closeModal();location.hash="#reports"};
+});
+}
+
+// PR-05, PR-06, PR-08, PR-10: Grounded Pantry Assistant + NL Operations + Voice + Knowledge Center
+function openAssistantModal(initialTab="ask"){
+openModal("Pantry Assistant & Knowledge Center",
+'<div class="assistant-tabs" role="tablist" aria-label="Assistant modes">'+
+'<button type="button" role="tab" class="assistant-tab" data-atab="ask">Ask a Question</button>'+
+'<button type="button" role="tab" class="assistant-tab" data-atab="nl">Describe an Action</button>'+
+'<button type="button" role="tab" class="assistant-tab" data-atab="knowledge">Knowledge Center</button>'+
+'</div>'+
+'<div id="assistant-tab-body"></div>',()=>{
+const tabs=$("#modal-content").querySelectorAll("[data-atab]");
+const body=$("#assistant-tab-body");
+
+async function renderTab(tab){
+tabs.forEach(t=>{const active=t.dataset.atab===tab;t.classList.toggle("active",active);t.setAttribute("aria-selected",String(active))});
+
+if(tab==="ask"){
+body.innerHTML=
+'<div class="ui-state state-loading" style="margin-bottom:12px">Answers use live authorized pantry records and approved Knowledge Center documents only. External AI models remain disabled until privacy approval.</div>'+
+'<form id="staffAssistantForm" class="fields">'+
+'<label class="wide">Ask about requests, low stock, donations, shifts, daily activity, or approved procedures<textarea id="staffQuestion" name="question" rows="2" maxlength="1000" required placeholder="e.g., What items are low in stock? or What is our intake policy?"></textarea></label>'+
+'<div class="wide voice-row"><button type="submit">Ask Assistant</button><button type="button" id="ask-voice-btn" class="secondary voice-btn">Voice Input</button><button type="button" id="ask-clear-btn" class="secondary">Clear</button></div>'+
+'<div class="wide"><p id="ask-voice-status" class="muted" aria-live="polite" style="margin:4px 0 0"></p></div>'+
+'</form>'+
+'<div id="staffAnswer" style="margin-top:14px" aria-live="polite"></div>';
+attachVoiceInput($("#ask-voice-btn"),$("#staffQuestion"),$("#ask-voice-status"));
+$("#ask-clear-btn").onclick=()=>{$("#staffQuestion").value="";$("#staffAnswer").innerHTML="";$("#staffQuestion").focus()};
+$("#staffAssistantForm").onsubmit=async e=>{
+e.preventDefault();
+const q=$("#staffQuestion").value.trim();
+if(!q)return;
+const out=$("#staffAnswer");
+out.innerHTML='<div class="ui-state state-loading">Checking live pantry records and approved guides…</div>';
+try{
+const res=await api("/assistant",{method:"POST",body:JSON.stringify({question:q})});
+const sources=(res.evidence_sources||[]).map(s=>'<li><strong>'+esc(s.record_type)+'</strong>: '+esc(s.summary)+(s.updated_at?' <small>('+esc(s.updated_at)+')</small>':'')+'</li>').join("");
+const cites=(res.knowledge_citations||[]).map(c=>'<li><strong>'+esc(c.title)+'</strong> ('+esc(c.category)+', updated '+esc(c.updated_at)+')</li>').join("");
+out.innerHTML='<div class="ui-state state-success"><p style="margin:0 0 8px"><strong>Answer:</strong> '+esc(res.answer)+'</p>'+
+'<p class="muted" style="margin:0;font-size:.88rem">Source: '+esc(res.source)+' · Generated: '+esc(res.generated_at)+'</p>'+
+(sources?'<div style="margin-top:8px"><strong>Source context:</strong><ul class="source-list">'+sources+'</ul></div>':'')+
+(cites?'<div style="margin-top:8px"><strong>Approved Knowledge Center citations:</strong><ul class="source-list">'+cites+'</ul></div>':'')+
+'<p class="muted" style="margin:8px 0 0;font-size:.85rem">'+esc(res.limitations||"Staff must verify before taking action.")+'</p></div>';
+}catch(err){
+out.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>';
+}
+};
+}
+
+if(tab==="nl"){
+body.innerHTML=
+'<div class="ui-state state-validation" style="margin-bottom:12px"><strong>Human confirmation required:</strong> Describe an inventory receipt, donation, or household request in plain English. Harborlight creates a preview draft first and never saves until you explicitly confirm.</div>'+
+'<form id="nlDraftForm" class="fields">'+
+'<label class="wide">Describe what happened<textarea id="nlInstruction" name="instruction" rows="3" maxlength="1000" required placeholder="Examples:\n• Received 24 cans of vegetables from Big Bear Market\n• Big Bear Market donated $250 today\n• Add household Maria Garcia, family of 4, urgent, phone 555-0142"></textarea></label>'+
+'<div class="wide voice-row"><button type="submit">Preview Draft</button><button type="button" id="nl-voice-btn" class="secondary voice-btn">Voice Input</button><button type="button" id="nl-clear-btn" class="secondary">Clear</button></div>'+
+'<div class="wide"><p id="nl-voice-status" class="muted" aria-live="polite" style="margin:4px 0 0"></p></div>'+
+'</form>'+
+'<div id="nlPreviewArea" aria-live="polite"></div>';
+attachVoiceInput($("#nl-voice-btn"),$("#nlInstruction"),$("#nl-voice-status"));
+$("#nl-clear-btn").onclick=()=>{$("#nlInstruction").value="";$("#nlPreviewArea").innerHTML="";$("#nlInstruction").focus()};
+$("#nlDraftForm").onsubmit=async e=>{
+e.preventDefault();
+const instruction=$("#nlInstruction").value.trim();
+if(!instruction)return;
+const area=$("#nlPreviewArea");
+area.innerHTML='<div class="ui-state state-loading" style="margin-top:12px">Building structured draft preview…</div>';
+try{
+const draft=await api("/assistant/nl-draft",{method:"POST",body:JSON.stringify({instruction,source:"text"})});
+const warnHtml=(draft.warnings||[]).length?'<div class="ui-state state-validation" style="margin:10px 0"><strong>Please review:</strong><ul class="source-list">'+draft.warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul></div>':'';
+const fieldRows=Object.entries(draft.fields||{}).filter(([k])=>!k.endsWith("_id")).map(([k,v])=>'<tr><td><strong>'+esc(k.replace(/_/g," "))+'</strong></td><td>'+esc(v===null||v===undefined?"—":v)+'</td></tr>').join("");
+area.innerHTML='<div class="nl-preview-box">'+
+'<h3 style="margin:0 0 6px">Draft Preview · '+esc(draft.action_type.replace(/_/g," "))+'</h3>'+
+'<p style="margin:0 0 10px">'+esc(draft.summary)+'</p>'+warnHtml+
+table(["Field","Parsed Value"],fieldRows)+
+'<div class="actions" style="margin-top:12px"><button type="button" id="nl-confirm-btn">Confirm &amp; Save</button><button type="button" id="nl-cancel-btn" class="secondary">Cancel Draft</button></div>'+
+'<p id="nl-confirm-state" class="muted" aria-live="polite" style="margin-top:8px"></p></div>';
+const idemKey=makeIdempotencyKey("nlconfirm");
+$("#nl-confirm-btn").onclick=async()=>{
+const btn=$("#nl-confirm-btn"),st=$("#nl-confirm-state");
+btn.disabled=true;st.textContent="Saving confirmed record through Harborlight validation & audit log…";
+try{
+await api("/assistant/nl-confirm",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({draft_token:draft.draft_token,confirmed:true,idempotency_key:idemKey})});
+area.innerHTML='<div class="ui-state state-success" style="margin-top:12px"><strong>Confirmed and saved.</strong> Audit log updated.</div>';
+toast("Confirmed action saved");
+render();
+}catch(err){btn.disabled=false;st.textContent="Could not save: "+err.message;toast(err.message)}
+};
+$("#nl-cancel-btn").onclick=async()=>{
+await api("/assistant/nl-cancel",{method:"POST",body:JSON.stringify({draft_token:draft.draft_token})}).catch(()=>{});
+area.innerHTML='<div class="ui-state state-empty" style="margin-top:12px">Draft cancelled. No changes were made.</div>';
+};
+}catch(err){
+area.innerHTML='<div class="ui-state state-error" style="margin-top:12px">'+esc(err.message)+'</div>';
+}
+};
+}
+
+if(tab==="knowledge"){
+const isAdmin=currentUserRole==="admin";
+body.innerHTML=
+'<div class="search-bar-row" style="display:flex;gap:8px;flex-wrap:wrap"><input id="kbSearchInput" class="search-input-lg" type="search" placeholder="Search approved pantry procedures…" aria-label="Search Knowledge Center">'+(isAdmin?'<button type="button" id="kbAddBtn">Add Procedure</button>':'')+'</div>'+
+'<div id="kbFormHost"></div>'+
+'<div id="kbListArea"><div class="ui-state state-loading">Loading approved procedures…</div></div>';
+async function loadKb(q=""){
+try{
+const data=await api("/knowledge?q="+encodeURIComponent(q)+(isAdmin?"&include_all=true":""),{noCache:true});
+const docs=data.documents||[];
+if(!docs.length){
+$("#kbListArea").innerHTML='<div class="ui-state state-empty">No approved procedures matched your search.</div>';
+return;
+}
+$("#kbListArea").innerHTML=docs.map(doc=>
+'<article class="panel" style="margin-bottom:12px;padding:14px 16px"><div class="panel-head" style="margin-bottom:6px"><h3 style="margin:0">'+esc(doc.title)+'</h3><div>'+pill(doc.category)+' '+pill(doc.status)+'</div></div>'+
+'<p style="margin:0 0 8px;white-space:pre-wrap">'+esc(doc.body)+'</p>'+
+'<div class="muted" style="font-size:.85rem">Last updated: '+esc(doc.updated_at)+' by '+esc(doc.updated_by||"staff")+(isAdmin?' · <button type="button" class="secondary" style="min-height:34px;padding:4px 10px" data-kb-toggle="'+doc.id+'" data-kb-status="'+(doc.status==="Published"?"Draft":"Published")+'">'+(doc.status==="Published"?"Unpublish":"Publish")+'</button>':'')+'</div></article>'
+).join("");
+if(isAdmin){
+$("#kbListArea").querySelectorAll("[data-kb-toggle]").forEach(btn=>btn.onclick=async()=>{
+try{await api("/knowledge/"+btn.dataset.kbToggle,{method:"PATCH",body:JSON.stringify({status:btn.dataset.kbStatus})});toast("Procedure status updated");loadKb($("#kbSearchInput").value)}catch(err){toast(err.message)}
+});
+}
+}catch(err){$("#kbListArea").innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>'}
+}
+loadKb("");
+let kbTimer=null;
+$("#kbSearchInput").oninput=e=>{clearTimeout(kbTimer);kbTimer=setTimeout(()=>loadKb(e.target.value),220)};
+if(isAdmin&&$("#kbAddBtn")){
+$("#kbAddBtn").onclick=()=>{
+$("#kbFormHost").innerHTML='<form id="kbCreateForm" class="fields" style="margin-bottom:14px;padding:14px;border:1px solid var(--line);border-radius:10px">'+
+field("title","Procedure title")+field("category","Category")+
+'<label>Status<select name="status"><option value="Published">Published (visible to all staff)</option><option value="Draft">Draft (admin only)</option></select></label>'+
+'<label class="wide">Approved procedure text (do not include beneficiary personal data)<textarea name="body" rows="4" required minlength="10"></textarea></label>'+
+'<div class="wide actions"><button type="submit">Save Procedure</button><button type="button" id="kbCancelAdd" class="secondary">Cancel</button></div></form>';
+$("#kbCancelAdd").onclick=()=>{$("#kbFormHost").innerHTML=""};
+$("#kbCreateForm").onsubmit=async ev=>{
+ev.preventDefault();
+try{await api("/knowledge",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(ev.target)))});$("#kbFormHost").innerHTML="";toast("Procedure saved");loadKb($("#kbSearchInput").value)}catch(err){toast(err.message)}
+};
+};
+}
+}
+}
+
+tabs.forEach(t=>t.onclick=()=>renderTab(t.dataset.atab));
+renderTab(initialTab);
+});
+}
+
+// PR-03: Keyboard-accessible Global Search in topbar
+function initGlobalSearch(){
+const input=$("#global-search-input"),box=$("#global-search-results");
+if(!input||!box||input.dataset.bound)return;
+input.dataset.bound="1";
+let timer=null,activeIdx=-1,currentResults=[];
+function closeResults(){box.hidden=true;input.setAttribute("aria-expanded","false");activeIdx=-1}
+function selectItem(item){
+closeResults();
+input.value="";
+if(item.action==="open_workflow"&&item.record_id){
+location.hash="#"+(item.nav_view||"households");
+setTimeout(()=>openWorkflow(Number(item.record_id)),180);
+}else{
+location.hash="#"+(item.nav_view||"home");
+}
+}
+function renderResults(items,q){
+currentResults=items||[];
+activeIdx=-1;
+if(!q||q.length<2){closeResults();return}
+if(!currentResults.length){
+box.innerHTML='<div class="ui-state state-empty" style="margin:4px">No authorized records matched "'+esc(q)+'".</div>';
+box.hidden=false;
+input.setAttribute("aria-expanded","true");
+return;
+}
+box.innerHTML=currentResults.map((it,idx)=>'<button type="button" role="option" class="search-result-item" data-sr-idx="'+idx+'"><div class="search-result-head"><span>'+esc(it.title)+'</span>'+pill(it.type_label)+'</div><div class="search-result-sub">'+esc(it.subtitle)+'</div></button>').join("");
+box.hidden=false;
+input.setAttribute("aria-expanded","true");
+box.querySelectorAll("[data-sr-idx]").forEach(btn=>btn.onclick=()=>selectItem(currentResults[Number(btn.dataset.srIdx)]));
+}
+input.addEventListener("input",()=>{
+const q=input.value.trim();
+clearTimeout(timer);
+if(q.length<2){closeResults();return}
+timer=setTimeout(async()=>{
+try{const data=await api("/search?q="+encodeURIComponent(q),{noCache:true});renderResults(data.results||[],q)}catch(_){closeResults()}
+},180);
+});
+input.addEventListener("keydown",e=>{
+const items=box.querySelectorAll(".search-result-item");
+if(e.key==="Escape"){closeResults();input.blur();return}
+if(!items.length)return;
+if(e.key==="ArrowDown"){e.preventDefault();activeIdx=(activeIdx+1)%items.length;items.forEach((el,i)=>el.classList.toggle("is-active",i===activeIdx));items[activeIdx].scrollIntoView({block:"nearest"})}
+else if(e.key==="ArrowUp"){e.preventDefault();activeIdx=(activeIdx-1+items.length)%items.length;items.forEach((el,i)=>el.classList.toggle("is-active",i===activeIdx));items[activeIdx].scrollIntoView({block:"nearest"})}
+else if(e.key==="Enter"&&activeIdx>=0){e.preventDefault();selectItem(currentResults[activeIdx])}
+});
+document.addEventListener("click",e=>{if(!box.contains(e.target)&&e.target!==input)closeResults()});
+document.addEventListener("keydown",e=>{
+if((e.key==="/"||(e.key.toLowerCase()==="k"&&(e.ctrlKey||e.metaKey)))&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||"")){
+e.preventDefault();input.focus();input.select();
+}
+});
+const launcherBtn=$("#universal-launcher-btn");
+if(launcherBtn)launcherBtn.onclick=openActionLauncher;
+const assistantBtn=$("#open-assistant-btn");
+if(assistantBtn)assistantBtn.onclick=()=>openAssistantModal("ask");
+}
+
 async function render(){try{
 view=normalizeView(view);
 if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
@@ -155,39 +429,61 @@ document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view
 content.innerHTML='<section class="panel"><p class="muted" style="padding:18px 0">Loading…</p></section>';
 
 if(view==="home"){
-const [r,i,p,s,donors]=await Promise.all([api("/requests"),api("/inventory"),api("/people"),api("/shifts"),api("/donors").catch(()=>[])]);
+const [r,i,p,s,donors,summary,attn]=await Promise.all([
+api("/requests"),api("/inventory"),api("/people"),api("/shifts"),
+api("/donors").catch(()=>[]),
+api("/reports/summary?period=today").catch(()=>null),
+api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0}))
+]);
 const today=todayIso();
-const fulfilledToday=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
-const householdsToday=new Set(fulfilledToday.map(x=>x.name.trim().toLowerCase())).size;
-const individualsToday=fulfilledToday.reduce((sum,x)=>sum+Number(x.household||1),0);
-const distributionsToday=fulfilledToday.length;
+const m=summary?.metrics||{};
+const householdsToday=m.households_served??0;
+const individualsToday=m.individuals_served??0;
+const distributionsToday=m.total_distributions??0;
+const openRequests=m.open_requests??r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length;
+const donationsToday=m.donations_count??0;
 
-const lowStockItems=i.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0));
-const unresolvedDist=r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled"&&x.urgency==="Urgent");
-const understaffedShifts=s.filter(x=>x.status==="Scheduled"&&Number(x.assigned_count||0)<Number(x.capacity||1));
-const quarantinedItems=i.filter(x=>/quarantine|recall|expir/i.test(String(x.category||"")+" "+String(x.location||"")));
-
-const attentionItems=[];
-lowStockItems.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Low stock: '+esc(x.name)+'</strong><div class="muted">'+x.available_quantity+' '+esc(x.unit)+' available (reorder at '+x.reorder_at+')</div></div><a class="btn secondary" href="#inventory">Check stock</a></li>'));
-quarantinedItems.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Food safety check: '+esc(x.name)+'</strong><div class="muted">Location: '+esc(x.location)+'</div></div><a class="btn secondary" href="#inventory">Review item</a></li>'));
-unresolvedDist.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Urgent distribution: '+esc(x.name)+'</strong><div class="muted">Household of '+x.household+' · '+esc(x.need)+' ('+esc(x.status)+')</div></div><a class="btn secondary" href="#distribution">Handle now</a></li>'));
-understaffedShifts.slice(0,4).forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Understaffed shift: '+esc(x.title)+'</strong><div class="muted">'+esc(x.shift_date)+' · '+(x.assigned_count||0)+' of '+x.capacity+' volunteers assigned</div></div><a class="btn secondary" href="#volunteers">Assign volunteer</a></li>'));
+const attnItems=(attn.items||[]).map(item=>{
+const openBtn=item.action==="open_workflow"&&item.record_id
+?'<button type="button" class="secondary" data-open-workflow="'+item.record_id+'">Open record</button>'
+:'<a class="btn secondary" href="#'+esc(item.nav_view||"home")+'">Open '+esc(item.nav_view||"section")+'</a>';
+return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-snooze="'+esc(item.item_key)+'">Snooze 24h</button><button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
+});
 
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
 const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
 const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">Everything is ready for today\'s food pantry operations.</p></div><div class="welcome-status"><span class="status-pill-ok">Pantry Open &amp; Ready</span></div></section>';
 
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><span class="muted">Reporting period: Today ('+esc(today)+')</span></div><div class="grid three-col">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+'</div></section>';
+const briefingHtml=summary?.daily_briefing?'<section class="briefing-card" aria-label="Daily operational briefing"><h3>Today\'s Data-Grounded Briefing</h3><p style="margin:0">'+esc(summary.daily_briefing)+'</p></section>':"";
 
-const quickActionsHtml='<section class="panel"><div class="panel-head"><h2>Quick Actions</h2></div><div class="quick-actions-grid"><button type="button" class="quick-action-btn" id="qa-add-household">Add Household</button><a class="btn quick-action-btn" href="#distribution">Record Distribution</a><button type="button" class="quick-action-btn secondary" id="qa-receive-donation">Receive Donation</button><a class="btn secondary quick-action-btn" href="#inventory">View Inventory</a></div></section>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><span class="muted">Reporting period: Today ('+esc(today)+')</span></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
-const attentionHtml=attentionItems.length?panel("Needs Attention",'<ul class="attention-list">'+attentionItems.join("")+'</ul>'):"";
+const quickActionsHtml='<section class="panel"><div class="panel-head"><h2>Quick Actions</h2><button type="button" class="secondary" id="home-launcher-btn">What would you like to do?</button></div><div class="quick-actions-grid"><button type="button" class="quick-action-btn" id="qa-add-household">Add Household</button><a class="btn quick-action-btn" href="#distribution">Record Distribution</a><button type="button" class="quick-action-btn secondary" id="qa-receive-donation">Receive Donation</button><button type="button" class="quick-action-btn secondary" id="qa-ask-assistant">Ask Pantry Assistant</button></div></section>';
+
+const attentionBody=attnItems.length
+?'<ul class="attention-list">'+attnItems.join("")+'</ul>'
+:'<div class="ui-state state-success">No active attention items right now. All monitored queues look healthy.</div>';
+const attentionAction=attn.dismissed_count?'<button type="button" class="secondary" id="show-dismissed-attn">Show dismissed ('+attn.dismissed_count+')</button>':"";
+const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-content.innerHTML=welcomeHtml+activityHtml+quickActionsHtml+attentionHtml+scheduleHtml;
+content.innerHTML=welcomeHtml+briefingHtml+activityHtml+quickActionsHtml+attentionHtml+scheduleHtml;
 $("#qa-add-household").onclick=openIntakeForm;
 $("#qa-receive-donation").onclick=()=>openReceiveDonationModal(i,donors);
+$("#qa-ask-assistant").onclick=()=>openAssistantModal("ask");
+$("#home-launcher-btn").onclick=openActionLauncher;
+content.querySelectorAll("[data-attn-snooze]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnSnooze)+"/dismiss",{method:"POST",body:JSON.stringify({action:"snoozed",snooze_hours:24,reason:"Snoozed from Home"})});toast("Snoozed for 24 hours");render()}catch(err){toast(err.message)}});
+content.querySelectorAll("[data-attn-dismiss]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnDismiss)+"/dismiss",{method:"POST",body:JSON.stringify({action:"dismissed",reason:"Dismissed from Home"})});toast("Item dismissed (history preserved)");render()}catch(err){toast(err.message)}});
+const showDis=$("#show-dismissed-attn");
+if(showDis)showDis.onclick=async()=>{
+const allAttn=await api("/attention-queue?include_dismissed=true",{noCache:true});
+const hidden=(allAttn.items||[]).filter(x=>x.dismissed);
+openModal("Dismissed & Snoozed Attention Items",
+hidden.length?'<ul class="attention-list">'+hidden.map(x=>'<li class="attention-item"><div><strong>'+esc(x.title)+'</strong><div class="muted">'+esc(x.explanation)+(x.snoozed_until?' · Snoozed until '+esc(x.snoozed_until):'')+'</div></div><button type="button" class="secondary" data-restore-attn="'+esc(x.item_key)+'">Restore</button></li>').join("")+'</ul>':'<p class="muted">No dismissed items.</p>',()=>{
+$("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(b.dataset.restoreAttn)+"/restore",{method:"POST",body:"{}"});toast("Attention item restored");closeModal();render()}catch(err){toast(err.message)}});
+});
+};
 }
 
 if(view==="households"){
@@ -255,16 +551,27 @@ finally{btn.disabled=false}
 }
 
 if(view==="inventory"){
-const [a,donors]=await Promise.all([api("/inventory"),api("/donors")]);
+const [a,donors,intel]=await Promise.all([api("/inventory"),api("/donors"),api("/inventory/intelligence").catch(()=>({items:[]}))]);
+const intelById=new Map((intel.items||[]).map(x=>[x.id,x]));
 const stockBadge=x=>{
 const avail=Number(x.available_quantity??x.quantity);
 if(avail<=0)return pill("Out of stock");
 if(avail<=Number(x.reorder_at||0))return pill("Low stock");
 return pill("In stock");
 };
-content.innerHTML=panel("Food Inventory",
+const forecastCell=x=>{
+const info=intelById.get(x.id);
+if(!info)return "—";
+const fc=info.forecast||{};
+if(fc.available){
+return '<span class="estimate-badge" title="'+esc(fc.label)+'">Est. ~'+esc(fc.estimated_days_of_supply)+'d supply</span><div class="muted" style="font-size:.82rem">30d used: '+info.consumed_30d+'</div>';
+}
+return '<span class="muted" style="font-size:.85rem" title="'+esc(fc.label||"")+'">30d used: '+info.consumed_30d+' · Insufficient history for forecast</span>';
+};
+content.innerHTML=panel("Food Inventory & Stock Intelligence",
+'<p class="muted" style="margin-top:0">Shows exact On-Hand, Reserved, and Available quantities. Demand forecasts are clearly labelled estimates and never trigger automatic orders.</p>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" class="secondary" id="filter-all">All items ('+a.length+')</button><button type="button" class="secondary" id="filter-low">Low stock ('+a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length+')</button><button type="button" class="secondary" id="filter-expiring">Food safety &amp; expiring</button></div>'+
-table(["Food Item","Category","Available","Unit","Storage Location","Stock Status","Actions"],a.map(x=>'<tr data-inv-low="'+(Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)?"1":"0")+'" data-inv-exp="'+(/expir|quarantine|recall|perish|produce|dairy/i.test(String(x.category||"")+" "+String(x.location||""))?"1":"0")+'"><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.category)+'</td><td>'+x.available_quantity+'</td><td>'+esc(x.unit)+'</td><td>'+esc(x.location)+'</td><td>'+stockBadge(x)+'</td><td><button class="secondary" data-adjust="'+x.id+'">Adjust Stock</button></td></tr>').join("")||'<tr><td colspan="7">No inventory items recorded.</td></tr>'),
+table(["Food Item","On Hand / Reserved / Available","Reorder At","30d Usage & Estimate","Status","Actions"],a.map(x=>'<tr data-inv-low="'+(Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)?"1":"0")+'" data-inv-exp="'+(/expir|quarantine|recall|perish|produce|dairy/i.test(String(x.category||"")+" "+String(x.location||""))?"1":"0")+'"><td><strong>'+esc(x.name)+'</strong><div class="muted" style="font-size:.85rem">'+esc(x.category)+' · '+esc(x.location)+'</div></td><td><strong>'+x.available_quantity+' '+esc(x.unit)+' avail</strong><div class="muted" style="font-size:.85rem">'+x.quantity+' on hand · '+(x.reserved_quantity||0)+' reserved</div></td><td>'+x.reorder_at+'</td><td>'+forecastCell(x)+'</td><td>'+stockBadge(x)+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-adjust="'+x.id+'">Adjust</button><button class="secondary" data-threshold="'+x.id+'" data-cur-threshold="'+x.reorder_at+'" data-item-name="'+esc(x.name)+'">Threshold</button></div></td></tr>').join("")||'<tr><td colspan="6">No inventory items recorded.</td></tr>'),
 '<div class="actions" style="margin-top:0"><button id="add">Add Item</button></div>')+
 panel("Donations & Donors",
 '<p class="muted" style="margin-bottom:12px">Received food donations flow directly into the authoritative pantry inventory ledger.</p>'+
@@ -278,6 +585,7 @@ $("#filter-expiring").onclick=()=>content.querySelectorAll("tr[data-inv-exp]").f
 $("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));
 $("#receive-donation-btn").onclick=()=>openReceiveDonationModal(a,donors);
 $("#add-donor-btn").onclick=()=>openForm("Add Donor",field("name","Donor name")+field("donor_type","Donor type")+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("contribution","Notes", "text",true,false),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:0,last_gift:todayIso()})}));
+content.querySelectorAll("[data-threshold]").forEach(btn=>btn.onclick=()=>openForm("Update Low-Stock Threshold — "+btn.dataset.itemName,'<label class="wide">Low-stock alert level<input name="reorder_at" type="number" min="0" max="100000" value="'+esc(btn.dataset.curThreshold)+'" required></label>',d=>api("/inventory/"+btn.dataset.threshold,{method:"PATCH",body:JSON.stringify({reorder_at:Number(d.reorder_at)})})));
 
 async function loadDonorLedger(id,name){
 const gifts=await api("/donors/"+id+"/donations");
@@ -320,33 +628,54 @@ content.querySelectorAll("[data-shift-cancel]").forEach(button=>button.onclick=a
 }
 
 if(view==="reports"){
-const [d,reqs,sList]=await Promise.all([api("/report"),api("/requests"),api("/shifts")]);
-const periodLabel="All recorded operations (with 7-day stock movement)";
-const uniqueHouseholds=new Set(reqs.filter(x=>x.status==="Fulfilled").map(x=>String(x.name||"").trim().toLowerCase())).size;
-const individualsServed=reqs.filter(x=>x.status==="Fulfilled").reduce((sum,x)=>sum+Number(x.household||1),0);
-const totalVisits=reqs.length;
-const totalDistributions=d.fulfilled||0;
-const estVolunteerHours=sList.reduce((acc,x)=>acc+Number(x.assigned_count||0),0)*3;
+content.innerHTML=panel("Date Range Filter",'<div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button><input type="date" id="report-from" aria-label="Start date" style="max-width:170px"><input type="date" id="report-to" aria-label="End date" style="max-width:170px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom</button></div><p class="muted" id="report-period-label" style="margin-top:10px">Loading deterministic report…</p>')+
+'<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating deterministic pantry totals…</div></div>'+
+panel("Weekly Operations Snapshot",'<p class="muted" style="margin-top:0">Generate a board-ready summary grounded in recorded pantry data.</p><div class="actions" style="margin-top:0"><button type="button" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-top:12px" aria-live="polite"></div>')+
+panel("Metric Definitions",'<ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received at least one completed food distribution in the selected period.</li><li><strong>Individuals served:</strong> Sum of household sizes across completed distributions.</li><li><strong>Total visits:</strong> All recorded household intake and service visits in the selected period.</li><li><strong>Total distributions:</strong> Completed food packages distributed from pantry stock.</li></ul>');
 
-content.innerHTML=panel("Date Range Filter",'<div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button><input type="date" id="report-from" aria-label="Start date" style="max-width:170px"><input type="date" id="report-to" aria-label="End date" style="max-width:170px"></div><p class="muted" id="report-period-label" style="margin-top:10px">Reporting period: '+esc(periodLabel)+'</p>')+
+let latestSummary=null;
+async function loadReportPeriod(period,startDate="",endDate=""){
+const qs="period="+encodeURIComponent(period)+(startDate&&endDate?"&start_date="+encodeURIComponent(startDate)+"&end_date="+encodeURIComponent(endDate):"");
+const data=await api("/reports/summary?"+qs,{noCache:true});
+latestSummary=data;
+const m=data.metrics;
+$("#report-period-label").textContent="Reporting period: "+data.period_label+" · Generated "+data.generated_at;
+const notesHtml=(data.incomplete_data_notes||[]).length?'<div class="ui-state state-validation" style="margin-top:14px"><strong>Data completeness notes:</strong><ul class="source-list">'+data.incomplete_data_notes.map(n=>'<li>'+esc(n)+'</li>').join("")+'</ul></div>':"";
+$("#report-dynamic-area").innerHTML=
+'<section class="briefing-card"><h3>Deterministic Operational Summary</h3><p style="margin:0">'+esc(data.daily_briefing)+'</p></section>'+
 '<div class="grid">'+
-metric("Households served",uniqueHouseholds,"Unique households")+
-metric("Individuals served",individualsServed,"Total people")+
-metric("Total visits",totalVisits,"Recorded household visits")+
-metric("Total distributions",totalDistributions,"Completed food packages")+
-metric("Food received (7d)",d.resources_received_7d||0,"Units received")+
-metric("Food distributed (7d)",d.resources_distributed_7d||0,"Units distributed")+
-metric("Volunteer hours",estVolunteerHours,"Estimated shift hours")+
-'</div>'+
-panel("Export & Print",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print Report</button></div>')+
-panel("Metric Definitions",'<ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received at least one completed food distribution.</li><li><strong>Individuals served:</strong> Sum of household sizes across completed distributions.</li><li><strong>Total visits:</strong> All recorded household intake and service visits.</li><li><strong>Total distributions:</strong> Completed food packages distributed from pantry stock.</li></ul>');
+metric("Households served",m.households_served,"Unique households")+
+metric("Individuals served",m.individuals_served,"Total people")+
+metric("Total visits",m.total_visits,"Recorded household visits")+
+metric("Total distributions",m.total_distributions,"Completed food packages")+
+metric("Food received",m.food_received,"Units received in period")+
+metric("Food distributed",m.food_distributed,"Units distributed in period")+
+metric("Donations recorded",m.donations_count,"$"+Number(m.monetary_donations_total||0).toFixed(2)+" monetary · "+m.in_kind_donations_count+" in-kind")+
+metric("Volunteer hours (est.)",m.estimated_volunteer_hours,m.shifts_count+" shifts · "+m.volunteer_assignments+" assignments")+
+'</div>'+notesHtml+
+panel("Export & Printable / PDF Report",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print / Save PDF Report</button></div>');
 
-content.querySelectorAll("[data-period]").forEach(btn=>btn.onclick=()=>{
-const labels={today:"Today ("+todayIso()+")",week:"This Week",month:"This Month",year:"This Year"};
-$("#report-period-label").textContent="Reporting period: "+(labels[btn.dataset.period]||periodLabel);
-toast("Updated report period: "+labels[btn.dataset.period]);
-});
-if($("#printBoardReportBtn"))$("#printBoardReportBtn").onclick=()=>{const w=window.open("","_blank","width=820,height=720");if(!w){toast("Allow pop-ups to print the report.");return}w.document.write('<!doctype html><html><head><title>Harborlight Pantry Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto}h1{margin:0 0 6px}p.meta{color:#555;margin:0 0 24px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ddd;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>Harborlight — Big Bear Food Pantry Report</h1><p class="meta">Generated '+esc(new Date().toLocaleString())+' · '+esc($("#report-period-label").textContent)+'</p><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Households Served</td><td>'+uniqueHouseholds+'</td></tr><tr><td>Individuals Served</td><td>'+individualsServed+'</td></tr><tr><td>Total Visits</td><td>'+totalVisits+'</td></tr><tr><td>Total Distributions</td><td>'+totalDistributions+'</td></tr><tr><td>Food Received (7d)</td><td>'+(d.resources_received_7d||0)+'</td></tr><tr><td>Food Distributed (7d)</td><td>'+(d.resources_distributed_7d||0)+'</td></tr><tr><td>Volunteer Hours</td><td>'+estVolunteerHours+'</td></tr></table></body></html>');w.document.close();w.focus();w.print()};
+$("#printBoardReportBtn").onclick=()=>{
+const w=window.open("","_blank","width=840,height=740");
+if(!w){toast("Allow pop-ups to print or save the PDF report.");return}
+const notesPrint=(data.incomplete_data_notes||[]).map(n=>'<li>'+esc(n)+'</li>').join("");
+w.document.write('<!doctype html><html><head><title>Harborlight Pantry Report — '+esc(data.period_label)+'</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:780px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}.brief{background:#f4f7f6;border-left:4px solid #153c32;padding:12px 16px;margin-bottom:20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:9px 12px;text-align:left}th{background:#f5f5f5}.notes{font-size:.9rem;color:#444;margin-top:18px}</style></head><body><h1>Harborlight — Big Bear Food Pantry Report</h1><p class="meta">Period: '+esc(data.period_label)+' · Generated: '+esc(data.generated_at)+' · Deterministic totals</p><div class="brief">'+esc(data.daily_briefing)+'</div><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Households Served</td><td>'+m.households_served+'</td></tr><tr><td>Individuals Served</td><td>'+m.individuals_served+'</td></tr><tr><td>Total Visits</td><td>'+m.total_visits+'</td></tr><tr><td>Total Distributions</td><td>'+m.total_distributions+'</td></tr><tr><td>Food Received (units)</td><td>'+m.food_received+'</td></tr><tr><td>Food Distributed (units)</td><td>'+m.food_distributed+'</td></tr><tr><td>Donations Recorded</td><td>'+m.donations_count+' ($'+Number(m.monetary_donations_total||0).toFixed(2)+' monetary, '+m.in_kind_donations_count+' in-kind)</td></tr><tr><td>Estimated Volunteer Hours</td><td>'+m.estimated_volunteer_hours+'</td></tr></table>'+(notesPrint?'<div class="notes"><strong>Data Completeness Notes:</strong><ul>'+notesPrint+'</ul></div>':'')+'</body></html>');
+w.document.close();w.focus();w.print();
+};
+}
+await loadReportPeriod("week");
+content.querySelectorAll("[data-period]").forEach(btn=>btn.onclick=async()=>{try{await loadReportPeriod(btn.dataset.period);toast("Updated report: "+btn.textContent)}catch(err){toast(err.message)}});
+$("#apply-custom-period").onclick=async()=>{
+const from=$("#report-from").value,to=$("#report-to").value;
+if(!from||!to){toast("Choose both a start date and an end date.");return}
+try{await loadReportPeriod("custom",from,to);toast("Updated custom report range")}catch(err){toast(err.message)}
+};
+$("#weeklyBriefButton").onclick=async()=>{
+const el=$("#weeklyBriefText");
+el.innerHTML='<div class="ui-state state-loading">Generating weekly operations snapshot…</div>';
+try{const res=await api("/ai/weekly-report",{method:"POST",body:"{}"});el.innerHTML='<div class="ui-state state-success"><p style="margin:0 0 6px">'+esc(res.report)+'</p><small class="muted">Source: '+esc(res.source)+'</small></div>'}catch(err){el.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>'}
+};
+$("#open-assistant-from-reports").onclick=()=>openAssistantModal("ask");
 }
 
 if(view==="settings"){
@@ -388,4 +717,4 @@ content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>openForm("Adjust Stock",field("delta","Quantity change (+ add, − remove)","number")+field("reason","Reason (e.g., Restock, Spoilage, Count correction)")+field("note","Note","text",true,false),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
 function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}
-window.addEventListener("hashchange",syncViewFromHash);if(location.hash)syncViewFromHash();initAuth();
+window.addEventListener("hashchange",syncViewFromHash);initGlobalSearch();if(location.hash)syncViewFromHash();initAuth();

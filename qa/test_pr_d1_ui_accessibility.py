@@ -98,20 +98,20 @@ def test_mounted_ui_screens_pass_wcag_smoke_checks(client):
 def test_static_index_has_task_based_navigation_and_keyboard_support():
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     for label in [
-        "Intake &amp; requests",
-        "Inventory",
-        "Donations",
+        "Home",
+        "Households",
         "Distribution",
+        "Inventory &amp; Donations",
         "Volunteers",
-        "Referrals",
         "Reports",
-        "Administration",
-        "Accessibility",
+        "Settings",
     ]:
         assert label in html
     assert 'aria-current="page"' in html
     assert 'aria-modal="true"' in html
     assert 'event.key==="Escape"' in html
+    assert 'id="global-search-input"' in html
+    assert 'What would you like to do?' in html
 
 
 def test_styles_css_has_focus_rings_responsive_queries_and_ui_states():

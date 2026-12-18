@@ -204,7 +204,10 @@ def init():
         CREATE TABLE IF NOT EXISTS resource_assets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,tracking_mode TEXT NOT NULL DEFAULT 'lot' CHECK(tracking_mode IN ('lot','asset')),unit TEXT NOT NULL DEFAULT 'items',storage_location TEXT DEFAULT 'Warehouse',condition TEXT NOT NULL DEFAULT 'Good' CHECK(condition IN ('New','Good','Fair','Needs Repair')),expiration_date TEXT DEFAULT '',serial_number TEXT DEFAULT '',quantity_available INTEGER NOT NULL DEFAULT 0 CHECK(quantity_available>=0),quantity_reserved INTEGER NOT NULL DEFAULT 0 CHECK(quantity_reserved>=0),estimated_market_value NUMERIC(14,2) NOT NULL DEFAULT 0,contribution_value NUMERIC(14,2) NOT NULL DEFAULT 0,restrictions TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'Available' CHECK(status IN ('Available','Reserved','In Transit','Distributed','Reconciled')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS partner_organizations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,partner_org_slug TEXT NOT NULL,relationship_status TEXT NOT NULL DEFAULT 'Pending' CHECK(relationship_status IN ('Pending','Active','Suspended')),share_inventory_offers INTEGER NOT NULL DEFAULT 0,share_requests INTEGER NOT NULL DEFAULT 0,contact_email TEXT DEFAULT '',service_area TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(org_id,partner_org_slug),FOREIGN KEY(org_id) REFERENCES organizations(id));
         CREATE TABLE IF NOT EXISTS partner_transfers(id INTEGER PRIMARY KEY,partner_id BIGINT NOT NULL,asset_id BIGINT NOT NULL,direction TEXT NOT NULL CHECK(direction IN ('Offer','Request')),quantity INTEGER NOT NULL CHECK(quantity>0),status TEXT NOT NULL DEFAULT 'Proposed' CHECK(status IN ('Proposed','Approved','In Transit','Received','Declined','Cancelled')),notes TEXT DEFAULT '',approved_by TEXT DEFAULT '',approved_at TEXT,received_at TEXT,receipt_note TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(partner_id) REFERENCES partner_organizations(id),FOREIGN KEY(asset_id) REFERENCES resource_assets(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
-        CREATE TABLE IF NOT EXISTS logistics_deliveries(id INTEGER PRIMARY KEY,transfer_id BIGINT,request_id BIGINT,operation_type TEXT NOT NULL CHECK(operation_type IN ('Pickup','Delivery')),assigned_to TEXT DEFAULT '',scheduled_date TEXT NOT NULL,time_window TEXT DEFAULT '',address TEXT NOT NULL,manifest_json TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled','In Transit','Delivered','Failed','Rescheduled','Cancelled')),collection_evidence TEXT DEFAULT '',proof_of_delivery TEXT DEFAULT '',failure_reason TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(transfer_id) REFERENCES partner_transfers(id),FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));        """
+        CREATE TABLE IF NOT EXISTS logistics_deliveries(id INTEGER PRIMARY KEY,transfer_id BIGINT,request_id BIGINT,operation_type TEXT NOT NULL CHECK(operation_type IN ('Pickup','Delivery')),assigned_to TEXT DEFAULT '',scheduled_date TEXT NOT NULL,time_window TEXT DEFAULT '',address TEXT NOT NULL,manifest_json TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled','In Transit','Delivered','Failed','Rescheduled','Cancelled')),collection_evidence TEXT DEFAULT '',proof_of_delivery TEXT DEFAULT '',failure_reason TEXT DEFAULT '',created_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(transfer_id) REFERENCES partner_transfers(id),FOREIGN KEY(request_id) REFERENCES requests(id),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS attention_dismissals(id INTEGER PRIMARY KEY,item_key TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN ('dismissed','snoozed','restored')),reason TEXT DEFAULT '',snooze_until TEXT DEFAULT '',actor TEXT DEFAULT '',created_at TEXT NOT NULL,org_id BIGINT NOT NULL,FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS knowledge_documents(id INTEGER PRIMARY KEY,slug TEXT NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL DEFAULT 'Operations',body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Published' CHECK(status IN ('Draft','Published','Archived')),updated_by TEXT DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,org_id BIGINT NOT NULL,UNIQUE(org_id,slug),FOREIGN KEY(org_id) REFERENCES organizations(id));
+        CREATE TABLE IF NOT EXISTS nl_action_drafts(id INTEGER PRIMARY KEY,draft_token TEXT NOT NULL UNIQUE,action_type TEXT NOT NULL CHECK(action_type IN ('inventory_receipt','donation_record','household_request')),raw_instruction TEXT NOT NULL,parsed_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Confirmed','Cancelled')),idempotency_key TEXT DEFAULT '',result_json TEXT DEFAULT '',created_by TEXT DEFAULT '',confirmed_by TEXT DEFAULT '',created_at TEXT NOT NULL,confirmed_at TEXT,org_id BIGINT NOT NULL,FOREIGN KEY(org_id) REFERENCES organizations(id));        """
         if DATABASE_URL:
             schema=schema.replace("id INTEGER PRIMARY KEY","id BIGSERIAL PRIMARY KEY")
             schema=schema.replace("window_started REAL","window_started DOUBLE PRECISION").replace("blocked_until REAL","blocked_until DOUBLE PRECISION")
@@ -242,7 +245,7 @@ def init():
             c.execute("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(os.getenv("ORGANIZATION_NAME","Harborlight Workspace"),"harborlight-default",stamp()))
             organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         DEFAULT_ORG_ID=organization["id"]
-        tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs","resource_assets","partner_organizations","partner_transfers","logistics_deliveries")
+        tenant_tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments","donors","donations","messages","users","sessions","audit_log","password_reset_tokens","request_assessments","fulfillment_allocations","fulfillment_events","communication_consents","message_delivery_attempts","providers","referrals","provider_followup_tasks","provider_communication_logs","resource_assets","partner_organizations","partner_transfers","logistics_deliveries","attention_dismissals","knowledge_documents","nl_action_drafts")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fulfillment_allocations_item_status ON fulfillment_allocations(item_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_message_delivery_attempts_message ON message_delivery_attempts(message_id,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_communication_consents_recipient ON communication_consents(channel,recipient_hash)")
@@ -272,6 +275,9 @@ def init():
         if "required_skills" not in shift_columns:c.execute("ALTER TABLE shifts ADD COLUMN required_skills TEXT DEFAULT ''")
         c.execute("CREATE INDEX IF NOT EXISTS idx_volunteer_shift_assignments_shift ON volunteer_shift_assignments(org_id,shift_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_volunteer_shift_assignments_person ON volunteer_shift_assignments(org_id,person_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_attention_dismissals_key ON attention_dismissals(org_id,item_key,id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_documents_status ON knowledge_documents(org_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_nl_action_drafts_token ON nl_action_drafts(org_id,draft_token)")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" ENABLE ROW LEVEL SECURITY")
@@ -288,6 +294,13 @@ def init():
         if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
+        if c.execute("SELECT count(*) AS total FROM knowledge_documents").fetchone()["total"]==0:
+            now_ts=stamp()
+            c.executemany("INSERT INTO knowledge_documents(slug,title,category,body,status,updated_by,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?)",[
+                ("intake-dignity-guidelines","Household Intake & Dignity Guidelines","Intake","Greet every household warmly. Collect only the minimum information required for pantry service (household name, household size, food need, and optional contact details). Government ID is not required unless explicitly specified by an approved program policy. Staff — never software — make all service decisions.","Published","system",now_ts,now_ts,DEFAULT_ORG_ID),
+                ("food-safety-receiving","Food Safety & Receiving Procedure","Food Safety","Inspect all incoming food donations for damaged packaging, expiration dates, and temperature safety. Place questionable or recalled items on Quarantine hold immediately and log the inspection outcome in the Inventory & Donations ledger. Follow First-Expired, First-Out (FEFO) rotation for perishable and shelf-stable goods.","Published","system",now_ts,now_ts,DEFAULT_ORG_ID),
+                ("volunteer-shift-guide","Volunteer Shift & Distribution Guide","Volunteers","Confirm scheduled volunteers prior to pantry open hours. Check volunteers in when they arrive and check them out at shift end to maintain accurate attendance and hours records. Review low-stock alerts before opening distribution.","Published","system",now_ts,now_ts,DEFAULT_ORG_ID),
+            ])
         from platform_core.memberships import ensure_platform_schema, backfill_user_memberships
         ensure_platform_schema(c)
         backfill_user_memberships(c)
@@ -554,7 +567,7 @@ def _apply_security_headers(response,path):
     response.headers["X-Permitted-Cross-Domain-Policies"]="none"
     response.headers["X-DNS-Prefetch-Control"]="off"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"]="camera=(), microphone=(self), geolocation=()"
     response.headers["Cross-Origin-Opener-Policy"]="same-origin"
     response.headers["Cross-Origin-Resource-Policy"]="same-origin"
     response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; frame-ancestors 'none'"
@@ -619,7 +632,7 @@ async def security_auth_audit(request:Request,call_next):
         org_ctx=_current_org_id.set(user["org_id"] if user else (DEFAULT_ORG_ID if AUTH_DISABLED else None))
         try:
             response=await call_next(request)
-            audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests") or (path.startswith("/api/requests/") and path.endswith("/workflow")) or path.startswith("/api/admin/privacy/"))
+            audited_read = request.method=="GET" and (path in ("/api/requests","/api/donors","/api/people","/api/messages","/api/report","/api/export/requests","/api/search") or (path.startswith("/api/requests/") and path.endswith("/workflow")) or path.startswith("/api/admin/privacy/"))
             audited_write = request.method in ("POST","PUT","PATCH","DELETE")
             if user and response.status_code<400 and (audited_read or audited_write):
                 with connect() as c:
@@ -1604,30 +1617,83 @@ def staff_assistant(payload:dict):
     from ai_operations import AI_ADVISORY_LABEL, detect_and_sanitize_injection, minimize_pii_for_provider
     question=str(payload.get("question","")).strip()
     if not question or len(question)>1000: raise HTTPException(400,"Enter a question of 1,000 characters or fewer.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
     inj=detect_and_sanitize_injection(question)
     clean_question,redacted_pii=minimize_pii_for_provider(inj.sanitized_text)
     d=report()
     q=clean_question.lower()
-    low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
+    today_str=date.today().isoformat()
+    inv_rows=query("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.reorder_at,i.updated_at,
+        COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity
+        FROM inventory i WHERE i.org_id=? ORDER BY i.name""",(org_id,))
+    for item in inv_rows:
+        item["available_quantity"]=max(0,int(item["quantity"])-int(item["reserved_quantity"]))
+    low=[x for x in inv_rows if x["available_quantity"]<=int(x["reorder_at"] or 0)]
+    donations_7d=query("SELECT id,receipt_ref,donation_type,amount,received_at,acknowledgement_status FROM donations WHERE org_id=? AND received_at>=? ORDER BY id DESC",(org_id,d["period_start"]))
+    pending_ack=[x for x in donations_7d if x["acknowledgement_status"]=="Pending"]
+    today_reqs=query("SELECT id,status,household FROM requests WHERE org_id=? AND (substr(updated_at,1,10)=? OR substr(created_at,1,10)=?)",(org_id,today_str,today_str))
+    today_fulfilled=[x for x in today_reqs if x["status"]=="Fulfilled"]
+    # Search approved Knowledge Center documents (Published only, never beneficiary records)
+    kb_docs=query("SELECT id,slug,title,category,body,updated_at FROM knowledge_documents WHERE org_id=? AND status='Published' ORDER BY updated_at DESC",(org_id,))
+    q_tokens=[tok for tok in re.findall(r"[a-z0-9]{3,}",q) if tok not in {"the","and","for","are","how","what","who","when","where","can","our","with","from","that","this","have","has","any","about","pantry","policy","policies","procedure","procedures","guideline","guidelines","rule","rules","sop"}]
+    kb_matches=[]
+    for doc in kb_docs:
+        hay=(doc["title"]+" "+doc["category"]+" "+doc["body"]).lower()
+        hits=sum(1 for tok in q_tokens if tok in hay)
+        if hits>0:
+            kb_matches.append((hits,doc))
+    kb_matches.sort(key=lambda pair:pair[0],reverse=True)
+    top_kb=[doc for _,doc in kb_matches[:3]]
+    knowledge_citations=[{"id":doc["id"],"slug":doc["slug"],"title":doc["title"],"category":doc["category"],"updated_at":doc["updated_at"]} for doc in top_kb]
+
     evidence_sources=[
-        {"record_type":"aggregate_metrics","record_id":"workspace-report","summary":f"{d['total_requests']} total requests, {d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent open."}
+        {"record_type":"aggregate_metrics","record_id":"workspace-report","summary":f"{d['total_requests']} total requests, {d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent open.","updated_at":d["generated_at"]}
     ]
-    if "inventory" in q or "stock" in q or "reorder" in q:
-        answer=str(len(low))+" inventory items are at or below reorder level: "+", ".join(x["name"] for x in low[:8])
-        evidence_sources.append({"record_type":"inventory_low_stock","record_id":"low-stock-watch","summary":f"{len(low)} items at or below reorder threshold."})
-    elif "urgent" in q or "priority" in q:
-        answer=str(d["urgent_open_requests"])+" urgent requests remain open."
-    elif "shift" in q or "volunteer" in q or "staff" in q:
-        shifts=query("SELECT s.shift_date,s.start_time,s.end_time,s.title,p.name person FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(date.today().isoformat(),))
-        answer=str(len(shifts))+" upcoming shifts are scheduled."
-        evidence_sources.append({"record_type":"shifts","record_id":"upcoming-shifts","summary":f"{len(shifts)} upcoming shifts scheduled from {date.today().isoformat()}."})
+    if any(k in q for k in ("policy","procedure","guideline","rule","sop","id required","government id","food safety","quarantine","fefo","dignity")):
+        if top_kb:
+            primary=top_kb[0]
+            answer=f"According to approved procedure '{primary['title']}' (updated {primary['updated_at']}): {primary['body']}"
+            evidence_sources.append({"record_type":"knowledge_document","record_id":primary["slug"],"summary":f"Approved Knowledge Center document: {primary['title']}","updated_at":primary["updated_at"]})
+        else:
+            answer="No approved Knowledge Center procedure matches that policy question. Harborlight does not invent pantry policies — please consult your pantry director or publish an approved procedure in the Knowledge Center."
+    elif any(k in q for k in ("inventory","stock","reorder","shortage","low","reserved","available")):
+        if low:
+            summary_list=", ".join(f"{x['name']} ({x['available_quantity']} avail / {x['quantity']} on hand, reorder at {x['reorder_at']})" for x in low[:8])
+            answer=f"{len(low)} inventory items are at or below reorder level: {summary_list}."
+        else:
+            answer=f"All {len(inv_rows)} tracked inventory items are currently above their low-stock thresholds."
+        evidence_sources.append({"record_type":"inventory_low_stock","record_id":"low-stock-watch","summary":f"{len(low)} of {len(inv_rows)} items at or below reorder threshold.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("donation","donor","gift","acknowledg")):
+        monetary_total=sum(float(x["amount"] or 0) for x in donations_7d if x["donation_type"]=="Monetary")
+        answer=f"{len(donations_7d)} donations were recorded since {d['period_start']} (${monetary_total:,.2f} monetary total); {len(pending_ack)} have pending acknowledgements."
+        evidence_sources.append({"record_type":"donations","record_id":"donations-7d","summary":f"{len(donations_7d)} gifts since {d['period_start']}; {len(pending_ack)} pending acknowledgement.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("today","daily","activity","brief")):
+        individuals_today=sum(int(x["household"] or 1) for x in today_fulfilled)
+        answer=f"Today ({today_str}): {len(today_fulfilled)} distributions completed serving {individuals_today} individuals; {d['outstanding']} requests remain open ({d['urgent_open_requests']} urgent); {len(low)} items are at or below low-stock thresholds."
+        evidence_sources.append({"record_type":"daily_activity","record_id":f"daily-{today_str}","summary":f"{len(today_fulfilled)} fulfilled today, {d['outstanding']} open.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("urgent","priority","outstanding","pending","overdue")):
+        answer=f"{d['urgent_open_requests']} urgent requests remain open out of {d['outstanding']} total outstanding requests."
+        evidence_sources.append({"record_type":"requests_queue","record_id":"open-requests","summary":f"{d['urgent_open_requests']} urgent open; {d['outstanding']} total open.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("shift","volunteer","staff","schedule")):
+        shifts=query("SELECT s.id,s.shift_date,s.start_time,s.end_time,s.title,s.capacity,(SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status!='Cancelled') AS assigned_count FROM shifts s WHERE s.org_id=? AND s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(org_id,today_str))
+        understaffed=[s for s in shifts if int(s["assigned_count"] or 0)<int(s["capacity"] or 1)]
+        answer=f"{len(shifts)} upcoming shifts are scheduled from {today_str}; {len(understaffed)} still need additional volunteers."
+        evidence_sources.append({"record_type":"shifts","record_id":"upcoming-shifts","summary":f"{len(shifts)} upcoming shifts; {len(understaffed)} understaffed.","updated_at":d["generated_at"]})
     else:
-        answer=str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days."
+        if top_kb and any(k in q for k in ("how do","how to","what is the","procedure","steps")):
+            primary=top_kb[0]
+            answer=f"From approved guide '{primary['title']}': {primary['body']}"
+            evidence_sources.append({"record_type":"knowledge_document","record_id":primary["slug"],"summary":f"Approved Knowledge Center document: {primary['title']}","updated_at":primary["updated_at"]})
+        else:
+            answer=f"{d['total_requests']} total requests ({d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent); {d['resources_distributed_7d']} resource units distributed in the last 7 days; {len(low)} low-stock items; {len(donations_7d)} donations in the last 7 days."
     source="live Harborlight database"
     used_fallback=True
     ctx=_aggregate_ai_context(d)
+    ctx["low_stock_count"]=len(low)
+    ctx["donations_7d_count"]=len(donations_7d)
+    ctx["approved_knowledge_titles"]=[doc["title"] for doc in top_kb]
     if not inj.detected:
-        gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+clean_question)
+        gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers, policies, or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+clean_question)
         if gem_text:
             answer=gem_text
             source=f"Google Gemini ({model}) + live Harborlight aggregates"
@@ -1644,6 +1710,9 @@ def staff_assistant(payload:dict):
         "prompt_injection_detected":inj.detected,
         "pii_redacted_before_egress":bool(redacted_pii),
         "evidence_sources":evidence_sources,
+        "knowledge_citations":knowledge_citations,
+        "external_ai_enabled":bool(_gemini_config()[0]),
+        "limitations":"Answers reflect live authorized database records and approved Knowledge Center documents only. Staff must verify before taking operational action.",
     }
 
 @app.post("/api/ai/weekly-report")
