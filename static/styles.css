@@ -2050,8 +2050,9 @@ body::before, body::after {
   -webkit-backdrop-filter: none !important;
   border-bottom: 1px solid var(--border) !important;
   width: 100% !important;
-  height: 68px !important;
-  padding: 0 clamp(20px, 3vw, 40px) !important;
+  height: auto !important;
+  min-height: 68px !important;
+  padding: 12px clamp(20px, 3vw, 40px) !important;
   color: var(--ink) !important;
 }
 
@@ -2589,8 +2590,15 @@ button, .btn, input, select, textarea {
    ============================================================================ */
 
 .topbar {
+  height: auto !important;
+  min-height: 68px;
   flex-wrap: wrap;
-  gap: 12px;
+  row-gap: 10px;
+  column-gap: 12px;
+}
+
+.topbar-right {
+  flex-wrap: wrap;
 }
 
 .global-search-wrap {
