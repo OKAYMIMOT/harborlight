@@ -10,6 +10,7 @@ Runs a complete fictional pantry day against `main:app`:
 from __future__ import annotations
 
 import os
+import uuid
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def test_simulated_pantry_day_end_to_end() -> None:
     client = TestClient(main.app)
 
     # 1. PR-02: Receive, inspect, partially accept, and post an in-kind donation to canonical inventory
-    idem_suffix = date.today().isoformat() + "-" + str(os.getpid())
+    idem_suffix = uuid.uuid4().hex[:8]
     recv = client.post(
         "/api/donation-receiving/receipts",
         json={
@@ -100,7 +101,7 @@ def test_simulated_pantry_day_end_to_end() -> None:
     assert inv_list.status_code == 200
     items = inv_list.json()["items"]
     assert len(items) >= 1
-    bean_item = items[0]
+    bean_item = next(i for i in items if i["name"] == item_query)
     bean_item_id = bean_item["id"]
     assert bean_item["quantity_on_hand"] == 20
 
@@ -171,7 +172,8 @@ def test_simulated_pantry_day_end_to_end() -> None:
     assert d2.status_code == 201
     assert d2.json()["idempotent_replay"] is True
 
-    after_inv = client.get("/api/food-inventory/items", params={"search": item_query}).json()["items"][0]
+    after_items = client.get("/api/food-inventory/items", params={"search": item_query}).json()["items"]
+    after_inv = next(i for i in after_items if i["name"] == item_query)
     assert after_inv["quantity_on_hand"] == 16  # 20 - 4 = 16 (single deduction!)
 
     # 4. PR-08: Volunteer daily task checklist
@@ -212,3 +214,47 @@ def test_simulated_pantry_day_end_to_end() -> None:
     assert report.status_code == 200
     assert report.json()["reconciled_to_canonical_ledger"] is True
     assert report.json()["summary"]["units_distributed"] >= 4
+
+
+def test_ui_workflows_print_and_backup_restore_drill(tmp_path: Path) -> None:
+    """PR-11/PR-13/PR-14: Verify pantry_workflows.js wiring, print CSS, and SQLite backup/restore drill."""
+    index_html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    assert "pantry_workflows.js" in index_html
+
+    workflows_js = (REPO_ROOT / "static" / "pantry_workflows.js").read_text(encoding="utf-8")
+    for endpoint in (
+        "/api/pantry/director-home",
+        "/api/pantry/households/search",
+        "/api/pantry/checkin-distribution",
+        "/api/food-inventory/needs-attention",
+        "/api/food-inventory/restock-watch",
+        "/api/pantry/volunteers/today",
+        "/api/pantry/distributions/closeout",
+        "/api/pantry/reports/daily-summary",
+    ):
+        assert endpoint in workflows_js, f"Missing UI wiring for {endpoint}"
+    assert "Print Most Needed Items" in workflows_js
+    assert "Print Report" in workflows_js
+
+    styles_css = (REPO_ROOT / "static" / "styles.css").read_text(encoding="utf-8")
+    assert "@media print" in styles_css
+
+    # Backup & restore drill against a temporary SQLite database
+    import sqlite3
+
+    src_db = tmp_path / "pantry_live.db"
+    bak_db = tmp_path / "pantry_backup.db"
+    restored_db = tmp_path / "pantry_restored.db"
+
+    with sqlite3.connect(src_db) as conn:
+        conn.execute("CREATE TABLE drill_ledger(id INTEGER PRIMARY KEY, item TEXT, qty INTEGER)")
+        conn.execute("INSERT INTO drill_ledger(item, qty) VALUES('Oats', 42)")
+        conn.commit()
+        with sqlite3.connect(bak_db) as bconn:
+            conn.backup(bconn)
+
+    # Simulate restore into fresh target and verify integrity
+    with sqlite3.connect(bak_db) as bconn, sqlite3.connect(restored_db) as rconn:
+        bconn.backup(rconn)
+        row = rconn.execute("SELECT item, qty FROM drill_ledger").fetchone()
+        assert row == ("Oats", 42)

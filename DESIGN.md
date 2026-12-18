@@ -214,3 +214,9 @@ Primary navigation in `static/index.html` has been consolidated from 25+ links i
 - Base body font size increased from `14px` to `16px` (`line-height: 1.55`).
 - Interactive controls (`button`, `.btn`, `input`, `select`, `textarea`) enforce `min-height: 44px` and `font-size: 16px`.
 - Quick action buttons use `min-height: 52px` with high-contrast Harborlight forest green (`#153c32`) on warm neutral (`#f4f7f4`) and white (`#ffffff`) surfaces.
+
+
+## Big Bear Food Pantry Simplification (PR-06 / PR-07 / PR-11 / PR-13 — 2026-12-18)
+- **Primary Navigation (5 work areas):** `Home`, `Households & Visits`, `Food & Donations`, `Volunteers`, `Reports`, plus admin-only `Settings` and secondary `Pantry Assistant`.
+- **Topbar:** `height: auto; min-height: 68px; flex-wrap: wrap` with wrapping `.topbar-right` so controls never overflow or float over content.
+- **Canonical Workflow Panels (`static/pantry_workflows.js`):** Standardized `.pantry-workflow-panel`, `.pantry-priority-list`, `.pantry-badges`, `.pantry-table`, and `@media print` rules for printable Most Needed Items and Daily Summary reports.

@@ -2864,3 +2864,89 @@ dialog#modal::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   PR-06 / PR-11 / PR-13: Canonical Pantry Workflow Panels & Print Layouts
+   ========================================================================== */
+.pantry-workflow-panel {
+  margin-top: 18px;
+}
+.pantry-priority-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pantry-priority-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border, #e2ded8);
+  border-radius: 10px;
+  background: var(--surface-subtle, #faf8f5);
+}
+.pantry-sev-critical {
+  border-left: 4px solid #b42318;
+}
+.pantry-sev-warning {
+  border-left: 4px solid #b54708;
+}
+.pantry-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin-top: 12px;
+}
+.pantry-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.pantry-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2ded8);
+  background: #faf8f5;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.pantry-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+}
+.pantry-table th,
+.pantry-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, #e2ded8);
+}
+@media print {
+  .sidebar,
+  .topbar,
+  .app-footer,
+  .no-print,
+  #toast,
+  dialog {
+    display: none !important;
+  }
+  .main-column,
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  .panel {
+    box-shadow: none !important;
+    border: 1px solid #ccc !important;
+    break-inside: avoid;
+  }
+}

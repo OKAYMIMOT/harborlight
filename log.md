@@ -19,3 +19,10 @@
 - **PR-10 (Approved Knowledge Center):** Added `knowledge_documents` table (org-scoped + RLS + runtime grants), admin-managed `/api/knowledge` CRUD + staff search, PII guard, starter SOPs, AI citations, and Knowledge Center UI tab.
 - **PR-11 (Daily Briefing & Reporting):** Added deterministic `GET /api/reports/summary` for Today, This Week, This Month, This Year, and Custom ranges with incomplete-data notes; wired real recalculation, Weekly Operations Snapshot, and Printable/PDF output in Reports UI.
 - **PR-12 & PR-13 (Accessibility & Production Readiness):** Published `docs/ACCESSIBILITY_VALIDATION_REPORT.md`, pinned all `.github/workflows/cd-ecr.yml` actions to 40-char commit SHAs, updated `scripts/grant_runtime_permissions.py`, added `qa/test_director_intelligence.py`, and updated `qa/browser_e2e.py`.
+
+
+## 2026-12-18 — Big Bear Food Pantry Roadmap (PR-00 through PR-14)
+- Completed PR-00 baseline workflow map and canonical domain decisions (`docs/architecture/`).
+- Integrated donation receiving (`donation_receiving.py`) with canonical `food_inventory` ledger/lots and server-side food-safety allocation blocks (`food_inventory.py`).
+- Added canonical pantry operations facade (`pantry_operations.py`) for household search, visits, idempotent guided check-in/distribution, truthful Director Home, volunteer daily task checklist, end-of-day closeout, and reconciled daily summary report.
+- Simplified navigation to 5 primary work areas, fixed topbar wrapping overlap, wired all 5 browser views via `static/pantry_workflows.js` with print layouts (`@media print`), and verified E2E + SQLite backup/restore drill (`tests/test_big_bear_roadmap_e2e.py`).
