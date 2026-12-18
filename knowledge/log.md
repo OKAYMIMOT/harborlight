@@ -90,3 +90,10 @@ generated:
 - **PR-HL-3 (Styled Modals):** Replaced native `prompt()`/`alert()` in `#mfaEnable` and `#mfaDisable` (`static/app.js`) with styled `openForm()` / `openModal()` / `toast()`.
 - **PR-HL-5 (Docs):** Updated `knowledge/app/ui_design_system.md` with Editorial Light Theme and `$0` local SQLite + `cloudflared` pilot workflow.
 - **Persona & Persona Story:** Harborlight's 1st-pass nonprofit coordinator & director workflows now run end-to-end with styled in-app modals, authenticated pilot metrics, and zero-cost local pilot hosting.
+
+
+## 2026-12-18 — PR SPEC-01: Big Bear Director-First UI Simplification
+- Simplified `static/index.html` navigation to 7 plain-language destinations (Home, Households, Distribution, Inventory & Donations, Volunteers, Reports, Settings [admin-only]).
+- Refactored `static/app.js` to consolidate daily pantry workflows, add backward-compatible hash aliases (`#overview`, `#requests`, `#donors`, `#people`, `#privacy`), remove AI clutter from Home/Reports, and reuse all existing backend APIs.
+- Updated `static/styles.css` to 16px base typography and 44px+ touch/click targets.
+- Updated `DESIGN.md`, `README.md`, `docs/CAPABILITY_MATRIX.md`, `docs/KNOWN_LIMITATIONS.md`, and `docs/DEMO_READINESS.md`.

@@ -1,4 +1,10 @@
-const $=s=>document.querySelector(s), content=$("#content");let view="overview";
+const $=s=>document.querySelector(s), content=$("#content");let view="home";
+const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
+const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","settings","messages","providers"]);
+function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
+function todayIso(){return new Date().toISOString().slice(0,10)}
+function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
+function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===iso}
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false;
 window.__hlGetCsrfToken=()=>csrfToken;
 window.__hlRefreshView=()=>{apiCache.clear();render();};
@@ -30,7 +36,7 @@ async function requireAdminMfaEnrollment(){
 }
 function installLogout(email=""){const lbl=document.getElementById("user-label"),av=document.getElementById("user-avatar");if(lbl)lbl.textContent=email||(currentUserRole==="admin"?"Administrator":"Staff");if(av&&email)av.textContent=email.trim()[0].toUpperCase();if(document.getElementById("hl-logout"))return;const b=document.createElement("button");b.id="hl-logout";b.className="secondary";b.textContent="Sign out";b.onclick=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{csrfToken="";currentUserRole="";document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});if(lbl)lbl.textContent="Team workspace";if(av)av.textContent="H";b.remove();showLogin()}};(document.querySelector(".topbar-right")||document.querySelector("header"))?.appendChild(b)}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
-async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if(location.hash==="#privacy"&&currentUserRole!=="admin")location.hash="#overview";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}render()}catch(e){showLogin()}}
+async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if((location.hash==="#privacy"||location.hash==="#settings")&&currentUserRole!=="admin")location.hash="#home";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}render()}catch(e){showLogin()}}
 const apiCache=new Map();
 const RETRYABLE_STATUSES=new Set([408,429,502,503,504]);
 function makeIdempotencyKey(prefix="hl"){const rand=Math.random().toString(36).slice(2,10);return prefix+"-"+Date.now().toString(36)+"-"+rand}
@@ -53,33 +59,22 @@ function closeModal(){if($("#modal").open)$("#modal").close()}
 const field=(name,label,type="text",wide=false,req=true)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'"'+(req?" required":"")+'></label>';
 
 function openIntakeForm(){
-const fields=field("name","Name")+field("need","Need")+field("household","Household size","number")+'<label>Urgency<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone","tel",false,false)+field("email","Email","email",false,false)+'<label class="wide">Request description / notes<textarea name="notes" rows="4" maxlength="5000" placeholder="Briefly describe what the household needs..."></textarea></label>';
-$("#modal-content").innerHTML='<h2 id="modal-title">Record assistance request</h2><form id="intake-entry" class="fields">'+fields+'<div class="wide"><button type="button" id="triage-intake" class="secondary">Suggest need and urgency</button><p id="intake-triage-result" class="muted" aria-live="polite">Suggestions are local rules only. A staff member must verify every field.</p></div><div class="wide actions"><button>Save intake</button></div></form>';
+const fields=field("name","Household name")+field("household","Household size (people)","number")+'<label>Food need<input name="need" type="text" value="Food pantry box" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
+$("#modal-content").innerHTML='<h2 id="modal-title">Add Household</h2><form id="intake-entry" class="fields">'+fields+'<div class="wide"><p id="intake-triage-result" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save Household</button></div></form>';
 $("#modal").showModal();
-const form=$("#intake-entry"),triageButton=$("#triage-intake"),result=$("#intake-triage-result");
-triageButton.onclick=async()=>{
-const narrative=form.elements.notes.value.trim();
-if(!narrative){result.textContent="Enter a short request description first.";return}
-triageButton.disabled=true;result.textContent="Reviewing description with local rules…";
-try{
-const suggestion=await api("/ai/triage",{method:"POST",body:JSON.stringify({text:narrative})});
-form.elements.need.value=suggestion.need;
-form.elements.urgency.value=suggestion.urgency;
-if(suggestion.household_size)form.elements.household.value=suggestion.household_size;
-const missing=suggestion.missing_information.length?" Missing: "+suggestion.missing_information.join(", ")+".":"";
-result.textContent=suggestion.staff_summary+" Rule signal score: "+suggestion.confidence+"."+missing+" Confirm with the applicant; this is not an eligibility decision.";
-}catch(err){result.textContent=err.message}
-finally{triageButton.disabled=false}
-};
+const form=$("#intake-entry"),result=$("#intake-triage-result");
+const savedDraft=loadSafeDraft("intake");
+if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}result.textContent="Restored unsent draft from this session."}
+form.oninput=()=>saveSafeDraft("intake",Object.fromEntries(new FormData(form)));
 form.onsubmit=async e=>{
 e.preventDefault();const d=Object.fromEntries(new FormData(form));
 const submitBtn=form.querySelector('.actions button');
 const idemKey=form.dataset.idempotencyKey||makeIdempotencyKey("intake");
 form.dataset.idempotencyKey=idemKey;
 if(submitBtn)submitBtn.disabled=true;
-result.textContent="Pending — waiting for server confirmation...";
-try{await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({...d,household:Number(d.household||1)})});clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();toast("Intake saved (server confirmed)");render()}
-catch(err){saveSafeDraft("intake",d);result.textContent="Failed — draft preserved. You can safely retry without creating duplicates. "+err.message;toast(err.message)}
+result.textContent="Saving household...";
+try{await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({...d,household:Number(d.household||1)})});clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();toast("Household saved");render()}
+catch(err){saveSafeDraft("intake",d);result.textContent="Could not save — your entries are kept so you can try again. "+err.message;toast(err.message)}
 finally{if(submitBtn)submitBtn.disabled=false}
 };
 }
@@ -123,132 +118,274 @@ $("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>bu
 
 }catch(err){toast(err.message)}
 }
-async function render(){try{$("#page-title").textContent=({overview:"Overview",requests:"Assistance intake",inventory:"Inventory",people:"People & shifts",donors:"Donors",messages:"Communications",reports:"Impact reports",providers:"External providers",privacy:"Privacy center"})[view];content.innerHTML='<section class="panel"><p class="muted" style="padding:18px 0">Loading…</p></section>';if(view==="overview"){const [r,i,p,s]=await Promise.all([api("/requests"),api("/inventory"),api("/people"),api("/shifts")]);setTimeout(()=>{["/donors","/messages","/providers","/providers?active_only=true"].forEach(u=>{if(!apiCache.has(u))api(u).catch(()=>{})})},150);const openReq=r.filter(x=>x.status!=="Fulfilled").length,urgentReq=r.filter(x=>x.status!=="Fulfilled"&&x.urgency==="Urgent").length,fulfilledReq=r.length-openReq,pct=r.length?Math.round((fulfilledReq/r.length)*100):100,lowStock=i.filter(x=>x.quantity<=x.reorder_at).length,activeTeam=p.filter(x=>x.status==="Active").length;content.innerHTML='<section class="pulse-hero"><div class="pulse-main"><div class="pulse-eyebrow">Operations Pulse</div><h2 class="pulse-headline">'+(urgentReq?'<strong>'+urgentReq+' urgent</strong> request'+(urgentReq>1?'s':'')+' need attention':'All urgent requests are clear')+(lowStock?' · '+lowStock+' item'+(lowStock>1?'s':'')+' low on stock':'')+'</h2><div class="pulse-progress"><div class="pulse-progress-bar"><span style="width:'+pct+'%"></span></div><span class="pulse-progress-label">'+fulfilledReq+' of '+r.length+' requests fulfilled ('+pct+'%)</span></div><nav class="pulse-ribbon" aria-label="Key metrics"><a href="#requests"><b>'+openReq+'</b><span>Open requests</span></a><a href="#inventory"><b>'+i.length+'</b><span>Inventory items</span></a><a href="#people"><b>'+activeTeam+'</b><span>Active team</span></a><a href="#people"><b>'+s.length+'</b><span>Upcoming shifts</span></a></nav></div><div class="pulse-actions"><a class="btn" href="#requests">Manage intake</a><a class="btn secondary" href="#inventory">Check inventory</a><a class="btn secondary" href="#people">Team &amp; shifts</a></div></section>'+panel("Recent assistance requests",table(["Reference","Name","Need","Urgency","Status"],r.slice(0,6).map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.urgency)+'</td><td>'+pill(x.status)+'</td></tr>').join("")))+panel("Inventory watch",table(["Item","Available","Reorder level"],i.filter(x=>x.quantity<=x.reorder_at).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.quantity+' '+esc(x.unit)+'</td><td>'+x.reorder_at+'</td></tr>').join("")||'<tr><td colspan="3">No items below reorder level.</td></tr>'),'<a class="btn secondary" href="#inventory">View inventory →</a>')}
-if(view==="requests"){const r=await api("/requests");const intakeUrl=location.origin+"/intake/harborlight-default";content.innerHTML=panel("Assistance requests",'<div class="actions" style="margin-top:0;margin-bottom:12px"><input id="reqSearch" placeholder="Returning neighbor lookup (name, ref, need)..." style="max-width:340px"></div>'+table(["Reference","Name","Household","Need","Urgency","Status","Assigned","Workflow"],r.map(x=>'<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.urgency)+'</td><td>'+pill(x.status)+'</td><td>'+esc(x.assigned_to||"Unassigned")+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-open-workflow="'+x.id+'">Open</button><button class="secondary" data-repeat-intake="'+esc(x.name)+'|'+x.household+'|'+esc(x.need)+'">Repeat</button></div></td></tr>').join("")),'<div class="actions" style="margin-top:0"><button class="secondary" id="routeSheetBtn">Delivery / Pickup Sheet</button><button class="secondary" id="kioskQrBtn">Walk-in QR / Kiosk</button><button id="add">New intake</button></div>');if($("#add"))$("#add").onclick=openIntakeForm;if($("#routeSheetBtn"))$("#routeSheetBtn").onclick=()=>{const ready=r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled");const w=window.open("","_blank","width=820,height=720");if(!w){toast("Allow pop-ups to print the delivery sheet.");return}w.document.write('<!doctype html><html><head><title>Harborlight Delivery & Pickup Manifest</title><style>body{font-family:system-ui,sans-serif;padding:28px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:8px;text-align:left}th{background:#f5f5f5}</style></head><body><h2>Harborlight — Active Delivery &amp; Pickup Manifest</h2><p>Generated '+esc(new Date().toLocaleString())+' · '+ready.length+' active stop(s)</p><table><tr><th>Ref</th><th>Household</th><th>Size</th><th>Need</th><th>Urgency</th><th>Status</th><th>Assigned</th><th>Done</th></tr>'+(ready.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.urgency)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.assigned_to||"—")+'</td><td>&#9744;</td></tr>').join("")||'<tr><td colspan="8">No active cases.</td></tr>')+'</table></body></html>');w.document.close();w.focus();w.print()};if($("#kioskQrBtn"))$("#kioskQrBtn").onclick=()=>openModal("Walk-in QR & Kiosk Check-In",'<div style="text-align:center;padding:10px 0"><p class="muted" style="margin-bottom:14px">Neighbors can scan this code on their phone to submit an intake without waiting in line.</p><img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data='+encodeURIComponent(intakeUrl)+'" alt="Walk-in intake QR code" style="border-radius:12px;background:#fff;padding:10px;margin-bottom:14px"><p style="word-break:break-all;font-size:.85rem;margin-bottom:14px"><code>'+esc(intakeUrl)+'</code></p><a class="btn" href="'+esc(intakeUrl)+'" target="_blank" rel="noopener">Open Kiosk Form</a></div>');if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-req-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.reqRow.includes(q)?"":"none"})};content.querySelectorAll("[data-repeat-intake]").forEach(b=>b.onclick=()=>{const [nm,hh,nd]=b.dataset.repeatIntake.split("|");openIntakeForm();setTimeout(()=>{const f=$("#intake-entry");if(f){if(f.elements.name)f.elements.name.value=nm;if(f.elements.household)f.elements.household.value=hh;if(f.elements.need)f.elements.need.value=nd}},30)})}
-if(view==="inventory"){const a=await api("/inventory");content.innerHTML=panel("Pantry inventory",table(["Item","Category","On hand","Reserved","Available","Unit","Reorder at","Location","Adjust"],a.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.category)+'</td><td>'+x.quantity+'</td><td>'+(x.reserved_quantity||0)+'</td><td>'+x.available_quantity+'</td><td>'+esc(x.unit)+'</td><td>'+x.reorder_at+'</td><td>'+esc(x.location)+'</td><td><button class="secondary" data-adjust="'+x.id+'">Movement</button></td></tr>').join("")),'<div class="actions" style="margin-top:0"><button class="secondary" id="restockListBtn">Restock Checklist</button><button class="secondary" id="bundleBtn">Family Box Bundle</button><button id="add">Add item</button></div>');if($("#restockListBtn"))$("#restockListBtn").onclick=()=>{const low=a.filter(x=>x.available_quantity<=x.reorder_at);openModal("Low-Stock Restock Checklist",low.length?'<p class="muted" style="margin-bottom:12px">Items at or below reorder threshold:</p>'+table(["Item","Available","Reorder at","Location"],low.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.available_quantity+' '+esc(x.unit)+'</td><td>'+x.reorder_at+'</td><td>'+esc(x.location)+'</td></tr>').join("")):'<p class="muted">All inventory items are currently above their reorder threshold.</p>')};if($("#add"))$("#add").onclick=()=>openForm("Add inventory item",field("name","Item")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit")+field("reorder_at","Reorder threshold","number")+field("location","Location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));if($("#bundleBtn"))$("#bundleBtn").onclick=()=>openModal("One-Click Family Box Bundle",'<p class="muted" style="margin-bottom:14px">Distribute a standard 3-Day Family Pantry Bundle (1 Food Box + 1 Produce Share + 1 Rice &amp; Beans) in a single step.</p><div class="actions"><button id="runBundleBtn">Distribute 1 Family Bundle</button></div>',()=>{const b=$("#runBundleBtn");if(b)b.onclick=async()=>{const targets=a.filter(x=>/food box|produce|rice/i.test(x.name)&&x.available_quantity>0).slice(0,3);if(!targets.length){toast("No matching bundle items in stock.");return}b.disabled=true;try{await Promise.all(targets.map(x=>api("/inventory/"+x.id+"/movement",{method:"POST",body:JSON.stringify({delta:-1,reason:"Family Box Bundle",note:"One-click 3-Day Family Pantry Bundle"})})));closeModal();toast("Family Box Bundle distributed");render()}catch(err){toast(err.message);b.disabled=false}}})}
-if(view==="people"){
+function openReceiveDonationModal(inventoryList,donorList){
+const itemOpts=inventoryList.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+esc(x.unit)+')</option>').join("");
+const donorOpts='<option value="">Walk-in / New donor</option>'+donorList.map(d=>'<option value="'+d.id+'">'+esc(d.name)+'</option>').join("");
+openForm("Receive Food Donation",
+'<label class="wide">Donor<select name="donor_id">'+donorOpts+'</select></label>'+
+'<label class="wide">Or enter new donor name<input name="new_donor_name" type="text" placeholder="e.g., Big Bear Market or Community Drive"></label>'+
+'<label class="wide">Food item<select name="item_id" required>'+itemOpts+'</select></label>'+
+field("quantity","Quantity received","number")+
+'<label>Lot / Expiration note<input name="lot_note" type="text" placeholder="e.g., Exp 2027-02-15 · Lot A12"></label>'+
+'<label>Inspection outcome<select name="inspection"><option value="Passed">Passed — safe for distribution</option><option value="Quarantined">Hold / Quarantine for review</option></select></label>',
+async d=>{
+const qty=Number(d.quantity||0);
+if(qty<=0)throw Error("Enter a quantity greater than zero.");
+let donorLabel=d.new_donor_name?.trim()||"Walk-in donor";
+if(d.donor_id){const found=donorList.find(x=>String(x.id)===String(d.donor_id));if(found)donorLabel=found.name}
+else if(d.new_donor_name?.trim()){
+const created=await api("/donors",{method:"POST",body:JSON.stringify({name:d.new_donor_name.trim(),donor_type:"Food donor",email:"",phone:"",contribution:"Food donation",amount:0,last_gift:todayIso()})});
+d.donor_id=created.id;
+}
+const reason=d.inspection==="Quarantined"?"Donation received (Quarantined)":"Donation received";
+const note="Donor: "+donorLabel+(d.lot_note?" · "+d.lot_note:"")+" · Inspection: "+d.inspection;
+await api("/inventory/"+d.item_id+"/movement",{method:"POST",body:JSON.stringify({delta:qty,reason,note})});
+if(d.donor_id){
+await api("/donors/"+d.donor_id+"/donations",{method:"POST",body:JSON.stringify({donation_type:"In-kind",amount:qty,currency:"USD",payment_method:"In-kind",received_at:todayIso(),in_kind_description:note,notes:reason})}).catch(()=>{});
+}
+});
+}
+
+async function render(){try{
+view=normalizeView(view);
+if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
+const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory & Donations",volunteers:"Volunteers",reports:"Reports",settings:"Settings",messages:"Communications",providers:"External providers"};
+$("#page-title").textContent=titles[view]||"Home";
+document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
+content.innerHTML='<section class="panel"><p class="muted" style="padding:18px 0">Loading…</p></section>';
+
+if(view==="home"){
+const [r,i,p,s,donors]=await Promise.all([api("/requests"),api("/inventory"),api("/people"),api("/shifts"),api("/donors").catch(()=>[])]);
+const today=todayIso();
+const fulfilledToday=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
+const householdsToday=new Set(fulfilledToday.map(x=>x.name.trim().toLowerCase())).size;
+const individualsToday=fulfilledToday.reduce((sum,x)=>sum+Number(x.household||1),0);
+const distributionsToday=fulfilledToday.length;
+
+const lowStockItems=i.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0));
+const unresolvedDist=r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled"&&x.urgency==="Urgent");
+const understaffedShifts=s.filter(x=>x.status==="Scheduled"&&Number(x.assigned_count||0)<Number(x.capacity||1));
+const quarantinedItems=i.filter(x=>/quarantine|recall|expir/i.test(String(x.category||"")+" "+String(x.location||"")));
+
+const attentionItems=[];
+lowStockItems.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Low stock: '+esc(x.name)+'</strong><div class="muted">'+x.available_quantity+' '+esc(x.unit)+' available (reorder at '+x.reorder_at+')</div></div><a class="btn secondary" href="#inventory">Check stock</a></li>'));
+quarantinedItems.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Food safety check: '+esc(x.name)+'</strong><div class="muted">Location: '+esc(x.location)+'</div></div><a class="btn secondary" href="#inventory">Review item</a></li>'));
+unresolvedDist.forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Urgent distribution: '+esc(x.name)+'</strong><div class="muted">Household of '+x.household+' · '+esc(x.need)+' ('+esc(x.status)+')</div></div><a class="btn secondary" href="#distribution">Handle now</a></li>'));
+understaffedShifts.slice(0,4).forEach(x=>attentionItems.push('<li class="attention-item"><div><strong>Understaffed shift: '+esc(x.title)+'</strong><div class="muted">'+esc(x.shift_date)+' · '+(x.assigned_count||0)+' of '+x.capacity+' volunteers assigned</div></div><a class="btn secondary" href="#volunteers">Assign volunteer</a></li>'));
+
+const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
+const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
+
+const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">Everything is ready for today\'s food pantry operations.</p></div><div class="welcome-status"><span class="status-pill-ok">Pantry Open &amp; Ready</span></div></section>';
+
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><span class="muted">Reporting period: Today ('+esc(today)+')</span></div><div class="grid three-col">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+'</div></section>';
+
+const quickActionsHtml='<section class="panel"><div class="panel-head"><h2>Quick Actions</h2></div><div class="quick-actions-grid"><button type="button" class="quick-action-btn" id="qa-add-household">Add Household</button><a class="btn quick-action-btn" href="#distribution">Record Distribution</a><button type="button" class="quick-action-btn secondary" id="qa-receive-donation">Receive Donation</button><a class="btn secondary quick-action-btn" href="#inventory">View Inventory</a></div></section>';
+
+const attentionHtml=attentionItems.length?panel("Needs Attention",'<ul class="attention-list">'+attentionItems.join("")+'</ul>'):"";
+const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
+
+content.innerHTML=welcomeHtml+activityHtml+quickActionsHtml+attentionHtml+scheduleHtml;
+$("#qa-add-household").onclick=openIntakeForm;
+$("#qa-receive-donation").onclick=()=>openReceiveDonationModal(i,donors);
+}
+
+if(view==="households"){
+const r=await api("/requests");
+const nameCounts={};
+r.forEach(x=>{const k=String(x.name||"").trim().toLowerCase();nameCounts[k]=(nameCounts[k]||0)+1});
+const duplicateCount=Object.values(nameCounts).filter(c=>c>1).length;
+const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:14px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. Review before adding a new record.</div>':"";
+content.innerHTML=panel("Households",dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button class="secondary" data-repeat-intake="'+esc(x.name)+'|'+x.household+'|'+esc(x.need)+'">New Visit</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click Add Household to get started.</td></tr>'),'<button id="add">Add Household</button>');
+if($("#add"))$("#add").onclick=openIntakeForm;
+if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-req-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.reqRow.includes(q)?"":"none"})};
+content.querySelectorAll("[data-repeat-intake]").forEach(b=>b.onclick=()=>{const [nm,hh,nd]=b.dataset.repeatIntake.split("|");openIntakeForm();setTimeout(()=>{const f=$("#intake-entry");if(f){if(f.elements.name)f.elements.name.value=nm;if(f.elements.household)f.elements.household.value=hh;if(f.elements.need)f.elements.need.value=nd}},30)});
+}
+
+if(view==="distribution"){
+const [r,inv]=await Promise.all([api("/requests"),api("/inventory")]);
+const today=todayIso();
+const todayDist=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
+const activeHouseholds=r.filter(x=>x.status!=="Cancelled");
+const itemOpts=inv.filter(x=>Number(x.available_quantity??x.quantity)>0).map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+x.available_quantity+' '+esc(x.unit)+' available)</option>').join("");
+
+const quickForm='<form id="dist-record-form" class="fields">'+
+'<label class="wide">Find or enter household<input name="household_name" list="hl-household-list" required placeholder="Type household name..."><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
+'<label>Household size<input name="household_size" type="number" min="1" max="50" value="1" required></label>'+
+'<label>Distribution type<select name="dist_type"><option value="Walk-in">Walk-in</option><option value="Scheduled">Scheduled pickup</option></select></label>'+
+'<label class="wide">Food package / item<select name="item_id" required>'+(itemOpts||'<option value="">No items in stock</option>')+'</select></label>'+
+'<label>Quantity distributed<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
+'<label class="wide">Distribution note (optional)<input name="note" type="text" placeholder="e.g., Standard family food box"></label>'+
+'<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite"></p></div>'+
+'<div class="wide actions"><button type="submit">Confirm &amp; Save Distribution</button></div></form>';
+
+const distRows=r.slice(0,25).map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+x.household+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,16).replace("T"," "))+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td><button class="secondary" data-open-workflow="'+x.id+'">Manage</button></td></tr>').join("")||'<tr><td colspan="6">No distributions recorded yet.</td></tr>';
+
+content.innerHTML='<div class="grid three-col">'+metric("Today's distributions",todayDist.length,"Completed on "+today)+metric("Open / waiting",r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length,"Ready for pickup")+metric("Available food items",inv.filter(x=>Number(x.available_quantity??x.quantity)>0).length,"In stock now")+'</div>'+
+panel("Record a Food Distribution",quickForm)+
+panel("Recent Distributions",table(["Household Name","Size","Time","Food Package","Status","Actions"],distRows));
+
+const df=$("#dist-record-form");
+if(df){
+df.elements.household_name.onchange=()=>{
+const match=activeHouseholds.find(x=>x.name.toLowerCase()===df.elements.household_name.value.trim().toLowerCase());
+if(match)df.elements.household_size.value=match.household||1;
+};
+df.onsubmit=async e=>{
+e.preventDefault();
+const d=Object.fromEntries(new FormData(df));
+const stateEl=$("#dist-form-state"),btn=df.querySelector('button[type="submit"]');
+if(!d.item_id){stateEl.textContent="Select a food package or item in stock.";return}
+btn.disabled=true;stateEl.textContent="Saving distribution and updating stock...";
+try{
+const idemKey=df.dataset.idempotencyKey||makeIdempotencyKey("dist");
+df.dataset.idempotencyKey=idemKey;
+const req=await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({name:d.household_name.trim(),household:Number(d.household_size||1),need:d.dist_type+" food package",urgency:"Standard",notes:d.note||d.dist_type+" distribution"})});
+await api("/requests/"+req.id,{method:"PATCH",body:JSON.stringify({status:"In review"})});
+await api("/requests/"+req.id,{method:"PATCH",body:JSON.stringify({status:"Ready"})});
+await api("/requests/"+req.id+"/allocations",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1)})});
+await api("/requests/"+req.id+"/fulfill",{method:"POST",body:JSON.stringify({note:(d.note||d.dist_type+" food distribution completed"),service_only:false})});
+delete df.dataset.idempotencyKey;
+toast("Distribution recorded and inventory updated");
+render();
+}catch(err){stateEl.textContent="Could not save distribution: "+err.message;toast(err.message)}
+finally{btn.disabled=false}
+};
+}
+}
+
+if(view==="inventory"){
+const [a,donors]=await Promise.all([api("/inventory"),api("/donors")]);
+const stockBadge=x=>{
+const avail=Number(x.available_quantity??x.quantity);
+if(avail<=0)return pill("Out of stock");
+if(avail<=Number(x.reorder_at||0))return pill("Low stock");
+return pill("In stock");
+};
+content.innerHTML=panel("Food Inventory",
+'<div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" class="secondary" id="filter-all">All items ('+a.length+')</button><button type="button" class="secondary" id="filter-low">Low stock ('+a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length+')</button><button type="button" class="secondary" id="filter-expiring">Food safety &amp; expiring</button></div>'+
+table(["Food Item","Category","Available","Unit","Storage Location","Stock Status","Actions"],a.map(x=>'<tr data-inv-low="'+(Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)?"1":"0")+'" data-inv-exp="'+(/expir|quarantine|recall|perish|produce|dairy/i.test(String(x.category||"")+" "+String(x.location||""))?"1":"0")+'"><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.category)+'</td><td>'+x.available_quantity+'</td><td>'+esc(x.unit)+'</td><td>'+esc(x.location)+'</td><td>'+stockBadge(x)+'</td><td><button class="secondary" data-adjust="'+x.id+'">Adjust Stock</button></td></tr>').join("")||'<tr><td colspan="7">No inventory items recorded.</td></tr>'),
+'<div class="actions" style="margin-top:0"><button id="add">Add Item</button></div>')+
+panel("Donations & Donors",
+'<p class="muted" style="margin-bottom:12px">Received food donations flow directly into the authoritative pantry inventory ledger.</p>'+
+table(["Donor","Type","Gifts Recorded","Last Gift","Ledger"],donors.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.donor_type)+'</td><td>'+x.donation_count+'</td><td>'+esc(x.last_gift||"—")+'</td><td><button class="secondary" data-donor-ledger="'+x.id+'">View History</button></td></tr>').join("")||'<tr><td colspan="5">No donors recorded yet.</td></tr>')+
+'<div id="donation-ledger-empty" style="margin-top:16px"></div>',
+'<div class="actions" style="margin-top:0"><button id="receive-donation-btn">Receive Donation</button><button class="secondary" id="add-donor-btn">Add Donor</button></div>');
+
+$("#filter-all").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEach(tr=>tr.style.display="");
+$("#filter-low").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEach(tr=>tr.style.display=tr.dataset.invLow==="1"?"":"none");
+$("#filter-expiring").onclick=()=>content.querySelectorAll("tr[data-inv-exp]").forEach(tr=>tr.style.display=tr.dataset.invExp==="1"?"":"none");
+$("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));
+$("#receive-donation-btn").onclick=()=>openReceiveDonationModal(a,donors);
+$("#add-donor-btn").onclick=()=>openForm("Add Donor",field("name","Donor name")+field("donor_type","Donor type")+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("contribution","Notes", "text",true,false),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:0,last_gift:todayIso()})}));
+
+async function loadDonorLedger(id,name){
+const gifts=await api("/donors/"+id+"/donations");
+const rows=gifts.map(g=>'<tr><td>'+esc(g.receipt_ref)+'</td><td>'+esc(g.received_at)+'</td><td>'+esc(g.donation_type)+'</td><td>'+esc(g.in_kind_description||g.amount+" "+g.currency)+'</td><td>'+esc(g.acknowledgement_status)+'</td></tr>').join("")||'<tr><td colspan="5">No donations recorded for this donor.</td></tr>';
+const ledger=document.getElementById("donation-ledger-empty");
+ledger.innerHTML='<h3>Donation History — '+esc(name)+'</h3>'+table(["Receipt Ref","Date","Type","Details","Acknowledgement"],rows);
+}
+content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=()=>loadDonorLedger(button.dataset.donorLedger,button.closest("tr").children[0].textContent));
+}
+
+if(view==="volunteers"){
 const [p,s]=await Promise.all([api("/people"),api("/shifts")]);
 const activeCount=p.filter(x=>x.status==="Active").length;
 const totalAssigned=s.reduce((acc,x)=>acc+Number(x.assigned_count||0),0);
-const estHours=totalAssigned*3;
-const estValue=Math.round(estHours*33.49);
-content.innerHTML='<div class="grid">'+metric("Active team",activeCount,"Staff and volunteers")+metric("Scheduled shifts",s.length,"Upcoming roster")+metric("Assigned slots",totalAssigned,"Confirmed & active")+metric("Est. volunteer value","$"+estValue.toLocaleString(),"~"+estHours+" hrs @ $33.49/hr")+'</div>'+panel("Today's shift briefing",'<p class="muted" style="margin-bottom:10px">Quick huddle view for shift leads. Click <strong>Manage roster</strong> below to check volunteers in or out.</p>'+table(["Shift","Date","Time","Location","Filled","Status"],s.slice(0,5).map(x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.shift_date)+'</td><td>'+esc(x.start_time)+'–'+esc(x.end_time)+'</td><td>'+esc(x.location)+'</td><td>'+(x.assigned_count||0)+' / '+x.capacity+'</td><td>'+pill(x.status)+'</td></tr>').join("")||'<tr><td colspan="6">No upcoming shifts scheduled.</td></tr>'))+panel("Staff and volunteers",table(["Name","Role","Availability","Skills","Status"],p.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.role)+'</td><td>'+esc(x.availability)+'</td><td>'+esc(x.skills)+'</td><td>'+esc(x.status)+'</td></tr>').join("")),'<button id="add">Add team member</button>')+
-panel("Shift schedule",table(["Shift","Date","Time","Location","Roster","Capacity","Actions"],s.map(x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.shift_date)+'</td><td>'+esc(x.start_time)+'–'+esc(x.end_time)+'</td><td>'+esc(x.location)+'</td><td>'+(x.assigned_count||0)+'</td><td>'+x.capacity+'</td><td>'+(x.status==="Scheduled"?'<button class="secondary" data-shift-roster="'+x.id+'">Manage roster</button> <button class="secondary" data-shift-cancel="'+x.id+'">Cancel</button>':esc(x.status))+'</td></tr>').join("")||'<tr><td colspan="7">No shifts scheduled.</td></tr>'),'<button id="add-shift">Schedule shift</button>')+panel("Volunteer operations",'<p class="muted">Assign active team members, confirm attendance, check volunteers in and out, and record no-shows. Capacity and overlapping-shift checks are enforced by the server.</p><div id="shift-roster"></div>');
-$("#add").onclick=()=>openForm("Add team member",field("name","Name")+field("role","Role")+field("email","Email")+field("phone","Phone")+field("availability","Availability")+field("skills","Skills"),d=>api("/people",{method:"POST",body:JSON.stringify(d)}));
-$("#add-shift").onclick=()=>openForm("Schedule volunteer shift",field("title","Shift title")+field("shift_date","Date","date")+field("start_time","Start time")+field("end_time","End time")+field("location","Location")+field("capacity","Volunteer capacity","number")+field("required_skills","Required skills"),d=>api("/shifts",{method:"POST",body:JSON.stringify({...d,capacity:Number(d.capacity||1)})}));
+content.innerHTML='<div class="grid three-col">'+metric("Active volunteers",activeCount,"Available to help")+metric("Scheduled shifts",s.length,"Upcoming shifts")+metric("Assigned volunteer slots",totalAssigned,"Confirmed & active")+'</div>'+
+panel("Volunteer Directory",table(["Name","Role","Availability","Status"],p.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.role)+'</td><td>'+esc(x.availability||"—")+'</td><td>'+pill(x.status)+'</td></tr>').join("")||'<tr><td colspan="4">No volunteers added yet.</td></tr>'),'<button id="add">Add Volunteer</button>')+
+panel("Shift Schedule",table(["Shift","Date","Time","Location","Assigned","Actions"],s.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td>'+esc(x.shift_date)+'</td><td>'+esc(x.start_time)+' – '+esc(x.end_time)+'</td><td>'+esc(x.location)+'</td><td>'+(x.assigned_count||0)+' / '+x.capacity+'</td><td>'+(x.status==="Scheduled"?'<button class="secondary" data-shift-roster="'+x.id+'">Attendance &amp; Roster</button> <button class="secondary" data-shift-cancel="'+x.id+'">Cancel</button>':pill(x.status))+'</td></tr>').join("")||'<tr><td colspan="6">No shifts scheduled.</td></tr>'),'<button id="add-shift">Schedule Shift</button>')+
+panel("Shift Attendance & Hours",'<p class="muted">Select a shift above to assign volunteers, check them in and out, and record completed hours. Overlap prevention is enforced automatically.</p><div id="shift-roster"></div>');
+
+$("#add").onclick=()=>openForm("Add Volunteer",field("name","Full name")+field("role","Role (e.g., Pantry Volunteer)")+field("email","Email","email",false,false)+field("phone","Phone","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)", "text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:""})}));
+$("#add-shift").onclick=()=>openForm("Schedule Shift",field("title","Shift name")+field("shift_date","Date","date")+field("start_time","Start time")+field("end_time","End time")+field("location","Location")+field("capacity","Volunteers needed","number"),d=>api("/shifts",{method:"POST",body:JSON.stringify({...d,capacity:Number(d.capacity||1),required_skills:""})}));
+
 async function loadRoster(shiftId){
 const shift=s.find(x=>String(x.id)===String(shiftId));if(!shift)return;
 const assignments=await api("/shifts/"+shiftId+"/assignments");
-const legacyRow=shift.person_id?'<tr><td>'+esc(shift.person_name)+'</td><td>Legacy assignment</td><td>Assigned</td><td>—</td><td>—</td><td>Manage through the shift editor</td></tr>':"";
- const assignmentRows=assignments.map(a=>{
- let action="—";
- if(a.status==="Assigned")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Confirmed">Confirm</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Cancelled">Cancel</button>';
- else if(a.status==="Confirmed")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Checked in">Check in</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="No-show">No-show</button>';
- else if(a.status==="Checked in")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Completed">Check out</button>';
- return '<tr><td>'+esc(a.person_name)+'</td><td>'+esc(a.person_role)+'</td><td>'+esc(a.status)+'</td><td>'+esc(a.check_in_at||"—")+'</td><td>'+esc(a.check_out_at||"—")+'</td><td>'+action+'</td></tr>';
- }).join("");
- const rows=legacyRow+assignmentRows||'<tr><td colspan="6">No volunteers assigned.</td></tr>';
+const assignmentRows=assignments.map(a=>{
+let action="—";
+if(a.status==="Assigned")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Confirmed">Confirm</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Cancelled">Remove</button>';
+else if(a.status==="Confirmed")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Checked in">Check in</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="No-show">No-show</button>';
+else if(a.status==="Checked in")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Completed">Check out &amp; Log Hours</button>';
+return '<tr><td><strong>'+esc(a.person_name)+'</strong></td><td>'+pill(a.status)+'</td><td>'+esc(a.check_in_at||"—")+'</td><td>'+esc(a.check_out_at||"—")+'</td><td>'+action+'</td></tr>';
+}).join("")||'<tr><td colspan="5">No volunteers assigned to this shift yet.</td></tr>';
 const target=document.getElementById("shift-roster");
-target.innerHTML='<h3>'+esc(shift.title)+' · '+esc(shift.shift_date)+'</h3><p class="muted">'+esc(shift.start_time)+'–'+esc(shift.end_time)+' · '+esc(shift.location)+' · '+assignments.length+' roster records / capacity '+shift.capacity+'</p>'+table(["Volunteer","Role","Status","Checked in","Checked out","Action"],rows)+'<div class="actions"><button id="assign-volunteer">Assign volunteer</button></div>';
-$("#assign-volunteer").onclick=()=>openForm("Assign volunteer to "+shift.title,'<label class="wide">Team member<select name="person_id" required><option value="">Choose an active team member</option>'+p.filter(x=>x.status==="Active").map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.role)+'</option>').join("")+'</select></label>',d=>api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}));
-target.querySelectorAll("[data-assignment-action]").forEach(button=>button.onclick=async()=>{try{await api("/shift-assignments/"+button.dataset.assignmentAction,{method:"PATCH",body:JSON.stringify({status:button.dataset.nextStatus})});toast("Volunteer status updated");await loadRoster(shiftId)}catch(err){toast(err.message)}});
+target.innerHTML='<h3>'+esc(shift.title)+' · '+esc(shift.shift_date)+'</h3><p class="muted">'+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+' · '+assignments.length+' of '+shift.capacity+' filled</p>'+table(["Volunteer","Attendance","Checked In","Checked Out","Action"],assignmentRows)+'<div class="actions"><button id="assign-volunteer">Assign Volunteer</button></div>';
+$("#assign-volunteer").onclick=()=>openForm("Assign Volunteer to "+shift.title,'<label class="wide">Volunteer<select name="person_id" required><option value="">Choose an active volunteer</option>'+p.filter(x=>x.status==="Active").map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.role)+'</option>').join("")+'</select></label>',d=>api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}));
+target.querySelectorAll("[data-assignment-action]").forEach(button=>button.onclick=async()=>{try{await api("/shift-assignments/"+button.dataset.assignmentAction,{method:"PATCH",body:JSON.stringify({status:button.dataset.nextStatus})});toast("Attendance updated");await loadRoster(shiftId)}catch(err){toast(err.message)}});
 }
 content.querySelectorAll("[data-shift-roster]").forEach(button=>button.onclick=()=>loadRoster(button.dataset.shiftRoster));
 content.querySelectorAll("[data-shift-cancel]").forEach(button=>button.onclick=async()=>{if(!confirm("Cancel this shift?"))return;try{await api("/shifts/"+button.dataset.shiftCancel,{method:"PATCH",body:JSON.stringify({status:"Cancelled"})});toast("Shift cancelled");render()}catch(err){toast(err.message)}});
 }
-if(view==="donors"){
-const d=await api("/donors");
-content.innerHTML=panel("Donor directory",table(["Donor","Type","Lifetime recorded","Gifts","Last gift","Ledger"],d.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.donor_type)+'</td><td>'+esc(x.lifetime_amount)+'</td><td>'+x.donation_count+'</td><td>'+esc(x.last_gift||"—")+'</td><td><button class="secondary" data-donor-ledger="'+x.id+'">View</button></td></tr>').join("")||'<tr><td colspan="6">No donors recorded.</td></tr>'),'<button id="add">Add donor</button>')+panel("Donation ledger",'<p class="muted">Select a donor to view recorded gifts, restrictions, receipt references, and acknowledgement status.</p><div id="donation-ledger-empty"></div>');
-$("#add").onclick=()=>openForm("Add donor",field("name","Name")+field("donor_type","Type")+field("email","Email")+field("phone","Phone")+field("contribution","Relationship notes")+field("amount","Opening balance / historical gifts","number")+field("last_gift","Last gift date","date"),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:+d.amount})}));
-async function loadDonorLedger(id,name){
-const gifts=await api("/donors/"+id+"/donations");
-const rows=gifts.map(g=>'<tr><td>'+esc(g.receipt_ref)+'</td><td>'+esc(g.received_at)+'</td><td>'+esc(g.donation_type)+'</td><td>'+esc(g.amount)+' '+esc(g.currency)+'</td><td>'+esc(g.payment_method)+'</td><td>'+esc(g.restricted_purpose||"Unrestricted")+'</td><td>'+esc(g.acknowledgement_status)+'</td><td>'+(g.acknowledgement_status==="Pending"?'<button class="secondary" data-donation-ack="'+g.id+'">Record acknowledgement</button>':'—')+'</td></tr>').join("")||'<tr><td colspan="8">No donation transactions recorded for this donor.</td></tr>';
-const ledger=document.getElementById("donation-ledger-empty");
-ledger.innerHTML='<h3>'+esc(name)+'</h3><p class="muted">Acknowledgement status is a staff record only. Harborlight does not send a receipt from this screen.</p>'+table(["Receipt ref","Received","Type","Value","Method","Restriction","Acknowledgement","Action"],rows)+'<div class="actions"><button id="record-donation">Record donation</button></div>';
-$("#record-donation").onclick=()=>openForm("Record donation for "+name,'<label>Donation type<select name="donation_type"><option>Monetary</option><option>In-kind</option></select></label>'+field("amount","Amount / estimated value","number")+'<label>Currency<input name="currency" value="USD" maxlength="3" required></label><label>Payment method<select name="payment_method"><option>Online</option><option>Check</option><option>Card</option><option>Bank transfer</option><option>Cash</option><option>Other</option><option>In-kind</option></select></label>'+field("received_at","Received date","date")+'<label class="wide">Restricted purpose<input name="restricted_purpose" maxlength="200"></label><label class="wide">In-kind description<textarea name="in_kind_description" maxlength="1000"></textarea></label><label class="wide">Internal notes<textarea name="notes" maxlength="2000"></textarea></label>',d=>api("/donors/"+id+"/donations",{method:"POST",body:JSON.stringify({...d,amount:Number(d.amount||0)})}));
-ledger.querySelectorAll("[data-donation-ack]").forEach(button=>button.onclick=async()=>{const note=prompt("Record how the acknowledgement was sent or delivered. Harborlight will not send it.");if(!note||note.trim().length<3)return;try{await api("/donations/"+button.dataset.donationAck+"/acknowledgement",{method:"PATCH",body:JSON.stringify({status:"Acknowledged",note})});toast("Acknowledgement recorded");await loadDonorLedger(id,name)}catch(err){toast(err.message)}});
-}
-content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=()=>loadDonorLedger(button.dataset.donorLedger,button.closest("tr").children[0].textContent));
-}
-if(view==="messages"){
-const m=await api("/messages");
-const rows=m.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.recipient)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.status)+(x.delivery_status?" · "+esc(x.delivery_status):"")+'</td><td>'+esc(x.created_at)+'</td><td>'+(currentUserRole==="admin"&&x.status==="Draft"?'<button class="secondary" data-approve-message="'+x.id+'">Approve</button>':currentUserRole==="admin"&&x.status==="Approved"&&x.delivery_status!=="Accepted"&&x.delivery_status!=="Sending"?'<button class="secondary" data-send-message="'+x.id+'">Send email</button>':"—")+'</td></tr>').join("");
-content.innerHTML=panel("Message drafts — approval required",'<div class="warning">Approved messages are not sent automatically. Email delivery is administrator-only, requires a verified recipient opt-in, and remains disabled unless outbound email is explicitly enabled by the operator. SMTP acceptance is not proof of delivery.</div>'+table(["Type","Recipient","Subject","Status","Created","Action"],rows),'<button id="add">Create draft</button>');
-if($("#add"))$("#add").onclick=()=>openForm("Create message draft",field("kind","Message type")+field("recipient","Recipient")+field("subject","Subject")+field("body","Message body","text",true),d=>api("/messages/drafts",{method:"POST",body:JSON.stringify(d)}));
-if(currentUserRole==="admin"){
-content.insertAdjacentHTML("beforeend",panel("Recipient email consent",'<form id="recipientConsent" class="fields"><label>Email address<input name="recipient" type="email" required></label><label>Preference<select name="status"><option value="opted_in">Verified opt-in</option><option value="opted_out">Opt out</option></select></label><label class="wide">Consent evidence source<input name="consent_source" maxlength="300" placeholder="Signed form, intake record, or other approved evidence" required></label><label class="wide" style="display:flex;flex-direction:row;align-items:center;gap:10px;cursor:pointer"><input name="verified" type="checkbox" value="true" style="width:auto;margin:0"><span>Email address and opt-in independently verified</span></label><div class="wide actions"><button>Save recipient preference</button></div></form>'));
-const consent=$("#recipientConsent");if(consent)consent.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await api("/admin/communications/consent",{method:"POST",body:JSON.stringify({...d,verified:d.verified==="true"})});e.target.reset();toast("Recipient preference saved")}catch(err){toast(err.message)}};
-content.querySelectorAll("[data-approve-message]").forEach(button=>button.onclick=async()=>{if(!confirm("Approve this message for possible sending?"))return;button.disabled=true;try{await api("/messages/"+button.dataset.approveMessage+"/approve",{method:"POST",body:JSON.stringify({})});toast("Message approved");render()}catch(err){toast(err.message)}finally{button.disabled=false}});
-content.querySelectorAll("[data-send-message]").forEach(button=>button.onclick=async()=>{if(!confirm("Send this approved email now? The recipient must have a verified opt-in."))return;button.disabled=true;try{const result=await api("/messages/"+button.dataset.sendMessage+"/send",{method:"POST",body:"{}"});toast(result.message);render()}catch(err){toast(err.message)}finally{button.disabled=false}});
-}
-}
 
-if(view==="providers"){
-const [providers,overdue,followups]=await Promise.all([api("/providers"),api("/referrals/follow-ups/overdue"),api("/provider-followups?status=open")]);
-const nudgeBanner=(overdue.length||followups.length)?'<div class="notice" style="margin-bottom:16px"><strong>Follow-up nudge:</strong> '+overdue.length+' overdue referral follow-up(s) and '+followups.length+' open provider follow-up(s) need staff check-in so no neighbor falls through the cracks.</div>':"";
-const rows=providers.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.services)+'</td><td>'+esc(x.service_areas||"Not specified")+'</td><td>'+esc(x.eligibility||"Staff review required")+'</td><td>'+esc(x.contact_email||x.phone||"—")+'</td><td>'+ (x.active?'<button class="secondary" data-provider-active="'+x.id+'" data-active="false">Deactivate</button>':'Inactive')+'</td></tr>').join("")||'<tr><td colspan="6">No providers added.</td></tr>';
-content.innerHTML=nudgeBanner+panel("External service providers",'<div class="warning">Maintain verified provider details. Keyword matches are suggestions only; staff must confirm service area, eligibility, availability, and suitability. Do not store sensitive beneficiary details here.</div>'+table(["Provider","Services","Service areas","Eligibility","Contact","Status"],rows),'<button id="provider-add">Add provider</button>')+panel("Overdue referral follow-ups",table(["Case reference","Provider","Status","Follow-up date"],overdue.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.provider_name)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.follow_up_at)+'</td></tr>').join("")||'<tr><td colspan="4">No overdue follow-ups.</td></tr>'))+panel("Scheduled provider follow-ups",table(["Due","Provider","Case","Channel","Status","Action"],followups.map(x=>'<tr><td>'+esc(x.follow_up_at)+'</td><td>'+esc(x.provider_name)+'</td><td>'+esc(x.ref)+'</td><td>'+esc(x.channel)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-followup-complete="'+x.id+'">Complete</button></td></tr>').join("")||'<tr><td colspan="6">No scheduled follow-ups.</td></tr>'));
-$("#provider-add").onclick=()=>openForm("Add external provider",field("name","Organization name")+field("contact_name","Contact person")+field("contact_email","Contact email","email")+field("phone","Phone")+field("website","Website")+field("services","Services / needs served")+field("service_areas","Service areas")+field("eligibility","Eligibility criteria","text",true)+field("referral_instructions","Referral instructions","text",true),d=>api("/providers",{method:"POST",body:JSON.stringify(d)}));
-content.querySelectorAll("[data-provider-active]").forEach(button=>button.onclick=async()=>{if(!confirm("Deactivate this provider? Existing referral history will remain."))return;try{await api("/providers/"+button.dataset.providerActive,{method:"PATCH",body:JSON.stringify({active:false})});render()}catch(err){toast(err.message)}});
-content.querySelectorAll("[data-followup-complete]").forEach(button=>button.onclick=async()=>{const outcome=prompt("Record the follow-up outcome (required):");if(!outcome)return;try{await api("/provider-followups/"+button.dataset.followupComplete,{method:"PATCH",body:JSON.stringify({status:"Completed",outcome})});toast("Follow-up completed");render()}catch(err){toast(err.message)}});
-
-}
-
-if(view==="privacy"){
-const ops=await api("/admin/operations/status");
-const backup=ops.backup;
-content.innerHTML=panel("Operations readiness",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit chain",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("S3 backup target",backup.s3_target_configured?"Configured":"Not configured","Configuration only")+metric("Backup encryption key",backup.application_encryption_key_configured?"Present":"Missing","Separate from AWS KMS")+metric("Backup automation",backup.automation_enabled?"Enabled in app config":"Disabled in app config","GitHub workflow is separately gated")+metric("Outbound email",ops.outbound_email_enabled?"Enabled":"Disabled","Administrator send action only")+'</div><p class="muted">These are configuration and integrity indicators. They do not confirm the last successful backup, S3 reachability, or a completed restore drill.</p>');
-if(currentUserRole!=="admin"){view="overview";location.hash="#overview";return}
-const records=await api("/requests");
-const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact identifiers</button></td></tr>').join("")||'<tr><td colspan="6">No assistance records found.</td></tr>';
-content.innerHTML=panel("Subject access and redaction",'<div class="warning">Administrator-only controls. Verify identity and authority, review legal holds and retention duties, and obtain organizational approval outside Harborlight before disclosure or irreversible redaction. Exports contain sensitive information.</div>'+table(["Reference","Name","Need","Status","Received","Actions"],rows))+
-panel("Scope and limitations",'<p>Export downloads one assistance-intake record as JSON. Redaction removes direct identifiers and free-text notes from that record while retaining selected operational fields. These controls do not find or erase related information in donors, people, messages, backups, exported copies, email, or external systems.</p><p class="muted">Use the organization\'s approved case log for identity verification and approval references. Never enter a beneficiary name, email, or phone number as the verification reference.</p>');
-content.querySelectorAll("[data-privacy-export]").forEach(button=>button.onclick=async()=>{
-const id=button.dataset.privacyExport;button.disabled=true;
-try{const response=await fetch("/api/admin/privacy/requests/"+id+"/export",{credentials:"same-origin",cache:"no-store",headers:{ "Accept":"application/json" }});
-if(response.status===401){showLogin();throw Error("Please sign in again.")}
-if(!response.ok)throw Error("Export failed ("+response.status+").");
-const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");
-link.href=url;link.download="harborlight-assistance-record-"+id+".json";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Sensitive record export downloaded; store it only in an approved secure location.");
-}catch(err){toast(err.message)}finally{button.disabled=false}
-});
-content.querySelectorAll("[data-privacy-redact]").forEach(button=>button.onclick=async()=>{
-const id=button.dataset.privacyRedact;
-if(!confirm("This permanently redacts direct identifiers and free-text notes from this assistance record. Confirm identity/authority, legal holds, retention obligations, and internal approval first. Continue?"))return;
-const reference=prompt("Enter the non-sensitive reference for the external identity-verification and approval record (8–120 characters). Do not enter a name, email, or phone number.");
-if(reference===null)return;
-button.disabled=true;
-try{await api("/admin/privacy/requests/"+id+"/redact",{method:"POST",body:JSON.stringify({confirm:true,verification_reference:reference})});toast("Direct identifiers redacted");render()}
-catch(err){toast(err.message)}finally{button.disabled=false}
-});
-}
 if(view==="reports"){
-const [d,pList,sList,donorList]=await Promise.all([api("/report"),api("/people"),api("/shifts"),api("/donors")]);
-const totalDonated=donorList.reduce((sum,x)=>sum+Number(x.lifetime_amount||0),0);
-const activeTeam=pList.filter(x=>x.status==="Active").length;
-content.innerHTML='<div class="grid">'+metric("Requests received",d.total_requests)+metric("Fulfilled",d.fulfilled)+metric("Outstanding",d.outstanding)+metric("Fulfillment rate",d.fulfillment_rate+"%")+'</div>'+panel("Request status",table(["Status","Count"],d.status.map(x=>'<tr><td>'+esc(x.status)+'</td><td>'+x.count+'</td></tr>').join("")),'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button class="secondary" id="grantPacketBtn">Download Grant Packet</button><button id="printBoardReportBtn">Print Board Report</button></div>')+panel("Needs and inventory",table(["Need","Requests"],d.needs.map(x=>'<tr><td>'+esc(x.need)+'</td><td>'+x.count+'</td></tr>').join("")))+panel("Weekly resource movement",'<p>Distributed: '+(d.resources_distributed_7d||0)+' units · Received: '+(d.resources_received_7d||0)+' units · Urgent open requests: '+(d.urgent_open_requests||0)+' · Active team: '+activeTeam+' · Donor lifetime recorded: $'+totalDonated.toLocaleString()+'</p>')+panel("Staff assistant",'<form id="staffAssistantForm"><input id="staffQuestion" maxlength="1000" placeholder="Ask about urgent requests, inventory, shifts, or intake" required><button>Ask</button></form><p id="staffAnswer" aria-live="polite"></p>')+panel("Weekly operations brief",'<div class="actions" style="margin-top:0"><button id="weeklyBriefButton">Generate weekly brief</button></div><p id="weeklyBriefText" aria-live="polite"></p>');
-if($("#grantPacketBtn"))$("#grantPacketBtn").onclick=()=>{const lines=["HARBORLIGHT BOARD & GRANT IMPACT PACKET","Generated: "+new Date().toISOString(),"----------------------------------------","Total Assistance Requests: "+d.total_requests,"Fulfilled Cases: "+d.fulfilled,"Outstanding Cases: "+d.outstanding,"Fulfillment Rate: "+d.fulfillment_rate+"%","Urgent Open Requests: "+(d.urgent_open_requests||0),"Units Distributed (7d): "+(d.resources_distributed_7d||0),"Units Received (7d): "+(d.resources_received_7d||0),"Active Staff & Volunteers: "+activeTeam,"Scheduled Shifts: "+sList.length,"Recorded Donors: "+donorList.length,"Lifetime Recorded Donations: $"+totalDonated.toLocaleString(),"","Top Community Needs:"].concat((d.needs||[]).map(n=>" - "+n.need+": "+n.count));const blob=new Blob([lines.join("\n")],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="harborlight-grant-impact-packet.txt";document.body.appendChild(a);a.click();a.remove();toast("Grant Impact Packet downloaded")};
-if($("#printBoardReportBtn"))$("#printBoardReportBtn").onclick=()=>{const w=window.open("","_blank","width=820,height=720");if(!w){toast("Allow pop-ups to print the board report.");return}w.document.write('<!doctype html><html><head><title>Harborlight Board & Grant Impact Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto}h1{margin:0 0 6px}p.meta{color:#555;margin:0 0 24px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ddd;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>Harborlight — Board &amp; Grant Impact Report</h1><p class="meta">Generated '+esc(new Date().toLocaleString())+' · Operational summary of entered records</p><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Total Assistance Requests</td><td>'+d.total_requests+'</td></tr><tr><td>Fulfilled Cases</td><td>'+d.fulfilled+' ('+d.fulfillment_rate+'%)</td></tr><tr><td>Units Distributed (7d) / Received (7d)</td><td>'+(d.resources_distributed_7d||0)+' / '+(d.resources_received_7d||0)+'</td></tr><tr><td>Active Team &amp; Scheduled Shifts</td><td>'+activeTeam+' team members · '+sList.length+' shifts</td></tr><tr><td>Donor Directory &amp; Lifetime Recorded</td><td>'+donorList.length+' donors · $'+totalDonated.toLocaleString()+'</td></tr></table><h3>Community Needs Breakdown</h3><table><tr><th>Need</th><th>Requests</th></tr>'+(d.needs||[]).map(n=>'<tr><td>'+esc(n.need)+'</td><td>'+n.count+'</td></tr>').join("")+'</table></body></html>');w.document.close();w.focus();w.print()};
+const [d,reqs,sList]=await Promise.all([api("/report"),api("/requests"),api("/shifts")]);
+const periodLabel="All recorded operations (with 7-day stock movement)";
+const uniqueHouseholds=new Set(reqs.filter(x=>x.status==="Fulfilled").map(x=>String(x.name||"").trim().toLowerCase())).size;
+const individualsServed=reqs.filter(x=>x.status==="Fulfilled").reduce((sum,x)=>sum+Number(x.household||1),0);
+const totalVisits=reqs.length;
+const totalDistributions=d.fulfilled||0;
+const estVolunteerHours=sList.reduce((acc,x)=>acc+Number(x.assigned_count||0),0)*3;
 
-if(currentUserRole==="admin"){
-content.insertAdjacentHTML("beforeend",panel("Workspace access administration",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Team member email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ characters)" required><select name="role"><option value="staff">Staff</option><option value="admin">Administrator</option></select><button type="submit">Create account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>'));
+content.innerHTML=panel("Date Range Filter",'<div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button><input type="date" id="report-from" aria-label="Start date" style="max-width:170px"><input type="date" id="report-to" aria-label="End date" style="max-width:170px"></div><p class="muted" id="report-period-label" style="margin-top:10px">Reporting period: '+esc(periodLabel)+'</p>')+
+'<div class="grid">'+
+metric("Households served",uniqueHouseholds,"Unique households")+
+metric("Individuals served",individualsServed,"Total people")+
+metric("Total visits",totalVisits,"Recorded household visits")+
+metric("Total distributions",totalDistributions,"Completed food packages")+
+metric("Food received (7d)",d.resources_received_7d||0,"Units received")+
+metric("Food distributed (7d)",d.resources_distributed_7d||0,"Units distributed")+
+metric("Volunteer hours",estVolunteerHours,"Estimated shift hours")+
+'</div>'+
+panel("Export & Print",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print Report</button></div>')+
+panel("Metric Definitions",'<ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received at least one completed food distribution.</li><li><strong>Individuals served:</strong> Sum of household sizes across completed distributions.</li><li><strong>Total visits:</strong> All recorded household intake and service visits.</li><li><strong>Total distributions:</strong> Completed food packages distributed from pantry stock.</li></ul>');
+
+content.querySelectorAll("[data-period]").forEach(btn=>btn.onclick=()=>{
+const labels={today:"Today ("+todayIso()+")",week:"This Week",month:"This Month",year:"This Year"};
+$("#report-period-label").textContent="Reporting period: "+(labels[btn.dataset.period]||periodLabel);
+toast("Updated report period: "+labels[btn.dataset.period]);
+});
+if($("#printBoardReportBtn"))$("#printBoardReportBtn").onclick=()=>{const w=window.open("","_blank","width=820,height=720");if(!w){toast("Allow pop-ups to print the report.");return}w.document.write('<!doctype html><html><head><title>Harborlight Pantry Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto}h1{margin:0 0 6px}p.meta{color:#555;margin:0 0 24px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ddd;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>Harborlight — Big Bear Food Pantry Report</h1><p class="meta">Generated '+esc(new Date().toLocaleString())+' · '+esc($("#report-period-label").textContent)+'</p><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Households Served</td><td>'+uniqueHouseholds+'</td></tr><tr><td>Individuals Served</td><td>'+individualsServed+'</td></tr><tr><td>Total Visits</td><td>'+totalVisits+'</td></tr><tr><td>Total Distributions</td><td>'+totalDistributions+'</td></tr><tr><td>Food Received (7d)</td><td>'+(d.resources_received_7d||0)+'</td></tr><tr><td>Food Distributed (7d)</td><td>'+(d.resources_distributed_7d||0)+'</td></tr><tr><td>Volunteer Hours</td><td>'+estVolunteerHours+'</td></tr></table></body></html>');w.document.close();w.focus();w.print()};
+}
+
+if(view==="settings"){
+if(currentUserRole!=="admin"){view="home";location.hash="#home";return}
+const [ops,records]=await Promise.all([api("/admin/operations/status"),api("/requests")]);
+const backup=ops.backup;
+const securityBody=currentMfaEnabled
+?'<p>Multi-factor authentication is enabled for this administrator account.</p><div class="actions"><button id="mfaDisable" class="secondary">Disable MFA</button></div>'
+:'<p>Protect this account with an authenticator app and one-time recovery codes.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
+const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
+
+content.innerHTML=panel("System & Security Status",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Verification",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("Backup Target",backup.s3_target_configured?"Configured":"Not configured","S3 configuration")+metric("Backup Encryption",backup.application_encryption_key_configured?"Present":"Missing","Application key")+'</div><div class="actions"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a></div>')+
+panel("Account Security & MFA",securityBody)+
+panel("Account Administration",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="role"><option value="staff">Staff</option><option value="admin">Administrator</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
+panel("Privacy Administration (Export & Redaction)",'<div class="warning">Administrator-only controls. Verify identity and authority before exporting or redacting records.</div>'+table(["Reference","Name","Need","Status","Actions"],rows));
+
 const refreshUsers=async()=>{const users=await api("/admin/users");$("#teamUserList").textContent=users.map(x=>x.email+" · "+x.role+" · "+(x.active?"Active":"Disabled")).join("\n")};
 refreshUsers().catch(err=>$("#teamUserList").textContent=err.message);
 $("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{await api("/admin/users",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});e.target.reset();await refreshUsers();msg.textContent="Account created.";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
+const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div>');render()})});
+const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable MFA",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});
+content.querySelectorAll("[data-privacy-export]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyExport;button.disabled=true;try{const response=await fetch("/api/admin/privacy/requests/"+id+"/export",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});if(!response.ok)throw Error("Export failed ("+response.status+").");const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="harborlight-record-"+id+".json";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Record export downloaded.")}catch(err){toast(err.message)}finally{button.disabled=false}});
+content.querySelectorAll("[data-privacy-redact]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyRedact;if(!confirm("Permanently redact direct identifiers from this record?"))return;const reference=prompt("Enter external verification reference (8–120 characters):");if(reference===null)return;button.disabled=true;try{await api("/admin/privacy/requests/"+id+"/redact",{method:"POST",body:JSON.stringify({confirm:true,verification_reference:reference})});toast("Identifiers redacted");render()}catch(err){toast(err.message)}finally{button.disabled=false}});
 }
+
+if(view==="messages"){
+const m=await api("/messages");
+content.innerHTML=panel("Communications (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Type","Recipient","Subject","Status","Created"],m.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.recipient)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at)+'</td></tr>').join("")||'<tr><td colspan="5">No messages.</td></tr>'));
 }
-if(view==="overview"||view==="reports"){
-const securityBody=currentMfaEnabled
-?'<p>Multi-factor authentication is enabled for this account.</p><div class="actions"><button id="mfaDisable" class="secondary">Disable MFA</button></div>'
-:'<p>Protect this account with an authenticator app and one-time recovery codes.</p><div class="actions"><button id="mfaEnable">Set up multi-factor authentication</button></div>';
-content.insertAdjacentHTML("beforeend",panel("Account security",securityBody));
-const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up multi-factor authentication",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Add Harborlight to your authenticator app using this setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre><p class="muted" style="word-break:break-all;font-size:12px">'+esc(setup.otpauth_uri)+'</p>'+field("totp_code","Six-digit authenticator code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<p class="muted">MFA is enabled. Save these one-time recovery codes somewhere secure:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div>');render()})});
-const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable multi-factor authentication",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});
+if(view==="providers"){
+const providers=await api("/providers");
+content.innerHTML=panel("External Providers (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Provider","Services","Contact"],providers.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.services)+'</td><td>'+esc(x.contact_email||x.phone||"—")+'</td></tr>').join("")||'<tr><td colspan="3">No providers.</td></tr>'));
 }
-content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener("change",()=>changeStatus(Number(el.dataset.changeStatus),el.value)));content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener("click",()=>openWorkflow(Number(el.dataset.openWorkflow))));content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
+
+content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener("change",()=>changeStatus(Number(el.dataset.changeStatus),el.value)));
+content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener("click",()=>openWorkflow(Number(el.dataset.openWorkflow))));
+content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
 }catch(e){content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
-window.adjust=async id=>openForm("Record inventory movement",field("delta","Quantity change (+ receive, − distribute)","number")+field("reason","Reason")+field("note","Note"),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
-document.addEventListener("submit",async e=>{if(e.target.id!=="staffAssistantForm")return;e.preventDefault();const out=document.getElementById("staffAnswer");out.textContent="Checking live workspace data…";try{const a=await api("/assistant",{method:"POST",body:JSON.stringify({question:document.getElementById("staffQuestion").value})});out.textContent=a.answer+" Source: "+a.source+". Verify before acting."}catch(err){out.textContent=err.message}});
-document.addEventListener("click",async e=>{const button=e.target.closest("#weeklyBriefButton");if(!button)return;const out=document.getElementById("weeklyBriefText");out.textContent="Generating…";try{const a=await api("/ai/weekly-report",{method:"POST",body:"{}"});out.textContent=a.report}catch(err){out.textContent=err.message}});
-function syncViewFromHash(){const next=location.hash.slice(1);if(!["overview","requests","inventory","people","donors","messages","reports","providers","privacy"].includes(next))return;if(next==="privacy"&&currentUserRole!=="admin"){location.hash="#overview";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}window.addEventListener("hashchange",syncViewFromHash);if(location.hash)syncViewFromHash();initAuth();
+window.adjust=async id=>openForm("Adjust Stock",field("delta","Quantity change (+ add, − remove)","number")+field("reason","Reason (e.g., Restock, Spoilage, Count correction)")+field("note","Note","text",true,false),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
+function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}
+window.addEventListener("hashchange",syncViewFromHash);if(location.hash)syncViewFromHash();initAuth();

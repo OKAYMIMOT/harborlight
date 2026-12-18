@@ -34,3 +34,12 @@ Harborlight is ready for a **local or sandboxed live demonstration** of core foo
 3. **Inventory & Food Safety:** Show inventory stock and lot/expiry tracking; demonstrate that a quarantined lot cannot be allocated.
 4. **Fulfillment & Reporting:** Allocate stock, fulfill the request, and open the Director/Impact report to show updated totals.
 5. **Governance & Audit:** Call `GET /api/admin/audit/verify` and `GET /api/audit/capabilities` to show live, evidence-backed operational transparency.
+
+
+---
+
+## PR SPEC-01 — Big Bear Director-First UI Readiness (2026-12-18)
+- Simplified 7-item navigation verified in `static/index.html` and `static/app.js`.
+- Minimum 16px body font and 44px+ click targets applied in `static/styles.css`.
+- Legacy hash routes (`#overview`, `#requests`, `#donors`, `#people`, `#privacy`) preserved via `VIEW_ALIASES`.
+- Automated pytest verification added in `tests/test_pr_spec_01_director_ui.py`.

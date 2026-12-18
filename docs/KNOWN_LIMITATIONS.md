@@ -53,3 +53,10 @@ Per PR A2 acceptance criteria, the following overlapping modules are documented 
 | **Referrals & Network** | `resource_coordination.py`, `resource_network.py`, `referrals_partner_network.py` | Three routers model partner organizations and resource referrals across different PR iterations. | Consolidate canonical partner directory and consent-gated referral lifecycle into `referrals_partner_network.py`. |
 | **Reporting** | `main.py` (`/api/report`), `impact_reporting.py`, `director_reporting.py` | Basic summary report in `main.py`, impact metrics in `impact_reporting.py`, and reconciled director dashboard in `director_reporting.py`. | Delegate `/api/report` aggregation to `director_reporting.py` metric definitions. |
 | **Repository Audit / Truth** | `repo_truth.py`, `evidence_verification.py`, `mandatory_first_actions.py`, `execution_contract.py`, `capability_audit.py` | Governance and audit endpoints added incrementally across Phase A PRs. | Keep read-only audit endpoints stable; unify shared status enums in `platform_core/` during Phase C cleanup. |
+
+
+---
+
+## PR SPEC-01 Notes (2026-12-18)
+- Date-range filter buttons on the Reports page update the reporting period header and printable report metadata; server-side `/api/report` currently aggregates all recorded requests with 7-day stock movement windows.
+- Practical in-person usability testing with an older, nontechnical director should be conducted on a live deployment before declaring full production readiness.

@@ -173,3 +173,14 @@ CI now covers anonymous public intake through staff review and fulfillment, exte
 - `docs/DATABASE_MIGRATION.md` — migration, verification, and rollback runbook.
 - `qa/` — API, auth, production guard, backup, and concurrency tests.
 - `.github/workflows/ci.yml` — automated CI gates.
+
+
+---
+
+## Big Bear Director-First UI (PR SPEC-01)
+
+Harborlight's primary UI (`static/index.html`, `static/app.js`, `static/styles.css`) has been simplified for Big Bear food pantry operations:
+- **Primary Navigation**: Home, Households, Distribution, Inventory & Donations, Volunteers, Reports, and Settings (admin-only).
+- **Consolidated Destinations**: Overview + Command Center -> Home; Intake & Requests -> Households; Inventory + Donors + Food Safety -> Inventory & Donations; Volunteers + People & Shifts -> Volunteers; Administration + Connectivity & Recovery -> Settings.
+- **Deferred from Primary Navigation**: Referrals, External Providers, and Communications remain accessible via deep links/APIs without cluttering daily pantry workflows.
+- **Backend Reuse**: All existing FastAPI endpoints, authentication, RBAC, atomic inventory deductions, idempotency, and audit logging remain intact.

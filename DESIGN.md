@@ -183,3 +183,23 @@ Operational web UI for **Harborlight Big Bear Food Bank**, starting with **PR QA
 - **Theme Alignment:** Reuses the shared dark operational design tokens (`--bg: #0f172a`, `--surface: #1e293b`, `--surface-alt: #334155`, `--border: #475569`, `--primary: #38bdf8`, `--success: #22c55e`, `--warning: #f59e0b`, `--danger: #ef4444`).
 - **Layout:** Header with Refresh Config / Refresh Audit Log controls, accessible `role="status"` feedback banner, 2-column responsive grid (`grid-2`) for Administrator Credentials (`X-Actor-Id`, `X-Admin-Role`, Change Reason) and Full Organization Configuration JSON Editor with Validate & Save actions, followed by the immutable Configuration Change Audit Log table.
 - **Organization-Agnostic Design:** Supports configuring profile, branding, contact information, operating hours, IANA time zone, distribution locations/schedules, inventory categories, storage locations, language settings, and operational policies dynamically without hardcoding Big Bear-specific rules into application logic.
+
+
+---
+
+## PR SPEC-01 — Big Bear Director-First Experience (2026-12-18)
+
+### Simplified Navigation
+Primary navigation in `static/index.html` has been consolidated from 25+ links into 7 director-first destinations:
+1. **Home** (`#home`, alias `#overview`) — Welcome header, Today's Activity (3 stats), 4 large Quick Action buttons, actionable Needs Attention list (no empty cards, no AI recommendations), and compact Today's Volunteer Schedule.
+2. **Households** (`#households`, alias `#requests`) — Large search bar, duplicate name indicator, Add Household, and distribution history.
+3. **Distribution** (`#distribution`) — Walk-in and scheduled food package recording backed by existing atomic inventory reservation and fulfillment APIs.
+4. **Inventory & Donations** (`#inventory`, alias `#donors`) — Two clearly separated sections: Food Inventory (low-stock & food safety filters, stock adjustments) and Donations & Donors (receive donation flowing into authoritative inventory ledger).
+5. **Volunteers** (`#volunteers`, alias `#people`) — Consolidated volunteer directory, shift schedule, attendance check-in/out, and hours logging.
+6. **Reports** (`#reports`) — Date range filters (Today, This Week, This Month, This Year, Custom), distinct counts for Households served / Individuals served / Total visits / Total distributions, printable report, CSV export, and metric definitions.
+7. **Settings** (`#settings`, alias `#privacy`, admin-only) — Account administration, MFA, system & security status, backup/recovery link, audit verification, and privacy export/redaction.
+
+### Typography & Accessibility Tokens
+- Base body font size increased from `14px` to `16px` (`line-height: 1.55`).
+- Interactive controls (`button`, `.btn`, `input`, `select`, `textarea`) enforce `min-height: 44px` and `font-size: 16px`.
+- Quick action buttons use `min-height: 52px` with high-contrast Harborlight forest green (`#153c32`) on warm neutral (`#f4f7f4`) and white (`#ffffff`) surfaces.

@@ -39,3 +39,19 @@ This document is paired with live runtime introspection in [`capability_audit.py
 - **Partial (external infra / live provider / browser E2E pending):** 4 domains (Communications & Consent, AI Functions, DB Migrations/Backup/Object Storage, Browser Behavior & Responsive UI)
 - **Broken:** 0 domains (see [`docs/KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md) for tracked test/environment caveats)
 - **Missing:** 0 core domains
+
+
+---
+
+## PR SPEC-01 — Simplified Director-First UI Mapping
+
+| Existing Capability | New Destination | Status |
+|---|---|---|
+| Overview / Command Center | Home (`#home`) | Consolidated |
+| Intake & Requests | Households (`#households`) | Simplified |
+| Distribution | Distribution (`#distribution`) | Streamlined (reuses atomic fulfillment APIs) |
+| Inventory / Donors / Food Safety | Inventory & Donations (`#inventory`) | Consolidated |
+| Volunteers / People & Shifts | Volunteers (`#volunteers`) | Consolidated |
+| Reports / Impact Reporting | Reports (`#reports`) | Consolidated |
+| Administration / Connectivity & Recovery | Settings (`#settings`) | Admin-only |
+| Referrals / External Providers / Communications | Deferred from primary nav | Deep links & APIs preserved |
