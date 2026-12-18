@@ -85,6 +85,13 @@ class PostgresConnection:
     """Small DB-API adapter for the application qmark SQL."""
     def __init__(self,raw): self.raw=raw
     def execute(self,sql,args=()):
+        stripped=sql.strip().upper()
+        if APP_ENV=="production" and (
+            stripped.startswith("CREATE TABLE IF NOT EXISTS")
+            or stripped.startswith("CREATE INDEX IF NOT EXISTS")
+            or stripped.startswith("CREATE UNIQUE INDEX IF NOT EXISTS")
+        ):
+            return self.raw.execute("SELECT 1")
         sql=sql.replace("BEGIN IMMEDIATE","BEGIN")
         return self.raw.execute(sql.replace("?","%s"),args)
     def executescript(self,script):
