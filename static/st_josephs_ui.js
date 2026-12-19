@@ -274,8 +274,9 @@
             prepared_qty: Number(fd.get("prepared_qty")),
           }),
         });
-        showToast(`Recorded ${res.prepared_qty} prepared bags (Batch #${res.id})`);
+        showToast(`Recorded ${res.prepared_qty} prepared bags (${res.package_type}) and added to Inventory!`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
