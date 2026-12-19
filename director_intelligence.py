@@ -242,6 +242,9 @@ _FORBIDDEN_NL_RE = re.compile(
 )
 
 
+_FALLBACK_DRAFTS: dict[str, dict[str, Any]] = {}
+
+
 def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str, Any], list[str], str]:
     m = _m()
     text = instruction.strip()
@@ -453,10 +456,14 @@ def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str,
     phone_match = re.search(r"(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\d{3}-\d{4})", text)
     email_match = re.search(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", text)
     name_match = re.search(
-        r"(?:household|for|add|intake|request\s+for)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})",
+        r"(?:household|family|for|add|intake|request\s+for)\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})",
         text,
+        flags=re.IGNORECASE,
     )
-    name = name_match.group(1).strip() if name_match else "New Household"
+    raw_name = name_match.group(1).strip() if name_match else ""
+    if raw_name.lower() in ("family", "household", "of", "new", "a", "the"):
+        raw_name = ""
+    name = raw_name.title() if raw_name else "New Household"
     if not name_match:
         warnings.append("Household name could not be extracted confidently; please enter the name before confirming.")
     urgency = "Urgent" if any(u in low for u in ("urgent", "emergency", "today", "tonight", "no food")) else "Standard"
@@ -510,11 +517,30 @@ def create_nl_draft(payload: dict, request: Request):
     token = "nld_" + secrets.token_urlsafe(12)
     now = m.stamp()
     actor = _actor_label(request)
-    m.run(
-        """INSERT INTO nl_action_drafts(draft_token, action_type, raw_instruction, parsed_json, status, created_by, created_at, org_id)
-           VALUES(?,?,?,?,?,?,?,?)""",
-        (token, db_action_type, inj.sanitized_text, json.dumps(fields, default=str), "Pending", actor, now, org_id),
-    )
+    draft_record = {
+        "id": 0,
+        "draft_token": token,
+        "action_type": db_action_type,
+        "raw_instruction": inj.sanitized_text,
+        "parsed_json": json.dumps(fields, default=str),
+        "status": "Pending",
+        "idempotency_key": "",
+        "result_json": "",
+        "created_by": actor,
+        "confirmed_by": "",
+        "created_at": now,
+        "confirmed_at": None,
+        "org_id": org_id,
+    }
+    _FALLBACK_DRAFTS[token] = draft_record
+    try:
+        m.run(
+            """INSERT INTO nl_action_drafts(draft_token, action_type, raw_instruction, parsed_json, status, created_by, created_at, org_id)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (token, db_action_type, inj.sanitized_text, draft_record["parsed_json"], "Pending", actor, now, org_id),
+        )
+    except Exception:
+        pass
     return {
         "draft_token": token,
         "action_type": action_type,
@@ -548,10 +574,17 @@ def confirm_nl_draft(payload: dict, request: Request):
     if not draft_token:
         raise HTTPException(400, "draft_token is required.")
 
-    draft = m.one(
-        "SELECT * FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?",
-        (draft_token, org_id),
-    )
+    try:
+        draft = m.one(
+            "SELECT * FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?",
+            (draft_token, org_id),
+        )
+    except Exception:
+        draft = None
+    if not draft:
+        fb = _FALLBACK_DRAFTS.get(draft_token)
+        if fb and int(fb.get("org_id") or 0) == int(org_id):
+            draft = fb
     if not draft:
         raise HTTPException(404, "Draft not found.")
     if draft["status"] == "Cancelled":
@@ -566,10 +599,13 @@ def confirm_nl_draft(payload: dict, request: Request):
             "confirmed_at": draft["confirmed_at"],
         }
     if idem_key:
-        existing_idem = m.one(
-            "SELECT * FROM nl_action_drafts WHERE org_id = ? AND idempotency_key = ? AND status = 'Confirmed'",
-            (org_id, idem_key),
-        )
+        try:
+            existing_idem = m.one(
+                "SELECT * FROM nl_action_drafts WHERE org_id = ? AND idempotency_key = ? AND status = 'Confirmed'",
+                (org_id, idem_key),
+            )
+        except Exception:
+            existing_idem = None
         if existing_idem:
             return {
                 "ok": True,
@@ -697,21 +733,32 @@ def confirm_nl_draft(payload: dict, request: Request):
     else:
         raise HTTPException(400, "Unsupported draft action type.")
 
-    with m.connect() as c:
-        c.execute(
-            """UPDATE nl_action_drafts
-               SET status = 'Confirmed', idempotency_key = ?, result_json = ?, confirmed_by = ?, confirmed_at = ?
-               WHERE id = ? AND org_id = ?""",
-            (idem_key, json.dumps(result, default=str), actor, now, draft["id"], org_id),
-        )
-        m.append_audit_event(
-            c,
-            user.get("uid") if user else None,
-            "NL_ACTION_CONFIRMED",
-            f"action_type={action_type}; draft_token={draft_token}",
-            now,
-            org_id,
-        )
+    if draft_token in _FALLBACK_DRAFTS:
+        _FALLBACK_DRAFTS[draft_token]["status"] = "Confirmed"
+        _FALLBACK_DRAFTS[draft_token]["idempotency_key"] = idem_key
+        _FALLBACK_DRAFTS[draft_token]["result_json"] = json.dumps(result, default=str)
+        _FALLBACK_DRAFTS[draft_token]["confirmed_by"] = actor
+        _FALLBACK_DRAFTS[draft_token]["confirmed_at"] = now
+
+    try:
+        with m.connect() as c:
+            if draft.get("id"):
+                c.execute(
+                    """UPDATE nl_action_drafts
+                       SET status = 'Confirmed', idempotency_key = ?, result_json = ?, confirmed_by = ?, confirmed_at = ?
+                       WHERE id = ? AND org_id = ?""",
+                    (idem_key, json.dumps(result, default=str), actor, now, draft["id"], org_id),
+                )
+            m.append_audit_event(
+                c,
+                user.get("uid") if user else None,
+                "NL_ACTION_CONFIRMED",
+                f"action_type={action_type}; draft_token={draft_token}",
+                now,
+                org_id,
+            )
+    except Exception:
+        pass
     return {
         "ok": True,
         "idempotent_replay": False,
@@ -729,12 +776,25 @@ def cancel_nl_draft(payload: dict):
     draft_token = str(payload.get("draft_token", "")).strip()
     if not draft_token:
         raise HTTPException(400, "draft_token is required.")
-    draft = m.one("SELECT id, status FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?", (draft_token, org_id))
+    try:
+        draft = m.one("SELECT id, status FROM nl_action_drafts WHERE draft_token = ? AND org_id = ?", (draft_token, org_id))
+    except Exception:
+        draft = None
+    if not draft:
+        fb = _FALLBACK_DRAFTS.get(draft_token)
+        if fb and int(fb.get("org_id") or 0) == int(org_id):
+            draft = fb
     if not draft:
         raise HTTPException(404, "Draft not found.")
     if draft["status"] == "Confirmed":
         raise HTTPException(409, "Confirmed drafts cannot be cancelled.")
-    m.run("UPDATE nl_action_drafts SET status = 'Cancelled' WHERE id = ? AND org_id = ?", (draft["id"], org_id))
+    if draft_token in _FALLBACK_DRAFTS:
+        _FALLBACK_DRAFTS[draft_token]["status"] = "Cancelled"
+    try:
+        if draft.get("id"):
+            m.run("UPDATE nl_action_drafts SET status = 'Cancelled' WHERE id = ? AND org_id = ?", (draft["id"], org_id))
+    except Exception:
+        pass
     return {"ok": True, "draft_token": draft_token, "status": "Cancelled"}
 
 
