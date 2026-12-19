@@ -36,7 +36,7 @@
 
 ## Problem Statements
 1. **Fragmented Operations:** Legacy inventory, donation, household, and volunteer forms risked creating parallel records and inconsistent counts.
-2. **Food Safety Enforcement:** Unstructured text filters could not reliably block expired, quarantined, or recalled lots from allocation.
-3. **Volunteer Friction:** Complex navigation and multi-step screens slowed down non-technical volunteers during busy distribution windows.
-4. **Trustworthy Daily Oversight:** Directors needed truthful, data-driven Home priorities, County/ZIP & eligibility tracking, neighbor pickup authorization, general household bag batches, holiday event templates (Easter/Thanksgiving/Christmas), expense tracking, and reconciled Feeding America / partner reports.
-5. **Human-Controlled AI:** Camera-assisted food recognition, bag counting, and receipt OCR must speed up entry while keeping humans in full control (drafts only, never auto-approved).
+2. **Food Safety Enforcement:** Unstructured text filters could not reliably block expired, quarantined, or recalled lots from allocation, nor distinguish Best-By/Sell-By shelf-stable guidance from strict Use-By/Infant blocks.
+3. **Volunteer & Older-User Friction:** Complex navigation, dark glass themes, cramped forms, and multi-step screens slowed down non-technical older directors and rotating volunteers.
+4. **Trustworthy Daily Oversight & Unified Math:** Directors needed Harborlight 2.0 Calm Daylight clarity (`16px` base, `46px` touch targets, minimal topbar), 1-click **Give Food** & **Delete** on Households, 1-tap **Adjust Stock**, 1-click **CSV Spreadsheet Importer**, **Load / Delete Pilot Data** toggles, and unified cross-module math (Food Purchase Expenses → Inventory, Completed Deliveries → History, Needs → Live Stock, Unified Reports).
+5. **Human-Controlled Voice, Chat & Live Camera AI:** Plain-English Voice + Home Chat (Gemini Q&A + Structured Tool-Calling with 1-click Confirm & Save) and live `getUserMedia` webcam food/date scanning must speed up entry while keeping humans in full control.

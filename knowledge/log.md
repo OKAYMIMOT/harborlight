@@ -11,6 +11,15 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-18 (Late Night) - Pilot Controls, Unified Cross-Module Math, Live Camera Viewfinder & Production Postgres Hardening
+
+* **Accomplished**:
+  * **1-Click Pilot Controls (`7be4076`)**: Added **Load Pilot Data** and **Delete Pilot Data** (`POST /api/pilot/clear`) directly to the Home Welcome Banner so example records can be loaded for walkthroughs and cleanly wiped without touching real pantry data.
+  * **Chat Scheduling & Full Cross-Module Math (`de33ae8`, `d3901df`)**: Added live shift scheduling and volunteer assignment to Home chat, upgraded `nl-draft` with **Gemini Structured Tool-Calling** (validated against live DB IDs + offline regex fallback), and wired all 4 cross-module math links: Food Purchase Expenses → core `inventory`/`movements`, Completed Deliveries → `fulfillment_events`, Pantry Needs → live `inventory.available_quantity`, and Unified Reports Roll-Up (`general_bags_prepared`, `deliveries_completed`, `holiday_events_count`, `pantry_expenses_total`).
+  * **Live Camera Viewfinder & Best-By/Use-By Food Safety (`e5ed854`)**: Upgraded **Scan with Camera** to open a real live `getUserMedia` webcam viewfinder (with file-upload fallback), classify printed **Best-By / Sell-By / Use-By / Infant** dates, and post confirmed items directly into core `inventory` + `movements`.
+  * **Production PostgreSQL Resilience (`09b8013`)**: Fixed live PostgreSQL 500s on **Prepare Bags**, **Holiday Drives**, **Pantry Expenses**, and **Camera Confirm** caused by least-privilege `CREATE TABLE` skipping and missing `cur.lastrowid`; **Prepare Bags** now posts directly to core `inventory` and refreshes the UI.
+* **Current State**: `main` at `09b8013` (ahead of this OKF commit), all Monday director workflows verified end-to-end as an authenticated browser user, deployed live on `origin/main` (`?v=20261218p`).
+
 ## 2026-12-18 (Night) - Harborlight 2.0 Calm Daylight UI Rebuild, Voice/Chat Fixes & PR-D1..PR-D8 Director Readiness
 
 * **Accomplished**:
