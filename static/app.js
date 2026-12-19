@@ -703,7 +703,7 @@ userMsg.style.cssText="align-self:flex-end;background:#e8f1ee;color:#132522;padd
 userMsg.textContent=text;
 chatLog.appendChild(userMsg);
 
-const isAction=/^(?:(?:please|can you|could you|we|i)\s+)?(add|create|record|received|receive|got|donated|donate|log|register|new household|restock|update|put|enter|remove|subtract|deduct|take|reduce|adjust|set|give|gave|distribute|delete|mark|assign|schedule)\b/i.test(text)&&!text.endsWith("?");
+const isAction=/^(?:(?:please|can you|could you|we|i)\s+)?(add|create|record|received|receive|got|donated|donate|log|register|new household|restock|update|put|enter|remove|subtract|deduct|take|reduce|adjust|set|give|gave|distribute|delete|mark|assign|schedule|spent|bought|purchased|prepared|packed|assembled)\b/i.test(text)&&!text.endsWith("?");
 if($("#home-chat-voice-status"))$("#home-chat-voice-status").textContent="";
 if(isAction){
 await runHomeChatEdit(text);
@@ -916,6 +916,10 @@ metric("Food received",m.food_received,"Units received in period")+
 metric("Food distributed",m.food_distributed,"Units distributed in period")+
 metric("Donations recorded",m.donations_count,"$"+Number(m.monetary_donations_total||0).toFixed(2)+" monetary · "+m.in_kind_donations_count+" in-kind")+
 metric("Volunteer hours (est.)",m.estimated_volunteer_hours,m.shifts_count+" shifts · "+m.volunteer_assignments+" assignments")+
+metric("General bags prepared",m.general_bags_prepared||0,"Household bag batches")+
+metric("Deliveries completed",m.deliveries_completed||0,"Volunteer home deliveries")+
+metric("Holiday drives",m.holiday_events_count||0,"Easter · Thanksgiving · Christmas")+
+metric("Pantry expenses","$"+Number(m.pantry_expenses_total||0).toFixed(2),"Recorded purchases in period")+
 '</div>'+notesHtml+
 panel("Export & Printable / PDF Report",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print / Save PDF Report</button><button type="button" class="secondary" id="rep-partner-btn">Partner / Feeding America Preview</button></div>')+
 panel("Pantry Expenses &amp; Organization Contacts",'<p class="muted" style="margin-top:0">Track grocery/supply receipts for the treasurer and keep a separate directory of donors, suppliers, churches, and partner organizations.</p><div class="actions" style="margin-top:0"><button type="button" id="rep-expense-btn">Record Pantry Expense</button><button type="button" class="secondary" id="rep-contact-btn">Add Organization Contact</button><button type="button" class="secondary" id="rep-import-contacts">Import Contacts CSV</button></div>');

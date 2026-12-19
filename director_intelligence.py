@@ -245,6 +245,56 @@ _FORBIDDEN_NL_RE = re.compile(
 _FALLBACK_DRAFTS: dict[str, dict[str, Any]] = {}
 
 
+def _try_gemini_nl_parse(text: str, org_id: int) -> tuple[str, dict[str, Any], list[str], str] | None:
+    """Use Gemini structured JSON tool-calling when configured, validated strictly against live DB IDs."""
+    m = _m()
+    enabled, _, _ = m._gemini_config()
+    if not enabled:
+        return None
+    try:
+        inv_items = m.query("SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? LIMIT 40", (org_id,))
+        volunteers = m.query("SELECT id, name FROM people WHERE org_id = ? AND status = 'Active' LIMIT 30", (org_id,))
+        shifts = m.query("SELECT id, title, shift_date, start_time, end_time FROM shifts WHERE org_id = ? AND status = 'Scheduled' LIMIT 20", (org_id,))
+        prompt = (
+            "You are Harborlight's structured command parser for a food pantry. "
+            "Convert the user's plain-English instruction into ONE JSON object (no markdown, no explanation) with keys: "
+            "action_type, summary, fields. "
+            "Allowed action_type values: inventory_receipt, inventory_adjustment, household_distribution, donation_record, "
+            "household_request, assign_shift, create_shift, record_expense, prepare_bags.\n"
+            f"Known inventory items: {json.dumps([{'id': i['id'], 'name': i['name'], 'qty': i['quantity'], 'unit': i['unit']} for i in inv_items], default=str)}\n"
+            f"Known volunteers: {json.dumps([{'id': v['id'], 'name': v['name']} for v in volunteers], default=str)}\n"
+            f"Known shifts: {json.dumps([{'id': s['id'], 'title': s['title'], 'date': s['shift_date']} for s in shifts], default=str)}\n"
+            "Rules: Use exact IDs from the lists above when matching existing items/volunteers/shifts. "
+            "Never invent beneficiary eligibility decisions. Return ONLY valid JSON.\n"
+            f"User instruction: {text}"
+        )
+        raw, _ = m._call_gemini(prompt)
+        if not raw:
+            return None
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+        parsed = json.loads(cleaned)
+        atype = str(parsed.get("action_type") or "").strip()
+        fields = parsed.get("fields")
+        summary = str(parsed.get("summary") or "").strip()
+        allowed = {
+            "inventory_receipt", "inventory_adjustment", "household_distribution",
+            "donation_record", "household_request", "assign_shift", "create_shift",
+            "record_expense", "prepare_bags",
+        }
+        if atype not in allowed or not isinstance(fields, dict) or not summary:
+            return None
+        # Validate referenced IDs exist in DB before trusting Gemini output
+        if fields.get("item_id") is not None and not any(int(i["id"]) == int(fields["item_id"]) for i in inv_items):
+            return None
+        if fields.get("person_id") is not None and not any(int(v["id"]) == int(fields["person_id"]) for v in volunteers):
+            return None
+        if fields.get("shift_id") is not None and not any(int(s["id"]) == int(fields["shift_id"]) for s in shifts):
+            return None
+        return atype, fields, [], summary
+    except Exception:
+        return None
+
+
 def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str, Any], list[str], str]:
     m = _m()
     text = instruction.strip()
@@ -446,6 +496,41 @@ def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str,
             }
             summary = f"Schedule shift '{title}' on {shift_date} ({start_t}–{end_t})" + (f" and assign {matched_person['name']}." if matched_person else ".")
             return "create_shift", fields, warnings, summary
+
+    # 1f. Record pantry expense (e.g., "Spent $85.50 at Stater Bros for produce")
+    if any(w in low for w in ("spent ", "expense ", "bought ", "purchased ")) and re.search(r"\$?\d+(?:\.\d{1,2})?", text):
+        amt_match = re.search(r"\$\s*([0-9]+(?:\.[0-9]{1,2})?)", text) or re.search(r"\b([0-9]+(?:\.[0-9]{1,2})?)\b", text)
+        amount = float(amt_match.group(1)) if amt_match else 0.0
+        vendor_match = re.search(r"\b(?:at|from)\s+([A-Za-z0-9 &'.-]{2,50}?)(?:\s+(?:for|on|today)\b|$)", text, flags=re.IGNORECASE)
+        vendor = vendor_match.group(1).strip() if vendor_match else "Local Grocery Vendor"
+        category = "Food Purchase" if any(k in low for k in ("food", "produce", "milk", "grocery", "groceries", "soup", "beans", "bread", "meat")) else "Pantry Supplies"
+        fields = {
+            "vendor": vendor,
+            "amount": amount,
+            "category": category,
+            "purpose": text[:300],
+            "purchase_date": date.today().isoformat(),
+        }
+        summary = f"Record ${amount:,.2f} {category.lower()} expense at {vendor}."
+        return "record_expense", fields, warnings, summary
+
+    # 1g. Prepare General Household Bags batch (e.g., "Prepared 25 standard household bags")
+    if any(w in low for w in ("prepared ", "packed ", "assembled ")) and "bag" in low:
+        qty_match = re.search(r"\b(\d{1,4})\b", text)
+        qty = int(qty_match.group(1)) if qty_match else 1
+        fields = {
+            "package_type": "Standard Household Bag",
+            "quantity_prepared": qty,
+            "prepared_by": "Pantry Team",
+            "notes": text[:300],
+        }
+        summary = f"Record {qty} prepared Standard Household Bag(s) in the bag inventory."
+        return "prepare_bags", fields, warnings, summary
+
+    # Try Gemini Structured Tool-Calling for complex/natural phrasing when configured
+    gem_parsed = _try_gemini_nl_parse(text, org_id)
+    if gem_parsed is not None:
+        return gem_parsed
 
     # 2. Inventory receipt detection
     if any(w in low for w in ("received", "restock", "stock", "add inventory", "delivered", "cans", "bags", "boxes", "jars", "lbs", "pounds")):
@@ -762,6 +847,39 @@ def confirm_nl_draft(payload: dict, request: Request):
                     (new_sid, int(pid), actor, now, org_id),
                 )
         result = {"shift_id": new_sid, "title": title, "shift_date": sdate, "start_time": stime, "end_time": etime}
+
+    elif action_type == "record_expense":
+        import st_josephs_ops as sj
+        sj.ensure_st_josephs_tables()
+        vendor = str(fields.get("vendor") or "Local Vendor").strip()[:120]
+        amount = float(fields.get("amount") or 0)
+        if amount <= 0:
+            raise HTTPException(400, "Expense amount must be greater than zero.")
+        category = str(fields.get("category") or "Food Purchase").strip()[:80]
+        purpose = str(fields.get("purpose") or "")[:300]
+        pdate = str(fields.get("purchase_date") or date.today().isoformat())
+        with m.connect() as c:
+            cur = c.execute(
+                """INSERT INTO sj_expenses(org_id,purchase_date,vendor,amount,category,purpose,funding_source,receipt_ref,inventory_lot_id,recorded_by,created_at)
+                   VALUES(?,?,?,?,?,?,'','','',?,?)""",
+                (org_id, pdate, vendor, amount, category, purpose, actor, now),
+            )
+            exp_id = cur.lastrowid
+        result = {"expense_id": exp_id, "vendor": vendor, "amount": amount, "category": category}
+
+    elif action_type == "prepare_bags":
+        import st_josephs_ops as sj
+        sj.ensure_st_josephs_tables()
+        qty = max(1, int(fields.get("quantity_prepared") or 1))
+        ptype = str(fields.get("package_type") or "Standard Household Bag").strip()[:80]
+        with m.connect() as c:
+            cur = c.execute(
+                """INSERT INTO sj_package_batches(org_id,package_type,prepared_qty,distributed_qty,remaining_qty,prepared_date,prepared_by,holiday_event_id,created_at)
+                   VALUES(?,?,?,0,?,?,?,NULL,?)""",
+                (org_id, ptype, qty, qty, date.today().isoformat(), actor, now),
+            )
+            batch_id = cur.lastrowid
+        result = {"batch_id": batch_id, "package_type": ptype, "quantity_prepared": qty}
 
     elif action_type == "donation_record":
         donor_id = fields.get("donor_id")
@@ -1480,6 +1598,32 @@ def reports_summary(
         f"There are currently {open_requests} open request(s) ({urgent_open} urgent) and {low_stock_count} low-stock item(s)."
     )
 
+    # Unified St. Joseph's operational roll-up (safe if tables are empty/unmigrated)
+    sj_bags_prepared = 0
+    sj_holiday_events = 0
+    sj_deliveries_completed = 0
+    sj_expenses_total = 0.0
+    try:
+        b_row = m.one("SELECT COALESCE(SUM(prepared_qty),0) AS tot FROM sj_package_batches WHERE org_id=? AND prepared_date>=? AND prepared_date<=?", (org_id, p_start, p_end))
+        sj_bags_prepared = int((b_row or {}).get("tot") or 0)
+    except Exception:
+        pass
+    try:
+        h_row = m.one("SELECT COUNT(*) AS cnt FROM sj_holiday_events WHERE org_id=?", (org_id,))
+        sj_holiday_events = int((h_row or {}).get("cnt") or 0)
+    except Exception:
+        pass
+    try:
+        d_row = m.one("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status='delivered'", (org_id,))
+        sj_deliveries_completed = int((d_row or {}).get("cnt") or 0)
+    except Exception:
+        pass
+    try:
+        e_row = m.one("SELECT COALESCE(SUM(amount),0) AS tot FROM sj_expenses WHERE org_id=? AND purchase_date>=? AND purchase_date<=?", (org_id, p_start, p_end))
+        sj_expenses_total = round(float((e_row or {}).get("tot") or 0), 2)
+    except Exception:
+        pass
+
     return {
         "generated_at": m.stamp(),
         "period": period,
@@ -1504,6 +1648,10 @@ def reports_summary(
             "shifts_count": shifts_count,
             "volunteer_assignments": volunteer_assignments,
             "estimated_volunteer_hours": est_volunteer_hours,
+            "general_bags_prepared": sj_bags_prepared,
+            "holiday_events_count": sj_holiday_events,
+            "deliveries_completed": sj_deliveries_completed,
+            "pantry_expenses_total": sj_expenses_total,
         },
         "daily_briefing": daily_briefing,
         "incomplete_data_notes": incomplete_notes,

@@ -509,6 +509,9 @@ class ExpenseCreateRequest(BaseModel):
     funding_source: str = ""
     receipt_ref: str = ""
     inventory_lot_id: Optional[int] = None
+    inventory_item_name: str = ""
+    inventory_quantity: int = 0
+    inventory_unit: str = "items"
 
 
 class ContactCreateRequest(BaseModel):
@@ -934,16 +937,30 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
             raise HTTPException(404, "Delivery not found.")
         visit_id = d["visit_id"]
         if payload.status == "delivered" and not visit_id:
-            hh = c.execute("SELECT household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
+            hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
+            hh_size = int(hh["household_size"]) if hh else 1
             cur = c.execute(
                 """
                 INSERT INTO sj_visits
                 (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?)
                 """,
-                (org_id, d["household_id"], date.today().isoformat(), int(hh["household_size"]), d["package_type"], d["package_quantity"], actor, _now_iso()),
+                (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, _now_iso()),
             )
             visit_id = cur.lastrowid
+            # Sync completed delivery to core requests & fulfillment_events (never counting driver as recipient)
+            if hh and hh["primary_contact"]:
+                req_row = c.execute(
+                    "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1",
+                    (org_id, hh["primary_contact"]),
+                ).fetchone()
+                if req_row:
+                    now_s = _now_iso()
+                    c.execute("UPDATE requests SET status='Fulfilled', updated_at=? WHERE id=?", (now_s, req_row["id"]))
+                    c.execute(
+                        "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                        (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
+                    )
         volunteer = payload.assigned_volunteer if payload.assigned_volunteer is not None else d["assigned_volunteer"]
         c.execute(
             "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
@@ -1135,7 +1152,18 @@ def get_pantry_needs(request: Request):
                 """,
                 (org_id, n["item_name"], today),
             ).fetchone()
-            avail = float(avail_row["avail"])
+            core_row = c.execute(
+                """
+                SELECT COALESCE(SUM(i.quantity - COALESCE((
+                    SELECT SUM(a.quantity) FROM fulfillment_allocations a
+                    WHERE a.item_id = i.id AND a.status = 'Reserved'
+                ), 0)), 0) AS core_avail
+                FROM inventory i
+                WHERE i.org_id=? AND lower(i.name)=lower(?)
+                """,
+                (org_id, n["item_name"]),
+            ).fetchone()
+            avail = float(avail_row["avail"] or 0) + max(0.0, float((core_row["core_avail"] if core_row else 0) or 0))
             shortage = max(0.0, float(n["target_quantity"]) - avail)
             items.append({
                 "item_name": n["item_name"],
@@ -1292,6 +1320,8 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
     actor = _actor(request)
     pdate = payload.purchase_date or date.today().isoformat()
     m = _m()
+    now_s = _now_iso()
+    linked_inv_id = None
     with m.connect() as c:
         cur = c.execute(
             """
@@ -1301,10 +1331,36 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
             """,
             (
                 org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
-                payload.purpose, payload.funding_source, payload.receipt_ref, payload.inventory_lot_id, actor, _now_iso(),
+                payload.purpose, payload.funding_source, payload.receipt_ref, payload.inventory_lot_id, actor, now_s,
             ),
         )
-    return {"id": cur.lastrowid, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip()}
+        expense_id = cur.lastrowid
+        # Auto-link food purchase expenses into core inventory & movements ledger
+        qty_to_post = int(payload.inventory_quantity or 0)
+        item_name = str(payload.inventory_item_name or "").strip()
+        if qty_to_post > 0 and item_name:
+            existing_inv = c.execute(
+                "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)",
+                (org_id, item_name),
+            ).fetchone()
+            if existing_inv:
+                linked_inv_id = existing_inv["id"]
+                c.execute(
+                    "UPDATE inventory SET quantity=?, updated_at=? WHERE id=?",
+                    (int(existing_inv["quantity"] or 0) + qty_to_post, now_s, linked_inv_id),
+                )
+            else:
+                inv_cur = c.execute(
+                    """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (item_name, "Food", qty_to_post, payload.inventory_unit or "items", 10, "Pantry", now_s, org_id),
+                )
+                linked_inv_id = inv_cur.lastrowid
+            c.execute(
+                "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                (linked_inv_id, qty_to_post, "Purchased food", f"Vendor: {payload.vendor.strip()} · ${payload.amount:.2f} (Expense #{expense_id})", now_s, org_id),
+            )
+    return {"id": expense_id, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
 
 
 @router.get("/expenses/summary")
