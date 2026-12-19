@@ -8,8 +8,13 @@
   const API = "/api/st-josephs";
 
   async function sjFetch(path, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
     const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
-    const res = await fetch(`${API}${path}`, Object.assign({}, options, { headers }));
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && typeof window.__hlGetCsrfToken === "function") {
+      const tok = window.__hlGetCsrfToken();
+      if (tok && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = tok;
+    }
+    const res = await fetch(`${API}${path}`, Object.assign({ credentials: "same-origin" }, options, { headers }));
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.detail || `Request failed (${res.status})`);

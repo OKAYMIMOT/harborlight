@@ -1347,6 +1347,63 @@ def cancel_request_allocation(rid:int,allocation_id:int,request:Request):
         _record_fulfillment_event(c,rid,"Reservation cancelled",f"Reservation {allocation_id} was released.",actor,org_id)
     return {"ok":True}
 
+@app.delete("/api/requests/{rid}")
+def delete_request(rid:int,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not user or user.get("role") not in ("admin","staff")):
+        raise HTTPException(403,"Staff or administrator access required to delete a household record.")
+    actor=(user or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT id,ref,name FROM requests WHERE id=?",(rid,)).fetchone()
+        if not row:raise HTTPException(404,"Household record not found.")
+        ref_rows=c.execute("SELECT id FROM referrals WHERE request_id=?",(rid,)).fetchall()
+        for rr in ref_rows:
+            c.execute("DELETE FROM referral_follow_ups WHERE referral_id=?",(rr["id"],))
+        c.execute("DELETE FROM referrals WHERE request_id=?",(rid,))
+        c.execute("DELETE FROM fulfillment_allocations WHERE request_id=?",(rid,))
+        c.execute("DELETE FROM fulfillment_events WHERE request_id=?",(rid,))
+        c.execute("DELETE FROM request_assessments WHERE request_id=?",(rid,))
+        c.execute("UPDATE logistics_deliveries SET request_id=NULL WHERE request_id=?",(rid,))
+        c.execute("DELETE FROM requests WHERE id=?",(rid,))
+        append_audit_event(c,(user or {}).get("id"),"request.deleted",f"Deleted household record {row['ref']} ({row['name']}).",stamp(),org_id)
+    return {"ok":True,"deleted_id":rid}
+
+@app.post("/api/requests/{rid}/quick-distribute")
+def quick_distribute_to_household(rid:int,payload:dict,request:Request):
+    """One-step food pickup for an already-registered household (no duplicate household created)."""
+    item_id=int(payload.get("item_id") or 0)
+    quantity=int(payload.get("quantity") or 0)
+    note=str(payload.get("note") or "").strip()[:500]
+    household_size=payload.get("household_size")
+    if item_id<1:raise HTTPException(400,"Choose a food item or package.")
+    if quantity<1 or quantity>1000:raise HTTPException(400,"Enter a quantity between 1 and 1,000.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    now=stamp()
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        req=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
+        if not req:raise HTTPException(404,"Household record not found.")
+        item=c.execute("SELECT id,name,quantity,unit FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(item_id,)).fetchone()
+        if not item:raise HTTPException(404,"Food item not found.")
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(item_id,)).fetchone()["total"]
+        available=int(item["quantity"])-int(reserved)
+        if quantity>available:raise HTTPException(409,f"Only {max(0,available)} {item['unit']} of {item['name']} available.")
+        new_qty=int(item["quantity"])-quantity
+        c.execute("UPDATE inventory SET quantity=?,updated_at=? WHERE id=?",(new_qty,now,item_id))
+        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                  (item_id,-quantity,"Food distribution",f"{req['name']} ({req['ref']}){(' · '+note) if note else ''}",now,org_id))
+        hh_size=int(household_size) if household_size and int(household_size)>=1 else int(req["household"] or 1)
+        c.execute("UPDATE requests SET status='Fulfilled',household=?,assigned_to=COALESCE(NULLIF(assigned_to,''),?),updated_at=? WHERE id=?",
+                  (hh_size,actor,now,rid))
+        event_note=f"Gave {quantity} {item['unit']} of {item['name']} (household of {hh_size})."
+        if note:event_note+=f" Note: {note}"
+        _record_fulfillment_event(c,rid,"Food distributed",event_note,actor,org_id)
+        append_audit_event(c,(getattr(request.state,"user",None) or {}).get("id"),"request.quick_distributed",f"Distributed {quantity} {item['unit']} of {item['name']} to {req['name']}.",now,org_id)
+    return {"ok":True,"request_id":rid,"item_id":item_id,"item_name":item["name"],"quantity":quantity,"remaining_quantity":new_qty}
+
 @app.post("/api/requests/{rid}/fulfill")
 def fulfill_request(rid:int,payload:dict,request:Request):
     note=str(payload.get("note","")).strip()

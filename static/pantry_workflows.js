@@ -13,7 +13,17 @@
   }
 
   async function apiJson(url, opts) {
-    const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
+    const o = Object.assign({ credentials: "same-origin" }, opts || {});
+    const method = String(o.method || "GET").toUpperCase();
+    if (["POST", "PUT", "PATCH", "DELETE"].indexOf(method) !== -1) {
+      const h = Object.assign({}, o.headers || {});
+      if (typeof window.__hlGetCsrfToken === "function") {
+        const tok = window.__hlGetCsrfToken();
+        if (tok && !h["X-CSRF-Token"]) h["X-CSRF-Token"] = tok;
+      }
+      o.headers = h;
+    }
+    const res = await fetch(url, o);
     const data = await res.json().catch(function () { return {}; });
     if (!res.ok) {
       throw new Error(data.detail || "Request failed (" + res.status + ")");
@@ -280,7 +290,7 @@
     if (key === _lastRenderedKey && main.querySelector(".pantry-workflow-panel")) return;
     _lastRenderedKey = key;
     if (v === "home") renderHomePriorities();
-    else if (v === "households" || v === "distribution") renderGuidedCheckin();
+    else if (v === "distribution") renderGuidedCheckin();
     else if (v === "inventory") renderFoodSafetyAndRestock();
     else if (v === "volunteers") renderVolunteerTasks();
     else if (v === "reports") renderReportsSummaryAndCloseout();

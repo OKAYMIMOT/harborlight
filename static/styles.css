@@ -1754,17 +1754,31 @@ table tbody tr:last-child td {
 }
 
 
-button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
-.btn:not(.secondary):not(.ghost) {
+button:not(.secondary):not(.ghost):not(.danger):not(.mobile-menu):not(.icon-btn),
+.btn:not(.secondary):not(.ghost):not(.danger) {
   background: linear-gradient(135deg, #1f5446 0%, #153c32 100%) !important;
   color: #ffffff !important;
   border: 1px solid #153c32 !important;
   font-weight: 600 !important;
 }
 
-button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn):hover,
-.btn:not(.secondary):not(.ghost):hover {
+button:not(.secondary):not(.ghost):not(.danger):not(.mobile-menu):not(.icon-btn):hover,
+.btn:not(.secondary):not(.ghost):not(.danger):hover {
   background: linear-gradient(135deg, #1b493c 0%, #12332a 100%) !important;
+}
+
+button.danger,
+.btn.danger {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fca5a5 !important;
+  font-weight: 600 !important;
+}
+
+button.danger:hover,
+.btn.danger:hover {
+  background: #fee2e2 !important;
+  border-color: #ef4444 !important;
 }
 
 
@@ -1933,9 +1947,53 @@ dialog#modal .panel {
    ========================================================================== */
 .panel form.fields,
 dialog#modal form.fields {
-  margin-bottom: 22px !important;
+  margin-bottom: 24px !important;
   display: grid;
-  gap: 14px;
+  gap: 20px 22px !important;
+}
+
+.panel form.fields label,
+dialog#modal form.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.panel form.fields input,
+.panel form.fields select,
+.panel form.fields textarea,
+dialog#modal form.fields input,
+dialog#modal form.fields select,
+dialog#modal form.fields textarea,
+.pantry-form-grid input,
+.pantry-form-grid select {
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.search-bar-row {
+  margin-bottom: 18px !important;
+}
+
+.advanced-details {
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--line, #e2e9e3);
+  border-radius: 12px;
+  background: #f8faf8;
+}
+
+.advanced-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #153c32;
+  font-size: 14.5px;
+  padding: 4px 0;
 }
 
 .panel form + .table-wrap,
@@ -1956,13 +2014,13 @@ dialog#modal .actions {
 
 input::placeholder,
 textarea::placeholder {
-  color: rgba(247, 244, 239, 0.36) !important;
-  font-style: italic;
+  color: #64748b !important;
+  font-style: normal;
 }
 
 input:focus::placeholder,
 textarea:focus::placeholder {
-  color: rgba(247, 244, 239, 0.24) !important;
+  color: #94a3b8 !important;
 }
 
 
@@ -2906,10 +2964,15 @@ dialog#modal::backdrop {
 }
 .pantry-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px 20px;
   align-items: end;
-  margin-top: 12px;
+  margin-top: 16px;
+}
+.pantry-form-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .pantry-badges {
   display: flex;

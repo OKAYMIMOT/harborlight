@@ -79,30 +79,98 @@ finally{if(submitBtn)submitBtn.disabled=false}
 };
 }
 
-async function openWorkflow(id){
-openModal("Request workflow",'<p class="muted" style="padding:18px 0">Loading workflow…</p>');
+async function openQuickGiveFoodModal(reqObj){
+openModal("Give Food — "+reqObj.name,'<p class="muted" style="padding:14px 0">Loading available food items…</p>');
 try{
-const [w,people,inventory,matches,referrals,providers]=await Promise.all([api("/requests/"+id+"/workflow"),api("/people"),api("/inventory"),api("/ai/resource-matches/"+id),api("/requests/"+id+"/referrals"),api("/providers?active_only=true")]);
-const r=w.request,open=!["Fulfilled","Cancelled"].includes(r.status);
-const transitions={New:["In review","Cancelled"],"In review":["New","Ready","Cancelled"],Ready:["In review","Cancelled"]}[r.status]||[];
-const statusForm=open?'<form id="workflow-status" class="fields"><label>Status<select name="status">'+transitions.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><button>Update status</button></form>':'';
-const assignment=open?'<form id="workflow-assign" class="fields"><label>Assigned staff / volunteer<select name="person_id"><option value="">Unassigned</option>'+people.filter(x=>x.status==="Active").map(x=>'<option value="'+x.id+'" '+(x.name===r.assigned_to?"selected":"")+'>'+esc(x.name)+' · '+esc(x.role)+'</option>').join("")+'</select></label><button>Save assignment</button></form>':'';
-const assessment=r.status==="In review"?'<form id="workflow-assessment" class="fields"><label>Assessment result<select name="result"><option>Approved</option><option>Follow-up required</option><option>Not eligible</option></select></label><label class="wide">Assessment notes<textarea name="notes" maxlength="2000" rows="3"></textarea></label><div class="wide actions"><button>Record assessment</button></div></form>':'<p class="muted" style="margin:0">Update status to <strong>In review</strong> below to record an eligibility assessment.</p>';
-const reserved=w.allocations.filter(x=>x.status==="Reserved");
-const allocationForm=r.status==="Ready"?'<form id="workflow-reserve" class="fields"><label>Resource<select name="item_id" required>'+inventory.map(x=>'<option value="'+x.id+'" '+(x.available_quantity<1?"disabled":"")+'>'+esc(x.name)+' · '+x.available_quantity+' available '+esc(x.unit)+'</option>').join("")+'</select></label><label>Quantity<input name="quantity" type="number" min="1" max="100000" value="1" required></label><div class="wide actions"><button>Reserve resource</button></div></form>':'';
-const matchRows=matches.matches.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.category)+'</td><td>'+x.available+' '+esc(x.unit)+'</td><td>'+Math.round(x.score*100)+'%</td><td>'+esc(x.rationale)+'</td></tr>').join("")||'<tr><td colspan="5">No suitable inventory match found. Consider an external referral or ask an administrator to review stock categories.</td></tr>';
-const matchingPanel=panel("Suggested resources",table(["Item","Category","Available","Rule score","Why suggested"],matchRows)+'<p class="muted">'+esc(matches.message)+'</p>');
-const allocationRows=w.allocations.map(x=>'<tr><td>'+esc(x.item_name)+'</td><td>'+x.quantity+' '+esc(x.unit)+'</td><td>'+esc(x.status)+'</td><td>'+(x.status==="Reserved"?'<button class="secondary" data-cancel-allocation="'+x.id+'">Release</button>':'—')+'</td></tr>').join("")||'<tr><td colspan="4">No resources allocated.</td></tr>';
-const completeForm=r.status==="Ready"?'<form id="workflow-complete" class="fields"><label class="wide">Fulfillment note<textarea name="note" minlength="3" maxlength="2000" rows="3" required placeholder="Record what was provided and any handoff details."></textarea></label><label class="wide"><input name="service_only" type="checkbox" value="true" '+(reserved.length?"disabled":"")+' style="width:auto"> Service-only fulfillment (no inventory)</label><div class="wide actions"><button>Complete fulfillment</button></div></form>':'';
-const events=w.events.map(x=>'<li><strong>'+esc(x.event_type)+'</strong><div>'+esc(x.note)+'</div><small>'+esc(x.created_at)+' · '+esc(x.actor)+'</small></li>').join("")||'<li>No workflow events yet.</li>';
-const assessments=w.assessments.map(x=>'<li><strong>'+esc(x.result)+'</strong><div>'+esc(x.notes)+'</div><small>'+esc(x.created_at)+' · '+esc(x.assessed_by)+'</small></li>').join("")||'<li>No assessment recorded.</li>';
-const referralForm=open&&providers.length?'<form id="workflow-referral" class="fields"><label>External provider<select name="provider_id" required>'+providers.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.services)+'</option>').join("")+'</select></label><label>Follow-up date<input name="follow_up_at" type="date"></label><label class="wide">Internal coordination notes<textarea name="notes" maxlength="2000" rows="2" placeholder="Do not include unnecessary beneficiary details."></textarea></label><div class="wide actions"><button>Create referral draft</button></div></form>':'<p class="muted">No active providers are available. Add one in External providers.</p>';
-const referralRows=referrals.map(x=>{let actions='';if(x.status==='Draft')actions='<button class="secondary" data-referral-action="Sent" data-referral-id="'+x.id+'">Mark sent</button>';if(x.status==='Sent')actions='<button class="secondary" data-referral-action="Accepted" data-referral-id="'+x.id+'">Accepted</button> <button class="secondary" data-referral-action="Declined" data-referral-id="'+x.id+'">Declined</button>';if(x.status==='Accepted')actions='<button class="secondary" data-referral-action="Completed" data-referral-id="'+x.id+'">Verify received</button>';if(['Sent','Accepted'].includes(x.status))actions+='<button class="secondary" data-referral-followup="'+x.id+'">Schedule follow-up</button> <button class="secondary" data-provider-email="'+x.id+'">Draft provider email</button>';return '<tr><td>'+esc(x.provider_name)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.follow_up_at||'—')+'</td><td>'+esc(x.referral_method||'—')+'</td><td>'+actions+'</td></tr>'}).join('')||'<tr><td colspan="5">No external referrals recorded.</td></tr>';
-const referralPanel=panel("External referrals",'<div class="warning">Referrals are manually coordinated. Harborlight does not send beneficiary information to providers. Confirm authority and share only the minimum necessary information through an approved channel.</div>'+referralForm+table(["Provider","Status","Follow-up","Method","Update"],referralRows));
+const inv=await api("/inventory",{noCache:true});
+const avail=inv.filter(x=>Number(x.available_quantity??x.quantity)>0);
+const itemOpts=avail.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+(x.available_quantity??x.quantity)+' '+esc(x.unit)+' available)</option>').join("");
+openModal("Give Food — "+reqObj.name,
+'<p class="muted" style="margin-top:0">Recording a pickup for an already-registered household. Stock updates automatically and this visit is saved to their history.</p>'+
+'<form id="quick-give-form" class="fields">'+
+'<label class="wide">Food package or item<select name="item_id" required>'+(itemOpts||'<option value="">No items currently in stock</option>')+'</select></label>'+
+'<label>Quantity given<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
+'<label>People in household<input name="household_size" type="number" min="1" max="50" value="'+(reqObj.household||1)+'" required></label>'+
+'<label class="wide">Pickup note (optional)<input name="note" type="text" placeholder="e.g., Standard family bag or neighbor pickup"></label>'+
+'<div class="wide"><p id="quick-give-state" class="muted" aria-live="polite"></p></div>'+
+'<div class="wide actions"><button type="submit"'+(avail.length?'':' disabled')+'>Confirm &amp; Give Food</button><button type="button" class="secondary" id="quick-give-cancel">Cancel</button></div>'+
+'</form>',()=>{
+$("#quick-give-cancel").onclick=closeModal;
+$("#quick-give-form").onsubmit=async e=>{
+e.preventDefault();
+const d=Object.fromEntries(new FormData(e.target));
+const st=$("#quick-give-state"),btn=e.target.querySelector('button[type="submit"]');
+btn.disabled=true;st.textContent="Saving pickup and updating inventory…";
+try{
+const res=await api("/requests/"+reqObj.id+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||reqObj.household||1),note:d.note||""})});
+closeModal();
+toast("Gave "+res.quantity+" "+res.item_name+" to "+reqObj.name);
+render();
+}catch(err){st.textContent="Could not save: "+err.message;btn.disabled=false;toast(err.message)}
+};
+});
+}catch(err){
+openModal("Give Food — "+reqObj.name,'<div class="ui-state state-error">Could not load inventory: '+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
+}
+}
 
-$("#modal-content").innerHTML='<h2 id="modal-title">Request workflow · '+esc(r.ref)+'</h2><div class="grid">'+metric("Status",esc(r.status))+metric("Household",r.household)+metric("Need",esc(r.need))+metric("Assigned",esc(r.assigned_to||"Unassigned"))+'</div><p>'+esc(r.name)+' · '+pill(r.urgency)+'</p><p class="muted">'+esc(r.notes)+'</p>'+panel("Assignment",assignment)+panel("Assessment",assessment)+panel("Status",statusForm)+matchingPanel+panel("Resource reservations",allocationForm+table(["Resource","Quantity","State","Action"],allocationRows))+panel("Complete fulfillment",completeForm)+referralPanel+panel("Assessment history",'<ul class="timeline-list">'+assessments+'</ul>')+panel("Activity timeline",'<ul class="timeline-list">'+events+'</ul>');
+async function deleteHouseholdRecord(id,name){
+if(!confirm("Delete \""+name+"\" from Harborlight?\n\nThis permanently removes this household record from the database."))return;
+try{
+await api("/requests/"+id,{method:"DELETE"});
+closeModal();
+toast("Deleted "+name);
+render();
+}catch(err){toast("Could not delete: "+err.message)}
+}
+
+async function openWorkflow(id){
+openModal("Household Details & History",'<p class="muted" style="padding:18px 0">Loading household details…</p>');
+try{
+const w=await api("/requests/"+id+"/workflow",{noCache:true});
+const [people,inventory,matches,referrals,providers]=await Promise.all([
+api("/people").catch(()=>[]),
+api("/inventory").catch(()=>[]),
+api("/ai/resource-matches/"+id).catch(()=>({matches:[],message:"No automated suggestions available."})),
+api("/requests/"+id+"/referrals").catch(()=>[]),
+api("/providers?active_only=true").catch(()=>[])
+]);
+const r=w.request;
+if(!r)throw Error("Household record could not be found.");
+const open=!["Fulfilled","Cancelled"].includes(r.status);
+const transitions={New:["In review","Ready","Fulfilled","Cancelled"],"In review":["New","Ready","Fulfilled","Cancelled"],Ready:["In review","Fulfilled","Cancelled"]}[r.status]||["New","Ready","Fulfilled"];
+const statusForm='<form id="workflow-status" class="fields"><label>Status<select name="status">'+transitions.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><button type="submit">Update Status</button></form>';
+const assignment=open?'<form id="workflow-assign" class="fields"><label>Assigned staff / volunteer<select name="person_id"><option value="">Unassigned</option>'+people.filter(x=>x.status==="Active").map(x=>'<option value="'+x.id+'" '+(x.name===r.assigned_to?"selected":"")+'>'+esc(x.name)+' · '+esc(x.role)+'</option>').join("")+'</select></label><button type="submit">Save Assignment</button></form>':'<p class="muted" style="margin:0">Assigned to: '+esc(r.assigned_to||"Unassigned")+'</p>';
+const assessment=r.status==="In review"?'<form id="workflow-assessment" class="fields"><label>Assessment result<select name="result"><option>Approved</option><option>Follow-up required</option><option>Not eligible</option></select></label><label class="wide">Assessment notes<textarea name="notes" maxlength="2000" rows="3"></textarea></label><div class="wide actions"><button type="submit">Record Assessment</button></div></form>':'<p class="muted" style="margin:0">Set status to <strong>In review</strong> to record an eligibility assessment.</p>';
+const reserved=(w.allocations||[]).filter(x=>x.status==="Reserved");
+const allocationForm=r.status==="Ready"?'<form id="workflow-reserve" class="fields"><label>Food item<select name="item_id" required>'+inventory.map(x=>'<option value="'+x.id+'" '+(x.available_quantity<1?"disabled":"")+'>'+esc(x.name)+' · '+x.available_quantity+' available '+esc(x.unit)+'</option>').join("")+'</select></label><label>Quantity<input name="quantity" type="number" min="1" max="100000" value="1" required></label><div class="wide actions"><button type="submit">Reserve Item</button></div></form>':'';
+const matchRows=(matches.matches||[]).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.category)+'</td><td>'+x.available+' '+esc(x.unit)+'</td><td>'+Math.round(x.score*100)+'%</td><td>'+esc(x.rationale)+'</td></tr>').join("")||'<tr><td colspan="5">No inventory match suggestions yet.</td></tr>';
+const matchingPanel=panel("Suggested Food Items",table(["Item","Category","Available","Match","Reason"],matchRows)+'<p class="muted">'+esc(matches.message||"")+'</p>');
+const allocationRows=(w.allocations||[]).map(x=>'<tr><td>'+esc(x.item_name)+'</td><td>'+x.quantity+' '+esc(x.unit)+'</td><td>'+esc(x.status)+'</td><td>'+(x.status==="Reserved"?'<button class="secondary" data-cancel-allocation="'+x.id+'">Release</button>':'—')+'</td></tr>').join("")||'<tr><td colspan="4">No reserved items.</td></tr>';
+const completeForm=r.status==="Ready"?'<form id="workflow-complete" class="fields"><label class="wide">Fulfillment note<textarea name="note" minlength="3" maxlength="2000" rows="3" required placeholder="Record what was provided and any handoff details."></textarea></label><label class="wide"><input name="service_only" type="checkbox" value="true" '+(reserved.length?"disabled":"")+' style="width:auto"> Service-only fulfillment (no inventory)</label><div class="wide actions"><button type="submit">Complete Fulfillment</button></div></form>':'';
+const events=(w.events||[]).map(x=>'<li><strong>'+esc(x.event_type)+'</strong><div>'+esc(x.note)+'</div><small>'+esc(String(x.created_at||"").slice(0,16).replace("T"," "))+' · '+esc(x.actor)+'</small></li>').join("")||'<li>No visits or activity recorded yet. Click <strong>Give Food</strong> above to record a pickup.</li>';
+const assessments=(w.assessments||[]).map(x=>'<li><strong>'+esc(x.result)+'</strong><div>'+esc(x.notes)+'</div><small>'+esc(String(x.created_at||"").slice(0,16).replace("T"," "))+' · '+esc(x.assessed_by)+'</small></li>').join("")||'<li>No eligibility assessment recorded yet.</li>';
+const referralForm=open&&providers.length?'<form id="workflow-referral" class="fields"><label>External provider<select name="provider_id" required>'+providers.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.services)+'</option>').join("")+'</select></label><label>Follow-up date<input name="follow_up_at" type="date"></label><label class="wide">Internal coordination notes<textarea name="notes" maxlength="2000" rows="2" placeholder="Do not include unnecessary beneficiary details."></textarea></label><div class="wide actions"><button type="submit">Create Referral Draft</button></div></form>':'<p class="muted">No active external providers configured.</p>';
+const referralRows=(referrals||[]).map(x=>{let actions='';if(x.status==='Draft')actions='<button class="secondary" data-referral-action="Sent" data-referral-id="'+x.id+'">Mark sent</button>';if(x.status==='Sent')actions='<button class="secondary" data-referral-action="Accepted" data-referral-id="'+x.id+'">Accepted</button> <button class="secondary" data-referral-action="Declined" data-referral-id="'+x.id+'">Declined</button>';if(x.status==='Accepted')actions='<button class="secondary" data-referral-action="Completed" data-referral-id="'+x.id+'">Verify received</button>';if(['Sent','Accepted'].includes(x.status))actions+='<button class="secondary" data-referral-followup="'+x.id+'">Schedule follow-up</button> <button class="secondary" data-provider-email="'+x.id+'">Draft provider email</button>';return '<tr><td>'+esc(x.provider_name)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.follow_up_at||'—')+'</td><td>'+esc(x.referral_method||'—')+'</td><td>'+actions+'</td></tr>'}).join('')||'<tr><td colspan="5">No external referrals recorded.</td></tr>';
+const referralPanel=panel("External Referrals",'<div class="warning">Referrals are manually coordinated. Harborlight does not send beneficiary information to providers.</div>'+referralForm+table(["Provider","Status","Follow-up","Method","Update"],referralRows));
+const contactLine=[r.phone?"Phone: "+r.phone:"",r.email?"Email: "+r.email:""].filter(Boolean).join(" · ")||"No phone or email on file";
+
+$("#modal-content").innerHTML=
+'<h2 id="modal-title">'+esc(r.name)+'</h2>'+
+'<p class="muted" style="margin-top:-6px">Ref: '+esc(r.ref)+' · '+esc(contactLine)+'</p>'+
+'<div class="actions" style="margin-top:8px;margin-bottom:16px"><button type="button" id="wf-give-food-btn">Give Food Now</button><button type="button" class="danger" id="wf-delete-btn">Delete Household</button></div>'+
+'<div class="grid">'+metric("Status",esc(r.status))+metric("Household Size",r.household+" people")+metric("Food Need",esc(r.need))+metric("Last Activity",esc(String(r.updated_at||r.created_at||"—").slice(0,10)))+'</div>'+
+(r.notes?'<p style="margin:12px 0"><strong>Notes:</strong> '+esc(r.notes)+'</p>':'')+
+panel("Visit &amp; Activity History",'<ul class="timeline-list">'+events+'</ul>')+
+panel("Update Status",statusForm)+
+'<details class="advanced-details"><summary>More Options (Assign Volunteer, Eligibility Review, Reserve Stock, Referrals)</summary><div style="margin-top:14px">'+
+panel("Assignment",assignment)+panel("Eligibility Assessment",assessment)+matchingPanel+panel("Resource Reservations",allocationForm+table(["Resource","Quantity","State","Action"],allocationRows))+panel("Complete Fulfillment",completeForm)+referralPanel+panel("Assessment History",'<ul class="timeline-list">'+assessments+'</ul>')+
+'</div></details>';
+
 if(!$("#modal").open)$("#modal").showModal();
 const refresh=()=>openWorkflow(id);
+$("#wf-give-food-btn").onclick=()=>openQuickGiveFoodModal(r);
+$("#wf-delete-btn").onclick=()=>deleteHouseholdRecord(r.id,r.name);
 const assign=$("#workflow-assign");if(assign)assign.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/assign",{method:"POST",body:JSON.stringify({person_id:d.person_id||null})});toast("Assignment saved");refresh()}catch(err){toast(err.message)}};
 const assess=$("#workflow-assessment");if(assess)assess.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id+"/assessment",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});toast("Assessment recorded");refresh()}catch(err){toast(err.message)}};
 const status=$("#workflow-status");if(status)status.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});toast("Status updated");render();refresh()}catch(err){toast(err.message)}};
@@ -115,8 +183,11 @@ $("#modal-content").querySelectorAll("[data-referral-action]").forEach(button=>b
 $("#modal-content").querySelectorAll("[data-referral-followup]").forEach(button=>button.onclick=async()=>{const due=prompt("Follow-up date (YYYY-MM-DD):");if(!due)return;const channel=prompt("Follow-up channel: Email, Phone, Portal, In person, or Other","Phone");if(!channel)return;const notes=prompt("Internal note (avoid unnecessary beneficiary details):","");try{await api("/referrals/"+button.dataset.referralFollowup+"/follow-ups",{method:"POST",body:JSON.stringify({follow_up_at:due,channel:channel.trim(),notes:notes||""})});toast("Follow-up scheduled");refresh()}catch(err){toast(err.message)}});
 $("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>button.onclick=async()=>{if(!confirm("Create an email draft to the provider? No beneficiary identifiers will be included, and nothing will be sent."))return;try{const result=await api("/referrals/"+button.dataset.providerEmail+"/communications/draft",{method:"POST",body:"{}"});toast("Email draft #"+result.message_id+" created; consent and approval are required.");refresh()}catch(err){toast(err.message)}});
 
-
-}catch(err){toast(err.message)}
+}catch(err){
+$("#modal-content").innerHTML='<h2 id="modal-title">Household Details &amp; History</h2><div class="ui-state state-error" style="margin:12px 0">Could not load this household\'s details: '+esc(err.message)+'</div><div class="actions"><button type="button" id="wf-retry-btn">Try Again</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>';
+const retryBtn=$("#wf-retry-btn");if(retryBtn)retryBtn.onclick=()=>openWorkflow(id);
+toast(err.message);
+}
 }
 function openReceiveDonationModal(inventoryList,donorList){
 const itemOpts=inventoryList.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+esc(x.unit)+')</option>').join("");
@@ -489,15 +560,17 @@ $("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick
 }
 
 if(view==="households"){
-const r=await api("/requests");
+const r=await api("/requests",{noCache:true});
 const nameCounts={};
 r.forEach(x=>{const k=String(x.name||"").trim().toLowerCase();nameCounts[k]=(nameCounts[k]||0)+1});
 const duplicateCount=Object.values(nameCounts).filter(c=>c>1).length;
-const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:14px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. Review before adding a new record.</div>':"";
-content.innerHTML=panel("Households",dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button class="secondary" data-repeat-intake="'+esc(x.name)+'|'+x.household+'|'+esc(x.need)+'">New Visit</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click Add Household to get started.</td></tr>'),'<button id="add">Add Household</button>');
+const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:16px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. You can remove duplicates using the Delete button below.</div>':"";
+const helperText='<p class="muted" style="margin:0 0 16px">Registered households are saved permanently in the database. Click <strong>Give Food</strong> on any returning household to record a pickup — no need to register them twice.</p>';
+content.innerHTML=panel("Households",helperText+dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button type="button" data-quick-give="'+x.id+'">Give Food</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button type="button" class="danger" data-delete-req="'+x.id+'" data-delete-name="'+esc(x.name)+'">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click <strong>Add Household</strong> to register a family.</td></tr>'),'<button id="add">Add Household</button>');
 if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-req-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.reqRow.includes(q)?"":"none"})};
-content.querySelectorAll("[data-repeat-intake]").forEach(b=>b.onclick=()=>{const [nm,hh,nd]=b.dataset.repeatIntake.split("|");openIntakeForm();setTimeout(()=>{const f=$("#intake-entry");if(f){if(f.elements.name)f.elements.name.value=nm;if(f.elements.household)f.elements.household.value=hh;if(f.elements.need)f.elements.need.value=nd}},30)});
+content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
+content.querySelectorAll("[data-delete-req]").forEach(b=>b.onclick=()=>deleteHouseholdRecord(Number(b.dataset.deleteReq),b.dataset.deleteName));
 }
 
 if(view==="distribution"){
@@ -538,11 +611,13 @@ btn.disabled=true;stateEl.textContent="Saving distribution and updating stock...
 try{
 const idemKey=df.dataset.idempotencyKey||makeIdempotencyKey("dist");
 df.dataset.idempotencyKey=idemKey;
+const existing=activeHouseholds.find(x=>String(x.name||"").trim().toLowerCase()===d.household_name.trim().toLowerCase());
+let targetId=existing?existing.id:null;
+if(!targetId){
 const req=await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({name:d.household_name.trim(),household:Number(d.household_size||1),need:d.dist_type+" food package",urgency:"Standard",notes:d.note||d.dist_type+" distribution"})});
-await api("/requests/"+req.id,{method:"PATCH",body:JSON.stringify({status:"In review"})});
-await api("/requests/"+req.id,{method:"PATCH",body:JSON.stringify({status:"Ready"})});
-await api("/requests/"+req.id+"/allocations",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1)})});
-await api("/requests/"+req.id+"/fulfill",{method:"POST",body:JSON.stringify({note:(d.note||d.dist_type+" food distribution completed"),service_only:false})});
+targetId=req.id;
+}
+await api("/requests/"+targetId+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||1),note:d.note||d.dist_type+" food distribution"})});
 delete df.dataset.idempotencyKey;
 toast("Distribution recorded and inventory updated");
 render();
