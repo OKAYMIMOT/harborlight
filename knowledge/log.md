@@ -11,6 +11,16 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-18 (Evening) - St. Joseph's Food Pantry Roadmap (PR-00..PR-23), Full Pilot Seeder & Green UI Polish
+
+* **Accomplished**:
+  * Completed St. Joseph's Food Pantry audit docs (`docs/st-josephs/workflow-map.md`, `decisions-needed.md`, `current-state-test-baseline.md`) and implemented canonical backend operations (`st_josephs_ops.py`) + browser UI (`static/st_josephs_ui.js`) covering PR-00 through PR-23 (`ef5094a`, `288af30`).
+  * Fixed Home workspace `lowStockItems is not defined` JS error in `static/app.js` and UTC timezone flake in `tests/test_reporting_qa35.py` (`a50a23c`) — **162/162 tests passing**.
+  * Expanded `POST /api/pilot/seed` in `pilot_sandbox.py` and `static/pilot_ui.js` to idempotently seed all example data (inventory, requests, people/volunteers, shifts, donors, and St. Joseph's households/needs/contacts).
+  * Updated primary button styles in `static/styles.css` from golden gradients to Harborlight forest green (`#1f5446` → `#153c32`) (`0bd81a0`).
+  * Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md` and synced OKF summaries to NotebookLM.
+* **Current State**: `main` at `0bd81a0` (ahead of this OKF commit), `CD - Build & Push to ECR` succeeded (`50421605704`), live and ready for St. Joseph's Food Pantry director walkthrough.
+
 ## 2026-12-18 - Big Bear Director-First Navigation Alignment & Broken Artifact Cleanup
 
 * **Accomplished**:

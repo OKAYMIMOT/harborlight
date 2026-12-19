@@ -25,10 +25,18 @@
   - See today's simple volunteer task checklist and mark tasks complete or flag issues.
 - **Pain Points Solved:** Confusing developer jargon, multi-screen jumping, accidental double-clicks deducting stock twice, and unclear forms.
 
+### 3. Delivery Volunteer ("Marcus", community driver)
+- **Context:** Delivers food bags to homebound neighbors in Big Bear Valley who cannot travel to St. Joseph's Food Pantry.
+- **Core Jobs-to-be-Done:**
+  - See only his assigned deliveries and delivery instructions (never unrelated household income or eligibility records).
+  - Mark deliveries as `Out for delivery`, `Delivered`, `Unsuccessful`, or `Returned` without being counted as a food recipient.
+- **Pain Points Solved:** Paper route sheets, accidental exposure of private household info, and double-counting couriers as recipients.
+
 ---
 
 ## Problem Statements
 1. **Fragmented Operations:** Legacy inventory, donation, household, and volunteer forms risked creating parallel records and inconsistent counts.
 2. **Food Safety Enforcement:** Unstructured text filters could not reliably block expired, quarantined, or recalled lots from allocation.
 3. **Volunteer Friction:** Complex navigation and multi-step screens slowed down non-technical volunteers during busy distribution windows.
-4. **Trustworthy Daily Oversight:** Directors needed truthful, data-driven Home priorities and reconciled, print-friendly reports.
+4. **Trustworthy Daily Oversight:** Directors needed truthful, data-driven Home priorities, County/ZIP & eligibility tracking, neighbor pickup authorization, general household bag batches, holiday event templates (Easter/Thanksgiving/Christmas), expense tracking, and reconciled Feeding America / partner reports.
+5. **Human-Controlled AI:** Camera-assisted food recognition, bag counting, and receipt OCR must speed up entry while keeping humans in full control (drafts only, never auto-approved).
