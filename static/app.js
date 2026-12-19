@@ -58,8 +58,51 @@ function openModal(title,bodyHtml,onReady){$("#modal-content").innerHTML='<h2 id
 function closeModal(){if($("#modal").open)$("#modal").close()}
 const field=(name,label,type="text",wide=false,req=true)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'"'+(req?" required":"")+'></label>';
 
+function openCsvImportModal(defaultTarget="households"){
+openModal("Import Spreadsheet (CSV)",
+'<p class="muted" style="margin-top:0">Move existing records from Excel or Google Sheets into Harborlight in 3 easy steps. Duplicates are flagged automatically and never merged without your review.</p>'+
+'<form id="csv-import-form" class="fields">'+
+'<label class="wide">What are you importing?<select id="csv-target" name="target">'+
+'<option value="households"'+(defaultTarget==="households"?' selected':'')+'>Households (Name, Size, County, ZIP, Phone)</option>'+
+'<option value="inventory"'+(defaultTarget==="inventory"?' selected':'')+'>Food Inventory (Item, Category, Quantity, Unit, Location)</option>'+
+'<option value="donors"'+(defaultTarget==="donors"?' selected':'')+'>Donors (Name, Type, Email, Phone, Amount)</option>'+
+'<option value="contacts"'+(defaultTarget==="contacts"?' selected':'')+'>Organization Contacts (Organization, Contact, Email, Phone)</option>'+
+'</select></label>'+
+'<label class="wide">1. Choose a .csv file from your computer<input id="csv-file-input" type="file" accept=".csv,text/csv"></label>'+
+'<label class="wide">Or paste CSV rows directly<textarea id="csv-text-input" rows="4" placeholder="Name,Size,County,ZIP,Phone\nMaria Garcia,4,San Bernardino,92315,555-0142"></textarea></label>'+
+'<div class="wide actions"><button type="button" id="csv-preview-btn">2. Preview Import</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'</form>'+
+'<div id="csv-preview-out" style="margin-top:14px" aria-live="polite"></div>',()=>{
+const fileEl=$("#csv-file-input"),txtEl=$("#csv-text-input"),outEl=$("#csv-preview-out"),tgtEl=$("#csv-target");
+fileEl.onchange=()=>{const f=fileEl.files&&fileEl.files[0];if(!f)return;const fr=new FileReader();fr.onload=()=>{txtEl.value=String(fr.result||"")};fr.readAsText(f)};
+$("#csv-preview-btn").onclick=async()=>{
+const csv_text=txtEl.value.trim(),target=tgtEl.value;
+if(csv_text.length<3){outEl.innerHTML='<div class="ui-state state-error">Choose a CSV file or paste CSV rows first.</div>';return}
+outEl.innerHTML='<div class="ui-state state-loading">Checking columns and duplicates…</div>';
+try{
+const p=await api("/import/preview",{method:"POST",body:JSON.stringify({target,csv_text,skip_duplicates:true})});
+const rows=(p.preview||[]).slice(0,12).map(r=>'<tr><td>'+r.row+'</td><td>'+pill(r.status)+'</td><td>'+esc(Object.values(r.data||{}).filter(Boolean).slice(0,4).join(" · "))+'</td><td>'+esc((r.errors||[]).join(", ")||"—")+'</td></tr>').join("")||'<tr><td colspan="4">No rows found.</td></tr>';
+outEl.innerHTML=
+'<div class="pantry-badges"><span class="pantry-badge">Ready: '+p.ready_count+'</span><span class="pantry-badge">Duplicates (skipped): '+p.duplicate_count+'</span><span class="pantry-badge">Invalid: '+p.invalid_count+'</span></div>'+
+table(["Row","Status","Parsed Data","Issues"],rows)+
+'<div class="actions" style="margin-top:14px"><button type="button" id="csv-commit-btn"'+(p.ready_count?'':' disabled')+'>3. Confirm &amp; Import '+p.ready_count+' Record(s)</button></div>';
+const commitBtn=$("#csv-commit-btn");
+if(commitBtn)commitBtn.onclick=async()=>{
+commitBtn.disabled=true;
+try{
+const res=await api("/import/commit",{method:"POST",body:JSON.stringify({target,csv_text,skip_duplicates:true})});
+closeModal();
+toast("Imported "+res.imported+" "+res.target+" record(s)");
+render();
+}catch(err){commitBtn.disabled=false;toast(err.message)}
+};
+}catch(err){outEl.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>'}
+};
+});
+}
+
 function openIntakeForm(){
-const fields=field("name","Household name")+field("household","Household size (people)","number")+'<label>Food need<input name="need" type="text" value="Food pantry box" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
+const fields=field("name","Household name")+field("household","Household size (people)","number")+'<label>County<input name="county" type="text" value="San Bernardino" required></label><label>ZIP Code<input name="zip_code" type="text" placeholder="92315" pattern="\\d{5}(-\\d{4})?" title="5-digit ZIP code"></label><label>Food need<input name="need" type="text" value="Food pantry box" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
 $("#modal-content").innerHTML='<h2 id="modal-title">Add Household</h2><form id="intake-entry" class="fields">'+fields+'<div class="wide"><p id="intake-triage-result" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save Household</button></div></form>';
 $("#modal").showModal();
 const form=$("#intake-entry"),result=$("#intake-triage-result");
@@ -73,7 +116,14 @@ const idemKey=form.dataset.idempotencyKey||makeIdempotencyKey("intake");
 form.dataset.idempotencyKey=idemKey;
 if(submitBtn)submitBtn.disabled=true;
 result.textContent="Saving household...";
-try{await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({...d,household:Number(d.household||1)})});clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();toast("Household saved");render()}
+try{
+const locNote=[d.county?"County: "+d.county:"",d.zip_code?"ZIP: "+d.zip_code:""].filter(Boolean).join(" · ");
+const mergedNotes=[d.notes||"",locNote].filter(Boolean).join(" | ");
+await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({...d,notes:mergedNotes,household:Number(d.household||1)})});
+if(d.zip_code&&/^\d{5}/.test(d.zip_code.trim())){
+api("/st-josephs/households",{method:"POST",body:JSON.stringify({primary_contact:d.name.trim(),county:d.county||"San Bernardino",zip_code:d.zip_code.trim(),phone:d.phone||"",email:d.email||"",household_size:Number(d.household||1),notes:d.notes||""})}).catch(()=>{});
+}
+clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();toast("Household saved");render()}
 catch(err){saveSafeDraft("intake",d);result.textContent="Could not save — your entries are kept so you can try again. "+err.message;toast(err.message)}
 finally{if(submitBtn)submitBtn.disabled=false}
 };
@@ -91,10 +141,17 @@ openModal("Give Food — "+reqObj.name,
 '<label class="wide">Food package or item<select name="item_id" required>'+(itemOpts||'<option value="">No items currently in stock</option>')+'</select></label>'+
 '<label>Quantity given<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
 '<label>People in household<input name="household_size" type="number" min="1" max="50" value="'+(reqObj.household||1)+'" required></label>'+
-'<label class="wide">Pickup note (optional)<input name="note" type="text" placeholder="e.g., Standard family bag or neighbor pickup"></label>'+
+'<label class="wide">Pickup note (optional)<input name="note" type="text" placeholder="e.g., Standard family bag"></label>'+
+'<label class="wide" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer"><input type="checkbox" id="qg-neighbor-chk" style="width:20px;min-height:20px"> Picked up by an authorized neighbor / representative?</label>'+
+'<div id="qg-neighbor-fields" class="wide" style="display:none;grid-template-columns:1fr 1fr;gap:14px;padding:14px;background:#f3f7f5;border-radius:12px;border:1px solid #d5e2dc">'+
+'<label>Representative Name<input name="rep_name" type="text" placeholder="Neighbor full name"></label>'+
+'<label>Authorization Note<input name="rep_auth" type="text" placeholder="Signed proxy form / ID verified"></label>'+
+'</div>'+
 '<div class="wide"><p id="quick-give-state" class="muted" aria-live="polite"></p></div>'+
 '<div class="wide actions"><button type="submit"'+(avail.length?'':' disabled')+'>Confirm &amp; Give Food</button><button type="button" class="secondary" id="quick-give-cancel">Cancel</button></div>'+
 '</form>',()=>{
+const chk=$("#qg-neighbor-chk"),nf=$("#qg-neighbor-fields");
+if(chk)chk.onchange=()=>{nf.style.display=chk.checked?"grid":"none"};
 $("#quick-give-cancel").onclick=closeModal;
 $("#quick-give-form").onsubmit=async e=>{
 e.preventDefault();
@@ -102,7 +159,8 @@ const d=Object.fromEntries(new FormData(e.target));
 const st=$("#quick-give-state"),btn=e.target.querySelector('button[type="submit"]');
 btn.disabled=true;st.textContent="Saving pickup and updating inventory…";
 try{
-const res=await api("/requests/"+reqObj.id+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||reqObj.household||1),note:d.note||""})});
+const extraNote=chk&&chk.checked&&d.rep_name?("Authorized Neighbor Pickup by "+d.rep_name+(d.rep_auth?" ("+d.rep_auth+")":"")+(d.note?" · "+d.note:"")):(d.note||"");
+const res=await api("/requests/"+reqObj.id+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||reqObj.household||1),note:extraNote})});
 closeModal();
 toast("Gave "+res.quantity+" "+res.item_name+" to "+reqObj.name);
 render();
@@ -666,8 +724,9 @@ r.forEach(x=>{const k=String(x.name||"").trim().toLowerCase();nameCounts[k]=(nam
 const duplicateCount=Object.values(nameCounts).filter(c=>c>1).length;
 const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:16px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. You can remove duplicates using the Delete button below.</div>':"";
 const helperText='<p class="muted" style="margin:0 0 16px">Registered households are saved permanently in the database. Click <strong>Give Food</strong> on any returning household to record a pickup — no need to register them twice.</p>';
-content.innerHTML=panel("Households",helperText+dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button type="button" data-quick-give="'+x.id+'">Give Food</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button type="button" class="danger" data-delete-req="'+x.id+'" data-delete-name="'+esc(x.name)+'">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click <strong>Add Household</strong> to register a family.</td></tr>'),'<button id="add">Add Household</button>');
+content.innerHTML=panel("Households",helperText+dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button type="button" data-quick-give="'+x.id+'">Give Food</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button type="button" class="danger" data-delete-req="'+x.id+'" data-delete-name="'+esc(x.name)+'">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click <strong>Add Household</strong> to register a family.</td></tr>'),'<div class="actions" style="margin-top:0"><button id="add">Add Household</button><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></div>');
 if($("#add"))$("#add").onclick=openIntakeForm;
+if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-req-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.reqRow.includes(q)?"":"none"})};
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
 content.querySelectorAll("[data-delete-req]").forEach(b=>b.onclick=()=>deleteHouseholdRecord(Number(b.dataset.deleteReq),b.dataset.deleteName));
@@ -694,7 +753,10 @@ const distRows=r.slice(0,25).map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></t
 
 content.innerHTML='<div class="grid three-col">'+metric("Today's distributions",todayDist.length,"Completed on "+today)+metric("Open / waiting",r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length,"Ready for pickup")+metric("Available food items",inv.filter(x=>Number(x.available_quantity??x.quantity)>0).length,"In stock now")+'</div>'+
 panel("Record a Food Distribution",quickForm)+
+panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<p class="muted" style="margin-top:0">Plan special holiday box distributions separately from routine bags using the same inventory ledger.</p><div class="actions" style="margin-top:0"><button type="button" id="dist-holiday-btn">Create Holiday Drive</button><button type="button" class="secondary" id="dist-bags-btn">Prepare General Bags</button></div>')+
 panel("Recent Distributions",table(["Household Name","Size","Time","Food Package","Status","Actions"],distRows));
+if($("#dist-holiday-btn"))$("#dist-holiday-btn").onclick=()=>window.HarborlightStJosephsUI?.openHolidayForm?.();
+if($("#dist-bags-btn"))$("#dist-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 
 const df=$("#dist-record-form");
 if(df){
@@ -749,7 +811,7 @@ content.innerHTML=panel("Food Inventory & Stock Intelligence",
 '<p class="muted" style="margin-top:0">Shows exact On-Hand, Reserved, and Available quantities. Demand forecasts are clearly labelled estimates and never trigger automatic orders.</p>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" class="secondary" id="filter-all">All items ('+a.length+')</button><button type="button" class="secondary" id="filter-low">Low stock ('+a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length+')</button><button type="button" class="secondary" id="filter-expiring">Food safety &amp; expiring</button></div>'+
 table(["Food Item","On Hand / Reserved / Available","Reorder At","30d Usage & Estimate","Status","Actions"],a.map(x=>'<tr data-inv-low="'+(Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)?"1":"0")+'" data-inv-exp="'+(/expir|quarantine|recall|perish|produce|dairy/i.test(String(x.category||"")+" "+String(x.location||""))?"1":"0")+'"><td><strong>'+esc(x.name)+'</strong><div class="muted" style="font-size:.85rem">'+esc(x.category)+' · '+esc(x.location)+'</div></td><td><strong>'+x.available_quantity+' '+esc(x.unit)+' avail</strong><div class="muted" style="font-size:.85rem">'+x.quantity+' on hand · '+(x.reserved_quantity||0)+' reserved</div></td><td>'+x.reorder_at+'</td><td>'+forecastCell(x)+'</td><td>'+stockBadge(x)+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-adjust="'+x.id+'">Adjust</button><button class="secondary" data-threshold="'+x.id+'" data-cur-threshold="'+x.reorder_at+'" data-item-name="'+esc(x.name)+'">Threshold</button></div></td></tr>').join("")||'<tr><td colspan="6">No inventory items recorded.</td></tr>'),
-'<div class="actions" style="margin-top:0"><button id="add">Add Item</button></div>')+
+'<div class="actions" style="margin-top:0"><button id="add">Add Item</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div>')+
 panel("Donations & Donors",
 '<p class="muted" style="margin-bottom:12px">Received food donations flow directly into the authoritative pantry inventory ledger.</p>'+
 table(["Donor","Type","Gifts Recorded","Last Gift","Ledger"],donors.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.donor_type)+'</td><td>'+x.donation_count+'</td><td>'+esc(x.last_gift||"—")+'</td><td><button class="secondary" data-donor-ledger="'+x.id+'">View History</button></td></tr>').join("")||'<tr><td colspan="5">No donors recorded yet.</td></tr>')+
@@ -760,6 +822,9 @@ $("#filter-all").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEac
 $("#filter-low").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEach(tr=>tr.style.display=tr.dataset.invLow==="1"?"":"none");
 $("#filter-expiring").onclick=()=>content.querySelectorAll("tr[data-inv-exp]").forEach(tr=>tr.style.display=tr.dataset.invExp==="1"?"":"none");
 $("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));
+if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
+if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
+if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
 $("#receive-donation-btn").onclick=()=>openReceiveDonationModal(a,donors);
 $("#add-donor-btn").onclick=()=>openForm("Add Donor",field("name","Donor name")+field("donor_type","Donor type")+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("contribution","Notes", "text",true,false),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:0,last_gift:todayIso()})}));
 content.querySelectorAll("[data-threshold]").forEach(btn=>btn.onclick=()=>openForm("Update Low-Stock Threshold — "+btn.dataset.itemName,'<label class="wide">Low-stock alert level<input name="reorder_at" type="number" min="0" max="100000" value="'+esc(btn.dataset.curThreshold)+'" required></label>',d=>api("/inventory/"+btn.dataset.threshold,{method:"PATCH",body:JSON.stringify({reorder_at:Number(d.reorder_at)})})));
@@ -779,10 +844,12 @@ const activeCount=p.filter(x=>x.status==="Active").length;
 const totalAssigned=s.reduce((acc,x)=>acc+Number(x.assigned_count||0),0);
 content.innerHTML='<div class="grid three-col">'+metric("Active volunteers",activeCount,"Available to help")+metric("Scheduled shifts",s.length,"Upcoming shifts")+metric("Assigned volunteer slots",totalAssigned,"Confirmed & active")+'</div>'+
 panel("Volunteer Directory",table(["Name","Role","Availability","Status"],p.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.role)+'</td><td>'+esc(x.availability||"—")+'</td><td>'+pill(x.status)+'</td></tr>').join("")||'<tr><td colspan="4">No volunteers added yet.</td></tr>'),'<button id="add">Add Volunteer</button>')+
+panel("Home Deliveries (Volunteer Drivers)",'<p class="muted" style="margin-top:0">Assign a volunteer driver to deliver food to homebound neighbors. Delivery addresses are protected and drivers are never counted as recipients.</p><div class="actions" style="margin-top:0"><button type="button" id="vol-assign-delivery-btn">Assign Home Delivery</button></div>')+
 panel("Shift Schedule",table(["Shift","Date","Time","Location","Assigned","Actions"],s.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td>'+esc(x.shift_date)+'</td><td>'+esc(x.start_time)+' – '+esc(x.end_time)+'</td><td>'+esc(x.location)+'</td><td>'+(x.assigned_count||0)+' / '+x.capacity+'</td><td>'+(x.status==="Scheduled"?'<button class="secondary" data-shift-roster="'+x.id+'">Attendance &amp; Roster</button> <button class="secondary" data-shift-cancel="'+x.id+'">Cancel</button>':pill(x.status))+'</td></tr>').join("")||'<tr><td colspan="6">No shifts scheduled.</td></tr>'),'<button id="add-shift">Schedule Shift</button>')+
 panel("Shift Attendance & Hours",'<p class="muted">Select a shift above to assign volunteers, check them in and out, and record completed hours. Overlap prevention is enforced automatically.</p><div id="shift-roster"></div>');
 
 $("#add").onclick=()=>openForm("Add Volunteer",field("name","Full name")+field("role","Role (e.g., Pantry Volunteer)")+field("email","Email","email",false,false)+field("phone","Phone","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)", "text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:""})}));
+if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
 $("#add-shift").onclick=()=>openForm("Schedule Shift",field("title","Shift name")+field("shift_date","Date","date")+field("start_time","Start time")+field("end_time","End time")+field("location","Location")+field("capacity","Volunteers needed","number"),d=>api("/shifts",{method:"POST",body:JSON.stringify({...d,capacity:Number(d.capacity||1),required_skills:""})}));
 
 async function loadRoster(shiftId){
@@ -830,7 +897,12 @@ metric("Food distributed",m.food_distributed,"Units distributed in period")+
 metric("Donations recorded",m.donations_count,"$"+Number(m.monetary_donations_total||0).toFixed(2)+" monetary · "+m.in_kind_donations_count+" in-kind")+
 metric("Volunteer hours (est.)",m.estimated_volunteer_hours,m.shifts_count+" shifts · "+m.volunteer_assignments+" assignments")+
 '</div>'+notesHtml+
-panel("Export & Printable / PDF Report",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print / Save PDF Report</button></div>');
+panel("Export & Printable / PDF Report",'<div class="actions" style="margin-top:0"><a class="btn secondary" href="/api/export/requests">Export CSV</a><button id="printBoardReportBtn">Print / Save PDF Report</button><button type="button" class="secondary" id="rep-partner-btn">Partner / Feeding America Preview</button></div>')+
+panel("Pantry Expenses &amp; Organization Contacts",'<p class="muted" style="margin-top:0">Track grocery/supply receipts for the treasurer and keep a separate directory of donors, suppliers, churches, and partner organizations.</p><div class="actions" style="margin-top:0"><button type="button" id="rep-expense-btn">Record Pantry Expense</button><button type="button" class="secondary" id="rep-contact-btn">Add Organization Contact</button><button type="button" class="secondary" id="rep-import-contacts">Import Contacts CSV</button></div>');
+if($("#rep-expense-btn"))$("#rep-expense-btn").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
+if($("#rep-contact-btn"))$("#rep-contact-btn").onclick=()=>window.HarborlightStJosephsUI?.openContactForm?.();
+if($("#rep-import-contacts"))$("#rep-import-contacts").onclick=()=>openCsvImportModal("contacts");
+if($("#rep-partner-btn"))$("#rep-partner-btn").onclick=()=>window.HarborlightStJosephsUI?.openStJosephsHub?.();
 
 $("#printBoardReportBtn").onclick=()=>{
 const w=window.open("","_blank","width=840,height=740");
@@ -864,14 +936,15 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this account with an authenticator app and one-time recovery codes.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-content.innerHTML=panel("System & Security Status",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Verification",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("Backup Target",backup.s3_target_configured?"Configured":"Not configured","S3 configuration")+metric("Backup Encryption",backup.application_encryption_key_configured?"Present":"Missing","Application key")+'</div><div class="actions"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a></div>')+
+content.innerHTML=panel("System & Security Status",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Verification",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("Backup Target",backup.s3_target_configured?"Configured":"Not configured","S3 configuration")+metric("Backup Encryption",backup.application_encryption_key_configured?"Present":"Missing","Application key")+'</div><div class="actions"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import Spreadsheets (CSV)</button></div>')+
 panel("Account Security & MFA",securityBody)+
-panel("Account Administration",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="role"><option value="staff">Staff</option><option value="admin">Administrator</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
+panel("Account Administration (St. Joseph's Roles)",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Administrator</option><option value="intake_staff">Intake Staff</option><option value="inventory_staff">Inventory &amp; Receiving Staff</option><option value="distribution_volunteer">Distribution Volunteer</option><option value="delivery_volunteer">Delivery Volunteer</option><option value="volunteer_coordinator">Volunteer Coordinator</option><option value="finance_reporting">Finance &amp; Reporting Staff</option><option value="readonly_auditor">Read-Only Partner / Auditor</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
 panel("Privacy Administration (Export & Redaction)",'<div class="warning">Administrator-only controls. Verify identity and authority before exporting or redacting records.</div>'+table(["Reference","Name","Need","Status","Actions"],rows));
 
+if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
 const refreshUsers=async()=>{const users=await api("/admin/users");$("#teamUserList").textContent=users.map(x=>x.email+" · "+x.role+" · "+(x.active?"Active":"Disabled")).join("\n")};
 refreshUsers().catch(err=>$("#teamUserList").textContent=err.message);
-$("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{await api("/admin/users",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});e.target.reset();await refreshUsers();msg.textContent="Account created.";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
+$("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{const fd=Object.fromEntries(new FormData(e.target));const sjRole=fd.sj_role||"intake_staff";const coreRole=sjRole==="director_admin"?"admin":"staff";await api("/admin/users",{method:"POST",body:JSON.stringify({email:fd.email,password:fd.password,role:coreRole})});api("/st-josephs/roles",{method:"POST",body:JSON.stringify({user_email:fd.email,role:sjRole})}).catch(()=>{});e.target.reset();await refreshUsers();msg.textContent="Account created with role "+sjRole+".";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
 const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div>');render()})});
 const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable MFA",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});
 content.querySelectorAll("[data-privacy-export]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyExport;button.disabled=true;try{const response=await fetch("/api/admin/privacy/requests/"+id+"/export",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});if(!response.ok)throw Error("Export failed ("+response.status+").");const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="harborlight-record-"+id+".json";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Record export downloaded.")}catch(err){toast(err.message)}finally{button.disabled=false}});

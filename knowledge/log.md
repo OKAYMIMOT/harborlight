@@ -11,6 +11,14 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-18 (Night) - Harborlight 2.0 Calm Daylight UI Rebuild, Voice/Chat Fixes & PR-D1..PR-D8 Director Readiness
+
+* **Accomplished**:
+  * **Harborlight 2.0 Calm Daylight UI/UX Rebuild (`68d13cb`)**: Replaced 2,840 lines of stacked legacy CSS with a clean WCAG AAA light design system (`static/styles.css`, `DESIGN.md`, `Plus Jakarta Sans`, `16px` base font, `46px` touch targets, Harborlight Pine Green `#164236`), minimal topbar, and already-opened Home plain-English chat box (`bd773bd`, `39d69bb`).
+  * **Voice & Chat Production Fixes (`434736f`, `3f47983`, `d982074`)**: Eliminated SpeechRecognition word-duplication stutter, fixed `Decimal`/`date` JSON serialization on PostgreSQL (`json.dumps(..., default=str)`), added `_FALLBACK_DRAFTS` when `nl_action_drafts` is not yet migrated on PostgreSQL, enabled case-insensitive name parsing, and added stock remove/set + give-food chat commands.
+  * **PR-D1 through PR-D8 Complete**: Built 1-click Smart CSV Importer (`smart_importer.py`), County/ZIP intake + synced St. Joseph's households, Authorized Neighbor Pickup toggle in **Give Food**, **Home Deliveries** in **Volunteers**, **Scan with Camera** & **Prepare Bags** in **Inventory**, **Holiday Drives** in **Distribution**, **Pantry Expenses**, **Organization Contacts** & **Partner Reports** in **Reports**, and all **8 St. Joseph's Roles** in **Settings**, backed by `tests/test_pr_d1_to_d8_director_readiness.py`.
+* **Current State**: All `PR-D1`..`PR-D8` implemented, verified, and deployed live to `origin/main`.
+
 ## 2026-12-18 (Evening) - St. Joseph's Food Pantry Roadmap (PR-00..PR-23), Full Pilot Seeder & Green UI Polish
 
 * **Accomplished**:

@@ -528,5 +528,13 @@
     }
   }
 
-  window.HarborlightStJosephsUI = { openStJosephsHub };
+  window.HarborlightStJosephsUI = {
+    openStJosephsHub,
+    openAiDraftForm,
+    openBagsForm,
+    openHolidayForm,
+    openDeliveryForm,
+    openExpenseForm,
+    openContactForm,
+  };
 })();
