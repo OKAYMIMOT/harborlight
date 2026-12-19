@@ -404,6 +404,49 @@ def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str,
             summary = f"Delete household record '{matched_req['name']}' permanently from Harborlight."
             return "delete_household", fields, warnings, summary
 
+    # 1e. Assign volunteer to shift OR schedule a new shift
+    if any(w in low for w in ("assign ", "schedule ")):
+        people_rows = m.query("SELECT id, name, role FROM people WHERE org_id = ? AND status = 'Active'", (org_id,))
+        shift_rows = m.query("SELECT id, title, shift_date, start_time, end_time FROM shifts WHERE org_id = ? AND status = 'Scheduled' ORDER BY shift_date ASC LIMIT 30", (org_id,))
+        matched_person = next((p for p in people_rows if p["name"] and (p["name"].lower() in low or p["name"].split()[0].lower() in re.findall(r"[a-z]+", low))), None)
+        matched_shift = next((s for s in shift_rows if s["title"] and any(tok in low for tok in re.findall(r"[a-z]{4,}", s["title"].lower()))), None)
+        if matched_person and matched_shift and "assign" in low:
+            fields = {
+                "person_id": matched_person["id"],
+                "person_name": matched_person["name"],
+                "shift_id": matched_shift["id"],
+                "shift_title": matched_shift["title"],
+                "shift_date": matched_shift["shift_date"],
+            }
+            summary = f"Assign {matched_person['name']} to shift '{matched_shift['title']}' ({matched_shift['shift_date']} {matched_shift['start_time']}–{matched_shift['end_time']})."
+            return "assign_shift", fields, warnings, summary
+        if "shift" in low or "schedule" in low:
+            date_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+            if date_match:
+                shift_date = date_match.group(1)
+            elif "tomorrow" in low:
+                shift_date = (date.today() + timedelta(days=1)).isoformat()
+            else:
+                shift_date = date.today().isoformat()
+            times = re.findall(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b", low)
+            start_t = times[0].strip() if len(times) >= 1 and (":" in times[0] or "am" in times[0] or "pm" in times[0]) else "09:00"
+            end_t = times[1].strip() if len(times) >= 2 and (":" in times[1] or "am" in times[1] or "pm" in times[1]) else "12:00"
+            cleaned_title = re.sub(r"^(?:please\s+)?(?:schedule|add|create)\s+(?:a\s+)?(?:volunteer\s+)?shift\s*", "", text, flags=re.IGNORECASE)
+            cleaned_title = re.split(r"\b(?:on|for|tomorrow|today|from|at)\b", cleaned_title, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-")
+            title = (cleaned_title or "Pantry Volunteer Shift")[:100]
+            fields = {
+                "title": title,
+                "shift_date": shift_date,
+                "start_time": start_t,
+                "end_time": end_t,
+                "location": "St. Joseph's Pantry",
+                "capacity": 2,
+                "person_id": matched_person["id"] if matched_person else None,
+                "person_name": matched_person["name"] if matched_person else "",
+            }
+            summary = f"Schedule shift '{title}' on {shift_date} ({start_t}–{end_t})" + (f" and assign {matched_person['name']}." if matched_person else ".")
+            return "create_shift", fields, warnings, summary
+
     # 2. Inventory receipt detection
     if any(w in low for w in ("received", "restock", "stock", "add inventory", "delivered", "cans", "bags", "boxes", "jars", "lbs", "pounds")):
         qty_match = re.search(r"\b(\d{1,5})\b", text)
@@ -679,6 +722,46 @@ def confirm_nl_draft(payload: dict, request: Request):
     elif action_type == "delete_household":
         rid = int(fields.get("request_id") or 0)
         result = m.delete_request(rid, request)
+
+    elif action_type == "assign_shift":
+        sid = int(fields.get("shift_id") or 0)
+        pid = int(fields.get("person_id") or 0)
+        if not sid or not pid:
+            raise HTTPException(400, "Both an active volunteer and a scheduled shift are required.")
+        existing = m.one(
+            "SELECT id FROM volunteer_shift_assignments WHERE shift_id=? AND person_id=? AND org_id=? AND status!='Cancelled'",
+            (sid, pid, org_id),
+        )
+        if not existing:
+            m.run(
+                """INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,notes,created_by,created_at,org_id)
+                   VALUES(?,?,'Assigned','Assigned via Harborlight chat',?,?,?)""",
+                (sid, pid, actor, now, org_id),
+            )
+        result = {"shift_id": sid, "person_id": pid, "person_name": fields.get("person_name", ""), "shift_title": fields.get("shift_title", "")}
+
+    elif action_type == "create_shift":
+        title = str(fields.get("title") or "Pantry Volunteer Shift").strip()[:100]
+        sdate = str(fields.get("shift_date") or date.today().isoformat())
+        stime = str(fields.get("start_time") or "09:00")
+        etime = str(fields.get("end_time") or "12:00")
+        loc = str(fields.get("location") or "St. Joseph's Pantry")
+        cap = int(fields.get("capacity") or 2)
+        pid = fields.get("person_id")
+        with m.connect() as c:
+            row = c.execute(
+                """INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,status,capacity,required_skills,org_id)
+                   VALUES(?,?,?,?,?,?,'Scheduled',?,'',?) RETURNING id""",
+                (pid, title, sdate, stime, etime, loc, cap, org_id),
+            ).fetchone()
+            new_sid = row["id"]
+            if pid:
+                c.execute(
+                    """INSERT INTO volunteer_shift_assignments(shift_id,person_id,status,notes,created_by,created_at,org_id)
+                       VALUES(?,?,'Assigned','Assigned via Harborlight chat',?,?,?)""",
+                    (new_sid, int(pid), actor, now, org_id),
+                )
+        result = {"shift_id": new_sid, "title": title, "shift_date": sdate, "start_time": stime, "end_time": etime}
 
     elif action_type == "donation_record":
         donor_id = fields.get("donor_id")

@@ -703,7 +703,7 @@ userMsg.style.cssText="align-self:flex-end;background:#e8f1ee;color:#132522;padd
 userMsg.textContent=text;
 chatLog.appendChild(userMsg);
 
-const isAction=/^(?:(?:please|can you|could you|we|i)\s+)?(add|create|record|received|receive|got|donated|donate|log|register|new household|restock|update|put|enter|remove|subtract|deduct|take|reduce|adjust|set|give|gave|distribute|delete|mark)\b/i.test(text)&&!text.endsWith("?");
+const isAction=/^(?:(?:please|can you|could you|we|i)\s+)?(add|create|record|received|receive|got|donated|donate|log|register|new household|restock|update|put|enter|remove|subtract|deduct|take|reduce|adjust|set|give|gave|distribute|delete|mark|assign|schedule)\b/i.test(text)&&!text.endsWith("?");
 if($("#home-chat-voice-status"))$("#home-chat-voice-status").textContent="";
 if(isAction){
 await runHomeChatEdit(text);
