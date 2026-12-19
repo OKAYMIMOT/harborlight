@@ -6,9 +6,12 @@ or breaking existing endpoints.
 """
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -1342,6 +1345,56 @@ def list_contacts(request: Request, q: str = Query(default="")):
 # PR-18, PR-19, PR-20: MovingOn-Style Camera & AI Drafts (Human-Controlled)
 # ---------------------------------------------------------------------------
 
+UPLOAD_DIR = Path("data/st_josephs_uploads")
+
+
+def _save_restricted_upload(filename: str, content: bytes) -> str:
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", filename or "capture.jpg")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    dest = UPLOAD_DIR / f"{stamp}_{safe_name}"
+    dest.write_bytes(content)
+    return str(dest)
+
+
+async def _call_gemini_vision(image_bytes: bytes, mime_type: str, prompt: str) -> Optional[Dict[str, Any]]:
+    """Call Gemini Vision API if GEMINI_API_KEY is configured; never invent unreadable fields."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    model = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inline_data": {
+                            "mime_type": mime_type or "image/jpeg",
+                            "data": base64.b64encode(image_bytes).decode("ascii"),
+                        }
+                    },
+                ]
+            }
+        ],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
 @router.post("/ai/food-photo-draft")
 def ai_food_photo_draft(payload: AiDraftRequest, request: Request):
     _require_permission(request, "ai:draft")
@@ -1350,9 +1403,48 @@ def ai_food_photo_draft(payload: AiDraftRequest, request: Request):
         "auto_committed": False,
         "requires_human_confirmation": True,
         "suggested_item": payload.hint or "Unverified Food Item",
+        "suggested_category": "General",
         "suggested_quantity": None,
         "visible_expiration_date": None,
         "image_ref": payload.image_ref,
+    }
+
+
+class AiImageUploadRequest(BaseModel):
+    filename: str = "capture.jpg"
+    mime_type: str = "image/jpeg"
+    image_base64: str
+    hint: str = ""
+    package_type: str = "Standard Household Bag"
+
+
+@router.post("/ai/food-photo-upload")
+async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    b64 = payload.image_base64.split(",")[-1]
+    try:
+        content = base64.b64decode(b64)
+    except Exception:
+        raise HTTPException(422, "Invalid base64 image payload.")
+    saved_path = _save_restricted_upload(payload.filename, content)
+    prompt = (
+        "Analyze this food pantry donation/purchase photo. Return strict JSON with keys: "
+        "suggested_item (string or null), suggested_category (string), suggested_quantity (number or null), "
+        "package_size (string or null), visible_expiration_date (YYYY-MM-DD or null if unreadable). "
+        "Never guess or invent unreadable dates or quantities."
+    )
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    return {
+        "draft": True,
+        "auto_committed": False,
+        "requires_human_confirmation": True,
+        "vision_provider": "gemini" if ai else "manual_fallback",
+        "suggested_item": ai.get("suggested_item") or payload.hint or "Unverified Food Item",
+        "suggested_category": ai.get("suggested_category") or "General",
+        "suggested_quantity": ai.get("suggested_quantity"),
+        "package_size": ai.get("package_size"),
+        "visible_expiration_date": ai.get("visible_expiration_date"),
+        "image_ref": saved_path,
     }
 
 
@@ -1370,6 +1462,32 @@ def ai_bag_count_draft(payload: AiDraftRequest, request: Request):
     }
 
 
+@router.post("/ai/bag-count-upload")
+async def ai_bag_count_upload(payload: AiImageUploadRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    b64 = payload.image_base64.split(",")[-1]
+    try:
+        content = base64.b64decode(b64)
+    except Exception:
+        raise HTTPException(422, "Invalid base64 image payload.")
+    saved_path = _save_restricted_upload(payload.filename, content)
+    prompt = (
+        "Count the prepared food pantry bags visible in this photo. Return strict JSON with keys: "
+        "estimated_bag_count (integer or null if unclear), confidence ('high', 'medium', 'low', or 'manual_review_required')."
+    )
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    return {
+        "draft": True,
+        "auto_committed": False,
+        "requires_human_confirmation": True,
+        "vision_provider": "gemini" if ai else "manual_fallback",
+        "package_type": payload.package_type or payload.hint or "Standard Household Bag",
+        "estimated_bag_count": ai.get("estimated_bag_count"),
+        "confidence": ai.get("confidence") or "manual_review_required",
+        "image_ref": saved_path,
+    }
+
+
 @router.post("/ai/receipt-ocr-draft")
 def ai_receipt_ocr_draft(payload: AiDraftRequest, request: Request):
     _require_permission(request, "ai:draft")
@@ -1380,6 +1498,37 @@ def ai_receipt_ocr_draft(payload: AiDraftRequest, request: Request):
         "vendor": payload.hint or "",
         "total": None,
         "image_ref": payload.image_ref,
+    }
+
+
+@router.post("/ai/receipt-ocr-upload")
+async def ai_receipt_ocr_upload(payload: AiImageUploadRequest, request: Request):
+    _require_permission(request, "ai:draft")
+    b64 = payload.image_base64.split(",")[-1]
+    try:
+        content = base64.b64decode(b64)
+    except Exception:
+        raise HTTPException(422, "Invalid base64 image payload.")
+    saved_path = _save_restricted_upload(payload.filename, content)
+    prompt = (
+        "Extract readable receipt fields for a food pantry purchase. Return strict JSON with keys: "
+        "vendor (string or null), purchase_date (YYYY-MM-DD or null), subtotal (number or null), "
+        "tax (number or null), total (number or null), line_items (array of {name, quantity, price}). "
+        "Never invent unreadable totals or dates."
+    )
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    return {
+        "draft": True,
+        "auto_approved": False,
+        "requires_human_confirmation": True,
+        "vision_provider": "gemini" if ai else "manual_fallback",
+        "vendor": ai.get("vendor") or payload.hint or "",
+        "purchase_date": ai.get("purchase_date"),
+        "subtotal": ai.get("subtotal"),
+        "tax": ai.get("tax"),
+        "total": ai.get("total"),
+        "line_items": ai.get("line_items") or [],
+        "image_ref": saved_path,
     }
 
 

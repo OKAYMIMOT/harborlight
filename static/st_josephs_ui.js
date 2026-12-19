@@ -69,8 +69,10 @@
           <button type="button" id="sj-btn-holiday" class="secondary">Holiday Event</button>
           <button type="button" id="sj-btn-expense" class="secondary">Record Expense</button>
           <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
-          <button type="button" id="sj-btn-ai" class="secondary">Camera / AI Draft</button>
+          <button type="button" id="sj-btn-ai" class="secondary">Camera / AI Capture</button>
           <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
+          <button type="button" id="sj-btn-print-needs" class="secondary">Print Needs List</button>
+          <button type="button" id="sj-btn-print-proxy" class="secondary">Print Proxy Form</button>
         </div>
         <div>
           <h3 style="margin:8px 0 4px">Pantry Needs List (Donor-Safe, Zero PII)</h3>
@@ -96,6 +98,8 @@
     document.getElementById("sj-btn-contact")?.addEventListener("click", openContactForm);
     document.getElementById("sj-btn-ai")?.addEventListener("click", openAiDraftForm);
     document.getElementById("sj-btn-report")?.addEventListener("click", openReconciledReport);
+    document.getElementById("sj-btn-print-needs")?.addEventListener("click", () => printNeedsList(needs.needs || []));
+    document.getElementById("sj-btn-print-proxy")?.addEventListener("click", printNeighborProxyForm);
   }
 
   function openHouseholdForm() {
@@ -376,27 +380,77 @@
     });
   }
 
+  function printNeedsList(items) {
+    const w = window.open("", "_blank");
+    if (!w) return;
+    const rows = items.length
+      ? items.map((n) => `<tr><td>${n.item_name}</td><td>${n.shortage}</td><td>${n.priority}</td></tr>`).join("")
+      : `<tr><td colspan="3">No active shortages listed.</td></tr>`;
+    w.document.write(
+      `<!doctype html><html><head><title>St. Joseph's Food Pantry — Donor Needs List</title></head><body style="font-family:sans-serif;padding:24px">` +
+      `<h1>St. Joseph's Food Pantry — Current Food Needs</h1><p>Big Bear, CA · Donor-Safe List (No Household Information)</p>` +
+      `<table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%"><tr><th>Item</th><th>Needed Qty</th><th>Priority</th></tr>${rows}</table>` +
+      `<script>window.print();</script></body></html>`
+    );
+    w.document.close();
+  }
+
+  function printNeighborProxyForm() {
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(
+      `<!doctype html><html><head><title>Authorized Neighbor Pickup Form</title></head><body style="font-family:sans-serif;padding:24px">` +
+      `<h1>St. Joseph's Food Pantry — Authorized Neighbor Pickup Form</h1>` +
+      `<p>Receiving Household Name: _______________________________________</p>` +
+      `<p>County / ZIP: ___________________________ &nbsp; Household Size: _______</p>` +
+      `<p>Authorized Representative Name: __________________________________</p>` +
+      `<p>Authorization Expiration Date (if applicable): ______________________</p>` +
+      `<p>Household Signature: ________________________ &nbsp; Date: _____________</p>` +
+      `<p>Staff Verification: __________________________ &nbsp; Date: _____________</p>` +
+      `<script>window.print();</script></body></html>`
+    );
+    w.document.close();
+  }
+
   function openAiDraftForm() {
     openModal(
-      "Camera / AI Assisted Draft (Human Review Required)",
+      "Camera / AI Assisted Capture (Human Review Required)",
       `<form id="sj-ai-form" style="display:grid;gap:8px">
-        <label>Draft Type <select name="mode"><option value="/ai/food-photo-draft">Food Photo Recognition</option><option value="/ai/bag-count-draft">General Bag Counting</option><option value="/ai/receipt-ocr-draft">Receipt OCR</option></select></label>
-        <label>Image Reference / Filename <input name="image_ref" placeholder="photo-001.jpg" required></label>
-        <label>Optional Hint <input name="hint" placeholder="e.g., Canned Beans"></label>
-        <div style="display:flex;gap:8px"><button type="submit">Generate Draft (No Auto-Save)</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+        <label>Capture Mode <select name="mode"><option value="/ai/food-photo-upload">Food Photo Recognition</option><option value="/ai/bag-count-upload">General Bag Counting</option><option value="/ai/receipt-ocr-upload">Receipt OCR</option></select></label>
+        <label>Take Photo or Upload Image <input name="file" type="file" accept="image/*" capture="environment" required></label>
+        <label>Optional Hint <input name="hint" placeholder="e.g., Canned Beans or Standard Household Bag"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Analyze Photo (Draft Only)</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>`
     );
     document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
     document.getElementById("sj-ai-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const mode = String(fd.get("mode"));
+      const file = fd.get("file");
+      const hint = String(fd.get("hint") || "");
       try {
-        const res = await sjFetch(String(fd.get("mode")), {
-          method: "POST",
-          body: JSON.stringify({ image_ref: fd.get("image_ref"), hint: fd.get("hint") || "" }),
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Could not read image file"));
+          reader.readAsDataURL(file);
         });
-        showToast(`Draft ready (human confirmation required)`);
-        openModal("AI Draft Result (Not Yet Saved)", `<pre style="white-space:pre-wrap;font-size:0.85rem">${JSON.stringify(res, null, 2)}</pre><button type="button" id="sj-back">Back</button>`);
+        const data = await sjFetch(mode, {
+          method: "POST",
+          body: JSON.stringify({
+            filename: file.name || "capture.jpg",
+            mime_type: file.type || "image/jpeg",
+            image_base64: dataUrl,
+            hint,
+            package_type: hint || "Standard Household Bag",
+          }),
+        });
+        showToast("Draft ready — review before saving");
+        openModal(
+          "AI Draft Result (Human Confirmation Required)",
+          `<pre style="white-space:pre-wrap;font-size:0.85rem">${JSON.stringify(data, null, 2)}</pre><button type="button" id="sj-back">Back to Operations</button>`
+        );
         document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
       } catch (err) {
         showToast(err.message);

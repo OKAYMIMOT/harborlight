@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 *.db
 .DS_Store
+
+# St. Joseph's camera uploads (restricted local storage)
+data/st_josephs_uploads/

@@ -17,12 +17,18 @@ Verifies PR-01 through PR-21 end-to-end against main:app using synthetic test da
 from __future__ import annotations
 
 from datetime import date, timedelta
+import pytest
 from fastapi.testclient import TestClient
 
 import main
 
 
 client = TestClient(main.app)
+
+
+@pytest.fixture(autouse=True)
+def _enable_test_auth_bypass(monkeypatch):
+    monkeypatch.setattr(main, "AUTH_DISABLED", True)
 
 
 def _headers(role: str = "director", actor: str = "director@stjosephs.local") -> dict[str, str]:
@@ -287,8 +293,43 @@ def test_pr22_st_josephs_browser_ui_wiring():
         "/holidays",
         "/expenses",
         "/contacts",
-        "/ai/food-photo-draft",
+        "/ai/food-photo-upload",
+        "/ai/bag-count-upload",
+        "/ai/receipt-ocr-upload",
+        'capture="environment"',
+        "printNeedsList",
+        "printNeighborProxyForm",
         "/reports/summary",
     ):
         assert marker in r_js.text
+
+
+def test_pr18_to_pr20_camera_multipart_uploads():
+    import base64
+
+    fake_jpg = base64.b64encode(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9").decode("ascii")
+    r_food = client.post(
+        "/api/st-josephs/ai/food-photo-upload",
+        json={"filename": "beans.jpg", "mime_type": "image/jpeg", "image_base64": fake_jpg, "hint": "Canned Beans"},
+        headers=_headers("inventory_staff"),
+    )
+    assert r_food.status_code == 200
+    assert r_food.json()["auto_committed"] is False
+    assert r_food.json()["requires_human_confirmation"] is True
+
+    r_bags = client.post(
+        "/api/st-josephs/ai/bag-count-upload",
+        json={"filename": "bags.jpg", "mime_type": "image/jpeg", "image_base64": fake_jpg, "package_type": "Standard Household Bag"},
+        headers=_headers("distribution_volunteer"),
+    )
+    assert r_bags.status_code == 200
+    assert r_bags.json()["auto_committed"] is False
+
+    r_rec = client.post(
+        "/api/st-josephs/ai/receipt-ocr-upload",
+        json={"filename": "receipt.jpg", "mime_type": "image/jpeg", "image_base64": fake_jpg, "hint": "Local Grocer"},
+        headers=_headers("finance_staff"),
+    )
+    assert r_rec.status_code == 200
+    assert r_rec.json()["auto_approved"] is False
 
