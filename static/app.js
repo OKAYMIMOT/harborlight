@@ -560,7 +560,7 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-content.innerHTML=welcomeHtml+homeChatHtml+briefingHtml+activityHtml+attentionHtml+scheduleHtml;
+content.innerHTML=welcomeHtml+homeChatHtml+activityHtml+attentionHtml+scheduleHtml;
 
 const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
 attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));
