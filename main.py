@@ -1686,43 +1686,55 @@ def staff_assistant(payload:dict):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     inj=detect_and_sanitize_injection(question)
     clean_question,redacted_pii=minimize_pii_for_provider(inj.sanitized_text)
-    d=report()
+    def _sq(sql:str,params:tuple=())->list[dict]:
+        try:
+            return query(sql,params)
+        except Exception:
+            return []
+    def _so(sql:str,params:tuple=())->dict|None:
+        try:
+            return one(sql,params)
+        except Exception:
+            return None
+    try:
+        d=report()
+    except Exception:
+        d={"period_start":date.today().isoformat(),"generated_at":stamp(),"total_requests":0,"fulfilled":0,"outstanding":0,"fulfillment_rate":0,"urgent_open_requests":0,"resources_distributed_7d":0,"resources_received_7d":0,"inventory":[],"needs":[]}
     q=clean_question.lower()
     today_str=date.today().isoformat()
-    inv_rows=query("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.reorder_at,i.location,i.updated_at,
+    inv_rows=_sq("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.reorder_at,i.location,i.updated_at,
         COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity
         FROM inventory i WHERE i.org_id=? ORDER BY i.name""",(org_id,))
+    if not inv_rows:
+        inv_rows=_sq("SELECT id,name,category,quantity,unit,reorder_at,location,updated_at,0 AS reserved_quantity FROM inventory WHERE org_id=? ORDER BY name",(org_id,))
     for item in inv_rows:
-        item["available_quantity"]=max(0,int(item["quantity"])-int(item["reserved_quantity"]))
-    low=[x for x in inv_rows if x["available_quantity"]<=int(x["reorder_at"] or 0)]
-    donations_7d=query("SELECT id,receipt_ref,donation_type,amount,received_at,acknowledgement_status FROM donations WHERE org_id=? AND received_at>=? ORDER BY id DESC",(org_id,d["period_start"]))
-    donors_all=query("SELECT id,name,donor_type,amount,last_gift FROM donors WHERE org_id=? ORDER BY id DESC LIMIT 20",(org_id,))
-    pending_ack=[x for x in donations_7d if x["acknowledgement_status"]=="Pending"]
-    all_reqs=query("SELECT id,status,household,urgency,need,created_at,updated_at FROM requests WHERE org_id=?",(org_id,))
+        item["available_quantity"]=max(0,int(item["quantity"] or 0)-int(item.get("reserved_quantity") or 0))
+    low=[x for x in inv_rows if x["available_quantity"]<=int(x.get("reorder_at") or 0)]
+    donations_7d=_sq("SELECT id,receipt_ref,donation_type,amount,received_at,acknowledgement_status FROM donations WHERE org_id=? AND received_at>=? ORDER BY id DESC",(org_id,d["period_start"]))
+    donors_all=_sq("SELECT id,name,donor_type,amount,last_gift FROM donors WHERE org_id=? ORDER BY id DESC LIMIT 20",(org_id,))
+    pending_ack=[x for x in donations_7d if x.get("acknowledgement_status")=="Pending"]
+    all_reqs=_sq("SELECT id,status,household,urgency,need,created_at,updated_at FROM requests WHERE org_id=?",(org_id,))
     today_reqs=[x for x in all_reqs if str(x.get("updated_at") or "")[:10]==today_str or str(x.get("created_at") or "")[:10]==today_str]
-    today_fulfilled=[x for x in today_reqs if x["status"]=="Fulfilled"]
-    total_individuals=sum(int(x["household"] or 1) for x in all_reqs if x["status"]=="Fulfilled")
-    shifts=query("SELECT s.id,s.shift_date,s.start_time,s.end_time,s.title,s.location,s.capacity,(SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status!='Cancelled') AS assigned_count FROM shifts s WHERE s.org_id=? AND s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 15",(org_id,today_str))
-    volunteers=query("SELECT id,role,status FROM people WHERE org_id=? AND status='Active'",(org_id,))
+    today_fulfilled=[x for x in today_reqs if x.get("status")=="Fulfilled"]
+    total_individuals=sum(int(x.get("household") or 1) for x in all_reqs if x.get("status")=="Fulfilled")
+    shifts=_sq("SELECT s.id,s.shift_date,s.start_time,s.end_time,s.title,s.location,s.capacity,(SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status!='Cancelled') AS assigned_count FROM shifts s WHERE s.org_id=? AND s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 15",(org_id,today_str))
+    volunteers=_sq("SELECT id,role,status FROM people WHERE org_id=? AND status='Active'",(org_id,))
     # Optional St. Joseph's canonical operational aggregates (zero PII)
     sj_summary={"needs_count":0,"deliveries_waiting":0,"holiday_events":0,"expenses_total":0.0}
-    try:
-        sj_needs=query("SELECT item_name,target_quantity,priority FROM sj_pantry_needs WHERE org_id=?",(org_id,))
-        sj_deliv=one("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status IN ('waiting_assignment','assigned','out_for_delivery')",(org_id,)) or {"cnt":0}
-        sj_hol=one("SELECT COUNT(*) AS cnt FROM sj_holiday_events WHERE org_id=?",(org_id,)) or {"cnt":0}
-        sj_exp=one("SELECT COALESCE(SUM(amount),0) AS tot FROM sj_expenses WHERE org_id=?",(org_id,)) or {"tot":0}
-        sj_summary={
-            "needs_count":len(sj_needs),
-            "needs_items":[{"item":n["item_name"],"target":n["target_quantity"],"priority":n["priority"]} for n in sj_needs[:10]],
-            "deliveries_waiting":int(sj_deliv["cnt"] or 0),
-            "holiday_events":int(sj_hol["cnt"] or 0),
-            "expenses_total":round(float(sj_exp["tot"] or 0),2),
-        }
-    except Exception:
-        pass
+    sj_needs=_sq("SELECT item_name,target_quantity,priority FROM sj_pantry_needs WHERE org_id=?",(org_id,))
+    sj_deliv=_so("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status IN ('waiting_assignment','assigned','out_for_delivery')",(org_id,)) or {"cnt":0}
+    sj_hol=_so("SELECT COUNT(*) AS cnt FROM sj_holiday_events WHERE org_id=?",(org_id,)) or {"cnt":0}
+    sj_exp=_so("SELECT COALESCE(SUM(amount),0) AS tot FROM sj_expenses WHERE org_id=?",(org_id,)) or {"tot":0}
+    sj_summary={
+        "needs_count":len(sj_needs),
+        "needs_items":[{"item":n["item_name"],"target":n["target_quantity"],"priority":n["priority"]} for n in sj_needs[:10]],
+        "deliveries_waiting":int(sj_deliv.get("cnt") or 0),
+        "holiday_events":int(sj_hol.get("cnt") or 0),
+        "expenses_total":round(float(sj_exp.get("tot") or 0),2),
+    }
 
     # Search approved Knowledge Center documents (Published only, never beneficiary records)
-    kb_docs=query("SELECT id,slug,title,category,body,updated_at FROM knowledge_documents WHERE org_id=? AND status='Published' ORDER BY updated_at DESC",(org_id,))
+    kb_docs=_sq("SELECT id,slug,title,category,body,updated_at FROM knowledge_documents WHERE org_id=? AND status='Published' ORDER BY updated_at DESC",(org_id,))
     q_tokens=[tok for tok in re.findall(r"[a-z0-9]{3,}",q) if tok not in {"the","and","for","are","how","what","who","when","where","can","our","with","from","that","this","have","has","any","about","pantry","policy","policies","procedure","procedures","guideline","guidelines","rule","rules","sop","much","many","left","currently","right","now"}]
     kb_matches=[]
     for doc in kb_docs:

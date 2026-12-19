@@ -227,23 +227,34 @@ btnEl.title="Voice input is not supported in this browser; please type normally.
 if(statusEl)statusEl.textContent="Voice input is unavailable in this browser. Ordinary text input is ready.";
 return;
 }
-let recognition=null,listening=false;
+let recognition=null,listening=false,baseText="";
 btnEl.onclick=()=>{
 if(listening&&recognition){recognition.stop();return}
+baseText=inputEl.value.trim();
 recognition=new SR();
 recognition.lang="en-US";
-recognition.interimResults=false;
+recognition.interimResults=true;
 recognition.continuous=false;
+recognition.maxAlternatives=1;
 listening=true;
 btnEl.classList.add("is-listening");
-btnEl.textContent="Stop listening";
-if(statusEl)statusEl.textContent="Listening… Speak clearly. Recognized text will appear for your review before anything is submitted. Audio is not saved.";
+btnEl.textContent="Stop Listening";
+if(statusEl)statusEl.textContent="Listening… Speak clearly. Your words will appear in the box above for review before sending.";
 recognition.onresult=ev=>{
-const transcript=Array.from(ev.results).map(r=>r[0]?.transcript||"").join(" ").trim();
-if(transcript){
-inputEl.value=(inputEl.value?inputEl.value.trim()+" ":"")+transcript;
+let finalChunk="",interimChunk="";
+for(let idx=0;idx<ev.results.length;idx++){
+const seg=String(ev.results[idx][0]?.transcript||"").trim();
+if(!seg)continue;
+if(ev.results[idx].isFinal){
+finalChunk=(finalChunk?finalChunk+" ":"")+seg;
+}else{
+interimChunk=(interimChunk?interimChunk+" ":"")+seg;
+}
+}
+const spoken=(finalChunk+(finalChunk&&interimChunk?" ":"")+interimChunk).trim();
+if(spoken){
+inputEl.value=(baseText?baseText+" ":"")+spoken;
 inputEl.focus();
-if(statusEl)statusEl.textContent="Recognized text added above. Review or edit it, then click Submit when ready.";
 }
 };
 recognition.onerror=ev=>{
@@ -252,9 +263,12 @@ if(statusEl)statusEl.textContent="Voice input stopped ("+(ev.error||"cancelled")
 recognition.onend=()=>{
 listening=false;
 btnEl.classList.remove("is-listening");
-btnEl.textContent="Voice Input";
+btnEl.textContent="Voice";
+if(inputEl.value.trim()&&statusEl){
+statusEl.textContent="Got it! Review the text above, then click Send.";
+}
 };
-try{recognition.start()}catch(_){listening=false;btnEl.classList.remove("is-listening");btnEl.textContent="Voice Input"}
+try{recognition.start()}catch(_){listening=false;btnEl.classList.remove("is-listening");btnEl.textContent="Voice"}
 };
 }
 
@@ -611,7 +625,8 @@ userMsg.style.cssText="align-self:flex-end;background:#e8f1ee;color:#132522;padd
 userMsg.textContent=text;
 chatLog.appendChild(userMsg);
 
-const isAction=/^(add|create|record|received|receive|donated|donate|log|register|new household|restock|update|put|enter)\b/i.test(text)&&!text.endsWith("?");
+const isAction=/^(?:(?:please|can you|could you|we|i)\s+)?(add|create|record|received|receive|got|donated|donate|log|register|new household|restock|update|put|enter)\b/i.test(text)&&!text.endsWith("?");
+if($("#home-chat-voice-status"))$("#home-chat-voice-status").textContent="";
 if(isAction){
 await runHomeChatEdit(text);
 return;
