@@ -329,6 +329,78 @@ def _parse_nl_instruction(instruction: str, org_id: int) -> tuple[str, dict[str,
         )
         return "donation_record", fields, warnings, summary
 
+    # 1b. Remove / deduct / set inventory stock adjustment
+    if any(w in low for w in ("remove ", "subtract ", "deduct ", "take out ", "take ", "reduce ", "adjust ", "set ")) and any(
+        w in low for w in ("stock", "inventory", "can", "cans", "box", "boxes", "bag", "bags", "carton", "kit", "kits", "milk", "formula", "produce", "hygiene", "soup", "beans", "rice", "item", "unit", "to ")
+    ):
+        qty_match = re.search(r"\b(\d{1,5})\b", text)
+        qty = int(qty_match.group(1)) if qty_match else 1
+        inv_items = m.query("SELECT id, name, quantity, unit FROM inventory WHERE org_id = ?", (org_id,))
+        matched_item = None
+        best_score = 0
+        for it in inv_items:
+            tokens = [t for t in re.findall(r"[a-z]{3,}", it["name"].lower())]
+            score = sum(1 for t in tokens if t in low)
+            if score > best_score:
+                best_score = score
+                matched_item = it
+        if matched_item:
+            cur_qty = int(matched_item["quantity"] or 0)
+            if re.search(r"\bset\b.*\bto\s+\d+", low):
+                delta = qty - cur_qty
+                reason = "Count correction"
+                summary = f"Set '{matched_item['name']}' stock from {cur_qty} to {qty} {matched_item['unit']} ({'+' if delta >= 0 else ''}{delta})."
+            else:
+                delta = -abs(qty)
+                reason = "Stock adjustment"
+                summary = f"Remove {abs(qty)} {matched_item['unit']} from '{matched_item['name']}' (new total: {max(0, cur_qty - abs(qty))})."
+            fields = {
+                "item_id": matched_item["id"],
+                "item_name": matched_item["name"],
+                "unit": matched_item["unit"],
+                "delta": delta,
+                "reason": reason,
+                "note": text[:400],
+            }
+            return "inventory_adjustment", fields, warnings, summary
+
+    # 1c. Give food / distribute to existing household
+    if any(w in low for w in ("give ", "gave ", "distribute ", "picked up ")):
+        qty_match = re.search(r"\b(\d{1,4})\b", text)
+        qty = int(qty_match.group(1)) if qty_match else 1
+        reqs = m.query("SELECT id, name, household FROM requests WHERE org_id = ? ORDER BY id DESC LIMIT 100", (org_id,))
+        matched_req = next((r for r in reqs if r["name"] and r["name"].lower() in low), None)
+        inv_items = m.query("SELECT id, name, quantity, unit FROM inventory WHERE org_id = ?", (org_id,))
+        matched_item = None
+        best_score = 0
+        for it in inv_items:
+            tokens = [t for t in re.findall(r"[a-z]{3,}", it["name"].lower())]
+            score = sum(1 for t in tokens if t in low)
+            if score > best_score:
+                best_score = score
+                matched_item = it
+        if matched_req and matched_item:
+            fields = {
+                "request_id": matched_req["id"],
+                "household_name": matched_req["name"],
+                "household_size": int(matched_req["household"] or 1),
+                "item_id": matched_item["id"],
+                "item_name": matched_item["name"],
+                "quantity": qty,
+                "note": text[:400],
+            }
+            summary = f"Give {qty} {matched_item['unit']} of '{matched_item['name']}' to {matched_req['name']} and update inventory."
+            return "household_distribution", fields, warnings, summary
+
+    # 1d. Delete existing household
+    if re.search(r"\bdelete\b", low):
+        reqs = m.query("SELECT id, name FROM requests WHERE org_id = ? ORDER BY id DESC LIMIT 100", (org_id,))
+        matched_req = next((r for r in reqs if r["name"] and r["name"].lower() in low), None)
+        if matched_req:
+            fields = {"request_id": matched_req["id"], "household_name": matched_req["name"]}
+            summary = f"Delete household record '{matched_req['name']}' permanently from Harborlight."
+            return "delete_household", fields, warnings, summary
+
     # 2. Inventory receipt detection
     if any(w in low for w in ("received", "restock", "stock", "add inventory", "delivered", "cans", "bags", "boxes", "jars", "lbs", "pounds")):
         qty_match = re.search(r"\b(\d{1,5})\b", text)
@@ -429,13 +501,19 @@ def create_nl_draft(payload: dict, request: Request):
         )
 
     action_type, fields, warnings, summary = _parse_nl_instruction(inj.sanitized_text, org_id)
+    fields["_op"] = action_type
+    db_action_type = (
+        action_type
+        if action_type in ("inventory_receipt", "donation_record", "household_request")
+        else ("household_request" if action_type in ("household_distribution", "delete_household") else "inventory_receipt")
+    )
     token = "nld_" + secrets.token_urlsafe(12)
     now = m.stamp()
     actor = _actor_label(request)
     m.run(
         """INSERT INTO nl_action_drafts(draft_token, action_type, raw_instruction, parsed_json, status, created_by, created_at, org_id)
            VALUES(?,?,?,?,?,?,?,?)""",
-        (token, action_type, inj.sanitized_text, json.dumps(fields), "Pending", actor, now, org_id),
+        (token, db_action_type, inj.sanitized_text, json.dumps(fields, default=str), "Pending", actor, now, org_id),
     )
     return {
         "draft_token": token,
@@ -504,7 +582,7 @@ def confirm_nl_draft(payload: dict, request: Request):
 
     fields = json.loads(draft["parsed_json"] or "{}")
     fields.update({k: v for k, v in overrides.items() if v is not None})
-    action_type = draft["action_type"]
+    action_type = str(fields.get("_op") or draft["action_type"])
     actor = _actor_label(request)
     user = getattr(request.state, "user", None)
     now = m.stamp()
@@ -534,6 +612,37 @@ def confirm_nl_draft(payload: dict, request: Request):
             )
             created_item = m.add_item(item_model)
             result = {"inventory_item": created_item, "delta": delta}
+
+    elif action_type == "inventory_adjustment":
+        delta = int(fields.get("delta") or 0)
+        item_id = fields.get("item_id")
+        if not item_id or delta == 0:
+            raise HTTPException(400, "Choose an existing inventory item and a non-zero quantity change.")
+        mv = m.Movement(
+            delta=delta,
+            reason=str(fields.get("reason") or "Stock adjustment")[:120],
+            note=str(fields.get("note") or "")[:500],
+        )
+        updated_item = m.movement(int(item_id), mv)
+        result = {"inventory_item": updated_item, "delta": delta}
+
+    elif action_type == "household_distribution":
+        rid = int(fields.get("request_id") or 0)
+        dist_res = m.quick_distribute_to_household(
+            rid,
+            {
+                "item_id": int(fields.get("item_id") or 0),
+                "quantity": int(fields.get("quantity") or 1),
+                "household_size": int(fields.get("household_size") or 1),
+                "note": str(fields.get("note") or "")[:400],
+            },
+            request,
+        )
+        result = dist_res
+
+    elif action_type == "delete_household":
+        rid = int(fields.get("request_id") or 0)
+        result = m.delete_request(rid, request)
 
     elif action_type == "donation_record":
         donor_id = fields.get("donor_id")

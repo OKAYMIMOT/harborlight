@@ -576,7 +576,7 @@ def _apply_security_headers(response,path):
     response.headers["X-Permitted-Cross-Domain-Policies"]="none"
     response.headers["X-DNS-Prefetch-Control"]="off"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"]="camera=(), microphone=(self), geolocation=()"
+    response.headers["Permissions-Policy"]="camera=(self), microphone=(self), geolocation=()"
     response.headers["Cross-Origin-Opener-Policy"]="same-origin"
     response.headers["Cross-Origin-Resource-Policy"]="same-origin"
     response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; frame-ancestors 'none'"
@@ -1855,21 +1855,24 @@ def staff_assistant(payload:dict):
         ],
     }
     ctx["st_josephs_summary"]=sj_summary
-    ctx["approved_knowledge_docs"]=[{"title":doc["title"],"category":doc["category"],"body":doc["body"][:500]} for doc in top_kb]
+    ctx["approved_knowledge_docs"]=[{"title":doc["title"],"category":doc["category"],"body":str(doc["body"] or "")[:500]} for doc in top_kb]
 
     if not inj.detected:
-        gem_text,model=_call_gemini(
-            "You are Harborlight's helpful, plain-English assistant for the St. Joseph's Food Pantry director (an older, non-technical director). "
-            "Answer the user's question clearly, accurately, and directly in plain English (2-5 short sentences or bullet points if comparing multiple items). "
-            "You may perform calculations, comparisons, prioritizations, and planning recommendations using ONLY the live operational data below. "
-            "Never invent numbers, policies, or beneficiary names that are not in the data.\n\n"
-            "LIVE PANTRY DATA:\n"+json.dumps(ctx)+"\n\n"
-            "USER QUESTION: "+clean_question
-        )
-        if gem_text:
-            answer=gem_text
-            source=f"Google Gemini ({model}) + live Harborlight data"
-            used_fallback=False
+        try:
+            gem_text,model=_call_gemini(
+                "You are Harborlight's helpful, plain-English assistant for the St. Joseph's Food Pantry director (an older, non-technical director). "
+                "Answer the user's question clearly, accurately, and directly in plain English (2-5 short sentences or bullet points if comparing multiple items). "
+                "You may perform calculations, comparisons, prioritizations, and planning recommendations using ONLY the live operational data below. "
+                "Never invent numbers, policies, or beneficiary names that are not in the data.\n\n"
+                "LIVE PANTRY DATA:\n"+json.dumps(ctx,default=str)+"\n\n"
+                "USER QUESTION: "+clean_question
+            )
+            if gem_text:
+                answer=gem_text
+                source=f"Google Gemini ({model}) + live Harborlight data"
+                used_fallback=False
+        except Exception:
+            pass
     return {
         "answer":answer,
         "generated_at":d["generated_at"],
