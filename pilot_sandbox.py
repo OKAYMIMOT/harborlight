@@ -46,7 +46,15 @@ def seed_pilot_sandbox(request: Request):
 
     org_id = user["org_id"] if user else m.DEFAULT_ORG_ID
     now = stamp()
-    seeded = {"inventory": 0, "requests": 0}
+    today_str = now[:10]
+    seeded = {
+        "inventory": 0,
+        "requests": 0,
+        "people": 0,
+        "shifts": 0,
+        "donors": 0,
+        "st_josephs": 0,
+    }
 
     sample_items = [
         ("Fresh Produce Box (Perishable)", "Food", 18, "boxes", 5, "Cold Storage"),
@@ -76,7 +84,81 @@ def seed_pilot_sandbox(request: Request):
             )
             seeded["requests"] += 1
 
-    already_seeded = seeded["inventory"] == 0 and seeded["requests"] == 0
+    sample_people = [
+        ("Fictional Household A", "Client", "", "555-0101", "Weekdays", "Active", "Family of 4"),
+        ("Fictional Household B", "Client", "", "555-0102", "Mornings", "Active", "Family of 2"),
+        ("Elena Ramirez (Pilot Volunteer)", "Volunteer", "elena.pilot@example.org", "555-0191", "Tue/Thu", "Active", "Intake, Bilingual"),
+        ("Marcus Chen (Pilot Driver)", "Volunteer", "marcus.pilot@example.org", "555-0192", "Wed/Fri", "Active", "Delivery Driver"),
+    ]
+    first_vol_id = None
+    for name, role, email, phone, avail, status, skills in sample_people:
+        row = one("SELECT id FROM people WHERE name=? AND org_id=?", (name, org_id))
+        if not row:
+            run(
+                """INSERT INTO people(name,role,email,phone,availability,status,skills,org_id)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (name, role, email, phone, avail, status, skills, org_id),
+            )
+            seeded["people"] += 1
+            row = one("SELECT id FROM people WHERE name=? AND org_id=?", (name, org_id))
+        if role == "Volunteer" and first_vol_id is None and row:
+            first_vol_id = row["id"]
+
+    sample_shifts = [
+        ("Morning Food Distribution", today_str, "09:00", "12:00", "St. Joseph's Pantry", "Scheduled", 3, "Intake"),
+        ("Afternoon Home Deliveries", today_str, "13:00", "16:00", "Big Bear Valley", "Scheduled", 2, "Delivery Driver"),
+    ]
+    for title, sdate, stime, etime, loc, status, cap, req_skills in sample_shifts:
+        if not one("SELECT id FROM shifts WHERE title=? AND shift_date=? AND org_id=?", (title, sdate, org_id)):
+            run(
+                """INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,status,capacity,required_skills,org_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (first_vol_id, title, sdate, stime, etime, loc, status, cap, req_skills, org_id),
+            )
+            seeded["shifts"] += 1
+
+    sample_donors = [
+        ("Big Bear Community Market (Pilot)", "Business", "giving@bbmarket.example.org", "555-0150", "Weekly produce & dairy", 250.0, today_str, "Fictional pilot donor"),
+        ("Mountain Valley Parish (Pilot)", "Organization", "outreach@mvparish.example.org", "555-0151", "Monthly pantry grant", 500.0, today_str, "Fictional pilot partner"),
+    ]
+    for name, dtype, email, phone, contrib, amt, last_gift, notes in sample_donors:
+        if not one("SELECT id FROM donors WHERE name=? AND org_id=?", (name, org_id)):
+            run(
+                """INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,notes,org_id)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (name, dtype, email, phone, contrib, amt, last_gift, notes, org_id),
+            )
+            seeded["donors"] += 1
+
+    # Seed St. Joseph's canonical tables (PR-02, PR-12, PR-17) so all director panels show example data
+    try:
+        import st_josephs_ops as sj
+        sj.ensure_tables()
+        if not one("SELECT id FROM sj_households WHERE primary_contact=? AND org_id=?", ("Fictional Household A", org_id)):
+            run(
+                """INSERT INTO sj_households(org_id,primary_contact,county,zip_code,phone,email,household_size,intake_date,eligibility_status,notes,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (org_id, "Fictional Household A", "San Bernardino", "92315", "555-0101", "", 4, today_str, "approved", "Pilot example household", now, now),
+            )
+            seeded["st_josephs"] += 1
+        if not one("SELECT id FROM sj_pantry_needs WHERE item_name=? AND org_id=?", ("Infant Formula", org_id)):
+            run(
+                """INSERT INTO sj_pantry_needs(org_id,item_name,target_quantity,priority,updated_by,updated_at)
+                   VALUES(?,?,?,?,?,?)""",
+                (org_id, "Infant Formula", 20, "high", "pilot_seed", now),
+            )
+            seeded["st_josephs"] += 1
+        if not one("SELECT id FROM sj_contacts WHERE organization_name=? AND org_id=?", ("Big Bear Community Market (Pilot)", org_id)):
+            run(
+                """INSERT INTO sj_contacts(org_id,organization_name,contact_name,contact_position,email,phone,address,website,category,notes,preferred_contact_method,active,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (org_id, "Big Bear Community Market (Pilot)", "Jordan Lee", "Store Manager", "giving@bbmarket.example.org", "555-0150", "Big Bear Lake, CA 92315", "", "donor", "Weekly produce partner", "email", 1, now, now),
+            )
+            seeded["st_josephs"] += 1
+    except Exception:
+        pass
+
+    already_seeded = all(v == 0 for v in seeded.values())
     return {"ok": True, "mode": "fictional_pilot_sandbox", "seeded": seeded, "already_seeded": already_seeded}
 
 

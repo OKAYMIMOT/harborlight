@@ -1504,10 +1504,14 @@ input::placeholder, textarea::placeholder {
 }
 
 .btn {
-  background: linear-gradient(135deg, #e0b984 0%, #c99c63 100%);
-  color: #1c1611;
-  border: none;
+  background: linear-gradient(135deg, #1f5446 0%, #153c32 100%);
+  color: #ffffff;
+  border: 1px solid #153c32;
   font-weight: 600;
+}
+
+.btn:hover {
+  background: linear-gradient(135deg, #1b493c 0%, #12332a 100%);
 }
 
 .btn.secondary,
@@ -1752,10 +1756,15 @@ table tbody tr:last-child td {
 
 button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn),
 .btn:not(.secondary):not(.ghost) {
-  background: linear-gradient(135deg, #e6c28e 0%, #c99c63 100%) !important;
-  color: #1c1611 !important;
-  border: 1px solid rgba(255, 240, 214, 0.35) !important;
+  background: linear-gradient(135deg, #1f5446 0%, #153c32 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid #153c32 !important;
   font-weight: 600 !important;
+}
+
+button:not(.secondary):not(.ghost):not(.mobile-menu):not(.icon-btn):hover,
+.btn:not(.secondary):not(.ghost):hover {
+  background: linear-gradient(135deg, #1b493c 0%, #12332a 100%) !important;
 }
 
 

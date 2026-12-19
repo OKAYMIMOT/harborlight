@@ -120,8 +120,10 @@
           if (data.already_seeded) {
             showToast("Pilot data is already loaded in this workspace.");
           } else {
+            const s = data.seeded || {};
+            const total = Object.values(s).reduce((a, b) => a + (Number(b) || 0), 0);
             showToast(
-              "Pilot data loaded (" + data.seeded.inventory + " inventory, " + data.seeded.requests + " requests)."
+              "Pilot data loaded (" + total + " example records: " + (s.inventory || 0) + " inventory, " + (s.requests || 0) + " requests, " + (s.people || 0) + " people, " + (s.shifts || 0) + " shifts, " + (s.donors || 0) + " donors)."
             );
           }
           if (typeof window.__hlRefreshView === "function") {
