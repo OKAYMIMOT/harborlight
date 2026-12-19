@@ -412,7 +412,8 @@ def test_dashboard_reconciles_all_domain_reports() -> None:
 
 def test_date_filtering_includes_and_excludes_records() -> None:
     _seed_operational_data()
-    today = date.today()
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).date()
     future_start = (today + timedelta(days=5)).isoformat()
     future_end = (today + timedelta(days=10)).isoformat()
 

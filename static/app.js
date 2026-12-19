@@ -453,6 +453,7 @@ return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><st
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
 const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
+const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.quantity??0)<=Number(x.reorder_level??5));
 const pantryStatusText=(openRequests>0||lowStockItems.length>0)?((lowStockItems.length>0?lowStockItems.length+' low-stock item(s)':'')+(lowStockItems.length>0&&openRequests>0?' · ':'')+(openRequests>0?openRequests+' open request(s)':'')):(distributionsToday>0?distributionsToday+' distribution(s) recorded today':'No pantry activity recorded yet today');
 const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">'+esc(pantryStatusText)+'</p></div><div class="welcome-status"><span class="'+(lowStockItems.length>0?'status-pill-warn':'status-pill-ok')+'">'+esc(lowStockItems.length>0?'Attention Needed':'System Connected')+'</span></div></section>';
 
