@@ -2959,3 +2959,43 @@ dialog#modal::backdrop {
     break-inside: avoid;
   }
 }
+
+
+/* St. Joseph's Food Pantry — Mobile, Tablet & Laptop Responsive Controls */
+.sj-action-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.sj-action-grid button,
+#sj-ai-form button,
+#sj-catalog-confirm button,
+.sj-touch-form button,
+.sj-touch-form input,
+.sj-touch-form select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.sj-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 768px) {
+  dialog#modal {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: 90vh;
+    margin: auto;
+    padding: 16px;
+  }
+  #st-josephs-ops-btn {
+    display: inline-flex !important;
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .sj-action-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

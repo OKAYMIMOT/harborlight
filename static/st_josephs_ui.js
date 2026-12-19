@@ -60,7 +60,7 @@
           <div class="card" style="padding:10px"><strong>${p.food_expiring_soon ?? 0}</strong><div>Expiring Soon</div></div>
           <div class="card" style="padding:10px"><strong>${p.deliveries_waiting_assignment ?? 0}</strong><div>Deliveries Waiting</div></div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div class="sj-action-grid">
           <button type="button" id="sj-btn-household">New Household (County/ZIP)</button>
           <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
           <button type="button" id="sj-btn-delivery" class="secondary">Assign Delivery</button>
@@ -425,17 +425,19 @@
 
     openModal(
       "Camera Item Counter & Catalog",
-      `<form id="sj-ai-form" style="display:grid;gap:8px">
+      `<form id="sj-ai-form" class="sj-touch-form" style="display:grid;gap:10px">
         <label>Take Photo or Upload Image <input name="file" type="file" accept="image/*" capture="environment" required></label>
         <label>Optional Item Hint <input name="hint" placeholder="e.g., Canned Beans"></label>
-        <div style="display:flex;gap:8px"><button type="submit">Identify &amp; Count Items</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+        <div class="sj-action-grid"><button type="submit">Identify &amp; Count Items</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>
       <div id="sj-ai-review" style="margin-top:12px"></div>
       <h3 style="margin:14px 0 6px">Captured Item Catalog (Grouped Totals)</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
+      <div class="sj-table-wrap">
+      <table style="width:100%;border-collapse:collapse;font-size:0.95rem">
         <thead><tr><th align="left">Item</th><th align="left">Total Qty</th><th align="left">Captures</th></tr></thead>
         <tbody id="sj-catalog-body">${catalogRows}</tbody>
-      </table>`
+      </table>
+      </div>`
     );
     document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
     document.getElementById("sj-ai-form")?.addEventListener("submit", async (e) => {

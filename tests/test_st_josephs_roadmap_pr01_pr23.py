@@ -285,6 +285,8 @@ def test_pr22_st_josephs_browser_ui_wiring():
     assert r_js.status_code == 200
     for marker in (
         "st-josephs-ops-btn",
+        "sj-action-grid",
+        "sj-table-wrap",
         "/households",
         "/neighbor-pickups",
         "/deliveries",
