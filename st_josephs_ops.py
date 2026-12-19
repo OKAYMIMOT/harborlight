@@ -356,6 +356,21 @@ def ensure_st_josephs_tables() -> None:
                 exported_by TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS sj_camera_catalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                item_key TEXT NOT NULL,
+                item_name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'General',
+                total_quantity REAL NOT NULL DEFAULT 0,
+                unit TEXT NOT NULL DEFAULT 'units',
+                capture_count INTEGER NOT NULL DEFAULT 0,
+                last_image_ref TEXT DEFAULT '',
+                updated_by TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(org_id, item_key)
+            );
             """
         )
 
@@ -1418,6 +1433,41 @@ class AiImageUploadRequest(BaseModel):
     package_type: str = "Standard Household Bag"
 
 
+class CatalogItemEntry(BaseModel):
+    item_name: str
+    category: str = "General"
+    quantity: float = Field(gt=0)
+    unit: str = "units"
+
+
+class CatalogConfirmRequest(BaseModel):
+    items: List[CatalogItemEntry]
+    image_ref: str = ""
+
+
+def _group_catalog_items(raw_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group identical items by normalized name and sum their quantities."""
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for entry in raw_items:
+        name = str(entry.get("item_name") or "").strip()
+        if not name:
+            continue
+        key = re.sub(r"\s+", " ", name.lower())
+        qty = float(entry.get("quantity") or 0)
+        if qty <= 0:
+            continue
+        if key not in grouped:
+            grouped[key] = {
+                "item_name": name,
+                "category": str(entry.get("category") or "General").strip() or "General",
+                "quantity": qty,
+                "unit": str(entry.get("unit") or "units").strip() or "units",
+            }
+        else:
+            grouped[key]["quantity"] += qty
+    return list(grouped.values())
+
+
 @router.post("/ai/food-photo-upload")
 async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
     _require_permission(request, "ai:draft")
@@ -1428,24 +1478,76 @@ async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
         raise HTTPException(422, "Invalid base64 image payload.")
     saved_path = _save_restricted_upload(payload.filename, content)
     prompt = (
-        "Analyze this food pantry donation/purchase photo. Return strict JSON with keys: "
-        "suggested_item (string or null), suggested_category (string), suggested_quantity (number or null), "
-        "package_size (string or null), visible_expiration_date (YYYY-MM-DD or null if unreadable). "
-        "Never guess or invent unreadable dates or quantities."
+        "Identify every single food item visible in this photo and count the quantity of each item. "
+        "Group identical items together. Return strict JSON with key 'items' as an array of objects: "
+        "[{\"item_name\": string, \"category\": string, \"quantity\": number, \"unit\": string}]. "
+        "Only include items you can clearly see."
     )
     ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    raw_items = ai.get("items") if isinstance(ai.get("items"), list) else []
+    grouped_items = _group_catalog_items(raw_items)
+    if not grouped_items and payload.hint.strip():
+        grouped_items = [{"item_name": payload.hint.strip(), "category": "General", "quantity": 1, "unit": "units"}]
     return {
         "draft": True,
         "auto_committed": False,
         "requires_human_confirmation": True,
         "vision_provider": "gemini" if ai else "manual_fallback",
-        "suggested_item": ai.get("suggested_item") or payload.hint or "Unverified Food Item",
-        "suggested_category": ai.get("suggested_category") or "General",
-        "suggested_quantity": ai.get("suggested_quantity"),
-        "package_size": ai.get("package_size"),
-        "visible_expiration_date": ai.get("visible_expiration_date"),
+        "grouped_items": grouped_items,
+        "total_items_detected": sum(i["quantity"] for i in grouped_items),
         "image_ref": saved_path,
     }
+
+
+@router.post("/ai/catalog/confirm")
+def confirm_camera_catalog(payload: CatalogConfirmRequest, request: Request):
+    """Confirm human-reviewed camera counts and merge into the grouped item catalog."""
+    _require_permission(request, "ai:draft")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    grouped = _group_catalog_items([i.model_dump() for i in payload.items])
+    if not grouped:
+        raise HTTPException(422, "At least one valid item with quantity > 0 is required.")
+    m = _m()
+    with m.connect() as c:
+        for item in grouped:
+            key = re.sub(r"\s+", " ", item["item_name"].lower())
+            c.execute(
+                """
+                INSERT INTO sj_camera_catalog
+                (org_id, item_key, item_name, category, total_quantity, unit, capture_count, last_image_ref, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(org_id, item_key) DO UPDATE SET
+                    total_quantity = sj_camera_catalog.total_quantity + excluded.total_quantity,
+                    capture_count = sj_camera_catalog.capture_count + 1,
+                    last_image_ref = excluded.last_image_ref,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (org_id, key, item["item_name"], item["category"], item["quantity"], item["unit"], payload.image_ref, actor, now),
+            )
+        rows = c.execute(
+            "SELECT item_name, category, total_quantity, unit, capture_count, updated_at FROM sj_camera_catalog WHERE org_id=? ORDER BY item_name ASC",
+            (org_id,),
+        ).fetchall()
+    return {"status": "confirmed", "items_added": len(grouped), "catalog": [dict(r) for r in rows]}
+
+
+@router.get("/ai/catalog")
+def get_camera_catalog(request: Request):
+    """Return the grouped catalog of all camera-captured items and their total quantities."""
+    _require_permission(request, "ai:draft")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        rows = c.execute(
+            "SELECT item_name, category, total_quantity, unit, capture_count, updated_at FROM sj_camera_catalog WHERE org_id=? ORDER BY item_name ASC",
+            (org_id,),
+        ).fetchall()
+    return {"catalog": [dict(r) for r in rows], "distinct_items": len(rows)}
 
 
 @router.post("/ai/bag-count-draft")

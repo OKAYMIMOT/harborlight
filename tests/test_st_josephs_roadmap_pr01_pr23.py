@@ -294,8 +294,8 @@ def test_pr22_st_josephs_browser_ui_wiring():
         "/expenses",
         "/contacts",
         "/ai/food-photo-upload",
-        "/ai/bag-count-upload",
-        "/ai/receipt-ocr-upload",
+        "/ai/catalog/confirm",
+        "/ai/catalog",
         'capture="environment"',
         "printNeedsList",
         "printNeighborProxyForm",
@@ -304,7 +304,7 @@ def test_pr22_st_josephs_browser_ui_wiring():
         assert marker in r_js.text
 
 
-def test_pr18_to_pr20_camera_multipart_uploads():
+def test_pr18_to_pr20_camera_catalog_grouping():
     import base64
 
     fake_jpg = base64.b64encode(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9").decode("ascii")
@@ -316,20 +316,27 @@ def test_pr18_to_pr20_camera_multipart_uploads():
     assert r_food.status_code == 200
     assert r_food.json()["auto_committed"] is False
     assert r_food.json()["requires_human_confirmation"] is True
+    assert len(r_food.json()["grouped_items"]) == 1
 
-    r_bags = client.post(
-        "/api/st-josephs/ai/bag-count-upload",
-        json={"filename": "bags.jpg", "mime_type": "image/jpeg", "image_base64": fake_jpg, "package_type": "Standard Household Bag"},
-        headers=_headers("distribution_volunteer"),
+    # Confirm two captures with duplicate item names (different casing) -> must group into one catalog entry
+    r_c1 = client.post(
+        "/api/st-josephs/ai/catalog/confirm",
+        json={
+            "items": [
+                {"item_name": "Canned Beans", "quantity": 4, "unit": "cans"},
+                {"item_name": "canned beans", "quantity": 2, "unit": "cans"},
+                {"item_name": "Pasta Box", "quantity": 3, "unit": "boxes"},
+            ],
+            "image_ref": r_food.json()["image_ref"],
+        },
+        headers=_headers("inventory_staff"),
     )
-    assert r_bags.status_code == 200
-    assert r_bags.json()["auto_committed"] is False
+    assert r_c1.status_code == 200
+    assert r_c1.json()["items_added"] == 2  # Grouped Canned Beans + Pasta Box
 
-    r_rec = client.post(
-        "/api/st-josephs/ai/receipt-ocr-upload",
-        json={"filename": "receipt.jpg", "mime_type": "image/jpeg", "image_base64": fake_jpg, "hint": "Local Grocer"},
-        headers=_headers("finance_staff"),
-    )
-    assert r_rec.status_code == 200
-    assert r_rec.json()["auto_approved"] is False
+    r_cat = client.get("/api/st-josephs/ai/catalog", headers=_headers("inventory_staff"))
+    assert r_cat.status_code == 200
+    by_name = {row["item_name"].lower(): row for row in r_cat.json()["catalog"]}
+    assert by_name["canned beans"]["total_quantity"] >= 6
+    assert by_name["pasta box"]["total_quantity"] >= 3
 

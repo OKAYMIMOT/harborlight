@@ -412,21 +412,35 @@
     w.document.close();
   }
 
-  function openAiDraftForm() {
+  async function openAiDraftForm() {
+    let catalog = [];
+    try {
+      const catRes = await sjFetch("/ai/catalog");
+      catalog = catRes.catalog || [];
+    } catch (_) {}
+
+    const catalogRows = catalog.length
+      ? catalog.map((c) => `<tr><td>${c.item_name}</td><td><strong>${c.total_quantity}</strong> ${c.unit}</td><td>${c.capture_count}</td></tr>`).join("")
+      : `<tr><td colspan="3"><em>No items captured yet.</em></td></tr>`;
+
     openModal(
-      "Camera / AI Assisted Capture (Human Review Required)",
+      "Camera Item Counter & Catalog",
       `<form id="sj-ai-form" style="display:grid;gap:8px">
-        <label>Capture Mode <select name="mode"><option value="/ai/food-photo-upload">Food Photo Recognition</option><option value="/ai/bag-count-upload">General Bag Counting</option><option value="/ai/receipt-ocr-upload">Receipt OCR</option></select></label>
         <label>Take Photo or Upload Image <input name="file" type="file" accept="image/*" capture="environment" required></label>
-        <label>Optional Hint <input name="hint" placeholder="e.g., Canned Beans or Standard Household Bag"></label>
-        <div style="display:flex;gap:8px"><button type="submit">Analyze Photo (Draft Only)</button><button type="button" class="secondary" id="sj-back">Back</button></div>
-      </form>`
+        <label>Optional Item Hint <input name="hint" placeholder="e.g., Canned Beans"></label>
+        <div style="display:flex;gap:8px"><button type="submit">Identify &amp; Count Items</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      </form>
+      <div id="sj-ai-review" style="margin-top:12px"></div>
+      <h3 style="margin:14px 0 6px">Captured Item Catalog (Grouped Totals)</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:0.9rem">
+        <thead><tr><th align="left">Item</th><th align="left">Total Qty</th><th align="left">Captures</th></tr></thead>
+        <tbody id="sj-catalog-body">${catalogRows}</tbody>
+      </table>`
     );
     document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
     document.getElementById("sj-ai-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const mode = String(fd.get("mode"));
       const file = fd.get("file");
       const hint = String(fd.get("hint") || "");
       try {
@@ -436,22 +450,48 @@
           reader.onerror = () => reject(new Error("Could not read image file"));
           reader.readAsDataURL(file);
         });
-        const data = await sjFetch(mode, {
+        const data = await sjFetch("/ai/food-photo-upload", {
           method: "POST",
           body: JSON.stringify({
             filename: file.name || "capture.jpg",
             mime_type: file.type || "image/jpeg",
             image_base64: dataUrl,
             hint,
-            package_type: hint || "Standard Household Bag",
           }),
         });
-        showToast("Draft ready — review before saving");
-        openModal(
-          "AI Draft Result (Human Confirmation Required)",
-          `<pre style="white-space:pre-wrap;font-size:0.85rem">${JSON.stringify(data, null, 2)}</pre><button type="button" id="sj-back">Back to Operations</button>`
-        );
-        document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+        const items = data.grouped_items && data.grouped_items.length
+          ? data.grouped_items
+          : [{ item_name: hint || "Food Item", category: "General", quantity: 1, unit: "units" }];
+        const reviewEl = document.getElementById("sj-ai-review");
+        if (reviewEl) {
+          reviewEl.innerHTML = `
+            <form id="sj-catalog-confirm" style="display:grid;gap:6px;padding:10px;border:1px solid #ccc;border-radius:8px">
+              <strong>Review &amp; Confirm Grouped Counts</strong>
+              ${items.map((it, idx) => `
+                <div style="display:flex;gap:6px">
+                  <input name="name_${idx}" value="${it.item_name}" required style="flex:2">
+                  <input name="qty_${idx}" type="number" min="0.5" step="0.5" value="${it.quantity}" required style="width:80px">
+                  <input name="unit_${idx}" value="${it.unit || "units"}" style="width:80px">
+                </div>
+              `).join("")}
+              <button type="submit">Confirm &amp; Add to Catalog</button>
+            </form>`;
+          document.getElementById("sj-catalog-confirm")?.addEventListener("submit", async (ce) => {
+            ce.preventDefault();
+            const cfd = new FormData(ce.target);
+            const confirmed = items.map((_, idx) => ({
+              item_name: String(cfd.get(`name_${idx}`) || "").trim(),
+              quantity: Number(cfd.get(`qty_${idx}`) || 0),
+              unit: String(cfd.get(`unit_${idx}`) || "units").trim(),
+            }));
+            const saved = await sjFetch("/ai/catalog/confirm", {
+              method: "POST",
+              body: JSON.stringify({ items: confirmed, image_ref: data.image_ref || "" }),
+            });
+            showToast(`Added ${saved.items_added} grouped item(s) to catalog`);
+            openAiDraftForm();
+          });
+        }
       } catch (err) {
         showToast(err.message);
       }
