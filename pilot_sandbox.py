@@ -162,6 +162,109 @@ def seed_pilot_sandbox(request: Request):
     return {"ok": True, "mode": "fictional_pilot_sandbox", "seeded": seeded, "already_seeded": already_seeded}
 
 
+@router.post("/clear")
+def clear_pilot_sandbox(request: Request):
+    """Remove all fictional pilot example data without touching real pantry records."""
+    import main as m
+    _, _, _, stamp, auth_disabled = _get_db_helpers()
+    user = getattr(request.state, "user", None)
+    if not auth_disabled and (not user or user.get("role") not in ("admin", "staff")):
+        raise HTTPException(403, "Staff or administrator access required to delete pilot data.")
+
+    org_id = user["org_id"] if user else m.DEFAULT_ORG_ID
+    deleted = {"inventory": 0, "requests": 0, "people": 0, "shifts": 0, "donors": 0, "st_josephs": 0}
+
+    with m.connect() as c:
+        # 1. Delete pilot requests and dependent rows
+        req_rows = c.execute(
+            "SELECT id FROM requests WHERE org_id=? AND (ref LIKE ? OR name LIKE ?)",
+            (org_id, f"HL-PILOT-{org_id}-%", "Fictional Household%"),
+        ).fetchall()
+        for rr in req_rows:
+            rid = rr["id"]
+            ref_rows = c.execute("SELECT id FROM referrals WHERE request_id=?", (rid,)).fetchall()
+            for rf in ref_rows:
+                c.execute("DELETE FROM provider_followup_tasks WHERE referral_id=?", (rf["id"],))
+                c.execute("DELETE FROM provider_communication_logs WHERE referral_id=?", (rf["id"],))
+            c.execute("DELETE FROM referrals WHERE request_id=?", (rid,))
+            c.execute("DELETE FROM fulfillment_allocations WHERE request_id=?", (rid,))
+            c.execute("DELETE FROM fulfillment_events WHERE request_id=?", (rid,))
+            c.execute("DELETE FROM request_assessments WHERE request_id=?", (rid,))
+            c.execute("UPDATE logistics_deliveries SET request_id=NULL WHERE request_id=?", (rid,))
+            c.execute("DELETE FROM requests WHERE id=?", (rid,))
+            deleted["requests"] += 1
+
+        # 2. Delete pilot inventory items (and their movements/allocations)
+        pilot_items = (
+            "Fresh Produce Box (Perishable)",
+            "Shelf-Stable Milk",
+            "Infant Formula",
+            "Hygiene Kit",
+        )
+        for name in pilot_items:
+            inv_row = c.execute("SELECT id FROM inventory WHERE name=? AND org_id=?", (name, org_id)).fetchone()
+            if inv_row:
+                iid = inv_row["id"]
+                c.execute("DELETE FROM fulfillment_allocations WHERE item_id=?", (iid,))
+                c.execute("DELETE FROM movements WHERE item_id=?", (iid,))
+                c.execute("DELETE FROM inventory WHERE id=?", (iid,))
+                deleted["inventory"] += 1
+
+        # 3. Delete pilot shifts and assignments
+        pilot_shifts = ("Morning Food Distribution", "Afternoon Home Deliveries")
+        for title in pilot_shifts:
+            s_rows = c.execute("SELECT id FROM shifts WHERE title=? AND org_id=?", (title, org_id)).fetchall()
+            for sr in s_rows:
+                c.execute("DELETE FROM volunteer_shift_assignments WHERE shift_id=?", (sr["id"],))
+                c.execute("DELETE FROM shifts WHERE id=?", (sr["id"],))
+                deleted["shifts"] += 1
+
+        # 4. Delete pilot people
+        p_rows = c.execute(
+            "SELECT id FROM people WHERE org_id=? AND (name LIKE 'Fictional Household%' OR name LIKE '%(Pilot%')",
+            (org_id,),
+        ).fetchall()
+        for pr in p_rows:
+            c.execute("DELETE FROM volunteer_shift_assignments WHERE person_id=?", (pr["id"],))
+            c.execute("UPDATE shifts SET person_id=NULL WHERE person_id=?", (pr["id"],))
+            c.execute("DELETE FROM people WHERE id=?", (pr["id"],))
+            deleted["people"] += 1
+
+        # 5. Delete pilot donors
+        d_rows = c.execute(
+            "SELECT id FROM donors WHERE org_id=? AND name LIKE '%(Pilot)%'",
+            (org_id,),
+        ).fetchall()
+        for dr in d_rows:
+            c.execute("DELETE FROM donations WHERE donor_id=?", (dr["id"],))
+            c.execute("DELETE FROM donors WHERE id=?", (dr["id"],))
+            deleted["donors"] += 1
+
+        # 6. Delete pilot St. Joseph's records
+        for sql, params in [
+            ("DELETE FROM sj_households WHERE org_id=? AND primary_contact LIKE 'Fictional Household%'", (org_id,)),
+            ("DELETE FROM sj_pantry_needs WHERE org_id=? AND updated_by='pilot_seed'", (org_id,)),
+            ("DELETE FROM sj_contacts WHERE org_id=? AND organization_name LIKE '%(Pilot)%'", (org_id,)),
+        ]:
+            try:
+                cur = c.execute(sql, params)
+                deleted["st_josephs"] += max(0, cur.rowcount or 0)
+            except Exception:
+                pass
+
+        m.append_audit_event(
+            c,
+            (user or {}).get("uid") or (user or {}).get("id"),
+            "PILOT_DATA_CLEARED",
+            f"Deleted fictional pilot records: {deleted}",
+            stamp(),
+            org_id,
+        )
+
+    total = sum(deleted.values())
+    return {"ok": True, "deleted": deleted, "total_deleted": total}
+
+
 @router.get("/metrics")
 def get_pilot_metrics(request: Request):
     """Return intake-to-fulfillment timing and operational pilot metrics."""

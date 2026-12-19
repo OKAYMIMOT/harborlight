@@ -598,7 +598,7 @@ const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+
 
 const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.quantity??0)<=Number(x.reorder_level??5));
 const pantryStatusText=(openRequests>0||lowStockItems.length>0)?((lowStockItems.length>0?lowStockItems.length+' low-stock item(s)':'')+(lowStockItems.length>0&&openRequests>0?' · ':'')+(openRequests>0?openRequests+' open request(s)':'')):(distributionsToday>0?distributionsToday+' distribution(s) recorded today':'No pantry activity recorded yet today');
-const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">'+esc(pantryStatusText)+'</p></div><div class="welcome-status"><span class="'+(lowStockItems.length>0?'status-pill-warn':'status-pill-ok')+'">'+esc(lowStockItems.length>0?'Attention Needed':'System Connected')+'</span></div></section>';
+const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">'+esc(pantryStatusText)+'</p></div><div class="welcome-status" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="secondary" id="btn-load-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Load Pilot Data</button><button type="button" class="danger" id="btn-delete-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Delete Pilot Data</button><span class="'+(lowStockItems.length>0?'status-pill-warn':'status-pill-ok')+'">'+esc(lowStockItems.length>0?'Attention Needed':'System Connected')+'</span></div></section>';
 
 const briefingHtml=summary?.daily_briefing?'<section class="briefing-card" aria-label="Daily operational briefing"><h3>Today\'s Data-Grounded Briefing</h3><p style="margin:0">'+esc(summary.daily_briefing)+'</p></section>':"";
 
@@ -633,6 +633,26 @@ const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attenti
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
 content.innerHTML=welcomeHtml+homeChatHtml+activityHtml+attentionHtml+scheduleHtml;
+
+const loadPilotBtn=$("#btn-load-pilot"),delPilotBtn=$("#btn-delete-pilot");
+if(loadPilotBtn)loadPilotBtn.onclick=async()=>{
+loadPilotBtn.disabled=true;loadPilotBtn.textContent="Loading…";
+try{
+const res=await api("/pilot/seed",{method:"POST",body:"{}"});
+if(res.already_seeded){toast("Pilot data is already loaded.")}
+else{const total=Object.values(res.seeded||{}).reduce((a,b)=>a+(Number(b)||0),0);toast("Loaded "+total+" example pilot records.")}
+render();
+}catch(err){toast(err.message);loadPilotBtn.disabled=false;loadPilotBtn.textContent="Load Pilot Data"}
+};
+if(delPilotBtn)delPilotBtn.onclick=async()=>{
+if(!confirm("Delete all example pilot data from Harborlight?\n\nYour real pantry records will not be touched."))return;
+delPilotBtn.disabled=true;delPilotBtn.textContent="Deleting…";
+try{
+const res=await api("/pilot/clear",{method:"POST",body:"{}"});
+toast(res.total_deleted?"Deleted "+res.total_deleted+" example pilot records.":"No pilot data found to delete.");
+render();
+}catch(err){toast(err.message);delPilotBtn.disabled=false;delPilotBtn.textContent="Delete Pilot Data"}
+};
 
 const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
 attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));

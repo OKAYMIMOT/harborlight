@@ -1360,7 +1360,8 @@ def delete_request(rid:int,request:Request):
         if not row:raise HTTPException(404,"Household record not found.")
         ref_rows=c.execute("SELECT id FROM referrals WHERE request_id=?",(rid,)).fetchall()
         for rr in ref_rows:
-            c.execute("DELETE FROM referral_follow_ups WHERE referral_id=?",(rr["id"],))
+            c.execute("DELETE FROM provider_followup_tasks WHERE referral_id=?",(rr["id"],))
+            c.execute("DELETE FROM provider_communication_logs WHERE referral_id=?",(rr["id"],))
         c.execute("DELETE FROM referrals WHERE request_id=?",(rid,))
         c.execute("DELETE FROM fulfillment_allocations WHERE request_id=?",(rid,))
         c.execute("DELETE FROM fulfillment_events WHERE request_id=?",(rid,))
