@@ -26,3 +26,11 @@
 - Integrated donation receiving (`donation_receiving.py`) with canonical `food_inventory` ledger/lots and server-side food-safety allocation blocks (`food_inventory.py`).
 - Added canonical pantry operations facade (`pantry_operations.py`) for household search, visits, idempotent guided check-in/distribution, truthful Director Home, volunteer daily task checklist, end-of-day closeout, and reconciled daily summary report.
 - Simplified navigation to 5 primary work areas, fixed topbar wrapping overlap, wired all 5 browser views via `static/pantry_workflows.js` with print layouts (`@media print`), and verified E2E + SQLite backup/restore drill (`tests/test_big_bear_roadmap_e2e.py`).
+
+
+## 2026-12-18 — St. Joseph's Food Pantry Roadmap (PR-00 through PR-23), Camera Item Catalog & Mobile/Tablet UI
+- **PR-00 Audit Docs:** Added `docs/st-josephs/workflow-map.md`, `docs/st-josephs/decisions-needed.md`, and `docs/st-josephs/current-state-test-baseline.md`.
+- **Canonical St. Joseph's Operations (`st_josephs_ops.py`):** Implemented 8-role backend RBAC, County/ZIP household intake, repeat recognition, immutable historical visit snapshots, eligibility review, neighbor pickup, volunteer delivery, unified donation/purchase inventory with backend food-safety blocks, general household bags, donor-safe pantry needs list, holiday distributions (Easter/Thanksgiving/Christmas), reconciled & partner reporting, expenses, organization contacts, and Director Home priorities.
+- **Camera Item Counter & Grouped Catalog:** Added `/api/st-josephs/ai/food-photo-upload`, `/api/st-josephs/ai/catalog/confirm`, and `/api/st-josephs/ai/catalog` with Gemini Vision integration, human-in-the-loop confirmation, and cumulative item grouping (`sj_camera_catalog`).
+- **Phone, Tablet & Laptop UI (`static/st_josephs_ui.js`, `static/styles.css`):** Added responsive 44px touch controls, native rear-camera capture (`capture="environment"`), printable Donor Needs List and Neighbor Proxy forms, and verified all workflows in `tests/test_st_josephs_roadmap_pr01_pr23.py`.
+- **Deployed:** Pushed to `origin/main` (`c47d45a`) triggering Harborlight CI and CD - Build & Push to ECR.
