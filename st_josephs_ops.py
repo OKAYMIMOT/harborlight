@@ -1524,6 +1524,58 @@ def _group_catalog_items(raw_items: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return list(grouped.values())
 
 
+def _classify_food_safety_date(item_name: str, category: str, date_label_type: str, printed_date: str) -> dict[str, Any]:
+    """Classify printed package date using standard food-bank Best-By vs Use-By rules (human review required)."""
+    low = f"{item_name} {category}".lower()
+    dtype = str(date_label_type or "none").strip().lower()
+    pdate = str(printed_date or "").strip()
+    is_infant = any(k in low for k in ("formula", "infant", "baby food"))
+    is_perishable = any(k in low for k in ("milk", "dairy", "meat", "poultry", "fish", "deli", "egg", "yogurt", "produce", "fresh"))
+    if not pdate or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", pdate):
+        return {
+            "safety_status": "check_label",
+            "can_distribute": True,
+            "badge": "Check Label",
+            "guidance": "Date not clearly readable in photo — inspect package date manually before distributing.",
+        }
+    today = date.today().isoformat()
+    soon_cutoff = (date.today() + timedelta(days=7)).isoformat()
+    if pdate < today:
+        if is_infant:
+            return {
+                "safety_status": "blocked_expired",
+                "can_distribute": False,
+                "badge": "DO NOT DISTRIBUTE (Infant)",
+                "guidance": "Infant formula and baby food must NEVER be distributed past the printed date.",
+            }
+        if dtype in ("use_by", "exp", "expiration") or is_perishable:
+            return {
+                "safety_status": "blocked_expired",
+                "can_distribute": False,
+                "badge": "EXPIRED — Do Not Distribute",
+                "guidance": f"Past {dtype.replace('_', '-').title()} date ({pdate}) on perishable/strict item — quarantine or discard.",
+            }
+        return {
+            "safety_status": "past_best_by_ok",
+            "can_distribute": True,
+            "badge": "Past Best-By (Usually OK)",
+            "guidance": f"Past {dtype.replace('_', '-').title()} ({pdate}). Shelf-stable items are generally safe past Best-By if seal/can is undamaged — verify St. Joseph's policy.",
+        }
+    if pdate <= soon_cutoff:
+        return {
+            "safety_status": "expiring_soon",
+            "can_distribute": True,
+            "badge": "Expiring Soon (Distribute First)",
+            "guidance": f"Dated {pdate} (within 7 days) — prioritize for earliest distribution (FEFO).",
+        }
+    return {
+        "safety_status": "fresh",
+        "can_distribute": True,
+        "badge": "Safe / Fresh",
+        "guidance": f"In-date ({dtype.replace('_', '-').title() if dtype != 'none' else 'Date'} {pdate}).",
+    }
+
+
 @router.post("/ai/food-photo-upload")
 async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
     _require_permission(request, "ai:draft")
@@ -1534,16 +1586,34 @@ async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
         raise HTTPException(422, "Invalid base64 image payload.")
     saved_path = _save_restricted_upload(payload.filename, content)
     prompt = (
-        "Identify every single food item visible in this photo and count the quantity of each item. "
-        "Group identical items together. Return strict JSON with key 'items' as an array of objects: "
-        "[{\"item_name\": string, \"category\": string, \"quantity\": number, \"unit\": string}]. "
-        "Only include items you can clearly see."
+        "Identify every food item visible in this photo and count the quantity of each item. "
+        "Group identical items together. If a printed date label is clearly legible on a package, read the exact label prefix "
+        "('best_by', 'sell_by', 'use_by', or 'none') and date in YYYY-MM-DD format; NEVER guess an unreadable date (leave printed_date empty). "
+        "Return strict JSON with key 'items' as an array of objects: "
+        "[{\"item_name\": string, \"category\": string, \"quantity\": number, \"unit\": string, "
+        "\"date_label_type\": \"best_by\"|\"sell_by\"|\"use_by\"|\"none\", \"printed_date\": string, \"date_confidence\": \"high\"|\"medium\"|\"low\"|\"unreadable\"}]."
     )
     ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
     raw_items = ai.get("items") if isinstance(ai.get("items"), list) else []
     grouped_items = _group_catalog_items(raw_items)
+    # Preserve date metadata and attach food-safety classification per item
+    meta_by_name = {}
+    for r in raw_items:
+        if isinstance(r, dict) and r.get("item_name"):
+            k = re.sub(r"\s+", " ", str(r["item_name"]).strip().lower())
+            if k not in meta_by_name or r.get("printed_date"):
+                meta_by_name[k] = r
     if not grouped_items and payload.hint.strip():
         grouped_items = [{"item_name": payload.hint.strip(), "category": "General", "quantity": 1, "unit": "units"}]
+    for it in grouped_items:
+        k = re.sub(r"\s+", " ", str(it["item_name"]).strip().lower())
+        meta = meta_by_name.get(k, {})
+        dtype = str(meta.get("date_label_type") or "none").lower()
+        pdate = str(meta.get("printed_date") or "").strip()
+        it["date_label_type"] = dtype
+        it["printed_date"] = pdate
+        it["date_confidence"] = str(meta.get("date_confidence") or ("high" if pdate else "unreadable"))
+        it["safety"] = _classify_food_safety_date(it["item_name"], it.get("category", "General"), dtype, pdate)
     return {
         "draft": True,
         "auto_committed": False,
@@ -1583,6 +1653,29 @@ def confirm_camera_catalog(payload: CatalogConfirmRequest, request: Request):
                     updated_at = excluded.updated_at
                 """,
                 (org_id, key, item["item_name"], item["category"], item["quantity"], item["unit"], payload.image_ref, actor, now),
+            )
+            # Also sync confirmed camera items directly into core inventory & movements ledger
+            qty_int = max(1, int(round(float(item["quantity"]))))
+            existing_inv = c.execute(
+                "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)",
+                (org_id, item["item_name"]),
+            ).fetchone()
+            if existing_inv:
+                inv_id = existing_inv["id"]
+                c.execute(
+                    "UPDATE inventory SET quantity=?, updated_at=? WHERE id=?",
+                    (int(existing_inv["quantity"] or 0) + qty_int, now, inv_id),
+                )
+            else:
+                inv_cur = c.execute(
+                    """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (item["item_name"], item.get("category") or "Food", qty_int, item.get("unit") or "units", 10, "Pantry", now, org_id),
+                )
+                inv_id = inv_cur.lastrowid
+            c.execute(
+                "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                (inv_id, qty_int, "Camera scan intake", f"Confirmed by {actor}", now, org_id),
             )
         rows = c.execute(
             "SELECT item_name, category, total_quantity, unit, capture_count, updated_at FROM sj_camera_catalog WHERE org_id=? ORDER BY item_name ASC",

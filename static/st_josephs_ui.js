@@ -429,59 +429,103 @@
       : `<tr><td colspan="3"><em>No items captured yet.</em></td></tr>`;
 
     openModal(
-      "Camera Item Counter & Catalog",
-      `<form id="sj-ai-form" class="sj-touch-form" style="display:grid;gap:10px">
-        <label>Take Photo or Upload Image <input name="file" type="file" accept="image/*" capture="environment" required></label>
-        <label>Optional Item Hint <input name="hint" placeholder="e.g., Canned Beans"></label>
-        <div class="sj-action-grid"><button type="submit">Identify &amp; Count Items</button><button type="button" class="secondary" id="sj-back">Back</button></div>
-      </form>
-      <div id="sj-ai-review" style="margin-top:12px"></div>
-      <h3 style="margin:14px 0 6px">Captured Item Catalog (Grouped Totals)</h3>
-      <div class="sj-table-wrap">
-      <table style="width:100%;border-collapse:collapse;font-size:0.95rem">
-        <thead><tr><th align="left">Item</th><th align="left">Total Qty</th><th align="left">Captures</th></tr></thead>
-        <tbody id="sj-catalog-body">${catalogRows}</tbody>
-      </table>
+      "Scan Food with Camera",
+      `<div style="display:grid;gap:14px">
+        <div id="sj-cam-stage" style="position:relative;background:#11221d;border-radius:14px;overflow:hidden;min-height:240px;display:flex;align-items:center;justify-content:center">
+          <video id="sj-cam-video" autoplay playsinline muted style="width:100%;max-height:340px;object-fit:cover;display:none"></video>
+          <canvas id="sj-cam-canvas" style="display:none"></canvas>
+          <div id="sj-cam-status" style="color:#e9f2ee;padding:24px;text-align:center;font-size:15px">Starting camera… Allow camera access when prompted.</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr;gap:12px">
+          <label>Optional Item Hint (helps if label is blurry)<input id="sj-cam-hint" type="text" placeholder="e.g., Canned Beans or Soup"></label>
+          <div class="actions" style="margin-top:0">
+            <button type="button" id="sj-cam-snap" style="min-height:48px;font-size:15.5px">Snap Photo &amp; Identify</button>
+            <label class="btn secondary" style="min-height:48px;margin:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">
+              Upload Photo Instead
+              <input id="sj-cam-file" type="file" accept="image/*" capture="environment" style="display:none">
+            </label>
+          </div>
+        </div>
+        <div id="sj-ai-review"></div>
+        <div>
+          <h3 style="margin:6px 0">Recently Scanned Items</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Item</th><th>Total Qty</th><th>Scans</th></tr></thead>
+              <tbody id="sj-catalog-body">${catalogRows}</tbody>
+            </table>
+          </div>
+        </div>
       </div>`
     );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
-    document.getElementById("sj-ai-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const file = fd.get("file");
-      const hint = String(fd.get("hint") || "");
-      try {
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ""));
-          reader.onerror = () => reject(new Error("Could not read image file"));
-          reader.readAsDataURL(file);
+
+    let activeStream = null;
+    const stopCamera = () => {
+      if (activeStream) {
+        activeStream.getTracks().forEach((t) => t.stop());
+        activeStream = null;
+      }
+    };
+    const modalEl = document.getElementById("modal");
+    modalEl?.addEventListener("close", stopCamera, { once: true });
+
+    const videoEl = document.getElementById("sj-cam-video");
+    const statusEl = document.getElementById("sj-cam-status");
+    const snapBtn = document.getElementById("sj-cam-snap");
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+        .then((stream) => {
+          activeStream = stream;
+          if (videoEl) {
+            videoEl.srcObject = stream;
+            videoEl.style.display = "block";
+          }
+          if (statusEl) statusEl.style.display = "none";
+        })
+        .catch(() => {
+          if (statusEl) statusEl.textContent = "Camera unavailable or blocked — tap 'Upload Photo Instead' below to take/pick a photo.";
+          if (snapBtn) snapBtn.disabled = true;
         });
+    } else {
+      if (statusEl) statusEl.textContent = "Live camera not supported in this browser — tap 'Upload Photo Instead' below.";
+      if (snapBtn) snapBtn.disabled = true;
+    }
+
+    async function processCapturedImage(dataUrl, filename, mimeType) {
+      const reviewEl = document.getElementById("sj-ai-review");
+      const hint = String(document.getElementById("sj-cam-hint")?.value || "").trim();
+      if (reviewEl) reviewEl.innerHTML = `<div class="ui-state state-loading">Scanning items, counts, and expiration labels…</div>`;
+      try {
         const data = await sjFetch("/ai/food-photo-upload", {
           method: "POST",
-          body: JSON.stringify({
-            filename: file.name || "capture.jpg",
-            mime_type: file.type || "image/jpeg",
-            image_base64: dataUrl,
-            hint,
-          }),
+          body: JSON.stringify({ filename, mime_type: mimeType, image_base64: dataUrl, hint }),
         });
         const items = data.grouped_items && data.grouped_items.length
           ? data.grouped_items
-          : [{ item_name: hint || "Food Item", category: "General", quantity: 1, unit: "units" }];
-        const reviewEl = document.getElementById("sj-ai-review");
+          : [{ item_name: hint || "Food Item", category: "General", quantity: 1, unit: "units", date_label_type: "none", printed_date: "", safety: { badge: "Check Label", can_distribute: true, guidance: "Verify expiration date manually." } }];
         if (reviewEl) {
           reviewEl.innerHTML = `
-            <form id="sj-catalog-confirm" style="display:grid;gap:6px;padding:10px;border:1px solid #ccc;border-radius:8px">
-              <strong>Review &amp; Confirm Grouped Counts</strong>
-              ${items.map((it, idx) => `
-                <div style="display:flex;gap:6px">
-                  <input name="name_${idx}" value="${it.item_name}" required style="flex:2">
-                  <input name="qty_${idx}" type="number" min="0.5" step="0.5" value="${it.quantity}" required style="width:80px">
-                  <input name="unit_${idx}" value="${it.unit || "units"}" style="width:80px">
-                </div>
-              `).join("")}
-              <button type="submit">Confirm &amp; Add to Catalog</button>
+            <form id="sj-catalog-confirm" style="display:grid;gap:12px;padding:16px;border:1.5px solid #a7d0be;border-radius:14px;background:#f4f9f6">
+              <strong>Review &amp; Confirm Detected Items (Updates Main Inventory)</strong>
+              ${items.map((it, idx) => {
+                const sf = it.safety || {};
+                const badgeCls = sf.can_distribute === false ? "pill urgent" : (sf.safety_status === "past_best_by_ok" || sf.safety_status === "expiring_soon" ? "pill low-stock" : "pill fulfilled");
+                return `<div style="display:grid;gap:6px;padding:10px;background:#fff;border:1px solid #dce4df;border-radius:10px">
+                  <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <input name="name_${idx}" value="${it.item_name}" required style="flex:2;min-width:160px">
+                    <input name="qty_${idx}" type="number" min="1" step="1" value="${it.quantity}" required style="width:90px">
+                    <input name="unit_${idx}" value="${it.unit || "units"}" style="width:100px">
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px">
+                    <span class="${badgeCls}">${sf.badge || "Check Label"}</span>
+                    <span class="muted">${it.printed_date ? `${(it.date_label_type || "date").replace("_", " ").toUpperCase()}: ${it.printed_date}` : "No printed date read"} · ${sf.guidance || ""}</span>
+                  </div>
+                </div>`;
+              }).join("")}
+              <div class="actions" style="margin-top:0">
+                <button type="submit">Confirm &amp; Add to Inventory</button>
+              </div>
             </form>`;
           document.getElementById("sj-catalog-confirm")?.addEventListener("submit", async (ce) => {
             ce.preventDefault();
@@ -495,13 +539,37 @@
               method: "POST",
               body: JSON.stringify({ items: confirmed, image_ref: data.image_ref || "" }),
             });
-            showToast(`Added ${saved.items_added} grouped item(s) to catalog`);
-            openAiDraftForm();
+            stopCamera();
+            closeModal();
+            showToast(`Added ${saved.items_added} scanned item(s) to Inventory!`);
+            if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
           });
         }
       } catch (err) {
+        if (reviewEl) reviewEl.innerHTML = `<div class="ui-state state-error">${err.message}</div>`;
         showToast(err.message);
       }
+    }
+
+    snapBtn?.addEventListener("click", () => {
+      if (!videoEl || !videoEl.videoWidth) {
+        showToast("Camera is still starting — try again in a second.");
+        return;
+      }
+      const canvas = document.getElementById("sj-cam-canvas");
+      canvas.width = videoEl.videoWidth;
+      canvas.height = videoEl.videoHeight;
+      canvas.getContext("2d").drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+      processCapturedImage(dataUrl, "camera-snap.jpg", "image/jpeg");
+    });
+
+    document.getElementById("sj-cam-file")?.addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => processCapturedImage(String(reader.result || ""), file.name || "upload.jpg", file.type || "image/jpeg");
+      reader.readAsDataURL(file);
     });
   }
 
