@@ -1689,19 +1689,41 @@ def staff_assistant(payload:dict):
     d=report()
     q=clean_question.lower()
     today_str=date.today().isoformat()
-    inv_rows=query("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.reorder_at,i.updated_at,
+    inv_rows=query("""SELECT i.id,i.name,i.category,i.quantity,i.unit,i.reorder_at,i.location,i.updated_at,
         COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity
         FROM inventory i WHERE i.org_id=? ORDER BY i.name""",(org_id,))
     for item in inv_rows:
         item["available_quantity"]=max(0,int(item["quantity"])-int(item["reserved_quantity"]))
     low=[x for x in inv_rows if x["available_quantity"]<=int(x["reorder_at"] or 0)]
     donations_7d=query("SELECT id,receipt_ref,donation_type,amount,received_at,acknowledgement_status FROM donations WHERE org_id=? AND received_at>=? ORDER BY id DESC",(org_id,d["period_start"]))
+    donors_all=query("SELECT id,name,donor_type,amount,last_gift FROM donors WHERE org_id=? ORDER BY id DESC LIMIT 20",(org_id,))
     pending_ack=[x for x in donations_7d if x["acknowledgement_status"]=="Pending"]
-    today_reqs=query("SELECT id,status,household FROM requests WHERE org_id=? AND (substr(updated_at,1,10)=? OR substr(created_at,1,10)=?)",(org_id,today_str,today_str))
+    all_reqs=query("SELECT id,status,household,urgency,need,created_at,updated_at FROM requests WHERE org_id=?",(org_id,))
+    today_reqs=[x for x in all_reqs if str(x.get("updated_at") or "")[:10]==today_str or str(x.get("created_at") or "")[:10]==today_str]
     today_fulfilled=[x for x in today_reqs if x["status"]=="Fulfilled"]
+    total_individuals=sum(int(x["household"] or 1) for x in all_reqs if x["status"]=="Fulfilled")
+    shifts=query("SELECT s.id,s.shift_date,s.start_time,s.end_time,s.title,s.location,s.capacity,(SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status!='Cancelled') AS assigned_count FROM shifts s WHERE s.org_id=? AND s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 15",(org_id,today_str))
+    volunteers=query("SELECT id,role,status FROM people WHERE org_id=? AND status='Active'",(org_id,))
+    # Optional St. Joseph's canonical operational aggregates (zero PII)
+    sj_summary={"needs_count":0,"deliveries_waiting":0,"holiday_events":0,"expenses_total":0.0}
+    try:
+        sj_needs=query("SELECT item_name,target_quantity,priority FROM sj_pantry_needs WHERE org_id=?",(org_id,))
+        sj_deliv=one("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status IN ('waiting_assignment','assigned','out_for_delivery')",(org_id,)) or {"cnt":0}
+        sj_hol=one("SELECT COUNT(*) AS cnt FROM sj_holiday_events WHERE org_id=?",(org_id,)) or {"cnt":0}
+        sj_exp=one("SELECT COALESCE(SUM(amount),0) AS tot FROM sj_expenses WHERE org_id=?",(org_id,)) or {"tot":0}
+        sj_summary={
+            "needs_count":len(sj_needs),
+            "needs_items":[{"item":n["item_name"],"target":n["target_quantity"],"priority":n["priority"]} for n in sj_needs[:10]],
+            "deliveries_waiting":int(sj_deliv["cnt"] or 0),
+            "holiday_events":int(sj_hol["cnt"] or 0),
+            "expenses_total":round(float(sj_exp["tot"] or 0),2),
+        }
+    except Exception:
+        pass
+
     # Search approved Knowledge Center documents (Published only, never beneficiary records)
     kb_docs=query("SELECT id,slug,title,category,body,updated_at FROM knowledge_documents WHERE org_id=? AND status='Published' ORDER BY updated_at DESC",(org_id,))
-    q_tokens=[tok for tok in re.findall(r"[a-z0-9]{3,}",q) if tok not in {"the","and","for","are","how","what","who","when","where","can","our","with","from","that","this","have","has","any","about","pantry","policy","policies","procedure","procedures","guideline","guidelines","rule","rules","sop"}]
+    q_tokens=[tok for tok in re.findall(r"[a-z0-9]{3,}",q) if tok not in {"the","and","for","are","how","what","who","when","where","can","our","with","from","that","this","have","has","any","about","pantry","policy","policies","procedure","procedures","guideline","guidelines","rule","rules","sop","much","many","left","currently","right","now"}]
     kb_matches=[]
     for doc in kb_docs:
         hay=(doc["title"]+" "+doc["category"]+" "+doc["body"]).lower()
@@ -1712,8 +1734,11 @@ def staff_assistant(payload:dict):
     top_kb=[doc for _,doc in kb_matches[:3]]
     knowledge_citations=[{"id":doc["id"],"slug":doc["slug"],"title":doc["title"],"category":doc["category"],"updated_at":doc["updated_at"]} for doc in top_kb]
 
+    # Match specific inventory items mentioned in the question
+    matched_items=[x for x in inv_rows if any(tok in x["name"].lower() or tok in str(x["category"] or "").lower() for tok in q_tokens)]
+
     evidence_sources=[
-        {"record_type":"aggregate_metrics","record_id":"workspace-report","summary":f"{d['total_requests']} total requests, {d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent open.","updated_at":d["generated_at"]}
+        {"record_type":"aggregate_metrics","record_id":"workspace-report","summary":f"{d['total_requests']} total households/requests, {d['outstanding']} open, {d['fulfilled']} fulfilled, {len(inv_rows)} inventory items ({len(low)} low stock).","updated_at":d["generated_at"]}
     ]
     if any(k in q for k in ("policy","procedure","guideline","rule","sop","id required","government id","food safety","quarantine","fefo","dignity")):
         if top_kb:
@@ -1722,47 +1747,116 @@ def staff_assistant(payload:dict):
             evidence_sources.append({"record_type":"knowledge_document","record_id":primary["slug"],"summary":f"Approved Knowledge Center document: {primary['title']}","updated_at":primary["updated_at"]})
         else:
             answer="No approved Knowledge Center procedure matches that policy question. Harborlight does not invent pantry policies — please consult your pantry director or publish an approved procedure in the Knowledge Center."
-    elif any(k in q for k in ("inventory","stock","reorder","shortage","low","reserved","available")):
+    elif matched_items and any(k in q for k in ("how much","how many","left","stock","have","available","quantity","reorder","where","location","count")):
+        details="; ".join(
+            f"{x['name']}: {x['available_quantity']} {x['unit']} available ({x['quantity']} on hand, {x['reserved_quantity']} reserved, reorder at {x['reorder_at']}, stored in {x['location'] or 'Pantry'})"
+            for x in matched_items[:8]
+        )
+        answer=f"Here is the live inventory for matching items: {details}."
+        evidence_sources.append({"record_type":"inventory_lookup","record_id":"item-lookup","summary":f"Matched {len(matched_items)} inventory item(s).","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("low","shortage","reorder","running out","need to buy","restock","needs list")):
         if low:
-            summary_list=", ".join(f"{x['name']} ({x['available_quantity']} avail / {x['quantity']} on hand, reorder at {x['reorder_at']})" for x in low[:8])
-            answer=f"{len(low)} inventory items are at or below reorder level: {summary_list}."
+            summary_list=", ".join(f"{x['name']} ({x['available_quantity']} {x['unit']} avail vs reorder level {x['reorder_at']})" for x in low[:10])
+            answer=f"{len(low)} item(s) are at or below their low-stock threshold: {summary_list}."
         else:
             answer=f"All {len(inv_rows)} tracked inventory items are currently above their low-stock thresholds."
         evidence_sources.append({"record_type":"inventory_low_stock","record_id":"low-stock-watch","summary":f"{len(low)} of {len(inv_rows)} items at or below reorder threshold.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("inventory","stock","food","items","available","in stock","what do we have")):
+        if inv_rows:
+            inv_list=", ".join(f"{x['name']} ({x['available_quantity']} {x['unit']})" for x in inv_rows[:12])
+            answer=f"We currently track {len(inv_rows)} food/supply items ({len(low)} low stock): {inv_list}."
+        else:
+            answer="There are currently no inventory items recorded in Harborlight."
+        evidence_sources.append({"record_type":"inventory_snapshot","record_id":"inventory-all","summary":f"{len(inv_rows)} items tracked; {len(low)} low stock.","updated_at":d["generated_at"]})
     elif any(k in q for k in ("donation","donor","gift","acknowledg")):
         monetary_total=sum(float(x["amount"] or 0) for x in donations_7d if x["donation_type"]=="Monetary")
-        answer=f"{len(donations_7d)} donations were recorded since {d['period_start']} (${monetary_total:,.2f} monetary total); {len(pending_ack)} have pending acknowledgements."
-        evidence_sources.append({"record_type":"donations","record_id":"donations-7d","summary":f"{len(donations_7d)} gifts since {d['period_start']}; {len(pending_ack)} pending acknowledgement.","updated_at":d["generated_at"]})
-    elif any(k in q for k in ("today","daily","activity","brief")):
+        answer=f"We have {len(donors_all)} registered donor(s) and {len(donations_7d)} donation(s) recorded since {d['period_start']} (${monetary_total:,.2f} monetary total); {len(pending_ack)} have pending acknowledgements."
+        evidence_sources.append({"record_type":"donations","record_id":"donations-7d","summary":f"{len(donations_7d)} gifts since {d['period_start']}; {len(donors_all)} donors.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("household","family","families","client","people served","individuals","served","visit")):
         individuals_today=sum(int(x["household"] or 1) for x in today_fulfilled)
-        answer=f"Today ({today_str}): {len(today_fulfilled)} distributions completed serving {individuals_today} individuals; {d['outstanding']} requests remain open ({d['urgent_open_requests']} urgent); {len(low)} items are at or below low-stock thresholds."
+        answer=f"Harborlight has {len(all_reqs)} recorded household/assistance entries: {d['fulfilled']} fulfilled (serving {total_individuals} total individuals), {d['outstanding']} currently open ({d['urgent_open_requests']} urgent). Today ({today_str}), {len(today_fulfilled)} distribution(s) served {individuals_today} individuals."
+        evidence_sources.append({"record_type":"households_summary","record_id":"households-stats","summary":f"{len(all_reqs)} total records; {d['fulfilled']} fulfilled; {d['outstanding']} open.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("today","daily","activity","brief","summary","status","overview")):
+        individuals_today=sum(int(x["household"] or 1) for x in today_fulfilled)
+        answer=f"Today ({today_str}): {len(today_fulfilled)} distribution(s) completed serving {individuals_today} individuals; {d['outstanding']} requests remain open ({d['urgent_open_requests']} urgent); {len(inv_rows)} inventory items tracked ({len(low)} low stock); {len(shifts)} upcoming volunteer shift(s)."
         evidence_sources.append({"record_type":"daily_activity","record_id":f"daily-{today_str}","summary":f"{len(today_fulfilled)} fulfilled today, {d['outstanding']} open.","updated_at":d["generated_at"]})
     elif any(k in q for k in ("urgent","priority","outstanding","pending","overdue")):
-        answer=f"{d['urgent_open_requests']} urgent requests remain open out of {d['outstanding']} total outstanding requests."
+        answer=f"{d['urgent_open_requests']} urgent request(s) remain open out of {d['outstanding']} total outstanding requests."
         evidence_sources.append({"record_type":"requests_queue","record_id":"open-requests","summary":f"{d['urgent_open_requests']} urgent open; {d['outstanding']} total open.","updated_at":d["generated_at"]})
-    elif any(k in q for k in ("shift","volunteer","staff","schedule")):
-        shifts=query("SELECT s.id,s.shift_date,s.start_time,s.end_time,s.title,s.capacity,(SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status!='Cancelled') AS assigned_count FROM shifts s WHERE s.org_id=? AND s.shift_date>=? ORDER BY s.shift_date,s.start_time LIMIT 12",(org_id,today_str))
+    elif any(k in q for k in ("shift","volunteer","staff","schedule","delivery","deliveries")):
         understaffed=[s for s in shifts if int(s["assigned_count"] or 0)<int(s["capacity"] or 1)]
-        answer=f"{len(shifts)} upcoming shifts are scheduled from {today_str}; {len(understaffed)} still need additional volunteers."
+        shift_preview="; ".join(f"{s['title']} on {s['shift_date']} ({s['start_time']}-{s['end_time']}, {s['assigned_count']}/{s['capacity']} filled)" for s in shifts[:5])
+        answer=f"There are {len(volunteers)} active team/volunteer records and {len(shifts)} upcoming shift(s) ({len(understaffed)} still need volunteers)" + (f": {shift_preview}." if shift_preview else ".")
+        if sj_summary["deliveries_waiting"]>0:
+            answer+=f" Also, {sj_summary['deliveries_waiting']} home delivery task(s) are active or waiting for assignment."
         evidence_sources.append({"record_type":"shifts","record_id":"upcoming-shifts","summary":f"{len(shifts)} upcoming shifts; {len(understaffed)} understaffed.","updated_at":d["generated_at"]})
+    elif any(k in q for k in ("expense","budget","spent","spend","holiday","easter","thanksgiving","christmas")):
+        answer=f"St. Joseph's operational summary: ${sj_summary['expenses_total']:,.2f} in recorded pantry expenses, {sj_summary['holiday_events']} holiday distribution event(s), {sj_summary['deliveries_waiting']} active/waiting deliveries, and {sj_summary['needs_count']} item(s) on the pantry needs list."
+        evidence_sources.append({"record_type":"st_josephs_ops","record_id":"sj-summary","summary":"Live St. Joseph's expenses, holidays, and needs totals.","updated_at":d["generated_at"]})
     else:
         if top_kb and any(k in q for k in ("how do","how to","what is the","procedure","steps")):
             primary=top_kb[0]
             answer=f"From approved guide '{primary['title']}': {primary['body']}"
             evidence_sources.append({"record_type":"knowledge_document","record_id":primary["slug"],"summary":f"Approved Knowledge Center document: {primary['title']}","updated_at":primary["updated_at"]})
         else:
-            answer=f"{d['total_requests']} total requests ({d['outstanding']} outstanding, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent); {d['resources_distributed_7d']} resource units distributed in the last 7 days; {len(low)} low-stock items; {len(donations_7d)} donations in the last 7 days."
+            answer=f"Pantry snapshot: {d['total_requests']} total household records ({d['outstanding']} open, {d['fulfilled']} fulfilled, {d['urgent_open_requests']} urgent), {len(inv_rows)} inventory items ({len(low)} low stock), {d['resources_distributed_7d']} units distributed in the last 7 days, {len(donations_7d)} recent donations, and {len(shifts)} upcoming shifts."
+
     source="live Harborlight database"
     used_fallback=True
     ctx=_aggregate_ai_context(d)
+    ctx["today_date"]=today_str
+    ctx["inventory_items"]=[
+        {
+            "name":x["name"],
+            "category":x["category"],
+            "on_hand":int(x["quantity"]),
+            "reserved":int(x["reserved_quantity"]),
+            "available":int(x["available_quantity"]),
+            "unit":x["unit"],
+            "reorder_at":int(x["reorder_at"] or 0),
+            "location":x["location"],
+            "low_stock":x["available_quantity"]<=int(x["reorder_at"] or 0),
+        }
+        for x in inv_rows[:60]
+    ]
     ctx["low_stock_count"]=len(low)
-    ctx["donations_7d_count"]=len(donations_7d)
-    ctx["approved_knowledge_titles"]=[doc["title"] for doc in top_kb]
+    ctx["households_summary"]={
+        "total_records":len(all_reqs),
+        "open_requests":d["outstanding"],
+        "urgent_open":d["urgent_open_requests"],
+        "fulfilled_total":d["fulfilled"],
+        "individuals_served_total":total_individuals,
+        "fulfilled_today":len(today_fulfilled),
+        "individuals_served_today":sum(int(x["household"] or 1) for x in today_fulfilled),
+    }
+    ctx["donations_summary"]={
+        "donations_7d_count":len(donations_7d),
+        "monetary_total_7d":round(sum(float(x["amount"] or 0) for x in donations_7d if x["donation_type"]=="Monetary"),2),
+        "pending_acknowledgements":len(pending_ack),
+        "registered_donors_count":len(donors_all),
+    }
+    ctx["volunteers_summary"]={
+        "active_people_count":len(volunteers),
+        "upcoming_shifts":[
+            {"title":s["title"],"date":s["shift_date"],"time":f"{s['start_time']}-{s['end_time']}","location":s["location"],"assigned":int(s["assigned_count"] or 0),"capacity":int(s["capacity"] or 1)}
+            for s in shifts[:10]
+        ],
+    }
+    ctx["st_josephs_summary"]=sj_summary
+    ctx["approved_knowledge_docs"]=[{"title":doc["title"],"category":doc["category"],"body":doc["body"][:500]} for doc in top_kb]
+
     if not inj.detected:
-        gem_text,model=_call_gemini("You are Harborlight's nonprofit operations assistant. Answer concisely in 2-4 plain-English sentences using ONLY these live aggregate workspace metrics (do not invent numbers, policies, or beneficiary details):\n"+json.dumps(ctx)+"\n\nStaff question: "+clean_question)
+        gem_text,model=_call_gemini(
+            "You are Harborlight's helpful, plain-English assistant for the St. Joseph's Food Pantry director (an older, non-technical director). "
+            "Answer the user's question clearly, accurately, and directly in plain English (2-5 short sentences or bullet points if comparing multiple items). "
+            "You may perform calculations, comparisons, prioritizations, and planning recommendations using ONLY the live operational data below. "
+            "Never invent numbers, policies, or beneficiary names that are not in the data.\n\n"
+            "LIVE PANTRY DATA:\n"+json.dumps(ctx)+"\n\n"
+            "USER QUESTION: "+clean_question
+        )
         if gem_text:
             answer=gem_text
-            source=f"Google Gemini ({model}) + live Harborlight aggregates"
+            source=f"Google Gemini ({model}) + live Harborlight data"
             used_fallback=False
     return {
         "answer":answer,

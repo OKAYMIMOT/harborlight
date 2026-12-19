@@ -284,7 +284,7 @@ def test_pr22_st_josephs_browser_ui_wiring():
     r_js = client.get("/static/st_josephs_ui.js")
     assert r_js.status_code == 200
     for marker in (
-        "st-josephs-ops-btn",
+        "openStJosephsHub",
         "sj-action-grid",
         "sj-table-wrap",
         "/households",

@@ -281,9 +281,6 @@
     main.parentNode.insertBefore(bar, main);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initPilotBar);
-  } else {
-    initPilotBar();
-  }
+  // Pilot Quick Actions bar removed from top of workspace to keep the UI clean and uncluttered.
+  window.__hlInitPilotBar = initPilotBar;
 })();

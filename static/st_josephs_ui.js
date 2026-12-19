@@ -528,23 +528,5 @@
     }
   }
 
-  function mountLauncherButton() {
-    const topbarRight = document.querySelector(".topbar-right");
-    if (!topbarRight || document.getElementById("st-josephs-ops-btn")) return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = "st-josephs-ops-btn";
-    btn.className = "secondary topbar-action-btn";
-    btn.textContent = "St. Joseph's Ops";
-    btn.setAttribute("aria-haspopup", "dialog");
-    btn.addEventListener("click", openStJosephsHub);
-    topbarRight.insertBefore(btn, topbarRight.firstChild);
-  }
-
   window.HarborlightStJosephsUI = { openStJosephsHub };
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", mountLauncherButton);
-  } else {
-    mountLauncherButton();
-  }
 })();

@@ -532,7 +532,26 @@ const briefingHtml=summary?.daily_briefing?'<section class="briefing-card" aria-
 
 const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><span class="muted">Reporting period: Today ('+esc(today)+')</span></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
-const quickActionsHtml='<section class="panel"><div class="panel-head"><h2>Quick Actions</h2><button type="button" class="secondary" id="home-launcher-btn">What would you like to do?</button></div><div class="quick-actions-grid"><button type="button" class="quick-action-btn" id="qa-add-household">Add Household</button><a class="btn quick-action-btn" href="#distribution">Record Distribution</a><button type="button" class="quick-action-btn secondary" id="qa-receive-donation">Receive Donation</button><button type="button" class="quick-action-btn secondary" id="qa-ask-assistant">Ask Pantry Assistant</button></div></section>';
+const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="What would you like to do?">'+
+'<div class="panel-head"><h2>What would you like to do?</h2><span class="muted">Type a question or tell Harborlight what to update in plain English</span></div>'+
+'<div id="home-chat-log" style="display:flex;flex-direction:column;gap:12px;margin-bottom:14px" aria-live="polite">'+
+'<div class="ui-state state-success" style="margin:0"><strong>Ready to help.</strong> Ask anything about your pantry (stock, low items, households, shifts, donations) or type an update like <em>"Received 24 cans of beans from Big Bear Market"</em> or <em>"Add household Maria Garcia, family of 4"</em>.</div>'+
+'</div>'+
+'<form id="home-chat-form" style="display:flex;flex-direction:column;gap:12px">'+
+'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch">'+
+'<input id="home-chat-input" type="text" placeholder="Ask a question or describe an update in plain English…" autocomplete="off" style="flex:1;min-width:240px;min-height:48px;font-size:15.5px;padding:10px 16px" required>'+
+'<button type="submit" id="home-chat-send" style="min-height:48px;padding:0 22px;font-size:15px">Send</button>'+
+'<button type="button" id="home-chat-voice" class="secondary" style="min-height:48px;padding:0 16px">Voice</button>'+
+'</div>'+
+'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">'+
+'<span class="muted" style="font-size:13px">Try:</span>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="What items are low in stock?" style="min-height:34px;padding:4px 12px;font-size:13px">What items are low in stock?</button>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="Received 20 cans of soup from Big Bear Market" style="min-height:34px;padding:4px 12px;font-size:13px">Received 20 cans of soup</button>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="Add household Maria Garcia, family of 4, needs food box" style="min-height:34px;padding:4px 12px;font-size:13px">Add household Maria Garcia</button>'+
+'</div>'+
+'<div id="home-chat-voice-status" class="muted" style="font-size:13px" aria-live="polite"></div>'+
+'</form>'+
+'</section>';
 
 const attentionBody=attnItems.length
 ?'<ul class="attention-list">'+attnItems.join("")+'</ul>'
@@ -541,11 +560,77 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-content.innerHTML=welcomeHtml+briefingHtml+activityHtml+quickActionsHtml+attentionHtml+scheduleHtml;
-$("#qa-add-household").onclick=openIntakeForm;
-$("#qa-receive-donation").onclick=()=>openReceiveDonationModal(i,donors);
-$("#qa-ask-assistant").onclick=()=>openAssistantModal("ask");
-$("#home-launcher-btn").onclick=openActionLauncher;
+content.innerHTML=welcomeHtml+homeChatHtml+briefingHtml+activityHtml+attentionHtml+scheduleHtml;
+
+const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
+attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));
+content.querySelectorAll(".home-chat-chip").forEach(ch=>ch.onclick=()=>{chatInput.value=ch.dataset.prompt;chatForm.requestSubmit()});
+
+async function runHomeChatEdit(text){
+const box=document.createElement("div");
+box.className="ui-state state-loading";
+box.textContent="Preparing your update preview…";
+chatLog.appendChild(box);
+try{
+const draft=await api("/assistant/nl-draft",{method:"POST",body:JSON.stringify({instruction:text,source:"text"})});
+const warnHtml=(draft.warnings||[]).length?'<div style="margin:8px 0;color:#92400e"><strong>Note:</strong> '+draft.warnings.map(w=>esc(w)).join(" · ")+'</div>':"";
+box.className="nl-preview-box";
+box.innerHTML='<div style="font-weight:700;margin-bottom:6px;color:#153c32">Ready to save: '+esc(draft.summary)+'</div>'+warnHtml+
+'<div class="actions" style="margin-top:10px"><button type="button" class="home-nl-confirm">Confirm &amp; Save</button><button type="button" class="secondary home-nl-cancel">Cancel</button></div>'+
+'<div class="muted home-nl-state" style="margin-top:6px;font-size:13px"></div>';
+const idemKey=makeIdempotencyKey("homechat");
+box.querySelector(".home-nl-confirm").onclick=async ev=>{
+const b=ev.currentTarget,st=box.querySelector(".home-nl-state");
+b.disabled=true;st.textContent="Saving to Harborlight…";
+try{
+await api("/assistant/nl-confirm",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({draft_token:draft.draft_token,confirmed:true,idempotency_key:idemKey})});
+box.className="ui-state state-success";
+box.innerHTML='<strong>Saved!</strong> '+esc(draft.summary);
+toast("Update saved");
+setTimeout(()=>render(),900);
+}catch(err){b.disabled=false;st.textContent="Could not save: "+err.message;toast(err.message)}
+};
+box.querySelector(".home-nl-cancel").onclick=async()=>{
+await api("/assistant/nl-cancel",{method:"POST",body:JSON.stringify({draft_token:draft.draft_token})}).catch(()=>{});
+box.className="ui-state state-empty";
+box.textContent="Cancelled — no changes were made.";
+};
+}catch(err){
+box.className="ui-state state-error";
+box.textContent=err.message;
+}
+}
+
+chatForm.onsubmit=async e=>{
+e.preventDefault();
+const text=chatInput.value.trim();
+if(!text)return;
+chatInput.value="";
+const userMsg=document.createElement("div");
+userMsg.style.cssText="align-self:flex-end;background:#e8f1ee;color:#132522;padding:10px 14px;border-radius:12px;max-width:85%;font-weight:500";
+userMsg.textContent=text;
+chatLog.appendChild(userMsg);
+
+const isAction=/^(add|create|record|received|receive|donated|donate|log|register|new household|restock|update|put|enter)\b/i.test(text)&&!text.endsWith("?");
+if(isAction){
+await runHomeChatEdit(text);
+return;
+}
+const replyBox=document.createElement("div");
+replyBox.className="ui-state state-loading";
+replyBox.textContent="Checking live pantry records…";
+chatLog.appendChild(replyBox);
+try{
+const res=await api("/assistant",{method:"POST",body:JSON.stringify({question:text})});
+replyBox.className="ui-state state-success";
+replyBox.innerHTML='<div style="white-space:pre-wrap;line-height:1.5">'+esc(res.answer)+'</div>'+
+'<div class="muted" style="font-size:12.5px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>Source: '+esc(res.source)+'</span><button type="button" class="secondary home-try-edit" style="min-height:30px;padding:2px 10px;font-size:12px">Make this an update instead</button></div>';
+replyBox.querySelector(".home-try-edit").onclick=()=>runHomeChatEdit(text);
+}catch(err){
+replyBox.className="ui-state state-error";
+replyBox.textContent="Could not answer right now: "+err.message;
+}
+};
 content.querySelectorAll("[data-attn-snooze]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnSnooze)+"/dismiss",{method:"POST",body:JSON.stringify({action:"snoozed",snooze_hours:24,reason:"Snoozed from Home"})});toast("Snoozed for 24 hours");render()}catch(err){toast(err.message)}});
 content.querySelectorAll("[data-attn-dismiss]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnDismiss)+"/dismiss",{method:"POST",body:JSON.stringify({action:"dismissed",reason:"Dismissed from Home"})});toast("Item dismissed (history preserved)");render()}catch(err){toast(err.message)}});
 const showDis=$("#show-dismissed-attn");
@@ -792,7 +877,76 @@ content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener
 content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
 }catch(e){content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
-window.adjust=async id=>openForm("Adjust Stock",field("delta","Quantity change (+ add, − remove)","number")+field("reason","Reason (e.g., Restock, Spoilage, Count correction)")+field("note","Note","text",true,false),d=>api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({...d,delta:+d.delta})}));
+window.adjust=async id=>{
+openModal("Adjust Stock",'<p class="muted" style="padding:14px 0">Loading item…</p>');
+try{
+const inv=await api("/inventory",{noCache:true});
+const item=inv.find(x=>Number(x.id)===Number(id));
+if(!item)throw Error("Inventory item not found.");
+const curQty=Number(item.quantity||0);
+const unit=item.unit||"units";
+let mode="add";
+openModal("Adjust Stock — "+item.name,
+'<div style="background:#f3f7f5;border:1px solid #d5e2dc;border-radius:12px;padding:14px 16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+'<div><div class="muted" style="font-size:13px">Currently on hand</div><strong style="font-size:1.35rem;color:#153c32">'+curQty+' '+esc(unit)+'</strong></div>'+
+'<div style="text-align:right"><div class="muted" style="font-size:13px">After this change</div><strong id="adj-preview" style="font-size:1.35rem;color:#153c32">'+(curQty+1)+' '+esc(unit)+'</strong></div>'+
+'</div>'+
+'<form id="easy-adjust-form" class="fields">'+
+'<div class="wide" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+'<button type="button" id="adj-mode-add" style="min-height:48px;font-size:15.5px">+ Add Stock</button>'+
+'<button type="button" id="adj-mode-remove" class="secondary" style="min-height:48px;font-size:15.5px">− Remove Stock</button>'+
+'</div>'+
+'<div class="wide"><label>How many '+esc(unit)+'?</label>'+
+'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">'+
+'<button type="button" class="secondary adj-quick" data-amt="1" style="min-height:44px;min-width:56px">1</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="5" style="min-height:44px;min-width:56px">5</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="10" style="min-height:44px;min-width:56px">10</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="25" style="min-height:44px;min-width:56px">25</button>'+
+'<input id="adj-amount" name="amount" type="number" min="1" max="100000" value="1" required style="max-width:130px;min-height:44px;font-size:16px;font-weight:700;text-align:center">'+
+'</div></div>'+
+'<label class="wide">Reason<select id="adj-reason" name="reason" required>'+
+'<option value="Restock">Restock / Delivery received</option>'+
+'<option value="Donation received">Donation received</option>'+
+'<option value="Distributed">Distributed / Used</option>'+
+'<option value="Spoilage or expired">Spoilage / Expired</option>'+
+'<option value="Count correction">Shelf count correction</option>'+
+'</select></label>'+
+'<label class="wide">Note (optional)<input name="note" type="text" placeholder="Optional short note…"></label>'+
+'<div class="wide"><p id="adj-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
+'<div class="wide actions"><button type="submit" id="adj-submit-btn" style="min-height:48px;padding:0 24px;font-size:15.5px">Save Stock Update</button><button type="button" class="secondary" id="adj-cancel-btn" style="min-height:48px">Cancel</button></div>'+
+'</form>',()=>{
+const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),addBtn=$("#adj-mode-add"),remBtn=$("#adj-mode-remove");
+function updatePreview(){
+const n=Math.max(1,parseInt(amtEl.value,10)||1);
+const next=mode==="add"?curQty+n:Math.max(0,curQty-n);
+prevEl.textContent=next+" "+unit;
+prevEl.style.color=mode==="add"?"#153c32":"#b91c1c";
+}
+addBtn.onclick=()=>{mode="add";addBtn.className="";remBtn.className="secondary";reasonEl.value="Restock";updatePreview()};
+remBtn.onclick=()=>{mode="remove";remBtn.className="danger";addBtn.className="secondary";reasonEl.value="Distributed";updatePreview()};
+amtEl.oninput=updatePreview;
+$("#modal-content").querySelectorAll(".adj-quick").forEach(b=>b.onclick=()=>{amtEl.value=b.dataset.amt;updatePreview()});
+$("#adj-cancel-btn").onclick=closeModal;
+$("#easy-adjust-form").onsubmit=async e=>{
+e.preventDefault();
+const d=Object.fromEntries(new FormData(e.target));
+const n=Math.max(1,parseInt(d.amount,10)||1);
+const delta=mode==="add"?n:-n;
+const st=$("#adj-state"),sub=$("#adj-submit-btn");
+sub.disabled=true;st.textContent="Saving stock update…";
+try{
+await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
+closeModal();
+toast((mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
+render();
+}catch(err){st.textContent="Could not save: "+err.message;sub.disabled=false;toast(err.message)}
+};
+updatePreview();
+});
+}catch(err){
+openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
+}
+};
 function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}
 function initMobileMenu(){
 const menuButton=document.getElementById("mobile-menu");
