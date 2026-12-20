@@ -1053,7 +1053,7 @@ lowToggleBtn.setAttribute("aria-pressed",next?"true":"false");
 lowToggleBtn.textContent=next?"Showing Low Stock Only ("+lowCount+") — Show All":"Show Low Stock Only ("+lowCount+")";
 content.querySelectorAll("[data-inv-low]").forEach(el=>{el.style.display=!next||el.dataset.invLow==="1"?"":"none"});
 };
-$("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));
+$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}))}};
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
@@ -1246,7 +1246,7 @@ render();
 }catch(err){toast(err.message)}
 });
 
-const openAddVol=()=>openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}));
+const openAddVol=()=>{if(window.HarborlightSmart?.openSmartAddVolunteerFlow){window.HarborlightSmart.openSmartAddVolunteerFlow()}else{openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}))}};
 if($("#add"))$("#add").onclick=openAddVol;
 if($("#add-vol-dir"))$("#add-vol-dir").onclick=openAddVol;
 if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();

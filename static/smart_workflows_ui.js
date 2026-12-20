@@ -142,37 +142,7 @@
     settings: "Manage Smart Suggestions kill switches and volunteer roles here. Any smart suggestion rule can be paused or put in shadow mode at any time.",
   };
 
-  function openHelpModal(customText, screenName) {
-    const viewKey = screenName || (location.hash || "#home").replace("#", "") || "home";
-    const helpCopy = customText || SCREEN_HELP[viewKey] || SCREEN_HELP.home;
-    assistFetch("/telemetry", {
-      method: "POST",
-      body: JSON.stringify({
-        flow_name: viewKey,
-        taps: 1,
-        duration_ms: 0,
-        completed: false,
-        practiced: false,
-        help_used: true,
-        screen_name: viewKey,
-      }),
-    }).catch(() => {});
-
-    const modal = document.getElementById("modal");
-    const body = document.getElementById("modal-content");
-    if (!modal || !body) return;
-    body.innerHTML = `
-      <h2 id="modal-title" style="margin-top:0">Help — What to do next</h2>
-      <p style="font-size:18px;line-height:1.6;margin:12px 0 18px">${esc(helpCopy)}</p>
-      <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
-        <button type="button" id="sm-help-speak">Read it to me</button>
-        <button type="button" class="secondary" id="sm-help-close">Got it</button>
-      </div>
-    `;
-    if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
-    document.getElementById("sm-help-speak")?.addEventListener("click", () => speakText(helpCopy));
-    document.getElementById("sm-help-close")?.addEventListener("click", () => modal.close());
-  }
+  // Help modal removed — 2-step flows keep every task self-explanatory.
 
   // -------------------------------------------------------------------------
   // SM-01: Shared Flow Runner (One Question Per Screen + Tap & Time Counter)
@@ -211,10 +181,6 @@
         <div class="sm-flow" data-flow="${esc(this.flowName)}">
           <div class="sm-flow-header">
             <span class="sm-step-pill">Step ${stepNum} of ${totalSteps}</span>
-            <div class="sm-flow-tools">
-              <button type="button" class="secondary sm-mini-btn" id="sm-flow-speak" title="Read this screen aloud">Read it to me</button>
-              <button type="button" class="secondary sm-mini-btn" id="sm-flow-help">Help me</button>
-            </div>
           </div>
           <h2 id="modal-title" class="sm-flow-question">${esc(step.question)}</h2>
           <div id="sm-flow-body"></div>
@@ -236,16 +202,6 @@
       document.getElementById("sm-flow-home")?.addEventListener("click", () => {
         modal.close();
         location.hash = "#home";
-      });
-      document.getElementById("sm-flow-help")?.addEventListener("click", () => {
-        this.helpUsed = true;
-        const tip = step.helpText || SCREEN_HELP.home;
-        showNotice(tip);
-        speakText(tip);
-      });
-      document.getElementById("sm-flow-speak")?.addEventListener("click", () => {
-        const text = `${step.question}. ${step.helpText || ""}`;
-        speakText(text);
       });
 
       const bodySlot = document.getElementById("sm-flow-body");
@@ -842,6 +798,137 @@
   // Topbar Help Layer Wiring & Global Exports
   // -------------------------------------------------------------------------
 
+  // -------------------------------------------------------------------------
+  // Additional 2-Step Guided Flows (Inventory Item, Volunteer, Contact)
+  // -------------------------------------------------------------------------
+
+  function openSmartAddItemFlow() {
+    const runner = new FlowRunner({
+      flowName: "add_inventory_item",
+      title: "Add Food Item",
+      initialState: { name: "", category: "Canned Goods", quantity: 10, unit: "units", reorder_at: 5, location: "Main Pantry" },
+      steps: [
+        {
+          question: "What food item are you adding?",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label class="wide">Food item name<input id="sm-ai-name" type="text" value="${esc(flow.state.name)}" placeholder="Example: Canned Soup" style="font-size:18px;min-height:52px" required></label>
+                <label class="wide">Category<select id="sm-ai-cat"><option>Canned Goods</option><option>Dry Goods</option><option>Produce</option><option>Dairy</option><option>Frozen</option><option>Bakery</option><option>General</option></select></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-ai-next">Next &rsaquo;</button>`;
+            const inp = document.getElementById("sm-ai-name");
+            inp?.focus();
+            document.getElementById("sm-ai-next")?.addEventListener("click", () => {
+              const v = (inp?.value || "").trim();
+              if (!v) { showNotice("Please enter the food item name."); return; }
+              flow.state.name = v;
+              flow.state.category = document.getElementById("sm-ai-cat")?.value || "General";
+              flow.next();
+            });
+          },
+        },
+        {
+          question: "How much & where does it go?",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label>Quantity<input id="sm-ai-qty" type="number" min="0" value="${flow.state.quantity}" style="font-size:18px;min-height:52px"></label>
+                <label>Unit<input id="sm-ai-unit" type="text" value="${esc(flow.state.unit)}" placeholder="cans, boxes, lbs"></label>
+                <label>Low-stock alert<input id="sm-ai-reord" type="number" min="0" value="${flow.state.reorder_at}"></label>
+                <label>Storage location<input id="sm-ai-loc" type="text" value="${esc(flow.state.location)}" placeholder="Shelf A1, Fridge"></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-ai-save">Save Item</button>`;
+            document.getElementById("sm-ai-save")?.addEventListener("click", async () => {
+              flow.countTap();
+              const qty = Number(document.getElementById("sm-ai-qty")?.value || 0);
+              const unit = (document.getElementById("sm-ai-unit")?.value || "units").trim();
+              const reorder = Number(document.getElementById("sm-ai-reord")?.value || 5);
+              const loc = (document.getElementById("sm-ai-loc")?.value || "Main Pantry").trim();
+              try {
+                await assistFetch("/api/inventory", {
+                  method: "POST",
+                  body: JSON.stringify({ name: flow.state.name, category: flow.state.category, quantity: qty, unit, reorder_at: reorder, location: loc }),
+                });
+                flow.finish(`Added <strong>${qty} ${esc(unit)}</strong> of <strong>${esc(flow.state.name)}</strong> (${esc(loc)}).`, null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
+  function openSmartAddVolunteerFlow() {
+    const runner = new FlowRunner({
+      flowName: "add_volunteer",
+      title: "Add Volunteer",
+      initialState: { name: "", role: "Food Distribution Volunteer", phone: "", email: "", availability: "" },
+      steps: [
+        {
+          question: "Who is the volunteer?",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label class="wide">Full name<input id="sm-av-name" type="text" value="${esc(flow.state.name)}" placeholder="Example: Elena Ramirez" style="font-size:18px;min-height:52px" required></label>
+                <label class="wide">Primary Role<select id="sm-av-role">
+                  <option value="Food Distribution Volunteer">Food Distribution Volunteer</option>
+                  <option value="Delivery Driver">Delivery Driver</option>
+                  <option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option>
+                  <option value="Intake Volunteer">Intake Volunteer</option>
+                </select></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-av-next">Next &rsaquo;</button>`;
+            const inp = document.getElementById("sm-av-name");
+            inp?.focus();
+            document.getElementById("sm-av-next")?.addEventListener("click", () => {
+              const v = (inp?.value || "").trim();
+              if (!v) { showNotice("Please enter the volunteer's name."); return; }
+              flow.state.name = v;
+              flow.state.role = document.getElementById("sm-av-role")?.value || "Food Distribution Volunteer";
+              flow.next();
+            });
+          },
+        },
+        {
+          question: "Contact & when they can help",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label>Phone (optional)<input id="sm-av-phone" type="tel" value="${esc(flow.state.phone)}" placeholder="909-555-0100"></label>
+                <label>Email (optional)<input id="sm-av-email" type="email" value="${esc(flow.state.email)}" placeholder="name@example.org"></label>
+                <label class="wide">Availability (optional)<input id="sm-av-avail" type="text" value="${esc(flow.state.availability)}" placeholder="Example: Tue/Thu mornings"></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-av-save">Save Volunteer</button>`;
+            document.getElementById("sm-av-save")?.addEventListener("click", async () => {
+              flow.countTap();
+              const phone = (document.getElementById("sm-av-phone")?.value || "").trim();
+              const email = (document.getElementById("sm-av-email")?.value || "").trim();
+              const availability = (document.getElementById("sm-av-avail")?.value || "").trim();
+              try {
+                await assistFetch("/api/people", {
+                  method: "POST",
+                  body: JSON.stringify({ name: flow.state.name, role: flow.state.role, phone, email, availability, skills: flow.state.role }),
+                });
+                flow.finish(`Added volunteer <strong>${esc(flow.state.name)}</strong> (${esc(flow.state.role)}).`, null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
   function installHelpLayerControls() {
     document.getElementById("sm-practice-banner")?.remove();
     document.getElementById("sm-topbar-help")?.remove();
@@ -857,11 +944,11 @@
     openSmartIntakeFlow,
     openSmartNewNeighborFlow,
     openSmartDonationFlow,
+    openSmartAddItemFlow,
+    openSmartAddVolunteerFlow,
     openUseFirstModal,
     openSmartReportFlow,
     openSmartQualityModal,
-    openHelpModal,
-    speakText,
     showUndoBar,
   };
 })();

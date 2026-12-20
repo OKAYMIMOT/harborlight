@@ -231,9 +231,11 @@ def test_sm07_sm08_sm09_sm10_sm12_sm13_and_ui_assets():
     assert "smart_workflows_ui.js" in index_html
     assert "pilot_ui.js" not in index_html
     js = Path("static/smart_workflows_ui.js").read_text(encoding="utf-8")
-    for token in ("FlowRunner", "Help me", "Read it to me", "sm-undo-bar"):
+    for token in ("FlowRunner", "sm-undo-bar", "openSmartAddItemFlow", "openSmartAddVolunteerFlow"):
         assert token in js
     assert "Practice Mode" not in js
+    assert "Help me" not in js
+    assert "Read it to me" not in js
 
 
 def test_no_pilot_buttons_and_simple_edits_for_households_volunteers_users():
