@@ -2012,3 +2012,204 @@ body.elderly-large-text textarea {
     break-inside: avoid;
   }
 }
+
+
+/* ==========================================================================
+   Smart Workflows: Flow Runner, Practice Mode, 10s Undo & Help Layer (SM-01..SM-13)
+   ========================================================================== */
+.sm-practice-banner {
+  position: sticky;
+  top: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: #065f46;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sm-practice-exit {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 14px;
+  background: #ffffff;
+  color: #065f46;
+  border-color: #ffffff;
+}
+
+.sm-topbar-btn {
+  min-height: 40px;
+  padding: 7px 14px;
+  font-size: 14.5px;
+}
+
+.sm-flow-practice-pill {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1.5px solid #34d399;
+  font-size: 13.5px;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+
+.sm-flow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.sm-step-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--pine-soft);
+  color: var(--pine);
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.sm-flow-tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sm-mini-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+}
+
+.sm-flow-question {
+  margin: 4px 0 14px;
+  font-size: 22px;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.sm-flow-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.sm-section-label {
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+  margin: 8px 0 4px;
+}
+
+.sm-choice-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.sm-choice-card:hover {
+  background: var(--pine-soft);
+  border-color: var(--pine);
+}
+
+.sm-choice-cta {
+  font-weight: 800;
+  color: var(--pine);
+  white-space: nowrap;
+}
+
+.sm-suggestion-reason {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--pine-soft);
+  color: var(--pine);
+  font-size: 14.5px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.sm-callout {
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 14.5px;
+  margin-bottom: 10px;
+  border: 1.5px solid var(--border);
+}
+
+.sm-callout--info {
+  background: #f0f9ff;
+  border-color: #7dd3fc;
+  color: #0c4a6e;
+}
+
+.sm-callout--warn {
+  background: var(--warning-bg);
+  border-color: #f59e0b;
+  color: var(--warning);
+}
+
+.sm-callout--danger {
+  background: var(--danger-bg);
+  border-color: #ef4444;
+  color: var(--danger);
+}
+
+.sm-chip-btn {
+  min-height: 40px;
+  padding: 6px 14px;
+  font-size: 14.5px;
+}
+
+.sm-undo-bar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: #11221d;
+  color: #ffffff;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.sm-undo-btn {
+  min-height: 38px;
+  padding: 6px 14px;
+  background: #ffffff;
+  color: #11221d;
+  border-color: #ffffff;
+  font-size: 14.5px;
+}

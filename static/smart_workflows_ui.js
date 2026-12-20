@@ -1,0 +1,969 @@
+/* Harborlight Smart Workflows — Shared Flow Runner, Help Layer & Guided 3-4 Tap Tasks
+ * Implements SM-00 (Tap/Time Instrumentation), SM-01 (Flow Runner + 10s Undo + Practice Mode),
+ * SM-02 (Assist Engine UI + Kill Switches), SM-03..SM-10, SM-11 (Help Layer), SM-12, SM-13.
+ */
+(function () {
+  "use strict";
+
+  const ASSIST_CACHE_KEY = "hl_assist_cache_v1";
+  let practiceMode = false;
+  try {
+    practiceMode = localStorage.getItem("hl_practice_mode") === "1";
+  } catch (_) {}
+
+  // -------------------------------------------------------------------------
+  // Helpers: API, Offline Cache, Escaping, Speech (Device Voice Only)
+  // -------------------------------------------------------------------------
+
+  function esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
+  }
+
+  async function assistFetch(path, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && typeof window.__hlGetCsrfToken === "function") {
+      const tok = window.__hlGetCsrfToken();
+      if (tok && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = tok;
+    }
+    const url = path.startsWith("/api/") ? path : `/api/assist${path}`;
+    try {
+      const res = await fetch(url, Object.assign({ credentials: "same-origin" }, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "Something did not go through. Please try again or tap Back.");
+      }
+      if (method === "GET") {
+        try {
+          const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
+          cache[url] = { ts: Date.now(), data };
+          localStorage.setItem(ASSIST_CACHE_KEY, JSON.stringify(cache));
+        } catch (_) {}
+      }
+      return data;
+    } catch (err) {
+      if (method === "GET") {
+        try {
+          const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
+          if (cache[url] && cache[url].data) {
+            return Object.assign({ _from_offline_cache: true }, cache[url].data);
+          }
+        } catch (_) {}
+      }
+      throw err;
+    }
+  }
+
+  function speakText(text) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      showNotice("Read aloud is not supported on this device browser.");
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(String(text || "").trim());
+      utter.rate = 0.92;
+      window.speechSynthesis.speak(utter);
+    } catch (_) {
+      showNotice("Could not start voice reading. Try again.");
+    }
+  }
+
+  function showNotice(msg) {
+    const el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "toast show";
+    clearTimeout(el._smTimer);
+    el._smTimer = setTimeout(() => { el.className = ""; }, 3500);
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-01: 10-Second Undo Bar
+  // -------------------------------------------------------------------------
+
+  function showUndoBar(message, undoToken, onUndone) {
+    document.getElementById("sm-undo-bar")?.remove();
+    const bar = document.createElement("div");
+    bar.id = "sm-undo-bar";
+    bar.className = "sm-undo-bar";
+    bar.setAttribute("role", "status");
+    bar.setAttribute("aria-live", "polite");
+    let remaining = 10;
+    bar.innerHTML = `
+      <span class="sm-undo-msg">${esc(message)}</span>
+      <button type="button" class="sm-undo-btn" id="sm-undo-action">Undo (<span id="sm-undo-sec">10</span>s)</button>
+    `;
+    document.body.appendChild(bar);
+
+    const timer = setInterval(() => {
+      remaining -= 1;
+      const secEl = document.getElementById("sm-undo-sec");
+      if (secEl) secEl.textContent = String(Math.max(0, remaining));
+      if (remaining <= 0) {
+        clearInterval(timer);
+        bar.remove();
+      }
+    }, 1000);
+
+    document.getElementById("sm-undo-action")?.addEventListener("click", async () => {
+      clearInterval(timer);
+      if (practiceMode || !undoToken) {
+        bar.remove();
+        showNotice("Practice action undone.");
+        if (typeof onUndone === "function") onUndone();
+        return;
+      }
+      try {
+        await assistFetch(`/undo/${encodeURIComponent(undoToken)}`, { method: "POST", body: "{}" });
+        bar.remove();
+        showNotice("Undone — nothing was changed.");
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
+        if (typeof onUndone === "function") onUndone();
+      } catch (_) {
+        bar.remove();
+        showNotice("Could not undo automatically. Open the list to edit or remove.");
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-11: Practice Mode Banner & Context-Aware Help Layer
+  // -------------------------------------------------------------------------
+
+  const SCREEN_HELP = {
+    home: "Tap the big green button for the task you want to do, such as New visit or Receive donation. You can turn on Practice Mode anytime to try steps safely without saving real records.",
+    households: "Type a neighbor's name or the last 4 digits of their phone number to check them in. If it is their first visit, tap Add Household and enter their name, ZIP code, and household size.",
+    inventory: "Check Today's Pull List at the top to see which food should go out first. Tap Receive Donation to log new items or Write Off for expired items.",
+    distribution: "Review the weekday bag forecast and build bags at the bag station. Record pickups or neighbor helper visits with one tap.",
+    volunteers: "See home deliveries waiting for a driver and today's volunteer schedule. Drivers only see their own delivery stops.",
+    reports: "Tap Make this month's report to check for any missing ZIP codes and download your partner food bank report. You can also snap a photo of any receipt here.",
+    contacts: "Search for a donor, supplier, or partner pantry, then tap Call, Text, or Email. Harborlight prepares a draft message for you to review before sending.",
+    settings: "Manage Larger Text, Smart Suggestions kill switches, and volunteer roles here. Any smart suggestion rule can be paused or put in shadow mode at any time.",
+  };
+
+  function applyPracticeBanner() {
+    let banner = document.getElementById("sm-practice-banner");
+    if (practiceMode) {
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "sm-practice-banner";
+        banner.className = "sm-practice-banner";
+        banner.setAttribute("role", "status");
+        banner.innerHTML = `
+          <span><strong>PRACTICE MODE</strong> — Using fictional data. Nothing real is saved.</span>
+          <button type="button" class="sm-practice-exit" id="sm-exit-practice">Exit Practice Mode</button>
+        `;
+        document.body.prepend(banner);
+        document.getElementById("sm-exit-practice")?.addEventListener("click", () => togglePracticeMode(false));
+      }
+    } else if (banner) {
+      banner.remove();
+    }
+    document.querySelectorAll("[data-practice-toggle]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", practiceMode ? "true" : "false");
+      btn.textContent = practiceMode ? "Practice: ON" : "Practice Mode";
+    });
+  }
+
+  function togglePracticeMode(forceState) {
+    practiceMode = typeof forceState === "boolean" ? forceState : !practiceMode;
+    try {
+      localStorage.setItem("hl_practice_mode", practiceMode ? "1" : "0");
+    } catch (_) {}
+    applyPracticeBanner();
+    showNotice(practiceMode ? "Practice Mode ON — try any task safely." : "Practice Mode OFF — back to live pantry records.");
+  }
+
+  function openHelpModal(customText, screenName) {
+    const viewKey = screenName || (location.hash || "#home").replace("#", "") || "home";
+    const helpCopy = customText || SCREEN_HELP[viewKey] || SCREEN_HELP.home;
+    assistFetch("/telemetry", {
+      method: "POST",
+      body: JSON.stringify({
+        flow_name: viewKey,
+        taps: 1,
+        duration_ms: 0,
+        completed: false,
+        practiced: practiceMode,
+        help_used: true,
+        screen_name: viewKey,
+      }),
+    }).catch(() => {});
+
+    const modal = document.getElementById("modal");
+    const body = document.getElementById("modal-content");
+    if (!modal || !body) return;
+    body.innerHTML = `
+      <h2 id="modal-title" style="margin-top:0">Help — What to do next</h2>
+      <p style="font-size:18px;line-height:1.6;margin:12px 0 18px">${esc(helpCopy)}</p>
+      <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+        <button type="button" id="sm-help-speak">Read it to me</button>
+        <button type="button" class="secondary" id="sm-help-practice">${practiceMode ? "Turn off Practice Mode" : "Try in Practice Mode"}</button>
+        <button type="button" class="secondary" id="sm-help-close">Got it</button>
+      </div>
+    `;
+    if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
+    document.getElementById("sm-help-speak")?.addEventListener("click", () => speakText(helpCopy));
+    document.getElementById("sm-help-practice")?.addEventListener("click", () => {
+      togglePracticeMode();
+      modal.close();
+    });
+    document.getElementById("sm-help-close")?.addEventListener("click", () => modal.close());
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-01: Shared Flow Runner (One Question Per Screen + Tap & Time Counter)
+  // -------------------------------------------------------------------------
+
+  class FlowRunner {
+    constructor(config) {
+      this.flowName = config.flowName;
+      this.title = config.title;
+      this.steps = config.steps || [];
+      this.state = Object.assign({}, config.initialState || {});
+      this.stepIndex = 0;
+      this.taps = 1; // Opening the flow counts as tap 1
+      this.startedAt = Date.now();
+      this.helpUsed = false;
+    }
+
+    start() {
+      this.renderStep();
+    }
+
+    countTap() {
+      this.taps += 1;
+    }
+
+    renderStep() {
+      const step = this.steps[this.stepIndex];
+      const modal = document.getElementById("modal");
+      const body = document.getElementById("modal-content");
+      if (!modal || !body || !step) return;
+
+      const totalSteps = this.steps.length;
+      const stepNum = this.stepIndex + 1;
+      const practiceBadge = practiceMode
+        ? `<div class="sm-flow-practice-pill">PRACTICE MODE — Fictional data only</div>`
+        : "";
+
+      body.innerHTML = `
+        <div class="sm-flow" data-flow="${esc(this.flowName)}">
+          ${practiceBadge}
+          <div class="sm-flow-header">
+            <span class="sm-step-pill">Step ${stepNum} of ${totalSteps}</span>
+            <div class="sm-flow-tools">
+              <button type="button" class="secondary sm-mini-btn" id="sm-flow-speak" title="Read this screen aloud">Read it to me</button>
+              <button type="button" class="secondary sm-mini-btn" id="sm-flow-help">Help me</button>
+            </div>
+          </div>
+          <h2 id="modal-title" class="sm-flow-question">${esc(step.question)}</h2>
+          <div id="sm-flow-body"></div>
+          <div class="sm-flow-footer">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${this.stepIndex > 0 ? `<button type="button" class="secondary" id="sm-flow-back">&larr; Back</button>` : ""}
+              <button type="button" class="secondary" id="sm-flow-home">Home</button>
+            </div>
+            <div id="sm-flow-primary-slot"></div>
+          </div>
+        </div>
+      `;
+      if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
+
+      document.getElementById("sm-flow-back")?.addEventListener("click", () => {
+        this.stepIndex = Math.max(0, this.stepIndex - 1);
+        this.renderStep();
+      });
+      document.getElementById("sm-flow-home")?.addEventListener("click", () => {
+        modal.close();
+        location.hash = "#home";
+      });
+      document.getElementById("sm-flow-help")?.addEventListener("click", () => {
+        this.helpUsed = true;
+        const tip = step.helpText || SCREEN_HELP.home;
+        showNotice(tip);
+        speakText(tip);
+      });
+      document.getElementById("sm-flow-speak")?.addEventListener("click", () => {
+        const text = `${step.question}. ${step.helpText || ""}`;
+        speakText(text);
+      });
+
+      const bodySlot = document.getElementById("sm-flow-body");
+      const primarySlot = document.getElementById("sm-flow-primary-slot");
+      step.render(bodySlot, primarySlot, this);
+    }
+
+    next() {
+      this.countTap();
+      if (this.stepIndex + 1 < this.steps.length) {
+        this.stepIndex += 1;
+        this.renderStep();
+      }
+    }
+
+    finish(summaryHtml, undoToken) {
+      const durationMs = Date.now() - this.startedAt;
+      assistFetch("/telemetry", {
+        method: "POST",
+        body: JSON.stringify({
+          flow_name: this.flowName,
+          taps: this.taps,
+          duration_ms: durationMs,
+          completed: true,
+          practiced: practiceMode,
+          help_used: this.helpUsed,
+          screen_name: this.flowName,
+        }),
+      }).catch(() => {});
+
+      const body = document.getElementById("modal-content");
+      if (body) {
+        body.innerHTML = `
+          <div class="sm-flow-done">
+            ${practiceMode ? `<div class="sm-flow-practice-pill">PRACTICE MODE — Nothing real was saved</div>` : ""}
+            <h2 id="modal-title" style="margin-top:0;color:var(--success)">All done!</h2>
+            <div style="font-size:17px;line-height:1.55;margin-bottom:14px">${summaryHtml}</div>
+            <p class="muted" style="font-size:14px">Completed in ${this.taps} taps (${Math.max(1, Math.round(durationMs / 1000))}s).</p>
+            <div class="actions" style="margin-top:16px">
+              <button type="button" id="sm-done-home">Back to Home</button>
+            </div>
+          </div>
+        `;
+        document.getElementById("sm-done-home")?.addEventListener("click", () => {
+          document.getElementById("modal")?.close();
+          if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
+        });
+      }
+      if (undoToken || practiceMode) {
+        showUndoBar("Saved. Made a mistake?", undoToken);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-03: Guided 3-Tap Returning Neighbor Check-In & 4-Tap New Neighbor
+  // -------------------------------------------------------------------------
+
+  async function openSmartIntakeFlow() {
+    let data = { expected_today: [], recent_visitors: [], matches: [], duplicate_warnings: [] };
+    if (practiceMode) {
+      data = {
+        weekday: "Today",
+        expected_today: [
+          { id: 901, name: "Maria Lopez (Practice)", usual_household_size: 4, suggested_bag_size: "Standard Household Bag (3-4 people)", usual_helper: "", zip_code: "92315", reason: "Suggested because Maria usually comes today for 4.", staff_reminders: [] },
+          { id: 902, name: "Robert Chen (Practice)", usual_household_size: 2, suggested_bag_size: "Small Bag (1-2 people)", usual_helper: "Elena Chen", zip_code: "92314", reason: "Suggested because Robert usually comes today for 2.", staff_reminders: [] },
+        ],
+        recent_visitors: [],
+        matches: [],
+        duplicate_warnings: [],
+      };
+    } else {
+      try {
+        data = await assistFetch("/intake/suggest");
+      } catch (_) {}
+    }
+
+    const runner = new FlowRunner({
+      flowName: "returning_checkin",
+      title: "New Visit",
+      initialState: { chosen: null, searchData: data },
+      steps: [
+        {
+          question: "Who is here today?",
+          helpText: "Tap the neighbor's name if you see them below, or type their name or last 4 phone digits. If it is their first visit, tap Add New Neighbor.",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <input id="sm-intake-q" type="search" placeholder="Type name or last 4 phone digits…" autocomplete="off" style="font-size:17px;min-height:50px;margin-bottom:12px">
+              <div id="sm-intake-dup" aria-live="polite"></div>
+              <div id="sm-intake-list" style="display:grid;gap:8px;max-height:320px;overflow:auto"></div>
+            `;
+            primarySlot.innerHTML = `<button type="button" class="secondary" id="sm-new-neighbor-btn">First time? Add New Neighbor</button>`;
+            document.getElementById("sm-new-neighbor-btn")?.addEventListener("click", () => openSmartNewNeighborFlow());
+
+            const listEl = document.getElementById("sm-intake-list");
+            const dupEl = document.getElementById("sm-intake-dup");
+            const inputEl = document.getElementById("sm-intake-q");
+
+            function renderList(payload) {
+              const expected = payload.expected_today || [];
+              const recent = payload.recent_visitors || [];
+              const dups = payload.duplicate_warnings || [];
+              dupEl.innerHTML = dups.length
+                ? `<div class="sm-callout sm-callout--warn"><strong>Same person?</strong> ${esc(dups[0].question)} <span class="muted">${esc(dups[0].reason)}</span></div>`
+                : "";
+
+              let html = "";
+              if (expected.length) {
+                html += `<div class="sm-section-label">Expected today</div>`;
+                html += expected.map((h) => renderNeighborRow(h)).join("");
+              }
+              if (recent.length) {
+                html += `<div class="sm-section-label">Recent visitors</div>`;
+                html += recent.map((h) => renderNeighborRow(h)).join("");
+              }
+              if (!html) {
+                html = `<p class="muted">No matching neighbor found. Tap <strong>First time? Add New Neighbor</strong> below.</p>`;
+              }
+              listEl.innerHTML = html;
+              listEl.querySelectorAll("[data-pick-hh]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                  const id = Number(btn.dataset.pickHh);
+                  const all = expected.concat(recent);
+                  flow.state.chosen = all.find((x) => Number(x.id) === id);
+                  flow.next();
+                });
+              });
+            }
+
+            function renderNeighborRow(h) {
+              return `
+                <button type="button" class="sm-choice-card" data-pick-hh="${h.id}">
+                  <div>
+                    <strong style="font-size:17px">${esc(h.name)}</strong>
+                    <div class="muted" style="font-size:14px">${esc(h.reason)}</div>
+                  </div>
+                  <span class="sm-choice-cta">Select &rsaquo;</span>
+                </button>
+              `;
+            }
+
+            renderList(flow.state.searchData);
+            let debounce = null;
+            inputEl?.addEventListener("input", () => {
+              clearTimeout(debounce);
+              debounce = setTimeout(async () => {
+                const q = inputEl.value.trim();
+                if (practiceMode) return;
+                try {
+                  const res = await assistFetch(`/intake/suggest?q=${encodeURIComponent(q)}`);
+                  renderList(res);
+                } catch (_) {}
+              }, 180);
+            });
+            inputEl?.focus();
+          },
+        },
+        {
+          question: "Confirm today's visit",
+          helpText: "Check the household size and bag size we filled in for you, then tap Check in. You can change any number first.",
+          render(bodySlot, primarySlot, flow) {
+            const h = flow.state.chosen || { name: "Neighbor", usual_household_size: 1, suggested_bag_size: "Standard Household Bag", usual_helper: "", reason: "", staff_reminders: [] };
+            const remindersHtml = (h.staff_reminders || []).length
+              ? `<div class="sm-callout sm-callout--info">${esc(h.staff_reminders[0])}</div>`
+              : "";
+            bodySlot.innerHTML = `
+              <div class="sm-suggestion-reason">${esc(h.reason || "Pre-filled from past visits.")}</div>
+              ${remindersHtml}
+              <div class="fields" style="margin-top:10px">
+                <label>Neighbor<input type="text" value="${esc(h.name)}" readonly></label>
+                <label>People in household<input id="sm-ci-size" type="number" min="1" value="${Number(h.usual_household_size || 1)}"></label>
+                <label class="wide">Bag size<input id="sm-ci-bag" type="text" value="${esc(h.suggested_bag_size || "Standard Household Bag")}"></label>
+                <label class="wide">Helper picking up (optional)<input id="sm-ci-helper" type="text" value="${esc(h.usual_helper || "")}" placeholder="Leave blank if neighbor is here in person"></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-ci-confirm">Check in</button>`;
+            document.getElementById("sm-ci-confirm")?.addEventListener("click", async () => {
+              flow.countTap();
+              const size = Number(document.getElementById("sm-ci-size")?.value || h.usual_household_size || 1);
+              const bag = document.getElementById("sm-ci-bag")?.value || "Standard Household Bag";
+              const helper = (document.getElementById("sm-ci-helper")?.value || "").trim();
+              if (practiceMode) {
+                flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${size} people, ${esc(bag)}).`, null);
+                return;
+              }
+              try {
+                let undoToken = null;
+                if (h.source === "sj_households") {
+                  const res = await assistFetch("/api/st-josephs/visits", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      household_id: h.id,
+                      individuals_served: size,
+                      package_type: bag,
+                      package_quantity: 1,
+                      service_method: helper ? "authorized_neighbor" : "in_person",
+                    }),
+                  });
+                  const u = await assistFetch("/undo/register", {
+                    method: "POST",
+                    body: JSON.stringify({ target_table: "sj_visits", target_id: String(res.id || ""), undo_action: "delete" }),
+                  }).catch(() => ({}));
+                  undoToken = u.undo_token || null;
+                } else {
+                  await assistFetch(`/api/requests/${h.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ status: "Fulfilled", household: size }),
+                  }).catch(() => {});
+                }
+                flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${size} people, ${esc(bag)}).`, undoToken);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
+  function openSmartNewNeighborFlow() {
+    const runner = new FlowRunner({
+      flowName: "new_neighbor",
+      title: "Add New Neighbor",
+      initialState: { name: "", zip: "", county: "San Bernardino", city: "", size: 2 },
+      steps: [
+        {
+          question: "What is the neighbor's name?",
+          helpText: "Type their first and last name, then tap Next.",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `<label>Full name<input id="sm-nn-name" type="text" value="${esc(flow.state.name)}" placeholder="Example: Maria Lopez" style="font-size:18px;min-height:52px" required></label>`;
+            primarySlot.innerHTML = `<button type="button" id="sm-nn-next1">Next &rsaquo;</button>`;
+            const inp = document.getElementById("sm-nn-name");
+            inp?.focus();
+            document.getElementById("sm-nn-next1")?.addEventListener("click", () => {
+              const v = (inp?.value || "").trim();
+              if (!v) { showNotice("Please enter the neighbor's name."); return; }
+              flow.state.name = v;
+              flow.next();
+            });
+          },
+        },
+        {
+          question: "ZIP code & how many people?",
+          helpText: "Enter their 5-digit ZIP code (city and county fill in automatically) and how many people are in their household.",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label>5-digit ZIP code<input id="sm-nn-zip" type="text" inputmode="numeric" maxlength="5" value="${esc(flow.state.zip)}" placeholder="92315" style="font-size:18px;min-height:52px"></label>
+                <label>Number of people<input id="sm-nn-size" type="number" min="1" value="${flow.state.size}" style="font-size:18px;min-height:52px"></label>
+                <div class="wide muted" id="sm-nn-zip-info" aria-live="polite">County: San Bernardino (updates automatically from ZIP)</div>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-nn-save">Save &amp; Check in</button>`;
+            const zipEl = document.getElementById("sm-nn-zip");
+            const infoEl = document.getElementById("sm-nn-zip-info");
+            zipEl?.focus();
+            zipEl?.addEventListener("input", async () => {
+              const z = zipEl.value.replace(/\D/g, "").slice(0, 5);
+              if (z.length === 5) {
+                try {
+                  const res = await assistFetch(`/zip/${z}`);
+                  flow.state.county = res.county || "San Bernardino";
+                  flow.state.city = res.city || "";
+                  if (infoEl) infoEl.textContent = `${res.city ? res.city + ", " : ""}${flow.state.county} County — ${res.reason}`;
+                } catch (_) {}
+              }
+            });
+            document.getElementById("sm-nn-save")?.addEventListener("click", async () => {
+              flow.countTap();
+              const z = (zipEl?.value || "").replace(/\D/g, "").slice(0, 5) || "92315";
+              const sz = Math.max(1, Number(document.getElementById("sm-nn-size")?.value || 1));
+              flow.state.zip = z;
+              flow.state.size = sz;
+              if (practiceMode) {
+                flow.finish(`Added <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, null);
+                return;
+              }
+              try {
+                const res = await assistFetch("/api/st-josephs/households", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    primary_contact: flow.state.name,
+                    county: flow.state.county,
+                    zip_code: z,
+                    household_size: sz,
+                  }),
+                });
+                const u = await assistFetch("/undo/register", {
+                  method: "POST",
+                  body: JSON.stringify({ target_table: "sj_households", target_id: String(res.id || ""), undo_action: "delete" }),
+                }).catch(() => ({}));
+                flow.finish(`Added <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, u.undo_token || null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-04: Guided 4-Tap Receive Donation
+  // -------------------------------------------------------------------------
+
+  async function openSmartDonationFlow() {
+    let data = { suggested_donors: [], storage_suggestion: { location: "Main Pantry Shelf B2", reason: "" }, shelf_life: {} };
+    if (practiceMode) {
+      data = {
+        suggested_donors: [
+          { donor_name: "Smith Market (Practice)", expected_today: true, reason: "Suggested because Smith Market usually delivers today.", usual_items: [{ item_name: "Canned Soup", typical_qty: 24 }, { item_name: "Peanut Butter", typical_qty: 12 }] },
+          { donor_name: "Big Bear Bakery (Practice)", expected_today: false, reason: "Recent donor (5 past deliveries).", usual_items: [{ item_name: "Bread Loaves", typical_qty: 18 }] },
+        ],
+      };
+    } else {
+      try {
+        data = await assistFetch("/donations/suggest");
+      } catch (_) {}
+    }
+
+    const runner = new FlowRunner({
+      flowName: "receive_donation",
+      title: "Receive Donation",
+      initialState: { donor: "", item: "", category: "Canned Goods", qty: 12, expDate: "", location: "Shelf A1 (Canned Goods)", donors: data.suggested_donors || [] },
+      steps: [
+        {
+          question: "Who is donating today?",
+          helpText: "Tap a regular donor below, or type a new donor name and tap Next.",
+          render(bodySlot, primarySlot, flow) {
+            const buttons = (flow.state.donors || []).map((d) => `
+              <button type="button" class="sm-choice-card" data-pick-donor="${esc(d.donor_name)}">
+                <div>
+                  <strong>${esc(d.donor_name)}</strong>
+                  <div class="muted" style="font-size:14px">${esc(d.reason)}</div>
+                </div>
+                <span class="sm-choice-cta">Select &rsaquo;</span>
+              </button>
+            `).join("");
+            bodySlot.innerHTML = `
+              <div style="display:grid;gap:8px;margin-bottom:12px">${buttons || '<p class="muted">No regular donors recorded yet — type a name below.</p>'}</div>
+              <label>Or type a new donor name<input id="sm-don-new" type="text" placeholder="Example: Smith Market"></label>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-don-next1">Next &rsaquo;</button>`;
+            bodySlot.querySelectorAll("[data-pick-donor]").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                flow.state.donor = btn.dataset.pickDonor;
+                flow.next();
+              });
+            });
+            document.getElementById("sm-don-next1")?.addEventListener("click", () => {
+              const name = (document.getElementById("sm-don-new")?.value || "").trim();
+              if (!name) { showNotice("Choose a donor or type their name."); return; }
+              flow.state.donor = name;
+              flow.next();
+            });
+          },
+        },
+        {
+          question: "What did they bring?",
+          helpText: "Tap one of their usual items or type the item name and count. Harborlight checks recalls and suggests where to put it.",
+          render(bodySlot, primarySlot, flow) {
+            const matchedDonor = (flow.state.donors || []).find((d) => d.donor_name === flow.state.donor);
+            const usualBtns = (matchedDonor?.usual_items || []).map((u) => `
+              <button type="button" class="secondary sm-chip-btn" data-usual-item="${esc(u.item_name)}" data-usual-qty="${u.typical_qty}">+ ${esc(u.item_name)} (${u.typical_qty})</button>
+            `).join("");
+            bodySlot.innerHTML = `
+              ${usualBtns ? `<div class="sm-section-label">Usually brings</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${usualBtns}</div>` : ""}
+              <div class="fields">
+                <label>Item name<input id="sm-don-item" type="text" value="${esc(flow.state.item)}" placeholder="Example: Canned Soup" required></label>
+                <label>Category<select id="sm-don-cat"><option>Canned Goods</option><option>Dry Goods</option><option>Produce</option><option>Dairy</option><option>Frozen</option><option>Bakery</option><option>General</option></select></label>
+                <label>Count<input id="sm-don-qty" type="number" min="1" value="${flow.state.qty}"></label>
+                <label>Expiration date (optional)<input id="sm-don-exp" type="date" value="${esc(flow.state.expDate)}"></label>
+              </div>
+              <div id="sm-don-check" style="margin-top:10px" aria-live="polite"></div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-don-save">Save Donation</button>`;
+
+            const itemEl = document.getElementById("sm-don-item");
+            const catEl = document.getElementById("sm-don-cat");
+            const qtyEl = document.getElementById("sm-don-qty");
+            const expEl = document.getElementById("sm-don-exp");
+            const checkEl = document.getElementById("sm-don-check");
+            const saveBtn = document.getElementById("sm-don-save");
+
+            async function runSafetyAndLocationCheck() {
+              const nm = (itemEl?.value || "").trim();
+              const cat = catEl?.value || "General";
+              const qty = Number(qtyEl?.value || 1);
+              if (practiceMode || !nm) return;
+              try {
+                const res = await assistFetch(`/donations/suggest?donor=${encodeURIComponent(flow.state.donor)}&item_name=${encodeURIComponent(nm)}&category=${encodeURIComponent(cat)}&quantity=${qty}`);
+                flow.state.location = res.storage_suggestion?.location || flow.state.location;
+                if (!expEl.value && res.shelf_life?.suggested_expiration_date) {
+                  expEl.value = res.shelf_life.suggested_expiration_date;
+                }
+                let notes = `<div class="sm-suggestion-reason">${esc(res.storage_suggestion?.reason || "")}</div>`;
+                if (res.shelf_life?.perishable_must_ask) {
+                  notes += `<div class="sm-callout sm-callout--warn">${esc(res.shelf_life.reason)}</div>`;
+                }
+                if (res.recall_alert?.stop_flow) {
+                  notes = `<div class="sm-callout sm-callout--danger"><strong>${esc(res.recall_alert.message)}</strong> ${esc(res.recall_alert.reason)}</div>`;
+                  if (saveBtn) saveBtn.disabled = true;
+                } else if (saveBtn) {
+                  saveBtn.disabled = false;
+                }
+                if (res.surplus_offer?.surplus_detected) {
+                  notes += `<div class="sm-callout sm-callout--info"><strong>${esc(res.surplus_offer.message)}</strong> ${esc(res.surplus_offer.reason)}</div>`;
+                }
+                if (checkEl) checkEl.innerHTML = notes;
+              } catch (_) {}
+            }
+
+            bodySlot.querySelectorAll("[data-usual-item]").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                if (itemEl) itemEl.value = btn.dataset.usualItem;
+                if (qtyEl) qtyEl.value = btn.dataset.usualQty;
+                runSafetyAndLocationCheck();
+              });
+            });
+            itemEl?.addEventListener("blur", runSafetyAndLocationCheck);
+            catEl?.addEventListener("change", runSafetyAndLocationCheck);
+
+            saveBtn?.addEventListener("click", async () => {
+              flow.countTap();
+              const nm = (itemEl?.value || "").trim();
+              const qty = Math.max(1, Number(qtyEl?.value || 1));
+              const cat = catEl?.value || "General";
+              const exp = expEl?.value || "";
+              if (!nm) { showNotice("Please enter or tap an item name."); return; }
+              if (practiceMode) {
+                flow.finish(`${qty} ${esc(nm)} from <strong>${esc(flow.state.donor)}</strong>.<br>Put it here: <strong>${esc(flow.state.location)}</strong>.`, null);
+                return;
+              }
+              try {
+                const res = await assistFetch("/api/st-josephs/inventory/lots", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    source_type: "donation",
+                    donor_or_vendor: flow.state.donor,
+                    item_name: nm,
+                    category: cat,
+                    quantity: qty,
+                    unit: "units",
+                    storage_location: flow.state.location,
+                    best_by_date: exp,
+                  }),
+                });
+                const u = await assistFetch("/undo/register", {
+                  method: "POST",
+                  body: JSON.stringify({ target_table: "sj_inventory_lots", target_id: String(res.id || ""), undo_action: "delete" }),
+                }).catch(() => ({}));
+                flow.finish(`${qty} ${esc(nm)} from <strong>${esc(flow.state.donor)}</strong>.<br>Put it here: <strong>${esc(flow.state.location)}</strong>.`, u.undo_token || null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-05: 2-Tap Use-First Pull List Modal
+  // -------------------------------------------------------------------------
+
+  async function openUseFirstModal() {
+    let data = { pull_list: [], expired_items: [], rotating_count: {}, bag_readiness: {} };
+    try { data = await assistFetch("/inventory/use-first"); } catch (_) {}
+    const pullRows = (data.pull_list || []).map((p) => `
+      <div class="sm-choice-card" style="cursor:default">
+        <div>
+          <strong>${esc(p.item_name)}</strong> (${p.available_quantity} ${esc(p.unit)} · ${esc(p.storage_location)})
+          <div class="muted" style="font-size:14px">${esc(p.reason)}</div>
+        </div>
+        <span class="sm-step-pill">Put out ${p.suggested_pull_qty}</span>
+      </div>
+    `).join("") || `<p class="muted">No soonest-expiring lots right now — stock looks fresh.</p>`;
+
+    const expRows = (data.expired_items || []).map((e) => `
+      <div class="sm-callout sm-callout--danger" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><strong>${esc(e.item_name)}</strong> (${e.available_quantity} ${esc(e.unit)}) — ${esc(e.reason)}</div>
+        <a class="btn secondary" href="#inventory">Write off</a>
+      </div>
+    `).join("");
+
+    const modal = document.getElementById("modal");
+    const body = document.getElementById("modal-content");
+    if (!modal || !body) return;
+    body.innerHTML = `
+      <h2 id="modal-title" style="margin-top:0">Put These Out First (Today's Pull List)</h2>
+      <div class="sm-suggestion-reason">${esc(data.bag_readiness?.summary || "")}</div>
+      <div class="sm-callout sm-callout--info" style="margin:10px 0"><strong>Weekly shelf count:</strong> ${esc(data.rotating_count?.prompt || "Count Shelf B today")} — <span class="muted">${esc(data.rotating_count?.reason || "")}</span></div>
+      ${expRows}
+      <div style="display:grid;gap:8px;margin-top:12px">${pullRows}</div>
+      <div class="actions" style="margin-top:16px">
+        <a class="btn" href="#inventory" onclick="document.getElementById('modal').close()">Open Full Inventory</a>
+        <button type="button" class="secondary" onclick="document.getElementById('modal').close()">Close</button>
+      </div>
+    `;
+    if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-08: 3-Tap Monthly Partner Report Guide
+  // -------------------------------------------------------------------------
+
+  async function openSmartReportFlow() {
+    let data = { ready_prompt: "This month's report is ready.", completeness: {}, change_explanation: "", totals: {} };
+    try { data = await assistFetch("/reports/guide"); } catch (_) {}
+    const runner = new FlowRunner({
+      flowName: "monthly_report",
+      title: "Monthly Partner Report",
+      steps: [
+        {
+          question: data.ready_prompt || "Monthly report is ready to make",
+          helpText: "Review the quick check below, then tap Print or Download Report.",
+          render(bodySlot, primarySlot, flow) {
+            const missingCount = Number(data.completeness?.missing_zip_count || 0);
+            bodySlot.innerHTML = `
+              <div class="sm-suggestion-reason">${esc(data.change_explanation || "")}</div>
+              <div class="sm-callout ${missingCount ? "sm-callout--warn" : "sm-callout--info"}" style="margin:12px 0">
+                <strong>Completeness check:</strong> ${esc(data.completeness?.prompt || "All records look complete.")}
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px">
+                <div class="card" style="padding:12px"><div class="label">Households</div><div class="metric">${data.totals?.households_this_month ?? 0}</div></div>
+                <div class="card" style="padding:12px"><div class="label">People served</div><div class="metric">${data.totals?.individuals_this_month ?? 0}</div></div>
+                <div class="card" style="padding:12px"><div class="label">Visits</div><div class="metric">${data.totals?.visits_this_month ?? 0}</div></div>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-rep-go">Open &amp; Download Report</button>`;
+            document.getElementById("sm-rep-go")?.addEventListener("click", () => {
+              flow.countTap();
+              flow.finish(`Opened <strong>${esc(data.month_label || "this month's")}</strong> report for ${esc(data.partner || "Feeding America")}.`, null);
+              location.hash = "#reports";
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
+  // -------------------------------------------------------------------------
+  // SM-02 & SM-13: Director Smart Suggestions & Quality Dashboard Modal
+  // -------------------------------------------------------------------------
+
+  async function openSmartQualityModal() {
+    let quality = { rules: [], flows: [], help_button_use_by_screen: {} };
+    let rulesMeta = { can_manage: false };
+    try {
+      [quality, rulesMeta] = await Promise.all([assistFetch("/quality"), assistFetch("/rules")]);
+    } catch (_) {}
+
+    const ruleRows = (quality.rules || []).map((r) => `
+      <tr>
+        <td><strong>${esc(r.title)}</strong><div class="muted" style="font-size:13px">Tier ${r.tier} · ${esc(r.task)}${r.flagged_for_tuning ? ' · <strong style="color:var(--danger)">Needs tuning</strong>' : ""}</div></td>
+        <td>${r.acceptance_rate_pct != null ? `${r.acceptance_rate_pct}%` : "—"}</td>
+        <td>${r.shown} / ${r.accepted} / ${r.dismissed}</td>
+        <td>
+          ${rulesMeta.can_manage
+            ? `<button type="button" class="secondary sm-mini-btn" data-toggle-rule="${esc(r.rule_id)}" data-enabled="${r.enabled ? "1" : "0"}">${r.enabled ? "Turn Off" : "Turn On"}</button>
+               <button type="button" class="secondary sm-mini-btn" data-toggle-shadow="${esc(r.rule_id)}" data-shadow="${r.shadow_mode ? "1" : "0"}">${r.shadow_mode ? "Exit Shadow" : "Shadow"}</button>`
+            : (r.enabled ? (r.shadow_mode ? "Shadow" : "Active") : "Off")}
+        </td>
+      </tr>
+    `).join("");
+
+    const flowRows = (quality.flows || []).map((f) => `
+      <tr>
+        <td>${esc(f.label)}</td>
+        <td>${f.target_taps} taps</td>
+        <td>${f.median_taps != null ? `${f.median_taps} taps (${f.median_seconds}s)` : "No runs yet"}</td>
+      </tr>
+    `).join("");
+
+    const modal = document.getElementById("modal");
+    const body = document.getElementById("modal-content");
+    if (!modal || !body) return;
+    body.innerHTML = `
+      <h2 id="modal-title" style="margin-top:0">Smart Suggestions &amp; Quality (Director Controls)</h2>
+      <p class="muted">Every rule is explainable, offline-capable, and can be switched off or put in shadow mode without a deploy.</p>
+      <h3 style="margin:14px 0 6px">Suggestion Rules (Shown / Accepted / Dismissed)</h3>
+      <div class="table-wrap"><table><thead><tr><th>Rule</th><th>Accept %</th><th>Stats</th><th>Control</th></tr></thead><tbody>${ruleRows}</tbody></table></div>
+      <h3 style="margin:16px 0 6px">Tap Budget Progress</h3>
+      <div class="table-wrap"><table><thead><tr><th>Task</th><th>Target</th><th>Measured Median</th></tr></thead><tbody>${flowRows}</tbody></table></div>
+      <div class="actions" style="margin-top:14px">
+        <button type="button" class="secondary" id="sm-rebuild-btn">Rebuild Patterns from Records</button>
+        <button type="button" onclick="document.getElementById('modal').close()">Close</button>
+      </div>
+    `;
+    if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
+
+    body.querySelectorAll("[data-toggle-rule]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rid = btn.dataset.toggleRule;
+        const nextEnabled = btn.dataset.enabled !== "1";
+        try {
+          await assistFetch(`/rules/${encodeURIComponent(rid)}`, { method: "PATCH", body: JSON.stringify({ enabled: nextEnabled }) });
+          showNotice(`Rule ${rid} ${nextEnabled ? "enabled" : "turned off"}.`);
+          openSmartQualityModal();
+        } catch (err) { showNotice(err.message); }
+      });
+    });
+    body.querySelectorAll("[data-toggle-shadow]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rid = btn.dataset.toggleShadow;
+        const nextShadow = btn.dataset.shadow !== "1";
+        try {
+          await assistFetch(`/rules/${encodeURIComponent(rid)}`, { method: "PATCH", body: JSON.stringify({ shadow_mode: nextShadow }) });
+          showNotice(`Rule ${rid} shadow mode ${nextShadow ? "ON" : "OFF"}.`);
+          openSmartQualityModal();
+        } catch (err) { showNotice(err.message); }
+      });
+    });
+    document.getElementById("sm-rebuild-btn")?.addEventListener("click", async () => {
+      try {
+        const res = await assistFetch("/rebuild-patterns", { method: "POST", body: "{}" });
+        showNotice(`Rebuilt patterns (${res.rebuilt?.households || 0} households, ${res.rebuilt?.donors || 0} donors).`);
+      } catch (err) { showNotice(err.message); }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Topbar Help Layer Wiring & Global Exports
+  // -------------------------------------------------------------------------
+
+  function installHelpLayerControls() {
+    const topRight = document.querySelector(".topbar-right");
+    if (topRight && !document.getElementById("sm-topbar-help")) {
+      const helpBtn = document.createElement("button");
+      helpBtn.type = "button";
+      helpBtn.id = "sm-topbar-help";
+      helpBtn.className = "secondary sm-topbar-btn";
+      helpBtn.textContent = "Help me";
+      helpBtn.addEventListener("click", () => openHelpModal());
+
+      const pracBtn = document.createElement("button");
+      pracBtn.type = "button";
+      pracBtn.id = "sm-topbar-practice";
+      pracBtn.className = "secondary sm-topbar-btn";
+      pracBtn.setAttribute("data-practice-toggle", "1");
+      pracBtn.setAttribute("aria-pressed", practiceMode ? "true" : "false");
+      pracBtn.textContent = practiceMode ? "Practice: ON" : "Practice Mode";
+      pracBtn.addEventListener("click", () => togglePracticeMode());
+
+      topRight.prepend(pracBtn);
+      topRight.prepend(helpBtn);
+    }
+    applyPracticeBanner();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", installHelpLayerControls);
+  } else {
+    installHelpLayerControls();
+  }
+
+  window.HarborlightSmart = {
+    openSmartIntakeFlow,
+    openSmartNewNeighborFlow,
+    openSmartDonationFlow,
+    openUseFirstModal,
+    openSmartReportFlow,
+    openSmartQualityModal,
+    openHelpModal,
+    togglePracticeMode,
+    speakText,
+    showUndoBar,
+    isPracticeMode: () => practiceMode,
+  };
+})();

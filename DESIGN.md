@@ -47,3 +47,10 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 6. **Reports & Money (`#reports`)**: `← Back to Home` bar, period filters (`Today`, `This Week`, `This Month`, `This Year`, Custom), Partner / Feeding America PDF & CSV exports, and **Money, Budget & Receipts** (expense log, receipt confirmation, and no-receipt reason).
 7. **Contacts (`#contacts`)**: `← Back to Home` bar, searchable **Organizations & Contacts Directory** (donor, partner, vendor, church, agency) with 1-click Add & CSV Import.
 8. **Settings (`#settings`, admin-only)**: `← Back to Home` bar, **Larger Text** comfort toggle, System/Security status, MFA, St. Joseph's 6-role RBAC administration, and Privacy Export/Redaction.
+
+
+## 5. Smart Workflows Layer (SM-00 through SM-14)
+- **Shared Flow Runner (`static/smart_workflows_ui.js`)**: One question per screen (`Step 2 of 3`), prefilled safe defaults, `Back` and `Home` always in the same place, `"Not this"` manual escape path, tap & time instrumentation, and a **10-second Undo bar** for reversible saves.
+- **Elder-Friendly Help Layer (SM-11)**: Persistent topbar **`Help me`** (plain two-sentence next step), **`Read it to me`** (device `speechSynthesis`, zero external service), green **`PRACTICE MODE`** banner for risk-free volunteer training, and remembered **`Aa Larger Text`** toggle.
+- **3-to-4 Tap Guided Tasks**: Returning neighbor check-in (3 taps), new neighbor with automatic California ZIP-to-city/county lookup (4 taps), donation receiving with donor pattern, `"Usually brings"`, recall stop-check, and storage suggestion (4 taps), inventory use-first pull list (2 taps), monthly partner report guide (3 taps), and Director **Smart Suggestions & Quality** controls (per-rule kill switches, shadow mode, acceptance rates, tap budget medians).
+- **Attention Feed Cap**: Home `Needs your attention` card is strictly ranked and capped at 3 items.

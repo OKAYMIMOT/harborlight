@@ -711,7 +711,7 @@ const bentoHomeHtml=
 '</a>'+
 '<div class="bento-attention" aria-label="Needs your attention">'+
 '<h3 class="bento-attention-title">Needs your attention</h3>'+
-'<ul class="bento-attention-list">'+bentoAttentionRows.join("")+'</ul>'+
+'<ul class="bento-attention-list">'+bentoAttentionRows.slice(0,3).join("")+'</ul>'+
 '</div>'+
 '<a class="bento-tile bento-tile--settings" href="'+(currentUserRole==="admin"?"#settings":"#households")+'" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
@@ -756,8 +756,8 @@ const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numb
 
 content.innerHTML=bentoHomeHtml+homeChatHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
-if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>openNewVisitModal();
-if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>openReceiveDonationModal(i,donors);
+if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
+if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
 
 const loadPilotBtn=$("#btn-load-pilot"),delPilotBtn=$("#btn-delete-pilot");
 if(loadPilotBtn)loadPilotBtn.onclick=async()=>{
@@ -1365,7 +1365,7 @@ const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><t
 
 content.innerHTML=subpageBackBar("Adjust text size, load test data, or manage team accounts.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
-panel("1. Text Size & Comfort",'<p class="muted" style="margin-top:0">Make text and buttons bigger across every screen.</p><div class="actions" style="margin-top:0"><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button></div>')+
+panel("1. Text Size, Practice Mode & Smart Suggestions",'<p class="muted" style="margin-top:0">Make text and buttons bigger across every screen, or manage Smart Suggestion rules and tap quality.</p><div class="actions" style="margin-top:0"><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button><button type="button" class="secondary" id="settings-smart-quality">Smart Suggestions &amp; Quality</button></div>')+
 panel("2. Pilot Practice Data",'<p class="muted" style="margin-top:0">Load fictional St. Joseph\'s practice records to test every screen, or remove them cleanly before real data.</p><div class="actions" style="margin-top:0"><button type="button" id="settings-load-pilot">Load Fresh Pilot Data</button><button type="button" class="danger" id="settings-clear-pilot">Clear Pilot Data</button></div>')+
 panel("3. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
 panel("4. Account Security (MFA)",securityBody)+
@@ -1375,6 +1375,7 @@ panel("4. Account Security (MFA)",securityBody)+
 '<h3>Privacy Export &amp; Redaction</h3>'+table(["Reference","Name","Need","Status","Actions"],rows)+
 '</details>';
 bindLargeTextToggles(content);
+if($("#settings-smart-quality"))$("#settings-smart-quality").onclick=()=>window.HarborlightSmart?.openSmartQualityModal?.();
 if($("#settings-load-pilot"))$("#settings-load-pilot").onclick=async()=>{
 try{const res=await api("/pilot/seed",{method:"POST",body:"{}"});const total=Object.values(res.seeded||{}).reduce((a,b)=>a+(Number(b)||0),0);toast(res.already_seeded?"Pilot data is already loaded.":"Loaded "+total+" pilot records!");render()}catch(err){toast(err.message)}
 };
