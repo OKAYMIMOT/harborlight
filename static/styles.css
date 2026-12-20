@@ -521,9 +521,9 @@ main#content {
    ========================================================================== */
 main#content {
   width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: clamp(16px, 2vw, 26px) clamp(14px, 2.5vw, 32px) 44px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 18px 20px 44px;
   flex: 1;
 }
 
