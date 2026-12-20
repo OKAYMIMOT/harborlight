@@ -44,7 +44,7 @@ def test_scenic_html_css_and_controller_contract():
     assert "pointer-events: none;" in css
     assert "prefers-reduced-motion: reduce" in css
     assert "forced-colors: active" in css
-    assert "rgba(255, 255, 255, 0.80)" in css
+    assert "rgba(255, 255, 255, 0.90)" in css
 
     js = (ROOT / "static" / "scenic_backgrounds.js").read_text(encoding="utf-8")
     assert "3600000" in js
