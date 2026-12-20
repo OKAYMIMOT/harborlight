@@ -297,15 +297,16 @@ a:hover {
   position: sticky;
   top: 0;
   z-index: 30;
+  width: 100%;
   background: #ffffff;
   border-bottom: 1px solid var(--border);
-  padding: 12px 20px;
+  padding: 10px clamp(16px, 2.5vw, 32px);
 }
 
 .topbar-inner {
   width: 100%;
-  max-width: 980px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -520,9 +521,9 @@ main#content {
    ========================================================================== */
 main#content {
   width: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 28px 28px 48px;
+  max-width: none;
+  margin: 0;
+  padding: clamp(16px, 2vw, 26px) clamp(14px, 2.5vw, 32px) 44px;
   flex: 1;
 }
 
@@ -2264,25 +2265,46 @@ body.has-scenic-bg .main-column {
 }
 
 body.has-scenic-bg .topbar {
-  background: rgba(255, 255, 255, 0.90);
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--border);
 }
 
 body.has-scenic-bg .bento-home {
-  background: rgba(255, 255, 255, 0.90);
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.70);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 18px 42px rgba(17, 34, 29, 0.14);
 }
 
+body.has-scenic-bg .bento-tile {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+body.has-scenic-bg .bento-tile--hero { background: rgba(27, 77, 62, 0.90); }
+body.has-scenic-bg .bento-tile--hero:hover { background: rgba(19, 58, 46, 0.96); }
+body.has-scenic-bg .bento-tile--donation { background: rgba(180, 83, 9, 0.90); }
+body.has-scenic-bg .bento-tile--donation:hover { background: rgba(146, 64, 14, 0.96); }
+body.has-scenic-bg .bento-tile--distribution { background: rgba(29, 78, 216, 0.90); }
+body.has-scenic-bg .bento-tile--distribution:hover { background: rgba(30, 64, 175, 0.96); }
+body.has-scenic-bg .bento-tile--inventory { background: rgba(15, 118, 110, 0.90); }
+body.has-scenic-bg .bento-tile--inventory:hover { background: rgba(17, 94, 89, 0.96); }
+body.has-scenic-bg .bento-tile--volunteers { background: rgba(109, 40, 217, 0.90); }
+body.has-scenic-bg .bento-tile--volunteers:hover { background: rgba(91, 33, 182, 0.96); }
+body.has-scenic-bg .bento-tile--reports { background: rgba(157, 23, 77, 0.90); }
+body.has-scenic-bg .bento-tile--reports:hover { background: rgba(131, 24, 67, 0.96); }
+body.has-scenic-bg .bento-tile--contacts { background: rgba(55, 48, 163, 0.90); }
+body.has-scenic-bg .bento-tile--contacts:hover { background: rgba(49, 46, 129, 0.96); }
+body.has-scenic-bg .bento-tile--settings { background: rgba(71, 85, 105, 0.90); }
+body.has-scenic-bg .bento-tile--settings:hover { background: rgba(51, 65, 85, 0.96); }
+
 body.has-scenic-bg .bento-attention {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.72);
 }
 
 body.has-scenic-bg .panel,
