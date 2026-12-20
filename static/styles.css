@@ -1105,16 +1105,29 @@ dialog#modal button.close {
   position: sticky;
   top: 0;
   float: right;
-  width: 42px;
-  height: 42px;
-  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: 999px;
   background: var(--surface-subtle);
   color: var(--ink);
-  border: 1px solid var(--border);
-  font-size: 22px;
+  border: 1.5px solid var(--border);
   line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+dialog#modal button.close:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+dialog#modal button.close svg {
+  display: block;
 }
 
 dialog#modal button.close:hover {

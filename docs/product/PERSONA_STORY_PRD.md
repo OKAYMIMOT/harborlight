@@ -1,17 +1,14 @@
 # Harborlight — Big Bear Food Pantry Persona Story PRD
 
-**Product:** Harborlight — Simple daily operations for a community food pantry  
-**Updated:** 2026-12-18
+**Product:** Saint Joseph's Food Pantry (powered by Harborlight) — Simple daily operations for a community food pantry  
+**Updated:** 2026-12-20
 
 ---
 
 ## A Day in the Life: Elena (Director) & Sam (Volunteer)
 
-### 8:30 AM — Opening the Pantry (Home — Harborlight 2.0 Calm Daylight)
-Elena opens Harborlight on the pantry desktop. The calm, high-contrast daylight interface has a clean topbar (only `Workspace online`, her email, and `Sign out`), `16px` readable text, and an **already-opened "What would you like to do?" Voice & Text Chat** right on Home:
-- She asks *"What items are low in stock?"* and gets an instant grounded answer from live PostgreSQL data via Google Gemini.
-- She speaks *"Schedule shift Saturday Packing tomorrow 9:00 to 12:00"* — Harborlight transcribes cleanly (zero stutter), shows a 1-click **Confirm & Save** preview, and adds the shift directly to **Volunteers**.
-- For live walkthroughs, she can click **Load Pilot Data** to populate example records and **Delete Pilot Data** right before going live with real families.
+### 8:30 AM — Opening the Pantry (Home — Color-Coded Bento Dashboard)
+Elena opens **Saint Joseph's Food Pantry** on the pantry tablet. There is no confusing side panel — just a clean single header (`Saint Joseph's Food Pantry`, today's date, `Aa Larger Text`, `Sign out`) and distinctly color-coded tiles: **New visit** (green), **Receive donation** (amber), **Distribution** (blue), **Inventory** (teal), **Volunteers** (purple), **Reports & money** (burgundy), **Contacts** (indigo), **Settings** (slate), and **Needs your attention** with `Look ›` links for expiring items and receipts to confirm.
 
 ### 9:00 AM — Scanning Donations, Preparing Bags & Adjusting Stock (Inventory & Donations)
 A local market drops off canned beans and soup. Elena clicks **Scan with Camera** — the live webcam viewfinder opens immediately, snaps a photo, counts the items, reads visible **Best-By / Sell-By / Use-By** dates (flagging Infant/Use-By expirations as blocked while noting shelf-stable Best-By guidance), and posts confirmed items straight into **Inventory**.
@@ -19,11 +16,10 @@ A local market drops off canned beans and soup. Elena clicks **Scan with Camera*
 - Updating stock takes 2 taps with **Adjust Stock** (`+ Add` / `− Remove` toggle, `1 / 5 / 10 / 25` quick buttons, live total preview, pre-selected Reason).
 - Existing Excel/Google Sheets binders migrate in 3 steps via **Import CSV** with automatic column mapping and duplicate warnings.
 
-### 10:30 AM — Serving Households, Neighbor Pickups & Deliveries (Households & Volunteers)
-Sam checks in a returning Big Bear (`San Bernardino` / `92315`) family:
-1. Clicks **Give Food** directly on their existing row (never re-registering them or creating duplicates; mistaken records can be removed cleanly with **Delete**).
-2. For a homebound neighbor, Sam checks **"Picked up by an authorized neighbor?"** so the neighbor is recorded without being counted as a recipient.
-3. For a senior who cannot travel, Elena assigns **Marcus** (Delivery Volunteer); when Marcus marks it `Delivered`, Harborlight automatically logs the visit in the household's **Details & History** and **Reports**.
+### 10:30 AM — Serving Households, General Bags & Recommended Volunteer Drivers
+Sam taps the green **New visit** tile to check in a returning Big Bear (`San Bernardino` / `92315`) family:
+1. Finds the family immediately under **Returning neighbor?**, taps **`1 Bag` / `2 Bags` / `3 Bags`**, and clicks **Save & Give Bags** — no individual inventory items cluttering intake, and bag counts update automatically.
+2. For a homebound senior, Elena opens **Volunteers → 1. Home Deliveries**, picks **`★ Recommended — Marcus Chen (Delivery Driver)`** right from the dropdown on the stop, and assigns him in 2 clicks. In **2. Assign Jobs & Shifts**, she assigns recommended volunteers to **Food Distribution**, **Inventory Recording**, and **Inventory Expiration Check**, and taps **Attendance** to check volunteers in/out in a clean popup.
 
-### 3:30 PM — End-of-Day Closeout, Expenses & Unified Reports (Reports & Admin)
-Elena records a grocery receipt (food purchases automatically add stock into **Inventory**), manages **Holiday Drives** (Easter/Thanksgiving/Christmas) and **Organization Contacts**, and opens **Reports** — seeing one unified, reconciled roll-up (Households, Individuals, Visits, Distributions, General Bags Prepared, Deliveries Completed, Holiday Drives, Donations, and Pantry Expenses) ready to print or export for partner reporting.
+### 3:30 PM — End-of-Day Closeout, Receipt Photos & Partner Reports
+Elena snaps a photo of a grocery receipt right inside **Reports & Money → Record Expense & Receipt Photo** (stored and viewable anytime via **View Photo**), checks **Contacts**, and prints a clean **Pantry Report** for partner reporting.

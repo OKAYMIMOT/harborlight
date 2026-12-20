@@ -1,8 +1,8 @@
 # Harborlight — Big Bear Food Pantry Persona PRD
 
-**Product:** Harborlight — Simple daily operations for a community food pantry  
+**Product:** Saint Joseph's Food Pantry (powered by Harborlight) — Simple daily operations for a community food pantry  
 **Repository:** https://github.com/OKAYMIMOT/harborlight  
-**Updated:** 2026-12-18
+**Updated:** 2026-12-20
 
 ---
 
@@ -38,5 +38,5 @@
 1. **Fragmented Operations:** Legacy inventory, donation, household, and volunteer forms risked creating parallel records and inconsistent counts.
 2. **Food Safety Enforcement:** Unstructured text filters could not reliably block expired, quarantined, or recalled lots from allocation, nor distinguish Best-By/Sell-By shelf-stable guidance from strict Use-By/Infant blocks.
 3. **Volunteer & Older-User Friction:** Complex navigation, dark glass themes, cramped forms, and multi-step screens slowed down non-technical older directors and rotating volunteers.
-4. **Trustworthy Daily Oversight & Unified Math:** Directors needed Harborlight 2.0 Calm Daylight clarity (`16px` base, `46px` touch targets, minimal topbar), 1-click **Give Food** & **Delete** on Households, 1-tap **Adjust Stock**, 1-click **CSV Spreadsheet Importer**, **Load / Delete Pilot Data** toggles, and unified cross-module math (Food Purchase Expenses → Inventory, Completed Deliveries → History, Needs → Live Stock, Unified Reports).
+4. **Trustworthy Daily Oversight & 75+ Senior Ergonomics:** Older adult volunteers needed a single-column layout (zero side panel clutter), one clean **`Saint Joseph's Food Pantry`** header, distinctly color-coded Home tiles, an **`Aa Larger Text`** comfort toggle, General Household Bags-only intake (`1 / 2 / 3 / 4 Bags`), 4-field Receive Donation syncing straight to inventory & expiration lots, Receipt Photo capture & viewing in **Reports & Money**, `★ Recommended` volunteer dropdowns for every pantry job & home delivery, and rock-solid **Load / Clear Pilot Data** controls.
 5. **Human-Controlled Voice, Chat & Live Camera AI:** Plain-English Voice + Home Chat (Gemini Q&A + Structured Tool-Calling with 1-click Confirm & Save) and live `getUserMedia` webcam food/date scanning must speed up entry while keeping humans in full control.

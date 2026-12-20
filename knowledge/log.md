@@ -11,6 +11,16 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-20 - Saint Joseph's Food Pantry Final Roadmap (ST-00..ST-13), Senior-Friendly Bento UI & Live Postgres Hardening
+
+* **Accomplished**:
+  * **ST-00 through ST-13 Gap Closure (`59bbe47`)**: Added ST-06 role aliases (`director_admin`, `treasurer`, `intake_volunteer`, `warehouse_volunteer`, `delivery_driver`, `board_readonly`), 14-day/3-day/expired lot states + `POST /api/st-josephs/inventory/lots/{id}/write-off`, bidirectional `GET /api/st-josephs/inventory/trace`, `GET /api/st-josephs/package-batches` daily reconciliation, `GET /api/st-josephs/holidays`, `GET /api/st-josephs/expenses` + `PATCH /api/st-josephs/expenses/{id}/confirm-receipt`, and dedicated `#contacts` directory.
+  * **Senior-Friendly (75+) Bento Redesign (`7ce6ccf`, `120e975`)**: Removed the left side panel menu and redundant top header/logo so the top bar cleanly displays **`Saint Joseph's Food Pantry`**, date, **`Aa Larger Text`** toggle (`19px` base / `52px` buttons), and **`Sign out`**. Color-coded every Home tile distinctly (Forest Green, Amber-Terracotta, Ocean Blue, Teal, Plum, Burgundy, Indigo, Slate) and simplified every subpage into single-tab-at-a-time large-print cards with `← Back to Home`.
+  * **General Household Bags-Only Intake, Simple Donations & Receipt Photos (`120e975`)**: Added `POST /api/st-josephs/give-bags` so Intake and Distribution only select a quantity of General Household Bags (`1 / 2 / 3 / 4 Bags`) without showing individual inventory items. Simplified **Receive Donation** to 4 fields that sync directly to `inventory`, `sj_inventory_lots`, and `donors`. Added compressed receipt photo capture (`receipt_image_data`) in **Record Expense** with clickable thumbnail & **`View Photo`** modal in **Reports & Money**.
+  * **Volunteers, Recommended Dropdowns & Working Attendance (`409695d`)**: Fixed **Attendance** to open a real popup modal with 1-tap `Confirm / Check In / Check Out / Remove` + volunteer assignment; added admin-only `DELETE /api/people/{id}` (**Remove** button in Volunteer Directory); added smart `★ Recommended` volunteer dropdowns for **Food Distribution**, **Home Deliveries** (including inline driver assignment on delivery stops), **Inventory Recording**, and **Inventory Expiration Check**.
+  * **Production PostgreSQL & UI Polish (`65ee1a4`, plus modal close fix)**: Fixed `POST /api/pilot/seed` and `POST /api/pilot/clear` (isolated `sj_*` transactions so missing tables never cause `InFailedSqlTransaction` 500s), removed the broken `Today's Priorities` Home card, and centered the modal close (`X`) button with a crisp SVG icon.
+* **Current State**: All verification tests passing (`tests/test_st_josephs_final_pr_and_ui.py` + regression suites), `CD - Build & Push to ECR` green, deployed live on `origin/main`.
+
 ## 2026-12-18 (Late Night) - Pilot Controls, Unified Cross-Module Math, Live Camera Viewfinder & Production Postgres Hardening
 
 * **Accomplished**:
