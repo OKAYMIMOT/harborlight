@@ -1,14 +1,13 @@
 /* Harborlight Smart Workflows — Shared Flow Runner, Help Layer & Guided 3-4 Tap Tasks
- * Implements SM-00 (Tap/Time Instrumentation), SM-01 (Flow Runner + 10s Undo + Practice Mode),
+ * Implements SM-00 (Tap/Time Instrumentation), SM-01 (Flow Runner + 10s Undo),
  * SM-02 (Assist Engine UI + Kill Switches), SM-03..SM-10, SM-11 (Help Layer), SM-12, SM-13.
  */
 (function () {
   "use strict";
 
   const ASSIST_CACHE_KEY = "hl_assist_cache_v1";
-  let practiceMode = false;
   try {
-    practiceMode = localStorage.getItem("hl_practice_mode") === "1";
+    localStorage.removeItem("hl_practice_mode");
   } catch (_) {}
 
   // -------------------------------------------------------------------------
@@ -110,9 +109,8 @@
 
     document.getElementById("sm-undo-action")?.addEventListener("click", async () => {
       clearInterval(timer);
-      if (practiceMode || !undoToken) {
+      if (!undoToken) {
         bar.remove();
-        showNotice("Practice action undone.");
         if (typeof onUndone === "function") onUndone();
         return;
       }
@@ -130,11 +128,11 @@
   }
 
   // -------------------------------------------------------------------------
-  // SM-11: Practice Mode Banner & Context-Aware Help Layer
+  // SM-11: Context-Aware Help Layer
   // -------------------------------------------------------------------------
 
   const SCREEN_HELP = {
-    home: "Tap the big green button for the task you want to do, such as New visit or Receive donation. You can turn on Practice Mode anytime to try steps safely without saving real records.",
+    home: "Tap the big green button for the task you want to do, such as New visit or Receive donation. Use the tiles below to jump straight to any section.",
     households: "Type a neighbor's name or the last 4 digits of their phone number to check them in. If it is their first visit, tap Add Household and enter their name, ZIP code, and household size.",
     inventory: "Check Today's Pull List at the top to see which food should go out first. Tap Receive Donation to log new items or Write Off for expired items.",
     distribution: "Review the weekday bag forecast and build bags at the bag station. Record pickups or neighbor helper visits with one tap.",
@@ -143,39 +141,6 @@
     contacts: "Search for a donor, supplier, or partner pantry, then tap Call, Text, or Email. Harborlight prepares a draft message for you to review before sending.",
     settings: "Manage Smart Suggestions kill switches and volunteer roles here. Any smart suggestion rule can be paused or put in shadow mode at any time.",
   };
-
-  function applyPracticeBanner() {
-    let banner = document.getElementById("sm-practice-banner");
-    if (practiceMode) {
-      if (!banner) {
-        banner = document.createElement("div");
-        banner.id = "sm-practice-banner";
-        banner.className = "sm-practice-banner";
-        banner.setAttribute("role", "status");
-        banner.innerHTML = `
-          <span><strong>PRACTICE MODE</strong> — Using fictional data. Nothing real is saved.</span>
-          <button type="button" class="sm-practice-exit" id="sm-exit-practice">Exit Practice Mode</button>
-        `;
-        document.body.prepend(banner);
-        document.getElementById("sm-exit-practice")?.addEventListener("click", () => togglePracticeMode(false));
-      }
-    } else if (banner) {
-      banner.remove();
-    }
-    document.querySelectorAll("[data-practice-toggle]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", practiceMode ? "true" : "false");
-      btn.textContent = practiceMode ? "Practice: ON" : "Practice Mode";
-    });
-  }
-
-  function togglePracticeMode(forceState) {
-    practiceMode = typeof forceState === "boolean" ? forceState : !practiceMode;
-    try {
-      localStorage.setItem("hl_practice_mode", practiceMode ? "1" : "0");
-    } catch (_) {}
-    applyPracticeBanner();
-    showNotice(practiceMode ? "Practice Mode ON — try any task safely." : "Practice Mode OFF — back to live pantry records.");
-  }
 
   function openHelpModal(customText, screenName) {
     const viewKey = screenName || (location.hash || "#home").replace("#", "") || "home";
@@ -187,7 +152,7 @@
         taps: 1,
         duration_ms: 0,
         completed: false,
-        practiced: practiceMode,
+        practiced: false,
         help_used: true,
         screen_name: viewKey,
       }),
@@ -201,16 +166,11 @@
       <p style="font-size:18px;line-height:1.6;margin:12px 0 18px">${esc(helpCopy)}</p>
       <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
         <button type="button" id="sm-help-speak">Read it to me</button>
-        <button type="button" class="secondary" id="sm-help-practice">${practiceMode ? "Turn off Practice Mode" : "Try in Practice Mode"}</button>
         <button type="button" class="secondary" id="sm-help-close">Got it</button>
       </div>
     `;
     if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
     document.getElementById("sm-help-speak")?.addEventListener("click", () => speakText(helpCopy));
-    document.getElementById("sm-help-practice")?.addEventListener("click", () => {
-      togglePracticeMode();
-      modal.close();
-    });
     document.getElementById("sm-help-close")?.addEventListener("click", () => modal.close());
   }
 
@@ -246,13 +206,9 @@
 
       const totalSteps = this.steps.length;
       const stepNum = this.stepIndex + 1;
-      const practiceBadge = practiceMode
-        ? `<div class="sm-flow-practice-pill">PRACTICE MODE — Fictional data only</div>`
-        : "";
 
       body.innerHTML = `
         <div class="sm-flow" data-flow="${esc(this.flowName)}">
-          ${practiceBadge}
           <div class="sm-flow-header">
             <span class="sm-step-pill">Step ${stepNum} of ${totalSteps}</span>
             <div class="sm-flow-tools">
@@ -314,7 +270,7 @@
           taps: this.taps,
           duration_ms: durationMs,
           completed: true,
-          practiced: practiceMode,
+          practiced: false,
           help_used: this.helpUsed,
           screen_name: this.flowName,
         }),
@@ -324,7 +280,6 @@
       if (body) {
         body.innerHTML = `
           <div class="sm-flow-done">
-            ${practiceMode ? `<div class="sm-flow-practice-pill">PRACTICE MODE — Nothing real was saved</div>` : ""}
             <h2 id="modal-title" style="margin-top:0;color:var(--success)">All done!</h2>
             <div style="font-size:17px;line-height:1.55;margin-bottom:14px">${summaryHtml}</div>
             <p class="muted" style="font-size:14px">Completed in ${this.taps} taps (${Math.max(1, Math.round(durationMs / 1000))}s).</p>
@@ -338,7 +293,7 @@
           if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
         });
       }
-      if (undoToken || practiceMode) {
+      if (undoToken) {
         showUndoBar("Saved. Made a mistake?", undoToken);
       }
     }
@@ -350,22 +305,9 @@
 
   async function openSmartIntakeFlow() {
     let data = { expected_today: [], recent_visitors: [], matches: [], duplicate_warnings: [] };
-    if (practiceMode) {
-      data = {
-        weekday: "Today",
-        expected_today: [
-          { id: 901, name: "Maria Lopez (Practice)", usual_household_size: 4, suggested_bag_size: "Standard Household Bag (3-4 people)", usual_helper: "", zip_code: "92315", reason: "Suggested because Maria usually comes today for 4.", staff_reminders: [] },
-          { id: 902, name: "Robert Chen (Practice)", usual_household_size: 2, suggested_bag_size: "Small Bag (1-2 people)", usual_helper: "Elena Chen", zip_code: "92314", reason: "Suggested because Robert usually comes today for 2.", staff_reminders: [] },
-        ],
-        recent_visitors: [],
-        matches: [],
-        duplicate_warnings: [],
-      };
-    } else {
-      try {
-        data = await assistFetch("/intake/suggest");
-      } catch (_) {}
-    }
+    try {
+      data = await assistFetch("/intake/suggest");
+    } catch (_) {}
 
     const runner = new FlowRunner({
       flowName: "returning_checkin",
@@ -437,7 +379,6 @@
               clearTimeout(debounce);
               debounce = setTimeout(async () => {
                 const q = inputEl.value.trim();
-                if (practiceMode) return;
                 try {
                   const res = await assistFetch(`/intake/suggest?q=${encodeURIComponent(q)}`);
                   renderList(res);
@@ -471,10 +412,6 @@
               const size = Number(document.getElementById("sm-ci-size")?.value || h.usual_household_size || 1);
               const bag = document.getElementById("sm-ci-bag")?.value || "Standard Household Bag";
               const helper = (document.getElementById("sm-ci-helper")?.value || "").trim();
-              if (practiceMode) {
-                flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${size} people, ${esc(bag)}).`, null);
-                return;
-              }
               try {
                 let undoToken = null;
                 if (h.source === "sj_households") {
@@ -565,10 +502,6 @@
               const sz = Math.max(1, Number(document.getElementById("sm-nn-size")?.value || 1));
               flow.state.zip = z;
               flow.state.size = sz;
-              if (practiceMode) {
-                flow.finish(`Added <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, null);
-                return;
-              }
               try {
                 const res = await assistFetch("/api/st-josephs/households", {
                   method: "POST",
@@ -601,18 +534,9 @@
 
   async function openSmartDonationFlow() {
     let data = { suggested_donors: [], storage_suggestion: { location: "Main Pantry Shelf B2", reason: "" }, shelf_life: {} };
-    if (practiceMode) {
-      data = {
-        suggested_donors: [
-          { donor_name: "Smith Market (Practice)", expected_today: true, reason: "Suggested because Smith Market usually delivers today.", usual_items: [{ item_name: "Canned Soup", typical_qty: 24 }, { item_name: "Peanut Butter", typical_qty: 12 }] },
-          { donor_name: "Big Bear Bakery (Practice)", expected_today: false, reason: "Recent donor (5 past deliveries).", usual_items: [{ item_name: "Bread Loaves", typical_qty: 18 }] },
-        ],
-      };
-    } else {
-      try {
-        data = await assistFetch("/donations/suggest");
-      } catch (_) {}
-    }
+    try {
+      data = await assistFetch("/donations/suggest");
+    } catch (_) {}
 
     const runner = new FlowRunner({
       flowName: "receive_donation",
@@ -682,7 +606,7 @@
               const nm = (itemEl?.value || "").trim();
               const cat = catEl?.value || "General";
               const qty = Number(qtyEl?.value || 1);
-              if (practiceMode || !nm) return;
+              if (!nm) return;
               try {
                 const res = await assistFetch(`/donations/suggest?donor=${encodeURIComponent(flow.state.donor)}&item_name=${encodeURIComponent(nm)}&category=${encodeURIComponent(cat)}&quantity=${qty}`);
                 flow.state.location = res.storage_suggestion?.location || flow.state.location;
@@ -723,15 +647,11 @@
               const cat = catEl?.value || "General";
               const exp = expEl?.value || "";
               if (!nm) { showNotice("Please enter or tap an item name."); return; }
-              if (practiceMode) {
-                flow.finish(`${qty} ${esc(nm)} from <strong>${esc(flow.state.donor)}</strong>.<br>Put it here: <strong>${esc(flow.state.location)}</strong>.`, null);
-                return;
-              }
               try {
-                const res = await assistFetch("/api/st-josephs/inventory/lots", {
+                const res = await assistFetch("/api/st-josephs/inventory/receive", {
                   method: "POST",
                   body: JSON.stringify({
-                    source_type: "donation",
+                    source_type: "donated",
                     donor_or_vendor: flow.state.donor,
                     item_name: nm,
                     category: cat,
@@ -923,6 +843,7 @@
   // -------------------------------------------------------------------------
 
   function installHelpLayerControls() {
+    document.getElementById("sm-practice-banner")?.remove();
     const topRight = document.querySelector(".topbar-right");
     if (topRight && !document.getElementById("sm-topbar-help")) {
       const helpBtn = document.createElement("button");
@@ -931,20 +852,8 @@
       helpBtn.className = "secondary sm-topbar-btn";
       helpBtn.textContent = "Help me";
       helpBtn.addEventListener("click", () => openHelpModal());
-
-      const pracBtn = document.createElement("button");
-      pracBtn.type = "button";
-      pracBtn.id = "sm-topbar-practice";
-      pracBtn.className = "secondary sm-topbar-btn";
-      pracBtn.setAttribute("data-practice-toggle", "1");
-      pracBtn.setAttribute("aria-pressed", practiceMode ? "true" : "false");
-      pracBtn.textContent = practiceMode ? "Practice: ON" : "Practice Mode";
-      pracBtn.addEventListener("click", () => togglePracticeMode());
-
-      topRight.prepend(pracBtn);
       topRight.prepend(helpBtn);
     }
-    applyPracticeBanner();
   }
 
   if (document.readyState === "loading") {
@@ -961,9 +870,7 @@
     openSmartReportFlow,
     openSmartQualityModal,
     openHelpModal,
-    togglePracticeMode,
     speakText,
     showUndoBar,
-    isPracticeMode: () => practiceMode,
   };
 })();

@@ -163,13 +163,13 @@ def test_sm04_sm05_sm06_donation_inventory_and_needs():
     soon = (date.today() + timedelta(days=5)).isoformat()
     past = (date.today() - timedelta(days=3)).isoformat()
     c.post(
-        "/api/st-josephs/inventory/lots",
-        json={"source_type": "donation", "donor_or_vendor": "Smith Market", "item_name": "Canned Soup", "category": "Canned Goods", "quantity": 10, "unit": "cans", "storage_location": "Shelf A1", "best_by_date": soon},
+        "/api/st-josephs/inventory/receive",
+        json={"source_type": "donated", "donor_or_vendor": "Smith Market", "item_name": "Canned Soup", "category": "Canned Goods", "quantity": 10, "unit": "cans", "storage_location": "Shelf A1", "best_by_date": soon},
         headers={"X-StJosephs-Role": "inventory_staff"},
     )
     c.post(
-        "/api/st-josephs/inventory/lots",
-        json={"source_type": "donation", "donor_or_vendor": "Smith Market", "item_name": "Old Yogurt", "category": "Dairy", "quantity": 4, "unit": "cups", "storage_location": "Walk-In Fridge", "use_by_date": past},
+        "/api/st-josephs/inventory/receive",
+        json={"source_type": "donated", "donor_or_vendor": "Smith Market", "item_name": "Old Yogurt", "category": "Dairy", "quantity": 4, "unit": "cups", "storage_location": "Walk-In Fridge", "use_by_date": past},
         headers={"X-StJosephs-Role": "inventory_staff"},
     )
 
@@ -229,9 +229,11 @@ def test_sm07_sm08_sm09_sm10_sm12_sm13_and_ui_assets():
     # UI & Static verification
     index_html = Path("static/index.html").read_text(encoding="utf-8")
     assert "smart_workflows_ui.js" in index_html
+    assert "pilot_ui.js" not in index_html
     js = Path("static/smart_workflows_ui.js").read_text(encoding="utf-8")
-    for token in ("FlowRunner", "Practice Mode", "Help me", "Read it to me", "sm-undo-bar"):
+    for token in ("FlowRunner", "Help me", "Read it to me", "sm-undo-bar"):
         assert token in js
+    assert "Practice Mode" not in js
 
 
 def test_no_pilot_buttons_and_simple_edits_for_households_volunteers_users():

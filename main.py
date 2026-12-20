@@ -47,7 +47,7 @@ LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS=max(3,int(os.getenv("LOGIN_RATE_LIMIT_ACCOUNT_
 LOGIN_RATE_LIMIT_IP_ATTEMPTS=max(LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS,int(os.getenv("LOGIN_RATE_LIMIT_IP_ATTEMPTS","40")))
 LOGIN_RATE_LIMIT_SECRET_CONFIGURED=os.getenv("LOGIN_RATE_LIMIT_SECRET","")
 PUBLIC_INTAKE_RATE_LIMIT_SECRET=os.getenv("PUBLIC_INTAKE_RATE_LIMIT_SECRET","").strip()
-SEED_DEMO_DATA=os.getenv("SEED_DEMO_DATA","true").lower()=="true"
+SEED_DEMO_DATA=os.getenv("SEED_DEMO_DATA","false").lower()=="true"
 MFA_ENCRYPTION_KEY_CONFIGURED=os.getenv("MFA_ENCRYPTION_KEY","").strip()
 SMTP_HOST=os.getenv("SMTP_HOST","").strip()
 SMTP_PORT=int(os.getenv("SMTP_PORT","587"))
@@ -300,10 +300,10 @@ def init():
                 c.execute("CREATE POLICY "+policy+" ON "+table+" USING "+expression+" WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)")
             c.execute("SELECT set_config('app.current_org_id', %s, false)",(str(DEFAULT_ORG_ID),))
             c.execute("SELECT set_config('app.auth_lookup', 'false', false)")
-        if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
+        if c.execute("SELECT count(*) AS total FROM inventory").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","false").lower()=="true":
             c.executemany("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",[
             ("Rice, 5 lb","Dry goods",42,"bags",15,"Shelf A",stamp(),DEFAULT_ORG_ID),("Canned vegetables","Canned goods",86,"cans",30,"Shelf B",stamp(),DEFAULT_ORG_ID),("Peanut butter","Dry goods",18,"jars",20,"Shelf A",stamp(),DEFAULT_ORG_ID)])
-        if c.execute("SELECT count(*) AS total FROM knowledge_documents").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","true").lower()=="true":
+        if c.execute("SELECT count(*) AS total FROM knowledge_documents").fetchone()["total"]==0 and os.getenv("SEED_DEMO_DATA","false").lower()=="true":
             now_ts=stamp()
             c.executemany("INSERT INTO knowledge_documents(slug,title,category,body,status,updated_by,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?)",[
                 ("intake-dignity-guidelines","Household Intake & Dignity Guidelines","Intake","Greet every household warmly. Collect only the minimum information required for pantry service (household name, household size, food need, and optional contact details). Government ID is not required unless explicitly specified by an approved program policy. Staff — never software — make all service decisions.","Published","system",now_ts,now_ts,DEFAULT_ORG_ID),
@@ -790,7 +790,6 @@ def auth_demo_login(request:Request):
     now=time.time()
     user_agent=request.headers.get("user-agent","")
     try:
-        _seed_realistic_nonprofit_demo(user["org_id"])
         run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False})
@@ -2283,6 +2282,114 @@ def export_requests():
 from database_changes import router as database_changes_router
 from router_registry import register_all_routers
 big_bear_production_app = register_all_routers(app)
+
+
+def _run_one_time_clean_slate_wipe() -> None:
+    """One-time wipe of all fictional/pilot operational data so the user can populate Harborlight fresh.
+
+    Preserves all users, organizations, and active sessions. Records a completion marker in
+    sj_audit_log so future restarts never touch real data entered by the user.
+    """
+    marker = "clean_slate_wipe_20261220_v2"
+    try:
+        from st_josephs_ops import ensure_st_josephs_tables, _SJ_MEM
+        ensure_st_josephs_tables()
+    except Exception:
+        _SJ_MEM = None
+    try:
+        orgs = query("SELECT id FROM organizations ORDER BY id")
+    except Exception:
+        orgs = [{"id": DEFAULT_ORG_ID}]
+    if not orgs:
+        orgs = [{"id": DEFAULT_ORG_ID}]
+
+    tables_to_clear = (
+        "message_delivery_attempts",
+        "communication_consents",
+        "messages",
+        "provider_followup_tasks",
+        "provider_communication_logs",
+        "referrals",
+        "providers",
+        "logistics_deliveries",
+        "partner_transfers",
+        "partner_organizations",
+        "resource_assets",
+        "volunteer_shift_assignments",
+        "shifts",
+        "fulfillment_allocations",
+        "fulfillment_events",
+        "request_assessments",
+        "donations",
+        "donors",
+        "movements",
+        "inventory",
+        "requests",
+        "people",
+        "sj_visits",
+        "sj_eligibility_reviews",
+        "sj_neighbor_authorizations",
+        "sj_deliveries",
+        "sj_inventory_ledger",
+        "sj_inventory_lots",
+        "sj_package_batches",
+        "sj_pantry_needs",
+        "sj_holiday_events",
+        "sj_expenses",
+        "sj_contacts",
+        "sj_ai_drafts",
+        "sj_households",
+        "household_pattern",
+        "donor_pattern",
+        "item_usage_rate",
+        "storage_location",
+        "vendor_category_map",
+    )
+
+    for org in orgs:
+        oid = int(org["id"])
+        tok = _current_org_id.set(oid)
+        try:
+            already = False
+            try:
+                with connect() as c:
+                    row = c.execute(
+                        "SELECT id FROM sj_audit_log WHERE org_id=? AND action=? LIMIT 1",
+                        (oid, marker),
+                    ).fetchone()
+                    already = bool(row)
+            except Exception:
+                already = False
+            if already:
+                continue
+
+            for tbl in tables_to_clear:
+                try:
+                    with connect() as c:
+                        c.execute(f"DELETE FROM {tbl} WHERE org_id=?", (oid,))
+                        c.commit()
+                except Exception:
+                    pass
+
+            if isinstance(_SJ_MEM, dict):
+                for k in list(_SJ_MEM.keys()):
+                    _SJ_MEM[k] = []
+
+            try:
+                with connect() as c:
+                    c.execute(
+                        "INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (oid, "system", marker, "workspace", str(oid), "Cleared all fictional/pilot operational data for clean user population.", stamp()),
+                    )
+                    c.commit()
+            except Exception:
+                pass
+        finally:
+            _current_org_id.reset(tok)
+
+
+if not os.getenv("PYTEST_CURRENT_TEST"):
+    _run_one_time_clean_slate_wipe()
 
 
 
