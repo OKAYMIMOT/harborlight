@@ -1,10 +1,17 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
-const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","settings","messages","providers"]);
+const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
 function todayIso(){return new Date().toISOString().slice(0,10)}
 function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
+function shortReadableDate(){return new Date().toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}
+function timeOfDayGreeting(){const h=new Date().getHours();return h<12?"Good morning":h<17?"Good afternoon":"Good evening"}
 function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===iso}
+function isLargeTextEnabled(){try{return localStorage.getItem("hl_large_text")==="1"}catch(_){return false}}
+function applyLargeTextMode(on){document.body.classList.toggle("elderly-large-text",!!on);try{localStorage.setItem("hl_large_text",on?"1":"0")}catch(_){}document.querySelectorAll("[data-large-text-toggle]").forEach(b=>{b.setAttribute("aria-pressed",on?"true":"false");b.textContent=on?"Aa Larger Text: ON":"Aa Larger Text"})}
+function bindLargeTextToggles(root=document){root.querySelectorAll("[data-large-text-toggle]").forEach(b=>{b.onclick=()=>applyLargeTextMode(!isLargeTextEnabled())});applyLargeTextMode(isLargeTextEnabled())}
+function subpageBackBar(helperText){return '<div class="subpage-back-bar"><a class="back-home-btn" href="#home">&larr; Back to Home</a><span class="subpage-helper">'+esc(helperText)+'</span><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button></div>'}
+if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false;
 window.__hlGetCsrfToken=()=>csrfToken;
 window.__hlRefreshView=()=>{apiCache.clear();render();};
@@ -102,7 +109,9 @@ render();
 }
 
 function openIntakeForm(){
-const fields=field("name","Household name")+field("household","Household size (people)","number")+'<label>County<input name="county" type="text" value="San Bernardino" required></label><label>ZIP Code<input name="zip_code" type="text" placeholder="92315" pattern="\\d{5}(-\\d{4})?" title="5-digit ZIP code"></label><label>Food need<input name="need" type="text" value="Food pantry box" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
+const caCounties=["San Bernardino","Riverside","Los Angeles","Orange","San Diego","Kern","Ventura","Inyo","Mono","Other"];
+const countyOpts=caCounties.map(c=>'<option value="'+c+'"'+(c==="San Bernardino"?' selected':'')+'>'+c+' County</option>').join("");
+const fields=field("name","Household name")+field("household","Usual household size (people)","number")+'<label>County<select name="county" required>'+countyOpts+'</select></label><label>ZIP Code<input name="zip_code" type="text" placeholder="92315" pattern="\\d{5}(-\\d{4})?" title="5-digit ZIP code" required></label><label>Food need<input name="need" type="text" value="Standard Household Bag" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
 $("#modal-content").innerHTML='<h2 id="modal-title">Add Household</h2><form id="intake-entry" class="fields">'+fields+'<div class="wide"><p id="intake-triage-result" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save Household</button></div></form>';
 $("#modal").showModal();
 const form=$("#intake-entry"),result=$("#intake-triage-result");
@@ -127,6 +136,45 @@ clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();
 catch(err){saveSafeDraft("intake",d);result.textContent="Could not save — your entries are kept so you can try again. "+err.message;toast(err.message)}
 finally{if(submitBtn)submitBtn.disabled=false}
 };
+}
+
+async function openNewVisitModal(){
+openModal("New Visit — Check In a Neighbor",
+'<div class="returning-banner">'+
+'<h3 style="margin:0 0 6px;font-size:19px">Returning neighbor?</h3>'+
+'<p class="muted" style="margin:0 0 12px">Type their name or phone number to find them right away — no need to enter them twice.</p>'+
+'<input id="nv-search-input" type="search" placeholder="Search by name or phone…" autocomplete="off" style="font-size:17px;min-height:50px">'+
+'<div id="nv-search-results" style="margin-top:10px" aria-live="polite"><p class="muted" style="margin:6px 0 0">Loading households…</p></div>'+
+'</div>'+
+'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border)">'+
+'<div><strong>First time here?</strong><div class="muted" style="font-size:14.5px">Register a new household (County &amp; ZIP) or print a neighbor proxy form.</div></div>'+
+'<div class="actions" style="margin-top:0"><button type="button" id="nv-first-time-btn" style="min-height:48px">New Household</button><button type="button" class="secondary" id="nv-proxy-form-btn" style="min-height:48px">Print Proxy Form</button></div>'+
+'</div>',async()=>{
+$("#nv-first-time-btn").onclick=()=>openIntakeForm();
+$("#nv-proxy-form-btn").onclick=()=>window.HarborlightStJosephsUI?.printNeighborProxyForm?.();
+let allHouseholds=[];
+try{allHouseholds=await api("/requests",{noCache:true})}catch(_){}
+const input=$("#nv-search-input"),out=$("#nv-search-results");
+function renderMatches(q){
+const needle=String(q||"").trim().toLowerCase();
+const list=(needle?allHouseholds.filter(h=>(String(h.name||"")+" "+String(h.phone||"")+" "+String(h.ref||"")).toLowerCase().includes(needle)):allHouseholds).slice(0,6);
+if(!list.length){
+out.innerHTML='<p class="muted" style="margin:8px 0 0">No matching returning neighbor found. Click <strong>New Household</strong> below to add them.</p>';
+return;
+}
+out.innerHTML=list.map(h=>{
+const last=String(h.updated_at||h.created_at||"").slice(0,10)||"First visit";
+return '<div class="returning-result-item"><div><strong style="font-size:17px">'+esc(h.name)+'</strong><div class="muted" style="font-size:14.5px">Last visit '+esc(last)+' · usually <strong>'+Number(h.household||1)+'</strong> '+(Number(h.household||1)===1?'person':'people')+(h.phone?' · '+esc(h.phone):'')+'</div></div><button type="button" data-nv-pick="'+h.id+'" style="min-height:46px">Check in &amp; Give Food</button></div>';
+}).join("");
+out.querySelectorAll("[data-nv-pick]").forEach(btn=>btn.onclick=()=>{
+const chosen=allHouseholds.find(x=>String(x.id)===String(btn.dataset.nvPick));
+if(chosen)openQuickGiveFoodModal(chosen);
+});
+}
+renderMatches("");
+input.oninput=()=>renderMatches(input.value);
+input.focus();
+});
 }
 
 async function openQuickGiveFoodModal(reqObj){
@@ -566,25 +614,105 @@ if(assistantBtn)assistantBtn.onclick=()=>openAssistantModal("ask");
 async function render(){try{
 view=normalizeView(view);
 if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
-const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory & Donations",volunteers:"Volunteers",reports:"Reports",settings:"Settings",messages:"Communications",providers:"External providers"};
+const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory & Donations",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
 content.innerHTML='<section class="panel"><p class="muted" style="padding:18px 0">Loading…</p></section>';
 
 if(view==="home"){
-const [r,i,p,s,donors,summary,attn]=await Promise.all([
+const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
 api("/requests"),api("/inventory"),api("/people"),api("/shifts"),
 api("/donors").catch(()=>[]),
 api("/reports/summary?period=today").catch(()=>null),
-api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0}))
+api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),
+api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
 const today=todayIso();
 const m=summary?.metrics||{};
+const sjP=sjHome?.priorities||{};
 const householdsToday=m.households_served??0;
 const individualsToday=m.individuals_served??0;
 const distributionsToday=m.total_distributions??0;
 const openRequests=m.open_requests??r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length;
 const donationsToday=m.donations_count??0;
+const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.available_quantity??x.quantity??0)<=Number(x.reorder_at??x.reorder_level??5));
+const expiringCount=Number(sjP.food_expiring_soon||0);
+const receiptsCount=Number(sjP.receipts_to_confirm||0);
+const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
+
+const bentoAttentionRows=[];
+if(expiringCount>0){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">Look &rsaquo;</a></li>');
+}
+if(receiptsCount>0){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">Look &rsaquo;</a></li>');
+}
+if(lowStockItems.length>0){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">Look &rsaquo;</a></li>');
+}
+if(deliveriesWaiting>0){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#volunteers">Look &rsaquo;</a></li>');
+}
+if(openRequests>0&&bentoAttentionRows.length<4){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">Look &rsaquo;</a></li>');
+}
+if(!bentoAttentionRows.length){
+bentoAttentionRows.push('<li class="bento-attention-row"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn" href="#inventory">Check stock &rsaquo;</a></li>');
+}
+
+const signedInRoleLabel=currentUserRole==="admin"?"Director":"Volunteer";
+const bentoHomeHtml=
+'<section class="bento-home" aria-label="Harborlight Home">'+
+'<div class="bento-header">'+
+'<div class="bento-brand">'+
+'<span class="bento-brand-icon" aria-hidden="true"><svg viewBox="0 0 36 36" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 4v5"/><path d="M13 11h10l-1.5 19h-7L13 11z"/><path d="M10 30h16"/><path d="M12 11a6 6 0 0 1 12 0"/><path d="M6 12l4 1.5"/><path d="M30 12l-4 1.5"/><path d="M7 18l3.5-.5"/><path d="M29 18l-3.5-.5"/></svg></span>'+
+'<div><div class="bento-brand-title">Harborlight</div><div class="bento-brand-sub">St. Joseph\'s, Big Bear</div></div>'+
+'</div>'+
+'<div class="bento-meta">'+
+'<button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button>'+
+'<div><div class="bento-meta-date">'+esc(shortReadableDate())+'</div><div class="bento-meta-user">Signed in: '+esc(signedInRoleLabel)+'</div></div>'+
+'</div>'+
+'</div>'+
+'<div class="bento-greeting"><h2>'+esc(timeOfDayGreeting())+'</h2><p>What would you like to do today?</p></div>'+
+'<div class="bento-grid">'+
+'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">New visit</span><span class="bento-tile-sub">Check in a family or a neighbor\'s helper</span></span>'+
+'</button>'+
+'<button type="button" class="bento-tile" id="tile-receive-donation">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
+'</button>'+
+'<a class="bento-tile" href="#distribution" id="tile-distribution">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Distribution</span></span>'+
+'</a>'+
+'<a class="bento-tile bento-tile--compact" href="#inventory" id="tile-inventory">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Inventory</span></span>'+
+'</a>'+
+'<a class="bento-tile bento-tile--compact" href="#volunteers" id="tile-volunteers">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8a3 3 0 0 1 0 6"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Volunteers</span></span>'+
+'</a>'+
+'<a class="bento-tile bento-tile--compact" href="#reports" id="tile-reports">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="10"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Reports &amp; money</span></span>'+
+'</a>'+
+'<a class="bento-tile bento-tile--compact" href="#contacts" id="tile-contacts">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
+'</a>'+
+'<div class="bento-attention" aria-label="Needs your attention">'+
+'<h3 class="bento-attention-title">Needs your attention</h3>'+
+'<ul class="bento-attention-list">'+bentoAttentionRows.join("")+'</ul>'+
+'</div>'+
+'<a class="bento-tile bento-tile--settings" href="'+(currentUserRole==="admin"?"#settings":"#households")+'" id="tile-settings">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">'+(currentUserRole==="admin"?"Settings":"Households")+'</span></span>'+
+'</a>'+
+'</div>'+
+'</section>';
 
 const attnItems=(attn.items||[]).map(item=>{
 const openBtn=item.action==="open_workflow"&&item.record_id
@@ -596,18 +724,12 @@ return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><st
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
 const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
-const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.quantity??0)<=Number(x.reorder_level??5));
-const pantryStatusText=(openRequests>0||lowStockItems.length>0)?((lowStockItems.length>0?lowStockItems.length+' low-stock item(s)':'')+(lowStockItems.length>0&&openRequests>0?' · ':'')+(openRequests>0?openRequests+' open request(s)':'')):(distributionsToday>0?distributionsToday+' distribution(s) recorded today':'No pantry activity recorded yet today');
-const welcomeHtml='<section class="welcome-banner"><div class="welcome-copy"><div class="welcome-date">'+esc(todayReadable())+'</div><h2>Welcome to Big Bear Food Pantry</h2><p class="muted">'+esc(pantryStatusText)+'</p></div><div class="welcome-status" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="secondary" id="btn-load-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Load Pilot Data</button><button type="button" class="danger" id="btn-delete-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Delete Pilot Data</button><span class="'+(lowStockItems.length>0?'status-pill-warn':'status-pill-ok')+'">'+esc(lowStockItems.length>0?'Attention Needed':'System Connected')+'</span></div></section>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="btn-load-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Load Pilot Data</button><button type="button" class="danger" id="btn-delete-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Delete Pilot Data</button></div></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
-const briefingHtml=summary?.daily_briefing?'<section class="briefing-card" aria-label="Daily operational briefing"><h3>Today\'s Data-Grounded Briefing</h3><p style="margin:0">'+esc(summary.daily_briefing)+'</p></section>':"";
-
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><span class="muted">Reporting period: Today ('+esc(today)+')</span></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
-
-const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="What would you like to do?">'+
-'<div class="panel-head"><h2>What would you like to do?</h2><span class="muted">Type a question or tell Harborlight what to update in plain English</span></div>'+
+const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask or tell Harborlight">'+
+'<div class="panel-head"><h2>Ask or Tell Harborlight (Plain English)</h2><span class="muted">Type a question or describe an update — voice supported</span></div>'+
 '<div id="home-chat-log" style="display:flex;flex-direction:column;gap:12px;margin-bottom:14px" aria-live="polite">'+
-'<div class="ui-state state-success" style="margin:0"><strong>Ready to help.</strong> Ask anything about your pantry (stock, low items, households, shifts, donations) or type an update like <em>"Received 24 cans of beans from Big Bear Market"</em> or <em>"Add household Maria Garcia, family of 4"</em>.</div>'+
+'<div class="ui-state state-success" style="margin:0"><strong>Ready to help.</strong> Ask about low stock, households, shifts, or donations — or type an update like <em>"Received 24 cans of beans from Big Bear Market"</em>.</div>'+
 '</div>'+
 '<form id="home-chat-form" style="display:flex;flex-direction:column;gap:12px">'+
 '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch">'+
@@ -617,9 +739,9 @@ const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="What
 '</div>'+
 '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">'+
 '<span class="muted" style="font-size:13px">Try:</span>'+
-'<button type="button" class="secondary home-chat-chip" data-prompt="What items are low in stock?" style="min-height:34px;padding:4px 12px;font-size:13px">What items are low in stock?</button>'+
-'<button type="button" class="secondary home-chat-chip" data-prompt="Received 20 cans of soup from Big Bear Market" style="min-height:34px;padding:4px 12px;font-size:13px">Received 20 cans of soup</button>'+
-'<button type="button" class="secondary home-chat-chip" data-prompt="Add household Maria Garcia, family of 4, needs food box" style="min-height:34px;padding:4px 12px;font-size:13px">Add household Maria Garcia</button>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="What items are low in stock?" style="min-height:36px;padding:4px 12px;font-size:13.5px">What items are low in stock?</button>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="Received 20 cans of soup from Big Bear Market" style="min-height:36px;padding:4px 12px;font-size:13.5px">Received 20 cans of soup</button>'+
+'<button type="button" class="secondary home-chat-chip" data-prompt="Add household Maria Garcia, family of 4, needs food box" style="min-height:36px;padding:4px 12px;font-size:13.5px">Add household Maria Garcia</button>'+
 '</div>'+
 '<div id="home-chat-voice-status" class="muted" style="font-size:13px" aria-live="polite"></div>'+
 '</form>'+
@@ -632,7 +754,10 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-content.innerHTML=welcomeHtml+homeChatHtml+activityHtml+attentionHtml+scheduleHtml;
+content.innerHTML=bentoHomeHtml+homeChatHtml+activityHtml+attentionHtml+scheduleHtml;
+bindLargeTextToggles(content);
+if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>openNewVisitModal();
+if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>openReceiveDonationModal(i,donors);
 
 const loadPilotBtn=$("#btn-load-pilot"),delPilotBtn=$("#btn-delete-pilot");
 if(loadPilotBtn)loadPilotBtn.onclick=async()=>{
@@ -742,9 +867,12 @@ const r=await api("/requests",{noCache:true});
 const nameCounts={};
 r.forEach(x=>{const k=String(x.name||"").trim().toLowerCase();nameCounts[k]=(nameCounts[k]||0)+1});
 const duplicateCount=Object.values(nameCounts).filter(c=>c>1).length;
-const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:16px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. You can remove duplicates using the Delete button below.</div>':"";
-const helperText='<p class="muted" style="margin:0 0 16px">Registered households are saved permanently in the database. Click <strong>Give Food</strong> on any returning household to record a pickup — no need to register them twice.</p>';
-content.innerHTML=panel("Households",helperText+dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Search households by name, reference, or need..." aria-label="Search households"></div>'+table(["Household Name","Size","Food Need","Status","Last Activity","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.85em">'+esc(x.ref)+'</div></td><td>'+x.household+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button type="button" data-quick-give="'+x.id+'">Give Food</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button type="button" class="danger" data-delete-req="'+x.id+'" data-delete-name="'+esc(x.name)+'">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click <strong>Add Household</strong> to register a family.</td></tr>'),'<div class="actions" style="margin-top:0"><button id="add">Add Household</button><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></div>');
+const dupBanner=duplicateCount?'<div class="notice" style="margin-bottom:16px"><strong>Possible duplicate records:</strong> '+duplicateCount+' household name(s) appear more than once. Harborlight never auto-merges duplicates — you can review or remove extras below.</div>':"";
+const helperText='<p class="muted" style="margin:0 0 16px">Find a returning neighbor below and tap <strong>Give Food</strong> — no need to enter them twice.</p>';
+content.innerHTML=subpageBackBar("Households — Find a returning neighbor or register a new family.")+
+panel("Households",helperText+dupBanner+'<div class="search-bar-row"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Returning neighbor? Search by name, phone, or reference…" aria-label="Search households"></div>'+table(["Household Name","Usual Size","Food Need","Status","Last Visit","Actions"],r.map(x=>{const isDup=nameCounts[String(x.name||"").trim().toLowerCase()]>1;return '<tr data-req-row="'+esc((x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")).toLowerCase())+'"><td><strong>'+esc(x.name)+'</strong>'+(isDup?' <span class="pill urgent">Duplicate?</span>':'')+'<div class="muted" style="font-size:.88em">'+esc(x.ref)+(x.phone?' · '+esc(x.phone):'')+'</div></td><td><strong>'+x.household+'</strong> '+(Number(x.household)===1?'person':'people')+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</td><td><div class="actions" style="margin-top:0"><button type="button" data-quick-give="'+x.id+'">Give Food</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details &amp; History</button><button type="button" class="danger" data-delete-req="'+x.id+'" data-delete-name="'+esc(x.name)+'">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6">No households recorded yet. Click <strong>Add Household</strong> to register a family.</td></tr>'),'<div class="actions" style="margin-top:0"><button type="button" id="hh-new-visit">New Visit Check-In</button><button id="add" class="secondary">Add Household</button><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></div>');
+bindLargeTextToggles(content);
+if($("#hh-new-visit"))$("#hh-new-visit").onclick=openNewVisitModal;
 if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-req-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.reqRow.includes(q)?"":"none"})};
@@ -753,30 +881,41 @@ content.querySelectorAll("[data-delete-req]").forEach(b=>b.onclick=()=>deleteHou
 }
 
 if(view==="distribution"){
-const [r,inv]=await Promise.all([api("/requests"),api("/inventory")]);
+const [r,inv,batchesRes,holidaysRes]=await Promise.all([
+api("/requests"),
+api("/inventory"),
+api("/st-josephs/package-batches").catch(()=>({batches:[],reconcile:{built:0,given:0,on_hand:0}})),
+api("/st-josephs/holidays").catch(()=>({events:[]}))
+]);
 const today=todayIso();
 const todayDist=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
 const activeHouseholds=r.filter(x=>x.status!=="Cancelled");
 const itemOpts=inv.filter(x=>Number(x.available_quantity??x.quantity)>0).map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+x.available_quantity+' '+esc(x.unit)+' available)</option>').join("");
+const rec=batchesRes?.reconcile||{built:0,given:0,on_hand:0};
+const holEvents=holidaysRes?.events||[];
 
 const quickForm='<form id="dist-record-form" class="fields">'+
 '<label class="wide">Find or enter household<input name="household_name" list="hl-household-list" required placeholder="Type household name..."><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
 '<label>Household size<input name="household_size" type="number" min="1" max="50" value="1" required></label>'+
-'<label>Distribution type<select name="dist_type"><option value="Walk-in">Walk-in</option><option value="Scheduled">Scheduled pickup</option></select></label>'+
+'<label>Distribution type<select name="dist_type"><option value="Walk-in">Walk-in</option><option value="Scheduled">Scheduled pickup</option><option value="Neighbor proxy">Neighbor proxy pickup</option></select></label>'+
 '<label class="wide">Food package / item<select name="item_id" required>'+(itemOpts||'<option value="">No items in stock</option>')+'</select></label>'+
 '<label>Quantity distributed<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
-'<label class="wide">Distribution note (optional)<input name="note" type="text" placeholder="e.g., Standard family food box"></label>'+
+'<label class="wide">Distribution note (optional)<input name="note" type="text" placeholder="e.g., Standard family food bag"></label>'+
 '<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite"></p></div>'+
 '<div class="wide actions"><button type="submit">Confirm &amp; Save Distribution</button></div></form>';
 
+const holRows=holEvents.map(ev=>'<tr><td><strong>'+esc(ev.name)+'</strong><div class="muted" style="font-size:.85rem">'+esc(ev.template_type)+' · '+esc(ev.event_date)+'</div></td><td>'+esc(ev.package_type)+'</td><td>'+ev.planned_packages+' planned · '+ev.prepared_packages+' packed · '+ev.distributed_packages+' given</td><td>'+pill(ev.status)+'</td></tr>').join("")||'<tr><td colspan="4">No holiday campaigns set up yet. Click <strong>Create Holiday Drive</strong> to plan Easter, Thanksgiving, or Christmas packages.</td></tr>';
 const distRows=r.slice(0,25).map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+x.household+'</td><td>'+esc(String(x.updated_at||x.created_at||"—").slice(0,16).replace("T"," "))+'</td><td>'+esc(x.need)+'</td><td>'+pill(x.status)+'</td><td><button class="secondary" data-open-workflow="'+x.id+'">Manage</button></td></tr>').join("")||'<tr><td colspan="6">No distributions recorded yet.</td></tr>';
 
-content.innerHTML='<div class="grid three-col">'+metric("Today's distributions",todayDist.length,"Completed on "+today)+metric("Open / waiting",r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length,"Ready for pickup")+metric("Available food items",inv.filter(x=>Number(x.available_quantity??x.quantity)>0).length,"In stock now")+'</div>'+
-panel("Record a Food Distribution",quickForm)+
-panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<p class="muted" style="margin-top:0">Plan special holiday box distributions separately from routine bags using the same inventory ledger.</p><div class="actions" style="margin-top:0"><button type="button" id="dist-holiday-btn">Create Holiday Drive</button><button type="button" class="secondary" id="dist-bags-btn">Prepare General Bags</button></div>')+
+content.innerHTML=subpageBackBar("Distribution — Hand out standard bags, record pickups, and manage holiday drives.")+
+'<div class="grid three-col">'+metric("Today's distributions",todayDist.length,"Completed on "+today)+metric("Bags built / on hand",rec.built+" / "+rec.on_hand,rec.given+" given from batches")+metric("Available food items",inv.filter(x=>Number(x.available_quantity??x.quantity)>0).length,"In stock now")+'</div>'+
+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+
+panel("Bag Station & Holiday Drives (Easter · Thanksgiving · Christmas)",'<p class="muted" style="margin-top:0">Build standard household bags or track special Easter, Thanksgiving, and Christmas packages.</p><div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" id="dist-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="dist-holiday-btn">Create Holiday Drive</button></div>'+table(["Holiday Campaign","Package","Counts (Planned / Packed / Given)","Status"],holRows))+
 panel("Recent Distributions",table(["Household Name","Size","Time","Food Package","Status","Actions"],distRows));
+bindLargeTextToggles(content);
 if($("#dist-holiday-btn"))$("#dist-holiday-btn").onclick=()=>window.HarborlightStJosephsUI?.openHolidayForm?.();
 if($("#dist-bags-btn"))$("#dist-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
+if($("#dist-proxy-print"))$("#dist-proxy-print").onclick=()=>window.HarborlightStJosephsUI?.printNeighborProxyForm?.();
 
 const df=$("#dist-record-form");
 if(df){
@@ -810,8 +949,16 @@ finally{btn.disabled=false}
 }
 
 if(view==="inventory"){
-const [a,donors,intel]=await Promise.all([api("/inventory"),api("/donors"),api("/inventory/intelligence").catch(()=>({items:[]}))]);
+const [a,donors,intel,lotsRes,needsRes]=await Promise.all([
+api("/inventory"),
+api("/donors"),
+api("/inventory/intelligence").catch(()=>({items:[]})),
+api("/st-josephs/inventory/lots").catch(()=>({lots:[]})),
+api("/st-josephs/needs").catch(()=>({needs:[]}))
+]);
 const intelById=new Map((intel.items||[]).map(x=>[x.id,x]));
+const lots=lotsRes?.lots||[];
+const needs=needsRes?.needs||[];
 const stockBadge=x=>{
 const avail=Number(x.available_quantity??x.quantity);
 if(avail<=0)return pill("Out of stock");
@@ -827,16 +974,35 @@ return '<span class="estimate-badge" title="'+esc(fc.label)+'">Est. ~'+esc(fc.es
 }
 return '<span class="muted" style="font-size:.85rem" title="'+esc(fc.label||"")+'">30d used: '+info.consumed_30d+' · Insufficient history for forecast</span>';
 };
-content.innerHTML=panel("Food Inventory & Stock Intelligence",
-'<p class="muted" style="margin-top:0">Shows exact On-Hand, Reserved, and Available quantities. Demand forecasts are clearly labelled estimates and never trigger automatic orders.</p>'+
+const lotRows=lots.slice(0,20).map(l=>{
+const expDate=l.use_by_date||l.best_by_date||"—";
+const stBadge=l.expiry_state==="expired"?pill("Expired — Do Not Distribute"):l.expiry_state==="urgent_3d"?pill("Use within 3 days"):l.expiry_state==="soon_14d"?pill("Expiring soon (14d)"):pill(l.inspection_status||"OK");
+const actionBtn=l.inspection_status!=="written_off"&&Number(l.available_quantity||0)>0?'<button type="button" class="danger" data-lot-writeoff="'+l.id+'" data-lot-name="'+esc(l.item_name)+'">Write Off</button>':'<span class="muted">—</span>';
+return '<tr><td><strong>'+esc(l.item_name)+'</strong><div class="muted" style="font-size:.85rem">From '+esc(l.donor_or_vendor)+' ('+esc(l.source_type)+')</div></td><td><strong>'+l.available_quantity+'</strong> / '+l.quantity+' '+esc(l.unit)+'</td><td>'+esc(expDate)+'</td><td>'+stBadge+'</td><td>'+actionBtn+'</td></tr>';
+}).join("")||'<tr><td colspan="5">No expiration lots recorded yet. Use <strong>Receive Lot (With Expiry)</strong> to track donation sources and dates.</td></tr>';
+
+const needsRows=needs.map(n=>'<tr><td><strong>'+esc(n.item_name)+'</strong></td><td>'+n.available_quantity+'</td><td>'+n.target_quantity+'</td><td><strong>'+n.shortage+'</strong></td><td>'+pill(n.priority)+'</td></tr>').join("")||'<tr><td colspan="5">No target stock levels set yet. Click <strong>Set Need Target</strong> to build your printable donor Needs List.</td></tr>';
+
+content.innerHTML=subpageBackBar("Inventory & Donations — Check stock, see what expires soon, scan items, or print the Needs List.")+
+panel("Food Inventory & Stock Intelligence",
+'<p class="muted" style="margin-top:0">Tap <strong>Adjust</strong> to add or remove stock in seconds, or <strong>Scan with Camera</strong> to count items.</p>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" class="secondary" id="filter-all">All items ('+a.length+')</button><button type="button" class="secondary" id="filter-low">Low stock ('+a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length+')</button><button type="button" class="secondary" id="filter-expiring">Food safety &amp; expiring</button></div>'+
 table(["Food Item","On Hand / Reserved / Available","Reorder At","30d Usage & Estimate","Status","Actions"],a.map(x=>'<tr data-inv-low="'+(Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)?"1":"0")+'" data-inv-exp="'+(/expir|quarantine|recall|perish|produce|dairy/i.test(String(x.category||"")+" "+String(x.location||""))?"1":"0")+'"><td><strong>'+esc(x.name)+'</strong><div class="muted" style="font-size:.85rem">'+esc(x.category)+' · '+esc(x.location)+'</div></td><td><strong>'+x.available_quantity+' '+esc(x.unit)+' avail</strong><div class="muted" style="font-size:.85rem">'+x.quantity+' on hand · '+(x.reserved_quantity||0)+' reserved</div></td><td>'+x.reorder_at+'</td><td>'+forecastCell(x)+'</td><td>'+stockBadge(x)+'</td><td><div class="actions" style="margin-top:0"><button class="secondary" data-adjust="'+x.id+'">Adjust</button><button class="secondary" data-threshold="'+x.id+'" data-cur-threshold="'+x.reorder_at+'" data-item-name="'+esc(x.name)+'">Threshold</button></div></td></tr>').join("")||'<tr><td colspan="6">No inventory items recorded.</td></tr>'),
 '<div class="actions" style="margin-top:0"><button id="add">Add Item</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div>')+
+panel("Expiration Lots (Soonest-Expiring First)",
+'<p class="muted" style="margin-top:0">Expired lots are blocked from distribution automatically and must be written off with a reason.</p>'+
+table(["Item & Source","Available / Received","Expiration Date","Safety Status","Action"],lotRows),
+'<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">Receive Lot (With Expiry)</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
+panel("Pantry Needs List (Printable for Donors)",
+'<p class="muted" style="margin-top:0">Shows items below your target stock level. Prints cleanly on one sheet with zero household personal info.</p>'+
+table(["Item","Available Now","Target Stock","Shortage","Priority"],needsRows),
+'<div class="actions" style="margin-top:0"><button type="button" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">Set Need Target</button></div>')+
 panel("Donations & Donors",
-'<p class="muted" style="margin-bottom:12px">Received food donations flow directly into the authoritative pantry inventory ledger.</p>'+
+'<p class="muted" style="margin-bottom:12px">Received food donations flow directly into the pantry inventory ledger.</p>'+
 table(["Donor","Type","Gifts Recorded","Last Gift","Ledger"],donors.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.donor_type)+'</td><td>'+x.donation_count+'</td><td>'+esc(x.last_gift||"—")+'</td><td><button class="secondary" data-donor-ledger="'+x.id+'">View History</button></td></tr>').join("")||'<tr><td colspan="5">No donors recorded yet.</td></tr>')+
 '<div id="donation-ledger-empty" style="margin-top:16px"></div>',
 '<div class="actions" style="margin-top:0"><button id="receive-donation-btn">Receive Donation</button><button class="secondary" id="add-donor-btn">Add Donor</button></div>');
+bindLargeTextToggles(content);
 
 $("#filter-all").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEach(tr=>tr.style.display="");
 $("#filter-low").onclick=()=>content.querySelectorAll("tr[data-inv-low]").forEach(tr=>tr.style.display=tr.dataset.invLow==="1"?"":"none");
@@ -845,6 +1011,25 @@ $("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+fi
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
+if($("#inv-receive-lot-btn"))$("#inv-receive-lot-btn").onclick=()=>window.HarborlightStJosephsUI?.openReceiveFoodForm?.();
+if($("#inv-print-needs-btn"))$("#inv-print-needs-btn").onclick=()=>window.HarborlightStJosephsUI?.printNeedsList?.(needs);
+if($("#inv-set-need-btn"))$("#inv-set-need-btn").onclick=()=>openForm("Set Pantry Need Target",field("item_name","Item name")+field("target_quantity","Target stock quantity","number")+'<label class="wide">Priority<select name="priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>',d=>api("/st-josephs/needs",{method:"POST",body:JSON.stringify({item_name:d.item_name,target_quantity:Number(d.target_quantity),priority:d.priority})}));
+if($("#inv-trace-btn"))$("#inv-trace-btn").onclick=()=>{
+openModal("Trace Donation or Lot",'<form id="trace-form" class="fields"><label>Donor or Vendor name<input name="donor" placeholder="e.g., Smith Market"></label><label>Item name<input name="item" placeholder="e.g., Canned Soup"></label><div class="wide actions"><button type="submit">Trace</button></div></form><div id="trace-out" style="margin-top:14px"></div>',()=>{
+$("#trace-form").onsubmit=async e=>{
+e.preventDefault();
+const fd=Object.fromEntries(new FormData(e.target));
+const res=await api("/st-josephs/inventory/trace?donor="+encodeURIComponent(fd.donor||"")+"&item="+encodeURIComponent(fd.item||""),{noCache:true});
+const trs=(res.traces||[]).map(t=>'<tr><td>#'+t.lot_id+' · <strong>'+esc(t.item_name)+'</strong></td><td>'+esc(t.donor_or_vendor)+'</td><td>'+t.received_qty+' recd · '+t.distributed_qty+' dist · '+t.available_qty+' left</td><td>'+esc(t.use_by_date||t.best_by_date||"—")+'</td></tr>').join("")||'<tr><td colspan="4">No matching lots found.</td></tr>';
+$("#trace-out").innerHTML=table(["Lot / Item","Donor / Vendor","Trace (Received / Distributed / Left)","Expiry"],trs);
+};
+});
+};
+content.querySelectorAll("[data-lot-writeoff]").forEach(btn=>btn.onclick=async()=>{
+const reason=prompt("Reason for writing off "+btn.dataset.lotName+" (e.g., Expired past use-by date, Damaged packaging):");
+if(!reason||reason.trim().length<3)return;
+try{await api("/st-josephs/inventory/lots/"+btn.dataset.lotWriteoff+"/write-off",{method:"POST",body:JSON.stringify({reason:reason.trim()})});toast("Lot written off and logged");render()}catch(err){toast(err.message)}
+});
 $("#receive-donation-btn").onclick=()=>openReceiveDonationModal(a,donors);
 $("#add-donor-btn").onclick=()=>openForm("Add Donor",field("name","Donor name")+field("donor_type","Donor type")+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("contribution","Notes", "text",true,false),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:0,last_gift:todayIso()})}));
 content.querySelectorAll("[data-threshold]").forEach(btn=>btn.onclick=()=>openForm("Update Low-Stock Threshold — "+btn.dataset.itemName,'<label class="wide">Low-stock alert level<input name="reorder_at" type="number" min="0" max="100000" value="'+esc(btn.dataset.curThreshold)+'" required></label>',d=>api("/inventory/"+btn.dataset.threshold,{method:"PATCH",body:JSON.stringify({reorder_at:Number(d.reorder_at)})})));
@@ -859,14 +1044,30 @@ content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=(
 }
 
 if(view==="volunteers"){
-const [p,s]=await Promise.all([api("/people"),api("/shifts")]);
+const [p,s,delRes]=await Promise.all([api("/people"),api("/shifts"),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
 const activeCount=p.filter(x=>x.status==="Active").length;
 const totalAssigned=s.reduce((acc,x)=>acc+Number(x.assigned_count||0),0);
-content.innerHTML='<div class="grid three-col">'+metric("Active volunteers",activeCount,"Available to help")+metric("Scheduled shifts",s.length,"Upcoming shifts")+metric("Assigned volunteer slots",totalAssigned,"Confirmed & active")+'</div>'+
+const deliveries=delRes?.deliveries||[];
+const delRows=deliveries.map(d=>{
+let btns='';
+if(d.status==="waiting_for_assignment"||d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
+if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+return '<tr><td><strong>Stop #'+d.id+'</strong><div class="muted" style="font-size:.85rem">'+esc(d.delivery_address)+'</div></td><td>'+esc(d.assigned_volunteer||"Unassigned")+'</td><td>'+d.package_quantity+' × '+esc(d.package_type)+'</td><td>'+pill(d.status.replace(/_/g," "))+'</td><td><div class="actions" style="margin-top:0">'+(btns||'—')+'</div></td></tr>';
+}).join("")||'<tr><td colspan="5">No home deliveries scheduled yet. Click <strong>Assign Home Delivery</strong> to add a stop.</td></tr>';
+
+content.innerHTML=subpageBackBar("Volunteers — Manage volunteer shifts and home delivery driver stops.")+
+'<div class="grid three-col">'+metric("Active volunteers",activeCount,"Available to help")+metric("Scheduled shifts",s.length,"Upcoming shifts")+metric("Home delivery stops",deliveries.length,totalAssigned+" shift slots filled")+'</div>'+
+panel("Home Deliveries (Driver Stops — No Income Info)",'<p class="muted" style="margin-top:0">Drivers see only their assigned stops and delivery notes. Tap a button below as each drop is completed.</p>'+table(["Delivery Stop & Address","Driver","Package","Status","Update"],delRows),'<button type="button" id="vol-assign-delivery-btn">Assign Home Delivery</button>')+
 panel("Volunteer Directory",table(["Name","Role","Availability","Status"],p.map(x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.role)+'</td><td>'+esc(x.availability||"—")+'</td><td>'+pill(x.status)+'</td></tr>').join("")||'<tr><td colspan="4">No volunteers added yet.</td></tr>'),'<button id="add">Add Volunteer</button>')+
-panel("Home Deliveries (Volunteer Drivers)",'<p class="muted" style="margin-top:0">Assign a volunteer driver to deliver food to homebound neighbors. Delivery addresses are protected and drivers are never counted as recipients.</p><div class="actions" style="margin-top:0"><button type="button" id="vol-assign-delivery-btn">Assign Home Delivery</button></div>')+
 panel("Shift Schedule",table(["Shift","Date","Time","Location","Assigned","Actions"],s.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td>'+esc(x.shift_date)+'</td><td>'+esc(x.start_time)+' – '+esc(x.end_time)+'</td><td>'+esc(x.location)+'</td><td>'+(x.assigned_count||0)+' / '+x.capacity+'</td><td>'+(x.status==="Scheduled"?'<button class="secondary" data-shift-roster="'+x.id+'">Attendance &amp; Roster</button> <button class="secondary" data-shift-cancel="'+x.id+'">Cancel</button>':pill(x.status))+'</td></tr>').join("")||'<tr><td colspan="6">No shifts scheduled.</td></tr>'),'<button id="add-shift">Schedule Shift</button>')+
-panel("Shift Attendance & Hours",'<p class="muted">Select a shift above to assign volunteers, check them in and out, and record completed hours. Overlap prevention is enforced automatically.</p><div id="shift-roster"></div>');
+panel("Shift Attendance & Hours",'<p class="muted">Select a shift above to assign volunteers, check them in and out, and record completed hours.</p><div id="shift-roster"></div>');
+bindLargeTextToggles(content);
+
+content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
+const next=b.dataset.next;
+const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));render()}catch(err){toast(err.message)}
+});
 
 $("#add").onclick=()=>openForm("Add Volunteer",field("name","Full name")+field("role","Role (e.g., Pantry Volunteer)")+field("email","Email","email",false,false)+field("phone","Phone","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)", "text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:""})}));
 if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
@@ -892,10 +1093,32 @@ content.querySelectorAll("[data-shift-cancel]").forEach(button=>button.onclick=a
 }
 
 if(view==="reports"){
-content.innerHTML=panel("Date Range Filter",'<div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button><input type="date" id="report-from" aria-label="Start date" style="max-width:170px"><input type="date" id="report-to" aria-label="End date" style="max-width:170px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom</button></div><p class="muted" id="report-period-label" style="margin-top:10px">Loading deterministic report…</p>')+
-'<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating deterministic pantry totals…</div></div>'+
+const [expRes,expSum]=await Promise.all([
+api("/st-josephs/expenses").catch(()=>({expenses:[]})),
+api("/st-josephs/expenses/summary").catch(()=>({total_spending:0,by_category:[]}))
+]);
+const expenses=expRes?.expenses||[];
+const expRows=expenses.map(ex=>{
+const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed");
+const recBadge=pending?pill("Receipt to confirm"):pill("Confirmed");
+const recAct=pending?'<button type="button" class="secondary" data-confirm-receipt="'+ex.id+'">Confirm Receipt</button>':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>';
+return '<tr><td>'+esc(ex.purchase_date)+'</td><td><strong>'+esc(ex.vendor)+'</strong><div class="muted" style="font-size:.85rem">'+esc(ex.purpose||"")+'</div></td><td>'+esc(ex.category)+'</td><td><strong>$'+Number(ex.amount||0).toFixed(2)+'</strong></td><td>'+recBadge+'</td><td>'+recAct+'</td></tr>';
+}).join("")||'<tr><td colspan="6">No expenses recorded yet. Click <strong>Record Expense / Receipt</strong> to add a purchase.</td></tr>';
+
+content.innerHTML=subpageBackBar("Reports & Money — View partner reports, track spending, and confirm receipts.")+
+panel("Date Range Filter",'<div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button><input type="date" id="report-from" aria-label="Start date" style="max-width:170px"><input type="date" id="report-to" aria-label="End date" style="max-width:170px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom</button></div><p class="muted" id="report-period-label" style="margin-top:10px">Loading report…</p>')+
+'<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
+panel("Money, Budget & Receipts (Total Spent: $"+Number(expSum?.total_spending||0).toFixed(2)+")",
+'<p class="muted" style="margin-top:0">Photograph or log receipts for grocery and supply spending. Every expense should have a receipt or a short reason why not.</p>'+
+table(["Date","Vendor & Purpose","Category","Amount","Status","Receipt"],expRows),
+'<div class="actions" style="margin-top:0"><button type="button" id="rep-money-add">Record Expense / Receipt</button><a class="btn secondary" href="#contacts">Open Contacts Directory</a></div>')+
 panel("Weekly Operations Snapshot",'<p class="muted" style="margin-top:0">Generate a board-ready summary grounded in recorded pantry data.</p><div class="actions" style="margin-top:0"><button type="button" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-top:12px" aria-live="polite"></div>')+
 panel("Metric Definitions",'<ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received at least one completed food distribution in the selected period.</li><li><strong>Individuals served:</strong> Sum of household sizes across completed distributions.</li><li><strong>Total visits:</strong> All recorded household intake and service visits in the selected period.</li><li><strong>Total distributions:</strong> Completed food packages distributed from pantry stock.</li></ul>');
+bindLargeTextToggles(content);
+if($("#rep-money-add"))$("#rep-money-add").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
+content.querySelectorAll("[data-confirm-receipt]").forEach(b=>b.onclick=async()=>{
+try{await api("/st-josephs/expenses/"+b.dataset.confirmReceipt+"/confirm-receipt",{method:"PATCH",body:"{}"});toast("Receipt confirmed");render()}catch(err){toast(err.message)}
+});
 
 let latestSummary=null;
 async function loadReportPeriod(period,startDate="",endDate=""){
@@ -951,6 +1174,21 @@ try{const res=await api("/ai/weekly-report",{method:"POST",body:"{}"});el.innerH
 $("#open-assistant-from-reports").onclick=()=>openAssistantModal("ask");
 }
 
+if(view==="contacts"){
+const res=await api("/st-josephs/contacts",{noCache:true}).catch(()=>({contacts:[]}));
+const contacts=res?.contacts||[];
+const rows=contacts.map(c=>'<tr data-contact-row="'+esc((c.organization_name+" "+c.contact_name+" "+(c.category||"")+" "+(c.email||"")+" "+(c.phone||"")).toLowerCase())+'"><td><strong>'+esc(c.organization_name)+'</strong><div class="muted" style="font-size:.85rem">'+esc(c.role||"")+'</div></td><td>'+esc(c.contact_name)+'</td><td>'+pill(c.category||"partner")+'</td><td>'+(c.email?'<a href="mailto:'+esc(c.email)+'">'+esc(c.email)+'</a>':'—')+'</td><td>'+(c.phone?'<a href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a>':'—')+'</td></tr>').join("")||'<tr><td colspan="5">No organization contacts recorded yet. Click <strong>Add Contact</strong> to add a donor, partner agency, vendor, or church.</td></tr>';
+content.innerHTML=subpageBackBar("Contacts — One place for every donor, partner agency, vendor, church, and referral contact.")+
+panel("Organizations & Contacts Directory",
+'<div class="search-bar-row"><input id="contactSearch" class="search-input-lg" type="search" placeholder="Search by organization, contact name, email, phone, or tag…" aria-label="Search contacts"></div>'+
+table(["Organization","Contact Name","Tag","Email","Phone"],rows),
+'<div class="actions" style="margin-top:0"><button type="button" id="contacts-add-btn">Add Contact</button><button type="button" class="secondary" id="contacts-import-btn">Import Contacts CSV</button></div>');
+bindLargeTextToggles(content);
+if($("#contacts-add-btn"))$("#contacts-add-btn").onclick=()=>window.HarborlightStJosephsUI?.openContactForm?.();
+if($("#contacts-import-btn"))$("#contacts-import-btn").onclick=()=>openCsvImportModal("contacts");
+if($("#contactSearch"))$("#contactSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("tr[data-contact-row]").forEach(tr=>{tr.style.display=!q||tr.dataset.contactRow.includes(q)?"":"none"})};
+}
+
 if(view==="settings"){
 if(currentUserRole!=="admin"){view="home";location.hash="#home";return}
 const [ops,records]=await Promise.all([api("/admin/operations/status"),api("/requests")]);
@@ -960,10 +1198,13 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this account with an authenticator app and one-time recovery codes.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-content.innerHTML=panel("System & Security Status",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Verification",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("Backup Target",backup.s3_target_configured?"Configured":"Not configured","S3 configuration")+metric("Backup Encryption",backup.application_encryption_key_configured?"Present":"Missing","Application key")+'</div><div class="actions"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import Spreadsheets (CSV)</button></div>')+
+content.innerHTML=subpageBackBar("Settings — Manage staff roles, larger text comfort, backups, and security.")+
+panel("Display & Comfort (For Volunteers)",'<p class="muted" style="margin-top:0">Make buttons and text larger on this tablet or computer so every screen is easy to read.</p><div class="actions" style="margin-top:0"><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button></div>')+
+panel("System & Security Status",'<div class="grid">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Verification",ops.audit_chain.valid?"Valid":"Review required",ops.audit_chain.checked+" entries checked")+metric("Backup Target",backup.s3_target_configured?"Configured":"Not configured","S3 configuration")+metric("Backup Encryption",backup.application_encryption_key_configured?"Present":"Missing","Application key")+'</div><div class="actions"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import Spreadsheets (CSV)</button></div>')+
 panel("Account Security & MFA",securityBody)+
-panel("Account Administration (St. Joseph's Roles)",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Administrator</option><option value="intake_staff">Intake Staff</option><option value="inventory_staff">Inventory &amp; Receiving Staff</option><option value="distribution_volunteer">Distribution Volunteer</option><option value="delivery_volunteer">Delivery Volunteer</option><option value="volunteer_coordinator">Volunteer Coordinator</option><option value="finance_reporting">Finance &amp; Reporting Staff</option><option value="readonly_auditor">Read-Only Partner / Auditor</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
+panel("Account Administration (St. Joseph's Roles)",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
 panel("Privacy Administration (Export & Redaction)",'<div class="warning">Administrator-only controls. Verify identity and authority before exporting or redacting records.</div>'+table(["Reference","Name","Need","Status","Actions"],rows));
+bindLargeTextToggles(content);
 
 if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
 const refreshUsers=async()=>{const users=await api("/admin/users");$("#teamUserList").textContent=users.map(x=>x.email+" · "+x.role+" · "+(x.active?"Active":"Disabled")).join("\n")};

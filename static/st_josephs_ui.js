@@ -325,7 +325,9 @@
         <label>Vendor <input name="vendor" required></label>
         <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required></label>
         <label>Category <input name="category" value="Food Purchase" required></label>
-        <label>Purpose <input name="purpose"></label>
+        <label>Purpose <input name="purpose" placeholder="e.g., Weekly produce restock"></label>
+        <label>Receipt photo / reference (optional) <input name="receipt_ref" placeholder="e.g., Receipt #1042 or leave blank to confirm later"></label>
+        <label>If no receipt, why? <input name="no_receipt_reason" placeholder="Optional reason if paper receipt unavailable"></label>
         <div style="display:flex;gap:8px"><button type="submit">Save Expense</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>`
     );
@@ -341,10 +343,13 @@
             amount: Number(fd.get("amount")),
             category: fd.get("category"),
             purpose: fd.get("purpose") || "",
+            receipt_ref: fd.get("receipt_ref") || "",
+            no_receipt_reason: fd.get("no_receipt_reason") || "",
           }),
         });
         showToast(`Recorded $${res.amount} expense (#${res.id})`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
@@ -450,7 +455,7 @@
         <div id="sj-ai-review"></div>
         <div>
           <h3 style="margin:6px 0">Recently Scanned Items</h3>
-          <div class="table-wrap">
+          <div class="table-wrap sj-table-wrap">
             <table>
               <thead><tr><th>Item</th><th>Total Qty</th><th>Scans</th></tr></thead>
               <tbody id="sj-catalog-body">${catalogRows}</tbody>
@@ -605,5 +610,8 @@
     openDeliveryForm,
     openExpenseForm,
     openContactForm,
+    openReceiveFoodForm,
+    printNeedsList,
+    printNeighborProxyForm,
   };
 })();

@@ -34,11 +34,16 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Radii:** `16px` panels & cards, `18px` modals, `12px` buttons & inputs, `999px` status pills.
 - **Spacing:** `24px` panel padding, `22px` vertical rhythm between panels, `20px` form grid gaps.
 
-## 4. Core Views & Ergonomic Flows
-1. **Home (`#home`)**: Welcome status banner, already-opened plain-English **"What would you like to do?"** chat (questions + 1-click confirmed edits + Voice), Today's Activity KPIs, Needs Attention, Today's Volunteer Schedule, and Live Ledger Priorities.
-2. **Households (`#households`)**: Searchable directory persisted in DB with 3 clear row buttons: **Give Food** (1-click pickup without duplicating the household), **Details & History** (clean summary + timeline + collapsible More Options), and **Delete** (with confirmation).
-3. **Distribution (`#distribution`)**: Quick food distribution form + recent distributions table.
-4. **Inventory & Donations (`#inventory`)**: Stock table with 1-tap **Adjust** modal (`+ Add` / `− Remove` toggle, `1 / 5 / 10 / 25` quick buttons, live total preview, pre-selected Reason), **Threshold**, **Receive Donation**, and Food Safety & Restock Watch.
-5. **Volunteers (`#volunteers`)**: Directory, Shift Schedule, Attendance & Hours, and Today's Volunteer Task Checklist.
-6. **Reports (`#reports`)**: Period filter (`Today`, `This Week`, `This Month`, `This Year`, Custom), deterministic totals, Print/PDF export, and Reconciled Daily Closeout.
-7. **Settings (`#settings`, admin-only)**: System/Security status, MFA, Staff Account Administration, and Privacy Export/Redaction.
+## 4. Core Views & Ergonomic Flows (ST-00..ST-13 & Elderly-Friendly Bento Redesign)
+1. **Home (`#home`)**: Clean bento-grid dashboard keeping Harborlight's `'Plus Jakarta Sans'` typography and Calm Daylight forest-green palette:
+   - Header with Harborlight lighthouse emblem, `St. Joseph's, Big Bear`, live date, `Signed in: Director/Volunteer`, and a 1-tap **`Aa Larger Text`** comfort toggle (`19px` base / `52px` buttons).
+   - Dynamic greeting (`Good morning` / `Good afternoon` / `Good evening` + `What would you like to do today?`).
+   - 9-tile high-contrast bento grid: 2-column hero **`New visit`** (`Check in a family or a neighbor's helper`), **`Receive donation`**, **`Distribution`**, **`Inventory`**, **`Volunteers`**, **`Reports & money`**, **`Contacts`**, a 3-column **`Needs your attention`** card with right-aligned **`Look ›`** links (expiring items, receipts to confirm, low stock, unassigned deliveries), and **`Settings`**.
+   - Below the bento grid: plain-English **Ask or Tell Harborlight** assistant, Today's Activity KPIs, Needs Attention, Today's Volunteer Schedule, and Pilot Data controls.
+2. **Households (`#households`)**: Clear `← Back to Home` bar, **"Returning neighbor?"** instant search by name or phone (with last visit & usual household size), 1-tap **Give Food** (with Neighbor Proxy checkbox), California county dropdown (`San Bernardino` default) + required ZIP, **Details & History**, and **Delete**.
+3. **Distribution (`#distribution`)**: `← Back to Home` bar, quick pickup/proxy recording, **Bag Station** daily reconcile (`Built / Given / On Hand`), and **Holiday Campaigns** (`Easter`, `Thanksgiving`, `Christmas`) live counts.
+4. **Inventory & Donations (`#inventory`)**: `← Back to Home` bar, stock table with 1-tap **Adjust** modal, **Expiration Lots** (soonest-expiring first, expired blocked from reservation + 1-click **Write Off** with reason), **Trace Donation** (bidirectional donor ↔ lot trace), **Needs List** (1-sheet donor-safe printable), **Scan with Camera**, and **Receive Donation**.
+5. **Volunteers (`#volunteers`)**: `← Back to Home` bar, **Home Deliveries (Driver Stops)** with 1-tap `Out for Delivery` / `Delivered` / `Couldn't Deliver` (zero income info), Volunteer Directory, and Shift Schedule.
+6. **Reports & Money (`#reports`)**: `← Back to Home` bar, period filters (`Today`, `This Week`, `This Month`, `This Year`, Custom), Partner / Feeding America PDF & CSV exports, and **Money, Budget & Receipts** (expense log, receipt confirmation, and no-receipt reason).
+7. **Contacts (`#contacts`)**: `← Back to Home` bar, searchable **Organizations & Contacts Directory** (donor, partner, vendor, church, agency) with 1-click Add & CSV Import.
+8. **Settings (`#settings`, admin-only)**: `← Back to Home` bar, **Larger Text** comfort toggle, System/Security status, MFA, St. Joseph's 6-role RBAC administration, and Privacy Export/Redaction.

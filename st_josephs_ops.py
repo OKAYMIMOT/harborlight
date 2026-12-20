@@ -25,8 +25,16 @@ router = APIRouter(prefix="/api/st-josephs", tags=["st-josephs-pantry"])
 
 ROLE_ALIASES: Dict[str, str] = {
     "admin": "director",
+    "director_admin": "director",
     "staff": "intake_staff",
+    "intake_volunteer": "intake_staff",
+    "warehouse_volunteer": "inventory_staff",
     "volunteer": "distribution_volunteer",
+    "delivery_driver": "delivery_volunteer",
+    "treasurer": "finance_staff",
+    "finance_reporting": "finance_staff",
+    "board_readonly": "partner_auditor",
+    "readonly_auditor": "partner_auditor",
 }
 
 ROLE_PERMISSIONS: Dict[str, set[str]] = {
@@ -510,6 +518,10 @@ class HolidayEventRequest(BaseModel):
     planned_packages: int = Field(ge=1)
 
 
+class LotWriteOffRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=300)
+
+
 class ExpenseCreateRequest(BaseModel):
     purchase_date: Optional[str] = None
     vendor: str
@@ -518,6 +530,8 @@ class ExpenseCreateRequest(BaseModel):
     purpose: str = ""
     funding_source: str = ""
     receipt_ref: str = ""
+    no_receipt_reason: str = ""
+    review_status: str = "recorded"
     inventory_lot_id: Optional[int] = None
     inventory_item_name: str = ""
     inventory_quantity: int = 0
@@ -1030,7 +1044,8 @@ def list_inventory_lots(request: Request, filter: str = Query(default="all")):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     today = date.today().isoformat()
-    soon = (date.today() + timedelta(days=7)).isoformat()
+    soon_14 = (date.today() + timedelta(days=14)).isoformat()
+    soon_3 = (date.today() + timedelta(days=3)).isoformat()
     m = _m()
     with m.connect() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM sj_inventory_lots WHERE org_id=? ORDER BY COALESCE(NULLIF(use_by_date,''), NULLIF(best_by_date,''), '9999-12-31') ASC", (org_id,)).fetchall()]
@@ -1038,10 +1053,21 @@ def list_inventory_lots(request: Request, filter: str = Query(default="all")):
     def _is_expired(r: Dict[str, Any]) -> bool:
         return bool(r["use_by_date"] and r["use_by_date"] < today)
 
+    for r in rows:
+        exp_d = r.get("use_by_date") or r.get("best_by_date") or ""
+        if _is_expired(r):
+            r["expiry_state"] = "expired"
+        elif exp_d and today <= exp_d <= soon_3:
+            r["expiry_state"] = "urgent_3d"
+        elif exp_d and today <= exp_d <= soon_14:
+            r["expiry_state"] = "soon_14d"
+        else:
+            r["expiry_state"] = "ok"
+
     if filter == "expired":
         rows = [r for r in rows if _is_expired(r)]
     elif filter == "expiring_soon":
-        rows = [r for r in rows if r["use_by_date"] and today <= r["use_by_date"] <= soon]
+        rows = [r for r in rows if (r["use_by_date"] and today <= r["use_by_date"] <= soon_14) or (r["best_by_date"] and today <= r["best_by_date"] <= soon_14)]
     elif filter == "missing_date":
         rows = [r for r in rows if not r["use_by_date"] and not r["best_by_date"] and not r["sell_by_date"]]
     elif filter == "quarantined":
@@ -1051,6 +1077,76 @@ def list_inventory_lots(request: Request, filter: str = Query(default="all")):
     elif filter == "available":
         rows = [r for r in rows if r["inspection_status"] == "accepted" and not _is_expired(r) and r["available_quantity"] > 0]
     return {"lots": rows}
+
+
+@router.post("/inventory/lots/{lot_id}/write-off")
+def write_off_inventory_lot(lot_id: int, payload: LotWriteOffRequest, request: Request):
+    _require_permission(request, "inventory:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        lot = c.execute("SELECT * FROM sj_inventory_lots WHERE id=? AND org_id=?", (lot_id, org_id)).fetchone()
+        if not lot:
+            raise HTTPException(404, "Inventory lot not found.")
+        qty = float(lot["available_quantity"] or 0)
+        c.execute(
+            "UPDATE sj_inventory_lots SET available_quantity=0, inspection_status='written_off' WHERE id=? AND org_id=?",
+            (lot_id, org_id),
+        )
+        c.execute(
+            "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, 'write_off', ?, ?, ?)",
+            (org_id, lot_id, -qty, payload.reason.strip(), actor, _now_iso()),
+        )
+        _audit(c, org_id, actor, "inventory_write_off", "sj_inventory_lots", str(lot_id), payload.reason.strip())
+    return {"lot_id": lot_id, "written_off_qty": qty, "status": "written_off", "reason": payload.reason.strip()}
+
+
+@router.get("/inventory/trace")
+def trace_donation_and_lots(
+    request: Request,
+    donor: str = Query(default=""),
+    item: str = Query(default=""),
+    lot_id: Optional[int] = Query(default=None),
+):
+    _require_permission(request, "inventory:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        clauses = ["org_id=?"]
+        params: list[Any] = [org_id]
+        if lot_id is not None:
+            clauses.append("id=?")
+            params.append(lot_id)
+        if donor.strip():
+            clauses.append("lower(donor_or_vendor) LIKE ?")
+            params.append(f"%{donor.strip().lower()}%")
+        if item.strip():
+            clauses.append("lower(item_name) LIKE ?")
+            params.append(f"%{item.strip().lower()}%")
+        lots = [dict(r) for r in c.execute(f"SELECT * FROM sj_inventory_lots WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT 50", tuple(params)).fetchall()]
+        traces = []
+        for lot in lots:
+            moves = [dict(mv) for mv in c.execute("SELECT * FROM sj_inventory_ledger WHERE org_id=? AND lot_id=? ORDER BY id ASC", (org_id, lot["id"])).fetchall()]
+            distributed = sum(abs(float(mv["delta"])) for mv in moves if float(mv["delta"]) < 0 and mv["reason"] == "allocate")
+            written_off = sum(abs(float(mv["delta"])) for mv in moves if float(mv["delta"]) < 0 and mv["reason"] == "write_off")
+            traces.append({
+                "lot_id": lot["id"],
+                "donor_or_vendor": lot["donor_or_vendor"],
+                "source_type": lot["source_type"],
+                "item_name": lot["item_name"],
+                "received_qty": float(lot["quantity"]),
+                "available_qty": float(lot["available_quantity"]),
+                "distributed_qty": distributed,
+                "written_off_qty": written_off,
+                "use_by_date": lot["use_by_date"],
+                "best_by_date": lot["best_by_date"],
+                "received_date": lot["received_date"],
+                "movements": moves,
+            })
+    return {"traces": traces}
 
 
 @router.post("/inventory/allocate")
@@ -1162,6 +1258,27 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
     return {"id": batch_id or 1, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
 
 
+@router.get("/package-batches")
+def list_package_batches(request: Request):
+    _require_permission(request, "inventory:read")
+    try:
+        ensure_st_josephs_tables()
+    except Exception:
+        pass
+    org_id = _org_id(request)
+    m = _m()
+    rows: list[dict[str, Any]] = []
+    try:
+        with m.connect() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_package_batches WHERE org_id=? ORDER BY id DESC LIMIT 30", (org_id,)).fetchall()]
+    except Exception:
+        rows = [r for r in _SJ_MEM["package_batches"] if r.get("org_id") == org_id]
+    built = sum(int(r.get("prepared_qty") or 0) for r in rows)
+    given = sum(int(r.get("distributed_qty") or 0) for r in rows)
+    on_hand = sum(int(r.get("remaining_qty", r.get("prepared_qty", 0)) or 0) for r in rows)
+    return {"batches": rows, "reconcile": {"built": built, "given": given, "on_hand": on_hand}}
+
+
 @router.post("/needs")
 def upsert_pantry_need(payload: PantryNeedRequest, request: Request):
     _require_permission(request, "needs:write")
@@ -1263,6 +1380,24 @@ def create_holiday_event(payload: HolidayEventRequest, request: Request):
             "created_by": actor, "created_at": now_s,
         })
     return {"id": ev_id or 1, "template_type": payload.template_type, "status": "planned"}
+
+
+@router.get("/holidays")
+def list_holiday_events(request: Request):
+    _require_permission(request, "home:read")
+    try:
+        ensure_st_josephs_tables()
+    except Exception:
+        pass
+    org_id = _org_id(request)
+    m = _m()
+    rows: list[dict[str, Any]] = []
+    try:
+        with m.connect() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_holiday_events WHERE org_id=? ORDER BY event_date ASC, id DESC", (org_id,)).fetchall()]
+    except Exception:
+        rows = [r for r in _SJ_MEM["holidays"] if r.get("org_id") == org_id]
+    return {"events": rows}
 
 
 @router.post("/holidays/{event_id}/closeout")
@@ -1392,12 +1527,16 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
             cur = c.execute(
                 """
                 INSERT INTO sj_expenses
-                (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, inventory_lot_id, recorded_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, inventory_lot_id, review_status, recorded_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
-                    payload.purpose, payload.funding_source, payload.receipt_ref, payload.inventory_lot_id, actor, now_s,
+                    payload.purpose or payload.no_receipt_reason, payload.funding_source,
+                    payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ""),
+                    payload.inventory_lot_id,
+                    payload.review_status if payload.review_status in ("recorded", "pending_receipt", "confirmed") else ("pending_receipt" if not payload.receipt_ref and not payload.no_receipt_reason else "confirmed"),
+                    actor, now_s,
                 ),
             )
             expense_id = getattr(cur, "lastrowid", None)
@@ -1435,6 +1574,40 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
                 (linked_inv_id, qty_to_post, "Purchased food", f"Vendor: {payload.vendor.strip()} · ${payload.amount:.2f} (Expense #{expense_id or 1})", now_s, org_id),
             )
     return {"id": expense_id or 1, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
+
+
+@router.get("/expenses")
+def list_expenses(request: Request):
+    _require_permission(request, "expenses:read")
+    try:
+        ensure_st_josephs_tables()
+    except Exception:
+        pass
+    org_id = _org_id(request)
+    m = _m()
+    rows: list[dict[str, Any]] = []
+    try:
+        with m.connect() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC LIMIT 100", (org_id,)).fetchall()]
+    except Exception:
+        rows = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
+    return {"expenses": rows}
+
+
+@router.patch("/expenses/{expense_id}/confirm-receipt")
+def confirm_expense_receipt(expense_id: int, request: Request):
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    m = _m()
+    with m.connect() as c:
+        row = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Expense not found.")
+        c.execute("UPDATE sj_expenses SET review_status='confirmed' WHERE id=? AND org_id=?", (expense_id, org_id))
+        _audit(c, org_id, actor, "expense_receipt_confirmed", "sj_expenses", str(expense_id), "Receipt confirmed")
+    return {"id": expense_id, "review_status": "confirmed"}
 
 
 @router.get("/expenses/summary")
@@ -1876,21 +2049,25 @@ def get_director_home(request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     today = date.today().isoformat()
-    soon = (date.today() + timedelta(days=7)).isoformat()
+    soon = (date.today() + timedelta(days=14)).isoformat()
     m = _m()
     with m.connect() as c:
         pending_inspections = c.execute(
             "SELECT COUNT(*) AS cnt FROM sj_inventory_lots WHERE org_id=? AND inspection_status='pending'", (org_id,)
         ).fetchone()["cnt"]
         expiring_soon = c.execute(
-            "SELECT COUNT(*) AS cnt FROM sj_inventory_lots WHERE org_id=? AND use_by_date >= ? AND use_by_date <= ?",
-            (org_id, today, soon),
+            "SELECT COUNT(*) AS cnt FROM sj_inventory_lots WHERE org_id=? AND available_quantity > 0 AND ((use_by_date >= ? AND use_by_date <= ?) OR (best_by_date >= ? AND best_by_date <= ?))",
+            (org_id, today, soon, today, soon),
         ).fetchone()["cnt"]
         unassigned_deliveries = c.execute(
             "SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status='waiting_for_assignment'", (org_id,)
         ).fetchone()["cnt"]
         todays_visits = c.execute(
             "SELECT COUNT(*) AS cnt FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today)
+        ).fetchone()["cnt"]
+        receipts_to_confirm = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_expenses WHERE org_id=? AND (review_status='pending_receipt' OR (receipt_ref='' AND review_status!='confirmed'))",
+            (org_id,),
         ).fetchone()["cnt"]
     return {
         "date": today,
@@ -1900,5 +2077,6 @@ def get_director_home(request: Request):
             "food_expiring_soon": int(expiring_soon),
             "deliveries_waiting_assignment": int(unassigned_deliveries),
             "todays_visits": int(todays_visits),
+            "receipts_to_confirm": int(receipts_to_confirm),
         },
     }
