@@ -136,6 +136,7 @@
         });
         showToast(`Saved household #${res.id} (${res.zip_code})`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
@@ -181,18 +182,27 @@
     });
   }
 
-  function openDeliveryForm() {
+  async function openDeliveryForm() {
+    let households = [];
+    try {
+      const r = await fetch("/api/requests", { credentials: "same-origin" });
+      if (r.ok) households = await r.json();
+    } catch (_) {}
+    const hhOpts = ['<option value="0">Any / Address Only</option>'].concat(
+      (households || []).map((h) => `<option value="${h.id}">${h.name} (Family of ${h.household || 1})</option>`)
+    ).join("");
     openModal(
-      "Assign Volunteer Delivery",
-      `<form id="sj-del-form" style="display:grid;gap:8px">
-        <label>Household ID <input name="household_id" type="number" min="1" required></label>
-        <label>Delivery Address (Restricted) <input name="delivery_address" required></label>
-        <label>Assigned Volunteer Email <input name="assigned_volunteer" placeholder="volunteer@stjosephs.local"></label>
-        <label>Package Quantity <input name="package_quantity" type="number" min="1" value="1" required></label>
-        <div style="display:flex;gap:8px"><button type="submit">Create Delivery</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      "Assign Home Delivery",
+      `<form id="sj-del-form" style="display:grid;gap:12px">
+        <label>Household (optional) <select name="household_id">${hhOpts}</select></label>
+        <label>Delivery Address <input name="delivery_address" required placeholder="e.g., 412 Pine Knot Ave, Big Bear Lake"></label>
+        <label>Drop-off Note (optional) <input name="delivery_instructions" placeholder="e.g., Leave on front porch"></label>
+        <label>Volunteer Driver Email (optional) <input name="assigned_volunteer" placeholder="driver@stjosephs.local"></label>
+        <label>How many General Household Bags? <input name="package_quantity" type="number" min="1" value="1" required></label>
+        <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Delivery</button><button type="button" class="secondary" id="sj-cancel-del" style="min-height:50px">Cancel</button></div>
       </form>`
     );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-cancel-del")?.addEventListener("click", closeModal);
     document.getElementById("sj-del-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -200,14 +210,16 @@
         const res = await sjFetch("/deliveries", {
           method: "POST",
           body: JSON.stringify({
-            household_id: Number(fd.get("household_id")),
+            household_id: Number(fd.get("household_id") || 0),
             delivery_address: fd.get("delivery_address"),
+            delivery_instructions: fd.get("delivery_instructions") || "",
             assigned_volunteer: fd.get("assigned_volunteer") || "",
-            package_quantity: Number(fd.get("package_quantity")),
+            package_quantity: Number(fd.get("package_quantity") || 1),
           }),
         });
-        showToast(`Delivery #${res.id} (${res.status})`);
+        showToast(`Saved delivery #${res.id}!`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
@@ -245,8 +257,9 @@
             inspection_status: fd.get("inspection_status"),
           }),
         });
-        showToast(`Received lot #${res.id} (${res.item_name})`);
+        showToast(`Received lot #${res.id} (${res.item_name}) and updated Inventory!`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
@@ -310,8 +323,9 @@
             planned_packages: Number(fd.get("planned_packages")),
           }),
         });
-        showToast(`Created holiday event #${res.id}`);
+        showToast(`Created holiday event #${res.id}!`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }
@@ -319,19 +333,49 @@
   }
 
   function openExpenseForm() {
+    let receiptDataUrl = "";
     openModal(
-      "Record Pantry Expense",
-      `<form id="sj-exp-form" style="display:grid;gap:8px">
-        <label>Vendor <input name="vendor" required></label>
-        <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required></label>
-        <label>Category <input name="category" value="Food Purchase" required></label>
-        <label>Purpose <input name="purpose" placeholder="e.g., Weekly produce restock"></label>
-        <label>Receipt photo / reference (optional) <input name="receipt_ref" placeholder="e.g., Receipt #1042 or leave blank to confirm later"></label>
-        <label>If no receipt, why? <input name="no_receipt_reason" placeholder="Optional reason if paper receipt unavailable"></label>
-        <div style="display:flex;gap:8px"><button type="submit">Save Expense</button><button type="button" class="secondary" id="sj-back">Back</button></div>
+      "Record Expense & Receipt Photo",
+      `<form id="sj-exp-form" style="display:grid;gap:12px">
+        <label>Store / Vendor <input name="vendor" required placeholder="e.g., Stater Bros Big Bear"></label>
+        <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
+        <label>Category <select name="category"><option value="Food Purchase">Food Purchase</option><option value="Supplies">Supplies &amp; Bags</option><option value="Utilities">Utilities</option><option value="Other">Other</option></select></label>
+        <label>What was bought? (optional) <input name="purpose" placeholder="e.g., Weekly produce and milk"></label>
+        <label>Take or Choose Receipt Photo
+          <input id="sj-exp-photo" type="file" accept="image/*" capture="environment">
+        </label>
+        <div id="sj-exp-preview-wrap" style="display:none;align-items:center;gap:12px">
+          <img id="sj-exp-preview" alt="Receipt preview" style="width:90px;height:90px;object-fit:cover;border-radius:10px;border:1.5px solid #cbd5e1">
+          <span class="muted" style="font-size:14px">Receipt photo attached — will be saved in Reports &amp; Money!</span>
+        </div>
+        <label>If no receipt, why? (optional) <input name="no_receipt_reason" placeholder="Leave blank if photo attached"></label>
+        <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Expense</button><button type="button" class="secondary" id="sj-cancel-exp" style="min-height:50px">Cancel</button></div>
       </form>`
     );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    document.getElementById("sj-cancel-exp")?.addEventListener("click", closeModal);
+    document.getElementById("sj-exp-photo")?.addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 900;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          receiptDataUrl = canvas.toDataURL("image/jpeg", 0.78);
+          const prev = document.getElementById("sj-exp-preview");
+          const wrap = document.getElementById("sj-exp-preview-wrap");
+          if (prev) prev.src = receiptDataUrl;
+          if (wrap) wrap.style.display = "flex";
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
     document.getElementById("sj-exp-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -343,11 +387,11 @@
             amount: Number(fd.get("amount")),
             category: fd.get("category"),
             purpose: fd.get("purpose") || "",
-            receipt_ref: fd.get("receipt_ref") || "",
+            receipt_image_data: receiptDataUrl,
             no_receipt_reason: fd.get("no_receipt_reason") || "",
           }),
         });
-        showToast(`Recorded $${res.amount} expense (#${res.id})`);
+        showToast(`Saved $${res.amount} expense` + (receiptDataUrl ? " with receipt photo!" : "!"));
         closeModal();
         if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
@@ -383,8 +427,9 @@
             phone: fd.get("phone") || "",
           }),
         });
-        showToast(`Saved contact ${res.organization_name}`);
+        showToast(`Saved contact ${res.organization_name}!`);
         closeModal();
+        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
         showToast(err.message);
       }

@@ -178,46 +178,48 @@ input.focus();
 }
 
 async function openQuickGiveFoodModal(reqObj){
-openModal("Give Food — "+reqObj.name,'<p class="muted" style="padding:14px 0">Loading available food items…</p>');
-try{
-const inv=await api("/inventory",{noCache:true});
-const avail=inv.filter(x=>Number(x.available_quantity??x.quantity)>0);
-const itemOpts=avail.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+(x.available_quantity??x.quantity)+' '+esc(x.unit)+' available)</option>').join("");
-openModal("Give Food — "+reqObj.name,
-'<p class="muted" style="margin-top:0">Recording a pickup for an already-registered household. Stock updates automatically and this visit is saved to their history.</p>'+
+const defaultBags=Number(reqObj.household||1)>=4?2:1;
+openModal("Give General Household Bags — "+reqObj.name,
+'<p class="muted" style="margin-top:0">Choose how many General Household Bags to give. Stock and visit history update automatically.</p>'+
 '<form id="quick-give-form" class="fields">'+
-'<label class="wide">Food package or item<select name="item_id" required>'+(itemOpts||'<option value="">No items currently in stock</option>')+'</select></label>'+
-'<label>Quantity given<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
+'<div class="wide"><label>How many General Household Bags?</label>'+
+'<div class="bag-qty-grid">'+
+'<button type="button" class="bag-qty-btn'+(defaultBags===1?' is-selected':'')+'" data-bag-qty="1">1 Bag</button>'+
+'<button type="button" class="bag-qty-btn'+(defaultBags===2?' is-selected':'')+'" data-bag-qty="2">2 Bags</button>'+
+'<button type="button" class="bag-qty-btn" data-bag-qty="3">3 Bags</button>'+
+'<button type="button" class="bag-qty-btn" data-bag-qty="4">4 Bags</button>'+
+'</div></div>'+
+'<label>Or type bag count<input id="qg-bag-qty" name="quantity" type="number" min="1" max="50" value="'+defaultBags+'" required></label>'+
 '<label>People in household<input name="household_size" type="number" min="1" max="50" value="'+(reqObj.household||1)+'" required></label>'+
-'<label class="wide">Pickup note (optional)<input name="note" type="text" placeholder="e.g., Standard family bag"></label>'+
-'<label class="wide" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer"><input type="checkbox" id="qg-neighbor-chk" style="width:20px;min-height:20px"> Picked up by an authorized neighbor / representative?</label>'+
-'<div id="qg-neighbor-fields" class="wide" style="display:none;grid-template-columns:1fr 1fr;gap:14px;padding:14px;background:#f3f7f5;border-radius:12px;border:1px solid #d5e2dc">'+
-'<label>Representative Name<input name="rep_name" type="text" placeholder="Neighbor full name"></label>'+
-'<label>Authorization Note<input name="rep_auth" type="text" placeholder="Signed proxy form / ID verified"></label>'+
+'<label class="wide" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer"><input type="checkbox" id="qg-neighbor-chk" style="width:22px;min-height:22px"> Picked up by a neighbor / helper?</label>'+
+'<div id="qg-neighbor-fields" class="wide" style="display:none;grid-template-columns:1fr;gap:12px;padding:14px;background:#f3f7f5;border-radius:12px;border:1px solid #d5e2dc">'+
+'<label>Helper\'s Name<input name="rep_name" type="text" placeholder="Neighbor full name"></label>'+
 '</div>'+
-'<div class="wide"><p id="quick-give-state" class="muted" aria-live="polite"></p></div>'+
-'<div class="wide actions"><button type="submit"'+(avail.length?'':' disabled')+'>Confirm &amp; Give Food</button><button type="button" class="secondary" id="quick-give-cancel">Cancel</button></div>'+
+'<div class="wide"><p id="quick-give-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
+'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save &amp; Give Bags</button><button type="button" class="secondary" id="quick-give-cancel" style="min-height:52px">Cancel</button></div>'+
 '</form>',()=>{
-const chk=$("#qg-neighbor-chk"),nf=$("#qg-neighbor-fields");
+const chk=$("#qg-neighbor-chk"),nf=$("#qg-neighbor-fields"),qtyEl=$("#qg-bag-qty");
+$("#modal-content").querySelectorAll("[data-bag-qty]").forEach(b=>b.onclick=()=>{
+qtyEl.value=b.dataset.bagQty;
+$("#modal-content").querySelectorAll("[data-bag-qty]").forEach(x=>x.classList.toggle("is-selected",x===b));
+});
+qtyEl.oninput=()=>$("#modal-content").querySelectorAll("[data-bag-qty]").forEach(x=>x.classList.toggle("is-selected",x.dataset.bagQty===qtyEl.value));
 if(chk)chk.onchange=()=>{nf.style.display=chk.checked?"grid":"none"};
 $("#quick-give-cancel").onclick=closeModal;
 $("#quick-give-form").onsubmit=async e=>{
 e.preventDefault();
 const d=Object.fromEntries(new FormData(e.target));
 const st=$("#quick-give-state"),btn=e.target.querySelector('button[type="submit"]');
-btn.disabled=true;st.textContent="Saving pickup and updating inventory…";
+btn.disabled=true;st.textContent="Saving…";
 try{
-const extraNote=chk&&chk.checked&&d.rep_name?("Authorized Neighbor Pickup by "+d.rep_name+(d.rep_auth?" ("+d.rep_auth+")":"")+(d.note?" · "+d.note:"")):(d.note||"");
-const res=await api("/requests/"+reqObj.id+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||reqObj.household||1),note:extraNote})});
+const res=await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:Number(reqObj.id),household_name:reqObj.name,household_size:Number(d.household_size||reqObj.household||1),bag_quantity:Number(d.quantity||1),representative_name:(chk&&chk.checked)?String(d.rep_name||"").trim():""})});
 closeModal();
-toast("Gave "+res.quantity+" "+res.item_name+" to "+reqObj.name);
+toast("Saved! Gave "+res.bag_quantity+" General Household Bag(s) to "+reqObj.name);
+apiCache.clear();
 render();
 }catch(err){st.textContent="Could not save: "+err.message;btn.disabled=false;toast(err.message)}
 };
 });
-}catch(err){
-openModal("Give Food — "+reqObj.name,'<div class="ui-state state-error">Could not load inventory: '+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
-}
 }
 
 async function deleteHouseholdRecord(id,name){
@@ -296,30 +298,42 @@ toast(err.message);
 }
 }
 function openReceiveDonationModal(inventoryList,donorList){
-const itemOpts=inventoryList.map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+esc(x.unit)+')</option>').join("");
-const donorOpts='<option value="">Walk-in / New donor</option>'+donorList.map(d=>'<option value="'+d.id+'">'+esc(d.name)+'</option>').join("");
-openForm("Receive Food Donation",
-'<label class="wide">Donor<select name="donor_id">'+donorOpts+'</select></label>'+
-'<label class="wide">Or enter new donor name<input name="new_donor_name" type="text" placeholder="e.g., Big Bear Market or Community Drive"></label>'+
-'<label class="wide">Food item<select name="item_id" required>'+itemOpts+'</select></label>'+
-field("quantity","Quantity received","number")+
-'<label>Lot / Expiration note<input name="lot_note" type="text" placeholder="e.g., Exp 2027-02-15 · Lot A12"></label>'+
-'<label>Inspection outcome<select name="inspection"><option value="Passed">Passed — safe for distribution</option><option value="Quarantined">Hold / Quarantine for review</option></select></label>',
-async d=>{
+const donorNames=(donorList||[]).map(d=>'<option value="'+esc(d.name)+'">').join("");
+const itemNames=(inventoryList||[]).map(x=>'<option value="'+esc(x.name)+'">').join("");
+openModal("Receive Donation",
+'<p class="muted" style="margin-top:0">Record donated food. Inventory and expiration dates update automatically.</p>'+
+'<form id="simple-donation-form" class="fields">'+
+'<label class="wide">Who donated it?<input name="donor_name" list="hl-donor-datalist" required placeholder="e.g., Big Bear Market or Anonymous"><datalist id="hl-donor-datalist">'+donorNames+'</datalist></label>'+
+'<label class="wide">What food was donated?<input name="item_name" list="hl-item-datalist" required placeholder="e.g., Canned Soup, Fresh Produce, Milk"><datalist id="hl-item-datalist">'+itemNames+'</datalist></label>'+
+'<label>How many?<input name="quantity" type="number" min="1" max="10000" value="10" required></label>'+
+'<label>Expiration date (optional)<input name="use_by_date" type="date"></label>'+
+'<div class="wide"><p id="don-form-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
+'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save Donation</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()" style="min-height:52px">Cancel</button></div>'+
+'</form>',()=>{
+$("#simple-donation-form").onsubmit=async e=>{
+e.preventDefault();
+const d=Object.fromEntries(new FormData(e.target));
+const btn=e.target.querySelector('button[type="submit"]'),st=$("#don-form-state");
 const qty=Number(d.quantity||0);
-if(qty<=0)throw Error("Enter a quantity greater than zero.");
-let donorLabel=d.new_donor_name?.trim()||"Walk-in donor";
-if(d.donor_id){const found=donorList.find(x=>String(x.id)===String(d.donor_id));if(found)donorLabel=found.name}
-else if(d.new_donor_name?.trim()){
-const created=await api("/donors",{method:"POST",body:JSON.stringify({name:d.new_donor_name.trim(),donor_type:"Food donor",email:"",phone:"",contribution:"Food donation",amount:0,last_gift:todayIso()})});
-d.donor_id=created.id;
+if(qty<=0){st.textContent="Enter a number greater than 0.";return}
+btn.disabled=true;st.textContent="Saving donation and updating inventory…";
+try{
+const donorName=String(d.donor_name||"Walk-in Donor").trim();
+const itemName=String(d.item_name||"").trim();
+await api("/st-josephs/inventory/receive",{method:"POST",body:JSON.stringify({source_type:"donated",donor_or_vendor:donorName,item_name:itemName,quantity:qty,use_by_date:d.use_by_date||"",inspection_status:"accepted"})});
+let donorObj=(donorList||[]).find(x=>String(x.name||"").toLowerCase()===donorName.toLowerCase());
+if(!donorObj){
+donorObj=await api("/donors",{method:"POST",body:JSON.stringify({name:donorName,donor_type:"Food donor",email:"",phone:"",contribution:itemName,amount:0,last_gift:todayIso()})}).catch(()=>null);
 }
-const reason=d.inspection==="Quarantined"?"Donation received (Quarantined)":"Donation received";
-const note="Donor: "+donorLabel+(d.lot_note?" · "+d.lot_note:"")+" · Inspection: "+d.inspection;
-await api("/inventory/"+d.item_id+"/movement",{method:"POST",body:JSON.stringify({delta:qty,reason,note})});
-if(d.donor_id){
-await api("/donors/"+d.donor_id+"/donations",{method:"POST",body:JSON.stringify({donation_type:"In-kind",amount:qty,currency:"USD",payment_method:"In-kind",received_at:todayIso(),in_kind_description:note,notes:reason})}).catch(()=>{});
+if(donorObj&&donorObj.id){
+await api("/donors/"+donorObj.id+"/donations",{method:"POST",body:JSON.stringify({donation_type:"In-kind",amount:qty,currency:"USD",payment_method:"In-kind",received_at:todayIso(),in_kind_description:qty+" × "+itemName,notes:"Donation received"})}).catch(()=>{});
 }
+closeModal();
+toast("Saved donation: "+qty+" "+itemName+" from "+donorName);
+apiCache.clear();
+render();
+}catch(err){st.textContent="Could not save: "+err.message;btn.disabled=false;toast(err.message)}
+};
 });
 }
 
@@ -615,6 +629,8 @@ async function render(){try{
 view=normalizeView(view);
 if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
 document.body.classList.toggle("is-home-view",view==="home");
+const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
+bindLargeTextToggles(document);
 const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
@@ -661,46 +677,35 @@ if(!bentoAttentionRows.length){
 bentoAttentionRows.push('<li class="bento-attention-row"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn" href="#inventory">Check stock &rsaquo;</a></li>');
 }
 
-const signedInRoleLabel=currentUserRole==="admin"?"Director":"Volunteer";
 const bentoHomeHtml=
-'<section class="bento-home" aria-label="Harborlight Home">'+
-'<div class="bento-header">'+
-'<div class="bento-brand">'+
-'<span class="bento-brand-icon" aria-hidden="true"><svg viewBox="0 0 36 36" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 4v5"/><path d="M13 11h10l-1.5 19h-7L13 11z"/><path d="M10 30h16"/><path d="M12 11a6 6 0 0 1 12 0"/><path d="M6 12l4 1.5"/><path d="M30 12l-4 1.5"/><path d="M7 18l3.5-.5"/><path d="M29 18l-3.5-.5"/></svg></span>'+
-'<div><div class="bento-brand-title">Harborlight</div><div class="bento-brand-sub">St. Joseph\'s, Big Bear</div></div>'+
-'</div>'+
-'<div class="bento-meta">'+
-'<button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button>'+
-'<div><div class="bento-meta-date">'+esc(shortReadableDate())+'</div><div class="bento-meta-user">Signed in: '+esc(signedInRoleLabel)+'</div></div>'+
-'</div>'+
-'</div>'+
+'<section class="bento-home" aria-label="Saint Joseph\'s Food Pantry Home">'+
 '<div class="bento-greeting"><h2>'+esc(timeOfDayGreeting())+'</h2><p>What would you like to do today?</p></div>'+
 '<div class="bento-grid">'+
 '<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">New visit</span><span class="bento-tile-sub">Check in a family or a neighbor\'s helper</span></span>'+
 '</button>'+
-'<button type="button" class="bento-tile" id="tile-receive-donation">'+
+'<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
 '</button>'+
-'<a class="bento-tile" href="#distribution" id="tile-distribution">'+
+'<a class="bento-tile bento-tile--distribution" href="#distribution" id="tile-distribution">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Distribution</span></span>'+
 '</a>'+
-'<a class="bento-tile bento-tile--compact" href="#inventory" id="tile-inventory">'+
+'<a class="bento-tile bento-tile--compact bento-tile--inventory" href="#inventory" id="tile-inventory">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Inventory</span></span>'+
 '</a>'+
-'<a class="bento-tile bento-tile--compact" href="#volunteers" id="tile-volunteers">'+
+'<a class="bento-tile bento-tile--compact bento-tile--volunteers" href="#volunteers" id="tile-volunteers">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8a3 3 0 0 1 0 6"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Volunteers</span></span>'+
 '</a>'+
-'<a class="bento-tile bento-tile--compact" href="#reports" id="tile-reports">'+
+'<a class="bento-tile bento-tile--compact bento-tile--reports" href="#reports" id="tile-reports">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="10"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Reports &amp; money</span></span>'+
 '</a>'+
-'<a class="bento-tile bento-tile--compact" href="#contacts" id="tile-contacts">'+
+'<a class="bento-tile bento-tile--compact bento-tile--contacts" href="#contacts" id="tile-contacts">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
 '</a>'+
@@ -900,14 +905,12 @@ const rec=batchesRes?.reconcile||{built:0,given:0,on_hand:0};
 const holEvents=holidaysRes?.events||[];
 
 const quickForm='<form id="dist-record-form" class="fields">'+
-'<label class="wide">Find or enter household<input name="household_name" list="hl-household-list" required placeholder="Type household name..."><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
-'<label>Household size<input name="household_size" type="number" min="1" max="50" value="1" required></label>'+
-'<label>Distribution type<select name="dist_type"><option value="Walk-in">Walk-in</option><option value="Scheduled">Scheduled pickup</option><option value="Neighbor proxy">Neighbor proxy pickup</option></select></label>'+
-'<label class="wide">Food package / item<select name="item_id" required>'+(itemOpts||'<option value="">No items in stock</option>')+'</select></label>'+
-'<label>Quantity distributed<input name="quantity" type="number" min="1" max="100" value="1" required></label>'+
-'<label class="wide">Distribution note (optional)<input name="note" type="text" placeholder="e.g., Standard family food bag"></label>'+
-'<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite"></p></div>'+
-'<div class="wide actions"><button type="submit">Confirm &amp; Save Distribution</button></div></form>';
+'<label class="wide">1. Who is picking up?<input name="household_name" list="hl-household-list" required placeholder="Type household name…"><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
+'<label>People in household<input name="household_size" type="number" min="1" max="50" value="1" required></label>'+
+'<label>2. How many General Household Bags?<input name="quantity" type="number" min="1" max="50" value="1" required></label>'+
+'<label class="wide">Neighbor / helper name (optional, if picking up for someone else)<input name="rep_name" type="text" placeholder="Leave blank if family picked up themselves"></label>'+
+'<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
+'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save &amp; Give Bags</button></div></form>';
 
 const holCards=holEvents.map(ev=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ev.name)+'</div><div class="simple-row-meta">'+esc(ev.event_date)+' · '+esc(ev.package_type)+' · <strong>'+ev.prepared_packages+'</strong> of '+ev.planned_packages+' packed ('+ev.distributed_packages+' given)</div></div><div class="simple-row-actions">'+pill(ev.status)+'</div></div>').join("")||'<div class="ui-state state-empty">No holiday drives yet. Tap <strong>Create Holiday Drive</strong> to plan Easter, Thanksgiving, or Christmas.</div>';
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
@@ -946,22 +949,14 @@ df.onsubmit=async e=>{
 e.preventDefault();
 const d=Object.fromEntries(new FormData(df));
 const stateEl=$("#dist-form-state"),btn=df.querySelector('button[type="submit"]');
-if(!d.item_id){stateEl.textContent="Select a food package or item in stock.";return}
-btn.disabled=true;stateEl.textContent="Saving distribution and updating stock...";
+btn.disabled=true;stateEl.textContent="Saving pickup and updating bag count…";
 try{
-const idemKey=df.dataset.idempotencyKey||makeIdempotencyKey("dist");
-df.dataset.idempotencyKey=idemKey;
 const existing=activeHouseholds.find(x=>String(x.name||"").trim().toLowerCase()===d.household_name.trim().toLowerCase());
-let targetId=existing?existing.id:null;
-if(!targetId){
-const req=await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({name:d.household_name.trim(),household:Number(d.household_size||1),need:d.dist_type+" food package",urgency:"Standard",notes:d.note||d.dist_type+" distribution"})});
-targetId=req.id;
-}
-await api("/requests/"+targetId+"/quick-distribute",{method:"POST",body:JSON.stringify({item_id:Number(d.item_id),quantity:Number(d.quantity||1),household_size:Number(d.household_size||1),note:d.note||d.dist_type+" food distribution"})});
-delete df.dataset.idempotencyKey;
-toast("Distribution recorded and inventory updated");
+const res=await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:existing?Number(existing.id):null,household_name:d.household_name.trim(),household_size:Number(d.household_size||1),bag_quantity:Number(d.quantity||1),representative_name:String(d.rep_name||"").trim()})});
+toast("Saved! Gave "+res.bag_quantity+" General Household Bag(s) to "+res.household_name);
+apiCache.clear();
 render();
-}catch(err){stateEl.textContent="Could not save distribution: "+err.message;toast(err.message)}
+}catch(err){stateEl.textContent="Could not save: "+err.message;toast(err.message)}
 finally{btn.disabled=false}
 };
 }
@@ -1149,12 +1144,13 @@ api("/st-josephs/expenses/summary").catch(()=>({total_spending:0,by_category:[]}
 ]);
 const expenses=expRes?.expenses||[];
 const pendingReceipts=expenses.filter(ex=>ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed")).length;
-const expCards=expenses.map(ex=>{
-const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed");
+const expCards=expenses.map((ex,idx)=>{
+const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&!ex.receipt_image_data&&ex.review_status!=="confirmed");
 const recBadge=pending?pill("Receipt to confirm"):pill("Confirmed");
-const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm Receipt</button>':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>';
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+recBadge+recAct+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No expenses recorded yet. Tap <strong>+ Record Expense</strong> to add a receipt.</div>';
+const photoBtn=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'"><button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View Photo</button>':'';
+const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm Receipt</button>':(ex.receipt_image_data?'':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>');
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
+}).join("")||'<div class="ui-state state-empty">No expenses recorded yet. Tap <strong>+ Record Expense / Receipt</strong> to add a receipt.</div>';
 
 content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div><div class="simple-row-actions"><button type="button" id="rep-money-add">+ Record Expense / Receipt</button></div></div>'+
@@ -1181,6 +1177,11 @@ content.querySelectorAll("[data-rtab]").forEach(b=>b.classList.toggle("is-active
 content.querySelectorAll("[data-rpanel]").forEach(pn=>pn.hidden=pn.dataset.rpanel!==t.dataset.rtab);
 });
 if($("#rep-money-add"))$("#rep-money-add").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
+content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>{
+const ex=expenses[Number(el.dataset.viewReceiptIdx)];
+if(!ex||!ex.receipt_image_data)return;
+openModal("Receipt Photo — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:70vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
+});
 content.querySelectorAll("[data-confirm-receipt]").forEach(b=>b.onclick=async()=>{
 try{await api("/st-josephs/expenses/"+b.dataset.confirmReceipt+"/confirm-receipt",{method:"PATCH",body:"{}"});toast("Receipt confirmed");render()}catch(err){toast(err.message)}
 });

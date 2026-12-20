@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#153c32">
-  <meta name="description" content="Harborlight — Big Bear Food Pantry Operations">
-  <title>Harborlight | Big Bear Food Pantry</title>
+  <meta name="description" content="Saint Joseph's Food Pantry — Big Bear">
+  <title>Saint Joseph's Food Pantry</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20261220b">
+  <link rel="stylesheet" href="/static/styles.css?v=20261220c">
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to workspace</a>
@@ -62,27 +62,24 @@
     </aside>
     <div class="main-column">
       <header class="topbar" role="banner">
-        <button class="mobile-menu" id="mobile-menu" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>
-        <div class="breadcrumb"><span>Harborlight</span><span class="crumb-separator">/</span><h1 id="page-title">Home</h1></div>
-        <div class="global-search-wrap" role="search" aria-label="Global pantry search">
-          <input id="global-search-input" class="global-search-input" type="search" placeholder="Search households, inventory, donors, volunteers… (/)" aria-label="Search all pantry records" autocomplete="off" aria-expanded="false" aria-controls="global-search-results">
-          <div id="global-search-results" class="global-search-results" role="listbox" aria-label="Search results" hidden></div>
-        </div>
-        <div class="topbar-right">
-          <span class="status" id="connection-status" aria-live="polite"><i></i>Pantry ready</span>
-          <div class="topbar-divider"></div>
-          <div class="user-chip"><span class="user-avatar" id="user-avatar" aria-hidden="true">H</span><span class="user-label" id="user-label">Pantry Director</span></div>
+        <div class="topbar-inner">
+          <a href="#home" class="pantry-wordmark">Saint Joseph's Food Pantry</a>
+          <span id="page-title" hidden>Home</span>
+          <div class="topbar-right">
+            <span class="topbar-date" id="topbar-date"></span>
+            <button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="false">Aa Larger Text</button>
+          </div>
         </div>
       </header>
-      <main id="content" tabindex="-1"><div class="loading"><span class="loader"></span>Preparing your pantry workspace…</div></main>
-      <footer class="app-footer" role="contentinfo"><span>Harborlight</span><span>Big Bear Food Pantry Operations · <a href="/resilience" style="color:inherit;text-decoration:underline">Connectivity &amp; Recovery</a></span></footer>
+      <main id="content" tabindex="-1"><div class="loading"><span class="loader"></span>Opening Saint Joseph's Food Pantry…</div></main>
+      <footer class="app-footer" role="contentinfo"><span>Saint Joseph's Food Pantry · Big Bear</span><span><a href="/resilience" style="color:inherit;text-decoration:underline">System Status</a></span></footer>
     </div>
   </div>
   <dialog id="modal" aria-labelledby="modal-title" aria-modal="true"><form method="dialog"><button class="close" aria-label="Close dialog">×</button></form><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="/static/app.js?v=20261220b"></script>
+  <script src="/static/app.js?v=20261220c"></script>
   <script src="/static/pilot_ui.js?v=20261218k"></script>
   <script src="/static/pantry_workflows.js?v=20261218k"></script>
-  <script src="/static/st_josephs_ui.js?v=20261220a"></script>
+  <script src="/static/st_josephs_ui.js?v=20261220c"></script>
 </body>
 </html>

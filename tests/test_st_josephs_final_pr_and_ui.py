@@ -178,11 +178,17 @@ def test_bento_home_and_elderly_friendly_subpage_ui():
         "tile-new-visit",
         "Check in a family or a neighbor\\'s helper",
         "tile-receive-donation",
+        "bento-tile--donation",
         "tile-distribution",
+        "bento-tile--distribution",
         "tile-inventory",
+        "bento-tile--inventory",
         "tile-volunteers",
+        "bento-tile--volunteers",
         "tile-reports",
+        "bento-tile--reports",
         "tile-contacts",
+        "bento-tile--contacts",
         "tile-settings",
         "Needs your attention",
         "Look &rsaquo;",
@@ -191,5 +197,82 @@ def test_bento_home_and_elderly_friendly_subpage_ui():
         "subpageBackBar",
         "Back to Home",
         'if(view==="contacts")',
+        "/st-josephs/give-bags",
+        "data-view-receipt-idx",
     ):
         assert js_marker in js, f"Missing JS marker: {js_marker}"
+
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    assert "Saint Joseph's Food Pantry" in html
+
+
+def test_every_save_create_flow_updates_counts_and_receipt_photos():
+    # 1. Prepare 10 General Household Bags, then Give 2 Bags -> count drops by 2
+    r_prep = client.post(
+        "/api/st-josephs/package-batches",
+        json={"package_type": "Standard Household Bag", "prepared_qty": 10},
+        headers=_headers("director_admin"),
+    )
+    assert r_prep.status_code == 200
+    inv_before = client.get("/api/inventory").json()
+    bag_before = next(x for x in inv_before if x["name"].lower() == "standard household bag")["quantity"]
+
+    r_give = client.post(
+        "/api/st-josephs/give-bags",
+        json={"household_name": "E2E Bags Family", "household_size": 4, "bag_quantity": 2},
+        headers=_headers("director_admin"),
+    )
+    assert r_give.status_code == 200
+    assert r_give.json()["remaining_bags_in_stock"] == max(0, bag_before - 2)
+
+    # 2. Receive Donation -> updates BOTH core inventory AND expiration lots
+    r_don = client.post(
+        "/api/st-josephs/inventory/receive",
+        json={
+            "source_type": "donated",
+            "donor_or_vendor": "Big Bear Bakery",
+            "item_name": "E2E Sourdough Loaves",
+            "quantity": 14,
+            "use_by_date": (date.today() + timedelta(days=4)).isoformat(),
+            "inspection_status": "accepted",
+        },
+        headers=_headers("director_admin"),
+    )
+    assert r_don.status_code == 200
+    inv_after = client.get("/api/inventory").json()
+    assert any(x["name"] == "E2E Sourdough Loaves" and x["quantity"] >= 14 for x in inv_after)
+
+    # 3. Save Expense with Receipt Photo -> stored and returned in Reports & Money
+    fake_photo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+    r_exp = client.post(
+        "/api/st-josephs/expenses",
+        json={
+            "vendor": "E2E Receipt Market",
+            "amount": 49.95,
+            "category": "Food Purchase",
+            "purpose": "Milk and eggs",
+            "receipt_image_data": fake_photo,
+        },
+        headers=_headers("treasurer"),
+    )
+    assert r_exp.status_code == 200
+    exps = client.get("/api/st-josephs/expenses", headers=_headers("treasurer")).json()["expenses"]
+    saved_exp = next(e for e in exps if e["vendor"] == "E2E Receipt Market")
+    assert saved_exp["receipt_image_data"] == fake_photo
+    assert saved_exp["review_status"] == "confirmed"
+
+    # 4. Create Delivery with address only (household_id=0) & update status to unable_to_deliver
+    r_del = client.post(
+        "/api/st-josephs/deliveries",
+        json={"household_id": 0, "delivery_address": "101 Pine St, Big Bear Lake", "package_quantity": 2},
+        headers=_headers("director_admin"),
+    )
+    assert r_del.status_code == 200
+    del_id = r_del.json()["id"]
+    r_upd = client.patch(
+        f"/api/st-josephs/deliveries/{del_id}/status",
+        json={"status": "unable_to_deliver", "issue_note": "No answer at door"},
+        headers=_headers("director_admin"),
+    )
+    assert r_upd.status_code == 200
+    assert r_upd.json()["status"] == "unable_to_deliver"

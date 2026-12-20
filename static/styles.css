@@ -297,26 +297,46 @@ a:hover {
   position: sticky;
   top: 0;
   z-index: 30;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 20px;
+}
+
+.topbar-inner {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-height: 62px;
-  padding: 10px 24px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
 }
 
-body.is-home-view .topbar .breadcrumb {
-  display: none;
+.pantry-wordmark {
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--pine);
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+.pantry-wordmark:hover {
+  text-decoration: none;
+  color: var(--pine-hover);
+}
+
+.topbar-date {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-soft);
 }
 
 main#content {
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
-  padding: 24px 20px 48px;
+  padding: 22px 20px 48px;
   flex: 1;
 }
 
@@ -1394,11 +1414,59 @@ body.elderly-large-text textarea {
 
 .bento-tile--hero {
   grid-column: span 2;
-  background: #1d4a37;
+  background: #1b4d3e;
 }
 
 .bento-tile--hero:hover {
-  background: #143829;
+  background: #133a2e;
+}
+
+.bento-tile--donation {
+  background: #b45309;
+}
+
+.bento-tile--donation:hover {
+  background: #92400e;
+}
+
+.bento-tile--distribution {
+  background: #1d4ed8;
+}
+
+.bento-tile--distribution:hover {
+  background: #1e40af;
+}
+
+.bento-tile--inventory {
+  background: #0f766e;
+}
+
+.bento-tile--inventory:hover {
+  background: #115e59;
+}
+
+.bento-tile--volunteers {
+  background: #6d28d9;
+}
+
+.bento-tile--volunteers:hover {
+  background: #5b21b6;
+}
+
+.bento-tile--reports {
+  background: #9d174d;
+}
+
+.bento-tile--reports:hover {
+  background: #831843;
+}
+
+.bento-tile--contacts {
+  background: #3730a3;
+}
+
+.bento-tile--contacts:hover {
+  background: #312e81;
 }
 
 .bento-tile--compact {
@@ -1407,12 +1475,45 @@ body.elderly-large-text textarea {
 }
 
 .bento-tile--settings {
-  background: #4b5f57;
+  background: #475569;
   min-height: 158px;
 }
 
 .bento-tile--settings:hover {
-  background: #3d4f48;
+  background: #334155;
+}
+
+.bag-qty-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.bag-qty-btn {
+  min-height: 54px;
+  font-size: 17px;
+  font-weight: 800;
+  border-radius: 14px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.bag-qty-btn.is-selected {
+  background: var(--pine);
+  color: #ffffff;
+  border-color: var(--pine);
+}
+
+.receipt-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  cursor: pointer;
 }
 
 .bento-tile-icon {
