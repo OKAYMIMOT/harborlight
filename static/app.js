@@ -7,10 +7,10 @@ function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday
 function shortReadableDate(){return new Date().toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}
 function timeOfDayGreeting(){const h=new Date().getHours();return h<12?"Good morning":h<17?"Good afternoon":"Good evening"}
 function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===iso}
-function isLargeTextEnabled(){try{return localStorage.getItem("hl_large_text")==="1"}catch(_){return false}}
-function applyLargeTextMode(on){document.body.classList.toggle("elderly-large-text",!!on);try{localStorage.setItem("hl_large_text",on?"1":"0")}catch(_){}document.querySelectorAll("[data-large-text-toggle]").forEach(b=>{b.setAttribute("aria-pressed",on?"true":"false");b.textContent=on?"Aa Larger Text: ON":"Aa Larger Text"})}
-function bindLargeTextToggles(root=document){root.querySelectorAll("[data-large-text-toggle]").forEach(b=>{b.onclick=()=>applyLargeTextMode(!isLargeTextEnabled())});applyLargeTextMode(isLargeTextEnabled())}
-function subpageBackBar(helperText){return '<div class="subpage-back-bar"><a class="back-home-btn" href="#home">&larr; Back to Home</a><span class="subpage-helper">'+esc(helperText)+'</span><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button></div>'}
+function isLargeTextEnabled(){return false}
+function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
+function bindLargeTextToggles(){applyLargeTextMode()}
+function subpageBackBar(helperText){return '<div class="subpage-back-bar"><a class="back-home-btn" href="#home">&larr; Back to Home</a><span class="subpage-helper">'+esc(helperText)+'</span></div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false;
 window.__hlGetCsrfToken=()=>csrfToken;
@@ -660,19 +660,19 @@ const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
 
 const bentoAttentionRows=[];
 if(expiringCount>0){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">Look &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
 if(receiptsCount>0){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">Look &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">View &rsaquo;</a></li>');
 }
 if(lowStockItems.length>0){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">Look &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
 if(deliveriesWaiting>0){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#volunteers">Look &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#volunteers">View &rsaquo;</a></li>');
 }
 if(openRequests>0&&bentoAttentionRows.length<4){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">Look &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
 }
 if(!bentoAttentionRows.length){
 bentoAttentionRows.push('<li class="bento-attention-row"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn" href="#inventory">Check stock &rsaquo;</a></li>');
@@ -1399,7 +1399,7 @@ const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><t
 
 content.innerHTML=subpageBackBar("Adjust text size, Smart Suggestions, or manage team accounts.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
-panel("1. Text Size, Practice Mode & Smart Suggestions",'<p class="muted" style="margin-top:0">Make text and buttons bigger across every screen, or manage Smart Suggestion rules and tap quality.</p><div class="actions" style="margin-top:0"><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button><button type="button" class="secondary" id="settings-smart-quality">Smart Suggestions &amp; Quality</button></div>')+
+panel("1. Smart Suggestions & Quality",'<p class="muted" style="margin-top:0">Manage Smart Suggestion rules, shadow mode, and tap quality metrics.</p><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="settings-smart-quality">Smart Suggestions &amp; Quality</button></div>')+
 panel("2. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel("3. Account Security (MFA)",securityBody)+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+

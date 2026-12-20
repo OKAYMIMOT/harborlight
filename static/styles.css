@@ -1588,8 +1588,9 @@ body.elderly-large-text textarea {
 
 .bento-attention-title {
   margin: 0 0 8px;
-  font-size: 19px;
-  font-weight: 800;
+  font-size: 17.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
@@ -1608,8 +1609,13 @@ body.elderly-large-text textarea {
   gap: 14px;
   padding: 10px 0;
   border-top: 1px solid #e2eae5;
-  font-size: 16.5px;
+  font-size: 15.5px;
+  font-weight: 400;
   color: var(--ink);
+}
+
+.bento-attention-row strong {
+  font-weight: 600;
 }
 
 .bento-attention-row:first-child {
@@ -1622,11 +1628,11 @@ body.elderly-large-text textarea {
   border: none;
   background: transparent;
   color: var(--pine);
-  font-weight: 800;
-  font-size: 16.5px;
+  font-weight: 500;
+  font-size: 15px;
   cursor: pointer;
   padding: 8px 12px;
-  min-height: 44px;
+  min-height: 40px;
   border-radius: 10px;
   white-space: nowrap;
   display: inline-flex;

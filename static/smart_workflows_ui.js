@@ -141,7 +141,7 @@
     volunteers: "See home deliveries waiting for a driver and today's volunteer schedule. Drivers only see their own delivery stops.",
     reports: "Tap Make this month's report to check for any missing ZIP codes and download your partner food bank report. You can also snap a photo of any receipt here.",
     contacts: "Search for a donor, supplier, or partner pantry, then tap Call, Text, or Email. Harborlight prepares a draft message for you to review before sending.",
-    settings: "Manage Larger Text, Smart Suggestions kill switches, and volunteer roles here. Any smart suggestion rule can be paused or put in shadow mode at any time.",
+    settings: "Manage Smart Suggestions kill switches and volunteer roles here. Any smart suggestion rule can be paused or put in shadow mode at any time.",
   };
 
   function applyPracticeBanner() {

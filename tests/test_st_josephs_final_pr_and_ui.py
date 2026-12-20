@@ -191,7 +191,7 @@ def test_bento_home_and_elderly_friendly_subpage_ui():
         "bento-tile--contacts",
         "tile-settings",
         "Needs your attention",
-        "Look &rsaquo;",
+        "View &rsaquo;",
         "openNewVisitModal",
         "Returning neighbor?",
         "subpageBackBar",
