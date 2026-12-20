@@ -1075,32 +1075,77 @@ content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=(
 }
 
 if(view==="volunteers"){
-const [p,s,delRes]=await Promise.all([api("/people"),api("/shifts"),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
+const [p,s,delRes]=await Promise.all([api("/people",{noCache:true}),api("/shifts",{noCache:true}),api("/st-josephs/deliveries",{noCache:true}).catch(()=>({deliveries:[]}))]);
 const deliveries=delRes?.deliveries||[];
+const volunteersOnly=p.filter(x=>x.status==="Active"&&String(x.role||"").toLowerCase()!=="client");
+
+function recommendedVolOpts(jobTitle,valueMode="id"){
+const rules={
+"Home Deliveries":/driver|deliver/i,
+"Food Distribution":/intake|distribut|bilingual|pantry|bag/i,
+"Inventory Recording":/warehouse|inventory|stock|bag|scan/i,
+"Inventory Expiration Check":/warehouse|inventory|safety|expir|stock/i
+};
+const rx=rules[jobTitle]||/volunteer/i;
+const sorted=[...volunteersOnly].sort((a,b)=>{
+const am=rx.test(String(a.role||"")+" "+String(a.skills||""))?0:1;
+const bm=rx.test(String(b.role||"")+" "+String(b.skills||""))?0:1;
+return am-bm||String(a.name||"").localeCompare(String(b.name||""));
+});
+return sorted.map(v=>{
+const isRec=rx.test(String(v.role||"")+" "+String(v.skills||""));
+const val=valueMode==="email"?(v.email||v.name):v.id;
+return '<option value="'+esc(val)+'">'+(isRec?'★ Recommended — ':'')+esc(v.name)+' ('+esc(v.role)+')</option>';
+}).join("");
+}
+
+const driverOptsHtml='<option value="">Choose a recommended driver…</option>'+recommendedVolOpts("Home Deliveries","email");
+
 const delCards=deliveries.map(d=>{
 let btns='';
-if(d.status==="waiting_for_assignment"||d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
+if(!d.assigned_volunteer||d.status==="waiting_for_assignment"){
+btns='<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:46px;max-width:260px">'+driverOptsHtml+'</select><button type="button" data-assign-driver-btn="'+d.id+'">Assign Driver</button>';
+}else{
+if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
 if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+}
 return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(d.delivery_address)+'</div><div class="simple-row-meta">'+d.package_quantity+' &times; '+esc(d.package_type)+' · Driver: <strong>'+esc(d.assigned_volunteer||"Not assigned yet")+'</strong>'+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div></div><div class="simple-row-actions">'+pill(d.status.replace(/_/g," "))+btns+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>Assign Home Delivery</strong> to add a stop.</div>';
+}).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Assign Home Delivery</strong> to add a stop.</div>';
 
-const volCards=p.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet.</div>';
+const quickAssignHtml='<form id="vol-quick-assign-form" class="fields">'+
+'<label>1. Choose Pantry Job<select name="job" id="vqa-job" required>'+
+'<option value="Food Distribution">Food Distribution</option>'+
+'<option value="Home Deliveries">Home Deliveries</option>'+
+'<option value="Inventory Recording">Inventory Recording</option>'+
+'<option value="Inventory Expiration Check">Inventory Expiration Check</option>'+
+'</select></label>'+
+'<label>2. Choose Volunteer (Recommended first)<select name="person_id" id="vqa-person" required>'+recommendedVolOpts("Food Distribution","id")+'</select></label>'+
+'<label>3. Date<input name="shift_date" type="date" value="'+todayIso()+'" required></label>'+
+'<label>4. Time<select name="slot"><option value="09:00|12:00">Morning (9:00 AM – 12:00 PM)</option><option value="13:00|16:00">Afternoon (1:00 PM – 4:00 PM)</option><option value="08:00|09:30">Early Prep (8:00 AM – 9:30 AM)</option></select></label>'+
+'<div class="wide actions" style="margin-top:0"><button type="submit" style="min-height:50px">Assign Volunteer to Job</button></div>'+
+'</form>';
 
-const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+' · '+esc(x.location)+' ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet.</div>';
+const volCards=volunteersOnly.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+(currentUserRole==="admin"?'<button type="button" class="danger" data-remove-vol="'+x.id+'" data-remove-vol-name="'+esc(x.name)+'">Remove</button>':'')+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet. Tap <strong>+ Add Volunteer</strong>.</div>';
 
-content.innerHTML=subpageBackBar("See today's home delivery stops or check volunteer shifts.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Deliveries</h2></div><div class="simple-row-actions"><button type="button" id="vol-assign-delivery-btn">+ Assign Home Delivery</button></div></div>'+
+const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
+
+content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.")+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Deliveries</h2></div><div class="simple-row-actions"><button type="button" id="vol-assign-delivery-btn">+ Add Home Delivery</button><button type="button" class="secondary" id="add">+ Add Volunteer</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab is-active" data-vtab="deliveries">1. Home Deliveries ('+deliveries.length+')</button>'+
-'<button type="button" class="simple-tab" data-vtab="shifts">2. Volunteers &amp; Shifts ('+p.length+')</button>'+
+'<button type="button" class="simple-tab" data-vtab="assign">2. Assign Jobs &amp; Shifts ('+s.length+')</button>'+
+'<button type="button" class="simple-tab" data-vtab="directory">3. Volunteer Directory ('+volunteersOnly.length+')</button>'+
 '</div>'+
 '<div data-vpanel="deliveries">'+
-'<p class="muted" style="margin:0 0 14px">Drivers see only the address, package, and drop-off note — never household income information.</p>'+
+'<p class="muted" style="margin:0 0 14px">Pick a recommended driver right on any stop below, or mark stops Out for Delivery / Delivered.</p>'+
 '<div class="simple-card-list">'+delCards+'</div>'+
 '</div>'+
-'<div data-vpanel="shifts" hidden>'+
-panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div><div id="shift-roster" style="margin-top:16px"></div>','<button type="button" id="add-shift">+ Schedule Shift</button>')+
-panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" class="secondary" id="add">+ Add Volunteer</button>')+
+'<div data-vpanel="assign" hidden>'+
+panel("Assign a Volunteer to a Job",quickAssignHtml)+
+panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>')+
+'</div>'+
+'<div data-vpanel="directory" hidden>'+
+panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
 '</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
@@ -1108,33 +1153,99 @@ content.querySelectorAll("[data-vtab]").forEach(b=>b.classList.toggle("is-active
 content.querySelectorAll("[data-vpanel]").forEach(pn=>pn.hidden=pn.dataset.vpanel!==t.dataset.vtab);
 });
 
+const jobSel=$("#vqa-job"),personSel=$("#vqa-person");
+if(jobSel&&personSel){
+jobSel.onchange=()=>{personSel.innerHTML=recommendedVolOpts(jobSel.value,"id")};
+}
+const qaf=$("#vol-quick-assign-form");
+if(qaf)qaf.onsubmit=async e=>{
+e.preventDefault();
+const d=Object.fromEntries(new FormData(qaf));
+const [stTime,enTime]=String(d.slot||"09:00|12:00").split("|");
+const locMap={"Home Deliveries":"Big Bear Valley","Inventory Recording":"Pantry Warehouse","Inventory Expiration Check":"Cold Storage & Pantry","Food Distribution":"St. Joseph's Pantry"};
+try{
+const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.job,shift_date:d.shift_date,start_time:stTime,end_time:enTime,location:locMap[d.job]||"St. Joseph's Pantry",capacity:3,required_skills:d.job,person_id:d.person_id?Number(d.person_id):null})});
+if(created&&created.id&&d.person_id){
+await api("/shifts/"+created.id+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}).catch(()=>{});
+}
+toast("Assigned volunteer to "+d.job+"!");
+apiCache.clear();
+render();
+}catch(err){toast(err.message)}
+};
+
+content.querySelectorAll("[data-assign-driver-btn]").forEach(btn=>btn.onclick=async()=>{
+const did=btn.dataset.assignDriverBtn;
+const sel=content.querySelector('[data-del-driver-for="'+did+'"]');
+const driver=sel?sel.value:"";
+if(!driver){toast("Choose a volunteer driver from the dropdown first.");return}
+try{
+await api("/st-josephs/deliveries/"+did+"/status",{method:"PATCH",body:JSON.stringify({status:"assigned",assigned_volunteer:driver})});
+toast("Assigned "+driver+" to delivery stop #"+did+"!");
+apiCache.clear();
+render();
+}catch(err){toast(err.message)}
+});
+
 content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
 const next=b.dataset.next;
 const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
-try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));render()}catch(err){toast(err.message)}
+try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
 });
 
-$("#add").onclick=()=>openForm("Add Volunteer",field("name","Full name")+field("role","Role (e.g., Pantry Volunteer)")+field("email","Email","email",false,false)+field("phone","Phone","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)", "text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:""})}));
+content.querySelectorAll("[data-remove-vol]").forEach(b=>b.onclick=async()=>{
+const name=b.dataset.removeVolName||"this volunteer";
+if(!confirm("Remove "+name+" from the Volunteer Directory?"))return;
+try{
+await api("/people/"+b.dataset.removeVol,{method:"DELETE"});
+toast("Removed "+name+" from Volunteer Directory.");
+apiCache.clear();
+render();
+}catch(err){toast(err.message)}
+});
+
+const openAddVol=()=>openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}));
+if($("#add"))$("#add").onclick=openAddVol;
+if($("#add-vol-dir"))$("#add-vol-dir").onclick=openAddVol;
 if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
-$("#add-shift").onclick=()=>openForm("Schedule Shift",field("title","Shift name")+field("shift_date","Date","date")+field("start_time","Start time")+field("end_time","End time")+field("location","Location")+field("capacity","Volunteers needed","number"),d=>api("/shifts",{method:"POST",body:JSON.stringify({...d,capacity:Number(d.capacity||1),required_skills:""})}));
+if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
+'<label class="wide">Pantry Job<select name="title" required><option value="Food Distribution">Food Distribution</option><option value="Home Deliveries">Home Deliveries</option><option value="Inventory Recording">Inventory Recording</option><option value="Inventory Expiration Check">Inventory Expiration Check</option><option value="Bag Packing Station">Bag Packing Station</option></select></label>'+
+'<label>Date<input name="shift_date" type="date" value="'+todayIso()+'" required></label>'+
+'<label>Time Slot<select name="slot"><option value="09:00|12:00">Morning (09:00 – 12:00)</option><option value="13:00|16:00">Afternoon (13:00 – 16:00)</option><option value="08:00|09:30">Early Prep (08:00 – 09:30)</option></select></label>'+
+'<label class="wide">Assign Volunteer (optional)<select name="person_id"><option value="">Leave open for now</option>'+recommendedVolOpts("Food Distribution","id")+'</select></label>',
+async d=>{
+const [st,en]=String(d.slot||"09:00|12:00").split("|");
+const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:"St. Joseph's Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
+if(created&&created.id&&d.person_id){
+await api("/shifts/"+created.id+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}).catch(()=>{});
+}
+});
 
 async function loadRoster(shiftId){
 const shift=s.find(x=>String(x.id)===String(shiftId));if(!shift)return;
-const assignments=await api("/shifts/"+shiftId+"/assignments");
-const assignmentRows=assignments.map(a=>{
-let action="—";
-if(a.status==="Assigned")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Confirmed">Confirm</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Cancelled">Remove</button>';
-else if(a.status==="Confirmed")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Checked in">Check in</button> <button class="secondary" data-assignment-action="'+a.id+'" data-next-status="No-show">No-show</button>';
-else if(a.status==="Checked in")action='<button class="secondary" data-assignment-action="'+a.id+'" data-next-status="Completed">Check out &amp; Log Hours</button>';
-return '<tr><td><strong>'+esc(a.person_name)+'</strong></td><td>'+pill(a.status)+'</td><td>'+esc(a.check_in_at||"—")+'</td><td>'+esc(a.check_out_at||"—")+'</td><td>'+action+'</td></tr>';
-}).join("")||'<tr><td colspan="5">No volunteers assigned to this shift yet.</td></tr>';
-const target=document.getElementById("shift-roster");
-target.innerHTML='<h3>'+esc(shift.title)+' · '+esc(shift.shift_date)+'</h3><p class="muted">'+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+' · '+assignments.length+' of '+shift.capacity+' filled</p>'+table(["Volunteer","Attendance","Checked In","Checked Out","Action"],assignmentRows)+'<div class="actions"><button id="assign-volunteer">Assign Volunteer</button></div>';
-$("#assign-volunteer").onclick=()=>openForm("Assign Volunteer to "+shift.title,'<label class="wide">Volunteer<select name="person_id" required><option value="">Choose an active volunteer</option>'+p.filter(x=>x.status==="Active").map(x=>'<option value="'+x.id+'">'+esc(x.name)+' · '+esc(x.role)+'</option>').join("")+'</select></label>',d=>api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}));
-target.querySelectorAll("[data-assignment-action]").forEach(button=>button.onclick=async()=>{try{await api("/shift-assignments/"+button.dataset.assignmentAction,{method:"PATCH",body:JSON.stringify({status:button.dataset.nextStatus})});toast("Attendance updated");await loadRoster(shiftId)}catch(err){toast(err.message)}});
+const assignments=await api("/shifts/"+shiftId+"/assignments",{noCache:true});
+const rows=assignments.map(a=>{
+let act='';
+if(a.status==="Assigned")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Confirmed">Confirm</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Remove</button>';
+else if(a.status==="Confirmed")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Checked in">Check In</button>';
+else if(a.status==="Checked in")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Completed">Check Out</button>';
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(a.person_name)+'</div><div class="simple-row-meta">'+pill(a.status)+(a.check_in_at?' · In: '+esc(a.check_in_at):'')+'</div></div><div class="simple-row-actions">'+act+'</div></div>';
+}).join("")||'<p class="muted">No volunteers checked in for this shift yet. Pick one below to assign.</p>';
+openModal("Attendance — "+shift.title,
+'<p class="muted" style="margin-top:0">'+esc(shift.shift_date)+' · '+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+'</p>'+
+'<div class="simple-card-list" style="margin-bottom:16px">'+rows+'</div>'+
+'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">Choose recommended volunteer…</option>'+recommendedVolOpts(shift.title,"id")+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit">Assign to Shift</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div></form>',()=>{
+$("#roster-assign-form").onsubmit=async e=>{
+e.preventDefault();
+const fd=Object.fromEntries(new FormData(e.target));
+try{await api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(fd.person_id)})});toast("Volunteer assigned!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){toast(err.message)}
+};
+$("#modal-content").querySelectorAll("[data-asgn-act]").forEach(btn=>btn.onclick=async()=>{
+try{await api("/shift-assignments/"+btn.dataset.asgnAct,{method:"PATCH",body:JSON.stringify({status:btn.dataset.next})});toast("Attendance updated!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){toast(err.message)}
+});
+});
 }
 content.querySelectorAll("[data-shift-roster]").forEach(button=>button.onclick=()=>loadRoster(button.dataset.shiftRoster));
-content.querySelectorAll("[data-shift-cancel]").forEach(button=>button.onclick=async()=>{if(!confirm("Cancel this shift?"))return;try{await api("/shifts/"+button.dataset.shiftCancel,{method:"PATCH",body:JSON.stringify({status:"Cancelled"})});toast("Shift cancelled");render()}catch(err){toast(err.message)}});
 }
 
 if(view==="reports"){

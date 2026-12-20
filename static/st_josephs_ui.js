@@ -184,12 +184,30 @@
 
   async function openDeliveryForm() {
     let households = [];
+    let people = [];
     try {
-      const r = await fetch("/api/requests", { credentials: "same-origin" });
-      if (r.ok) households = await r.json();
+      const [r1, r2] = await Promise.all([
+        fetch("/api/requests", { credentials: "same-origin" }),
+        fetch("/api/people", { credentials: "same-origin" }),
+      ]);
+      if (r1.ok) households = await r1.json();
+      if (r2.ok) people = await r2.json();
     } catch (_) {}
     const hhOpts = ['<option value="0">Any / Address Only</option>'].concat(
       (households || []).map((h) => `<option value="${h.id}">${h.name} (Family of ${h.household || 1})</option>`)
+    ).join("");
+    const vols = (people || []).filter((p) => p.status === "Active" && String(p.role || "").toLowerCase() !== "client");
+    vols.sort((a, b) => {
+      const am = /driver|deliver/i.test(`${a.role} ${a.skills}`) ? 0 : 1;
+      const bm = /driver|deliver/i.test(`${b.role} ${b.skills}`) ? 0 : 1;
+      return am - bm || String(a.name || "").localeCompare(String(b.name || ""));
+    });
+    const driverOpts = ['<option value="">Assign later</option>'].concat(
+      vols.map((v) => {
+        const rec = /driver|deliver/i.test(`${v.role} ${v.skills}`) ? "★ Recommended — " : "";
+        const val = v.email || v.name;
+        return `<option value="${val}">${rec}${v.name} (${v.role})</option>`;
+      })
     ).join("");
     openModal(
       "Assign Home Delivery",
@@ -197,7 +215,7 @@
         <label>Household (optional) <select name="household_id">${hhOpts}</select></label>
         <label>Delivery Address <input name="delivery_address" required placeholder="e.g., 412 Pine Knot Ave, Big Bear Lake"></label>
         <label>Drop-off Note (optional) <input name="delivery_instructions" placeholder="e.g., Leave on front porch"></label>
-        <label>Volunteer Driver Email (optional) <input name="assigned_volunteer" placeholder="driver@stjosephs.local"></label>
+        <label>Choose Volunteer Driver (Recommended first) <select name="assigned_volunteer">${driverOpts}</select></label>
         <label>How many General Household Bags? <input name="package_quantity" type="number" min="1" value="1" required></label>
         <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Delivery</button><button type="button" class="secondary" id="sj-cancel-del" style="min-height:50px">Cancel</button></div>
       </form>`

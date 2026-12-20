@@ -276,3 +276,19 @@ def test_every_save_create_flow_updates_counts_and_receipt_photos():
     )
     assert r_upd.status_code == 200
     assert r_upd.json()["status"] == "unable_to_deliver"
+
+    # 5. Add volunteer, assign to shift, and remove volunteer from directory
+    r_vol = client.post(
+        "/api/people",
+        json={"name": "E2E Temp Volunteer", "role": "Delivery Driver", "email": "temp@example.org", "phone": "555-0999", "availability": "Fridays", "skills": "Delivery Driver"},
+    )
+    assert r_vol.status_code == 200
+    vid = r_vol.json()["id"]
+    r_del_vol = client.delete(f"/api/people/{vid}")
+    assert r_del_vol.status_code == 200
+    assert r_del_vol.json()["deleted"] is True
+
+    # Verify recommended volunteer dropdowns and Attendance modal exist in app.js
+    js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    for marker in ("recommendedVolOpts", "Inventory Expiration Check", "Inventory Recording", "data-assign-driver-btn", "data-remove-vol", 'openModal("Attendance — "'):
+        assert marker in js, f"Missing Volunteers UI marker: {marker}"

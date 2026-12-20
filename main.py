@@ -1462,8 +1462,28 @@ def movements(iid:int):return query("SELECT * FROM movements WHERE item_id=? ORD
 def get_people():return query("SELECT * FROM people ORDER BY name")
 @app.post("/api/people")
 def add_person(x:Person):
-    pid=run("INSERT INTO people(name,role,email,phone,availability,skills,org_id) VALUES(?,?,?,?,?,?,?)",(x.name,x.role,x.email,x.phone,x.availability,x.skills,_current_org_id.get() or DEFAULT_ORG_ID))
-    return one("SELECT * FROM people WHERE id=?",(pid,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        row=c.execute(
+            "INSERT INTO people(name,role,email,phone,availability,skills,org_id) VALUES(?,?,?,?,?,?,?) RETURNING id",
+            (x.name,x.role,x.email,x.phone,x.availability,x.skills,org_id),
+        ).fetchone()
+        pid=row["id"] if row else None
+    return one("SELECT * FROM people WHERE id=?",(pid,)) if pid else {"ok":True,"name":x.name,"role":x.role}
+@app.delete("/api/people/{person_id}")
+def delete_person(person_id:int,request:Request):
+    user=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not user or user.get("role")!="admin"):
+        raise HTTPException(403,"Administrator access required to remove a volunteer.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        existing=c.execute("SELECT id,name FROM people WHERE id=? AND org_id=?",(person_id,org_id)).fetchone()
+        if not existing:
+            raise HTTPException(404,"Volunteer not found.")
+        c.execute("DELETE FROM volunteer_shift_assignments WHERE person_id=?",(person_id,))
+        c.execute("UPDATE shifts SET person_id=NULL WHERE person_id=?",(person_id,))
+        c.execute("DELETE FROM people WHERE id=? AND org_id=?",(person_id,org_id))
+    return {"deleted":True,"id":person_id,"name":existing["name"]}
 @app.get("/api/shifts")
 def get_shifts():
     return query("""SELECT s.*,p.name person_name,
@@ -1478,8 +1498,14 @@ def add_shift(x:Shift):
     if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
     if x.person_id and not one("SELECT id FROM people WHERE id=?",(x.person_id,)):raise HTTPException(404,"Person not found.")
     if x.person_id and one("SELECT id FROM shifts WHERE person_id=? AND shift_date=? AND start_time<? AND end_time>? AND status='Scheduled'",(x.person_id,x.shift_date,x.end_time,x.start_time)):raise HTTPException(409,"This team member already has an overlapping shift.")
-    sid=run("INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,capacity,required_skills,org_id) VALUES(?,?,?,?,?,?,?,?,?)",(x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,x.capacity,x.required_skills,_current_org_id.get() or DEFAULT_ORG_ID))
-    return one("SELECT * FROM shifts WHERE id=?",(sid,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        row=c.execute(
+            "INSERT INTO shifts(person_id,title,shift_date,start_time,end_time,location,capacity,required_skills,org_id) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
+            (x.person_id,x.title,x.shift_date,x.start_time,x.end_time,x.location,x.capacity,x.required_skills,org_id),
+        ).fetchone()
+        sid=row["id"] if row else None
+    return one("SELECT * FROM shifts WHERE id=?",(sid,)) if sid else {"ok":True,"title":x.title}
 
 @app.get("/api/shifts/{shift_id}/assignments")
 def get_shift_assignments(shift_id:int):
