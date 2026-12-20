@@ -34,3 +34,12 @@
 - **Camera Item Counter & Grouped Catalog:** Added `/api/st-josephs/ai/food-photo-upload`, `/api/st-josephs/ai/catalog/confirm`, and `/api/st-josephs/ai/catalog` with Gemini Vision integration, human-in-the-loop confirmation, and cumulative item grouping (`sj_camera_catalog`).
 - **Phone, Tablet & Laptop UI (`static/st_josephs_ui.js`, `static/styles.css`):** Added responsive 44px touch controls, native rear-camera capture (`capture="environment"`), printable Donor Needs List and Neighbor Proxy forms, and verified all workflows in `tests/test_st_josephs_roadmap_pr01_pr23.py`.
 - **Deployed:** Pushed to `origin/main` (`c47d45a`) triggering Harborlight CI and CD - Build & Push to ECR.
+
+
+## 2026-12-20 — Hourly Scenic Big Bear Backgrounds & Saint Joseph's Top-Left Logo
+- Added 5 optimized WebP scenic background assets under `static/backgrounds/` (`01-big-bear-mountain-view.webp` 217.9 KB, `02-forest-calm.webp` 212.2 KB, `03-sunrise-serenity.webp` 187.9 KB, `04-winter-wonderland.webp` 252.3 KB, `05-nature-accent.webp` 101.2 KB) plus `static/backgrounds/manifest.json` with documented provenance and focal points.
+- Built isolated decorative dual-layer crossfade container (`#hl-scenic-bg`, `aria-hidden="true"`, `pointer-events: none`) and `static/scenic_backgrounds.js` controller:
+  - 60-minute elapsed-time rotation (`index = floor(max(0, now - anchor) / 3600000) % 5`), single timer, visibility reconciliation, decode-before-swap, 800 ms crossfade (instant under `prefers-reduced-motion`), high-contrast override, workflow/modal/form deferral, and per-user preference isolation.
+  - Added **1. Appearance** panel inside `#settings` (Rotate hourly, Keep one background with 5 previews, Plain background).
+- Installed the Saint Joseph's Food Pantry mountain-cross logo (`static/saint-josephs-logo.png`) in the top-left header.
+- Verified with `tests/test_scenic_backgrounds.py`, `tests/test_st_josephs_final_pr_and_ui.py`, `tests/test_smart_workflows_sm00_sm14.py`, and `qa/test_scenic_backgrounds_e2e.py`.

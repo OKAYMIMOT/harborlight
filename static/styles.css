@@ -2219,3 +2219,187 @@ body.elderly-large-text textarea {
   border-color: #ffffff;
   font-size: 14.5px;
 }
+
+
+/* ==========================================================================
+   Non-Disruptive Hourly Scenic Backgrounds (Big Bear 5-Scene Layer)
+   ========================================================================== */
+.hl-scenic-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+  background: var(--bg);
+}
+
+.hl-scenic-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-position: 50% 50%;
+  opacity: 0;
+  transition: opacity 800ms ease-in-out;
+  will-change: opacity;
+}
+
+.hl-scenic-layer.is-visible {
+  opacity: 1;
+}
+
+.hl-scenic-layer.no-transition {
+  transition: none !important;
+}
+
+.app-shell {
+  position: relative;
+  z-index: 1;
+}
+
+body.has-scenic-bg .app-shell,
+body.has-scenic-bg .main-column {
+  background: transparent;
+}
+
+body.has-scenic-bg .topbar {
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body.has-scenic-bg .bento-home {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body.has-scenic-bg .bento-attention {
+  background: rgba(255, 255, 255, 0.94);
+}
+
+/* Keep forms, tables, modals, panels, and subpage bars solid opaque */
+body.has-scenic-bg .panel,
+body.has-scenic-bg .subpage-back-bar,
+body.has-scenic-bg .simple-row-card,
+body.has-scenic-bg .simple-kpi,
+body.has-scenic-bg .table-wrap,
+body.has-scenic-bg dialog,
+body.has-scenic-bg .app-footer {
+  background: #ffffff;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  body.has-scenic-bg .topbar,
+  body.has-scenic-bg .bento-home,
+  body.has-scenic-bg .bento-attention {
+    background: #ffffff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-scenic-layer {
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active), (prefers-contrast: more) {
+  .hl-scenic-bg {
+    display: none !important;
+  }
+  body.has-scenic-bg .topbar,
+  body.has-scenic-bg .bento-home,
+  body.has-scenic-bg .bento-attention {
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Settings Appearance Picker */
+.bg-mode-options {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.bg-mode-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+}
+
+.bg-mode-btn.is-selected {
+  background: var(--pine);
+  color: #ffffff;
+  border-color: var(--pine);
+}
+
+.bg-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.bg-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  min-height: 0;
+}
+
+.bg-preview-card:hover {
+  border-color: var(--pine);
+  background: var(--surface-subtle);
+}
+
+.bg-preview-card.is-selected {
+  border-color: var(--pine);
+  box-shadow: 0 0 0 2px rgba(22, 66, 54, 0.22);
+}
+
+.bg-preview-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+}
+
+.bg-preview-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 2px 4px 4px;
+}
+
+/* Top-left Saint Joseph's Food Pantry Logo */
+.pantry-wordmark {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 2px 0;
+}
+
+.pantry-logo-img {
+  height: 52px;
+  width: auto;
+  max-width: 220px;
+  display: block;
+  object-fit: contain;
+}
+
+@media (max-width: 640px) {
+  .pantry-logo-img {
+    height: 42px;
+    max-width: 170px;
+  }
+}

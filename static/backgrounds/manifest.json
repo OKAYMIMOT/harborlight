@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "intervalMs": 3600000,
+  "scenes": [
+    {
+      "id": "big-bear-mountain-view",
+      "label": "Big Bear Mountain View",
+      "assetUrl": "/static/backgrounds/01-big-bear-mountain-view.webp",
+      "focalPosition": "50% 45%",
+      "width": 1202,
+      "height": 672,
+      "sizeBytes": 223162,
+      "provenance": "Director-approved Big Bear-inspired scenic artwork supplied for Harborlight Saint Joseph's Food Pantry (decorative scenery; not claimed as verified archival photography)."
+    },
+    {
+      "id": "forest-calm",
+      "label": "Forest Calm",
+      "assetUrl": "/static/backgrounds/02-forest-calm.webp",
+      "focalPosition": "50% 50%",
+      "width": 1202,
+      "height": 675,
+      "sizeBytes": 217344,
+      "provenance": "Director-approved Big Bear-inspired scenic artwork supplied for Harborlight Saint Joseph's Food Pantry (decorative scenery; not claimed as verified archival photography)."
+    },
+    {
+      "id": "sunrise-serenity",
+      "label": "Sunrise Serenity",
+      "assetUrl": "/static/backgrounds/03-sunrise-serenity.webp",
+      "focalPosition": "50% 42%",
+      "width": 1208,
+      "height": 672,
+      "sizeBytes": 192410,
+      "provenance": "Director-approved Big Bear-inspired scenic artwork supplied for Harborlight Saint Joseph's Food Pantry (decorative scenery; not claimed as verified archival photography)."
+    },
+    {
+      "id": "winter-wonderland",
+      "label": "Winter Wonderland",
+      "assetUrl": "/static/backgrounds/04-winter-wonderland.webp",
+      "focalPosition": "50% 45%",
+      "width": 1205,
+      "height": 677,
+      "sizeBytes": 258376,
+      "provenance": "Director-approved Big Bear-inspired scenic artwork supplied for Harborlight Saint Joseph's Food Pantry (decorative scenery; not claimed as verified archival photography)."
+    },
+    {
+      "id": "nature-accent",
+      "label": "Nature Accent",
+      "assetUrl": "/static/backgrounds/05-nature-accent.webp",
+      "focalPosition": "50% 35%",
+      "width": 1202,
+      "height": 677,
+      "sizeBytes": 103590,
+      "provenance": "Director-approved Big Bear-inspired scenic artwork supplied for Harborlight Saint Joseph's Food Pantry (decorative scenery; not claimed as verified archival photography)."
+    }
+  ]
+}
