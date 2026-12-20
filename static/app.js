@@ -730,7 +730,7 @@ return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><st
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
 const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="btn-load-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Load Pilot Data</button><button type="button" class="danger" id="btn-delete-pilot" style="min-height:40px;padding:6px 14px;font-size:14px">Delete Pilot Data</button></div></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
 const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask Harborlight" style="padding:18px 22px">'+
 '<form id="home-chat-form" style="display:flex;flex-direction:column;gap:10px">'+
@@ -752,32 +752,12 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers, Volunteer Schedule &amp; Pilot Data</span><span>Show &rsaquo;</span></summary>'+activityHtml+attentionHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+attentionHtml+scheduleHtml+'</details>';
 
 content.innerHTML=bentoHomeHtml+homeChatHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
 if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
-
-const loadPilotBtn=$("#btn-load-pilot"),delPilotBtn=$("#btn-delete-pilot");
-if(loadPilotBtn)loadPilotBtn.onclick=async()=>{
-loadPilotBtn.disabled=true;loadPilotBtn.textContent="Loading…";
-try{
-const res=await api("/pilot/seed",{method:"POST",body:"{}"});
-if(res.already_seeded){toast("Pilot data is already loaded.")}
-else{const total=Object.values(res.seeded||{}).reduce((a,b)=>a+(Number(b)||0),0);toast("Loaded "+total+" example pilot records.")}
-render();
-}catch(err){toast(err.message);loadPilotBtn.disabled=false;loadPilotBtn.textContent="Load Pilot Data"}
-};
-if(delPilotBtn)delPilotBtn.onclick=async()=>{
-if(!confirm("Delete all example pilot data from Harborlight?\n\nYour real pantry records will not be touched."))return;
-delPilotBtn.disabled=true;delPilotBtn.textContent="Deleting…";
-try{
-const res=await api("/pilot/clear",{method:"POST",body:"{}"});
-toast(res.total_deleted?"Deleted "+res.total_deleted+" example pilot records.":"No pilot data found to delete.");
-render();
-}catch(err){toast(err.message);delPilotBtn.disabled=false;delPilotBtn.textContent="Delete Pilot Data"}
-};
 
 const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
 attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));
@@ -873,6 +853,7 @@ return '<div class="simple-row-card" data-req-row="'+esc((x.ref+" "+x.name+" "+x
 '</div>'+
 '<div class="simple-row-actions">'+
 '<button type="button" data-quick-give="'+x.id+'">Give Food</button>'+
+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button>'+
 '<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'+
 '</div>'+
 '</div>';
@@ -888,6 +869,30 @@ if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-req-row]").forEach(el=>{el.style.display=!q||el.dataset.reqRow.includes(q)?"":"none"})};
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
+content.querySelectorAll("[data-edit-hh]").forEach(b=>b.onclick=()=>{
+const hh=r.find(x=>String(x.id)===String(b.dataset.editHh));
+if(!hh)return;
+openModal("Edit Household — "+hh.name,
+'<form id="edit-hh-form" class="fields">'+
+'<label class="wide">Household name<input name="name" type="text" value="'+esc(hh.name||"")+'" required></label>'+
+'<label>People in household<input name="household" type="number" min="1" max="50" value="'+Number(hh.household||1)+'" required></label>'+
+'<label>Priority<select name="urgency"><option value="Standard"'+(hh.urgency!=="Urgent"?' selected':'')+'>Standard</option><option value="Urgent"'+(hh.urgency==="Urgent"?' selected':'')+'>Urgent</option></select></label>'+
+'<label class="wide">Food need<input name="need" type="text" value="'+esc(hh.need||"Standard Household Bag")+'" required></label>'+
+'<label>Phone<input name="phone" type="tel" value="'+esc(hh.phone||"")+'"></label>'+
+'<label>Email<input name="email" type="email" value="'+esc(hh.email||"")+'"></label>'+
+'<label class="wide">Notes<textarea name="notes" rows="3">'+esc(hh.notes||"")+'</textarea></label>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'</form>',()=>{
+$("#edit-hh-form").onsubmit=async ev=>{
+ev.preventDefault();
+const d=Object.fromEntries(new FormData(ev.target));
+try{
+await api("/requests/"+hh.id,{method:"PATCH",body:JSON.stringify({name:d.name.trim(),household:Number(d.household||1),urgency:d.urgency,need:d.need.trim(),phone:d.phone||"",email:d.email||"",notes:d.notes||""})});
+closeModal();toast("Household updated!");apiCache.clear();render();
+}catch(err){toast(err.message)}
+};
+});
+});
 }
 
 if(view==="distribution"){
@@ -1125,7 +1130,8 @@ const quickAssignHtml='<form id="vol-quick-assign-form" class="fields">'+
 '<div class="wide actions" style="margin-top:0"><button type="submit" style="min-height:50px">Assign Volunteer to Job</button></div>'+
 '</form>';
 
-const volCards=volunteersOnly.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+(currentUserRole==="admin"?'<button type="button" class="danger" data-remove-vol="'+x.id+'" data-remove-vol-name="'+esc(x.name)+'">Remove</button>':'')+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet. Tap <strong>+ Add Volunteer</strong>.</div>';
+const allVolunteers=p.filter(x=>String(x.role||"").toLowerCase()!=="client");
+const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-edit-vol="'+x.id+'">Edit</button>'+(currentUserRole==="admin"?'<button type="button" class="danger" data-remove-vol="'+x.id+'" data-remove-vol-name="'+esc(x.name)+'">Remove</button>':'')+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet. Tap <strong>+ Add Volunteer</strong>.</div>';
 
 const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
 
@@ -1191,6 +1197,33 @@ content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
 const next=b.dataset.next;
 const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
 try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
+});
+
+content.querySelectorAll("[data-edit-vol]").forEach(b=>b.onclick=()=>{
+const v=allVolunteers.find(x=>String(x.id)===String(b.dataset.editVol));
+if(!v)return;
+const roles=["Food Distribution Volunteer","Delivery Driver","Warehouse / Inventory Volunteer","Intake Volunteer","Volunteer Coordinator","Pantry Volunteer"];
+const roleOpts=(roles.includes(v.role)?roles:[v.role,...roles]).filter(Boolean).map(r=>'<option value="'+esc(r)+'"'+(r===v.role?' selected':'')+'>'+esc(r)+'</option>').join("");
+openModal("Edit Volunteer — "+v.name,
+'<form id="edit-vol-form" class="fields">'+
+'<label class="wide">Full name<input name="name" type="text" value="'+esc(v.name||"")+'" required></label>'+
+'<label>Primary Role<select name="role">'+roleOpts+'</select></label>'+
+'<label>Status<select name="status"><option value="Active"'+(v.status!=="Inactive"?' selected':'')+'>Active</option><option value="Inactive"'+(v.status==="Inactive"?' selected':'')+'>Inactive</option></select></label>'+
+'<label>Phone<input name="phone" type="tel" value="'+esc(v.phone||"")+'"></label>'+
+'<label>Email<input name="email" type="email" value="'+esc(v.email||"")+'"></label>'+
+'<label class="wide">Availability<input name="availability" type="text" value="'+esc(v.availability||"")+'" placeholder="e.g., Tue/Thu mornings"></label>'+
+'<label class="wide">Skills / notes<input name="skills" type="text" value="'+esc(v.skills||"")+'"></label>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'</form>',()=>{
+$("#edit-vol-form").onsubmit=async ev=>{
+ev.preventDefault();
+const d=Object.fromEntries(new FormData(ev.target));
+try{
+await api("/people/"+v.id,{method:"PATCH",body:JSON.stringify({name:d.name.trim(),role:d.role,status:d.status,phone:d.phone||"",email:d.email||"",availability:d.availability||"",skills:d.skills||""})});
+closeModal();toast("Volunteer updated!");apiCache.clear();render();
+}catch(err){toast(err.message)}
+};
+});
 });
 
 content.querySelectorAll("[data-remove-vol]").forEach(b=>b.onclick=async()=>{
@@ -1363,12 +1396,11 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this administrator account with an authenticator app.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-content.innerHTML=subpageBackBar("Adjust text size, load test data, or manage team accounts.")+
+content.innerHTML=subpageBackBar("Adjust text size, Smart Suggestions, or manage team accounts.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
 panel("1. Text Size, Practice Mode & Smart Suggestions",'<p class="muted" style="margin-top:0">Make text and buttons bigger across every screen, or manage Smart Suggestion rules and tap quality.</p><div class="actions" style="margin-top:0"><button type="button" class="large-text-toggle" data-large-text-toggle aria-pressed="'+(isLargeTextEnabled()?"true":"false")+'">'+(isLargeTextEnabled()?"Aa Larger Text: ON":"Aa Larger Text")+'</button><button type="button" class="secondary" id="settings-smart-quality">Smart Suggestions &amp; Quality</button></div>')+
-panel("2. Pilot Practice Data",'<p class="muted" style="margin-top:0">Load fictional St. Joseph\'s practice records to test every screen, or remove them cleanly before real data.</p><div class="actions" style="margin-top:0"><button type="button" id="settings-load-pilot">Load Fresh Pilot Data</button><button type="button" class="danger" id="settings-clear-pilot">Clear Pilot Data</button></div>')+
-panel("3. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><pre id="teamUserList"></pre>')+
-panel("4. Account Security (MFA)",securityBody)+
+panel("2. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel("3. Account Security (MFA)",securityBody)+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
 '<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
@@ -1376,17 +1408,48 @@ panel("4. Account Security (MFA)",securityBody)+
 '</details>';
 bindLargeTextToggles(content);
 if($("#settings-smart-quality"))$("#settings-smart-quality").onclick=()=>window.HarborlightSmart?.openSmartQualityModal?.();
-if($("#settings-load-pilot"))$("#settings-load-pilot").onclick=async()=>{
-try{const res=await api("/pilot/seed",{method:"POST",body:"{}"});const total=Object.values(res.seeded||{}).reduce((a,b)=>a+(Number(b)||0),0);toast(res.already_seeded?"Pilot data is already loaded.":"Loaded "+total+" pilot records!");render()}catch(err){toast(err.message)}
-};
-if($("#settings-clear-pilot"))$("#settings-clear-pilot").onclick=async()=>{
-if(!confirm("Clear all fictional pilot data? Real records will not be touched."))return;
-try{const res=await api("/pilot/clear",{method:"POST",body:"{}"});toast("Cleared "+(res.total_deleted||0)+" pilot records.");render()}catch(err){toast(err.message)}
-};
 
 if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
-const refreshUsers=async()=>{const users=await api("/admin/users");$("#teamUserList").textContent=users.map(x=>x.email+" · "+x.role+" · "+(x.active?"Active":"Disabled")).join("\n")};
-refreshUsers().catch(err=>$("#teamUserList").textContent=err.message);
+const refreshUsers=async()=>{
+const users=await api("/admin/users",{noCache:true});
+const listEl=$("#teamUserList");
+if(!listEl)return;
+listEl.innerHTML=users.map(u=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(u.email)+'</div><div class="simple-row-meta">Access: <strong>'+esc(u.role)+'</strong></div></div><div class="simple-row-actions">'+pill(u.active?"Active":"Disabled")+'<button type="button" class="secondary" data-edit-user="'+u.id+'">Edit</button></div></div>').join("")||'<div class="ui-state state-empty">No accounts found.</div>';
+listEl.querySelectorAll("[data-edit-user]").forEach(btn=>btn.onclick=()=>{
+const u=users.find(x=>String(x.id)===String(btn.dataset.editUser));
+if(!u)return;
+openModal("Edit Team Account — "+u.email,
+'<form id="edit-user-form" class="fields">'+
+'<label class="wide">Email<input name="email" type="email" value="'+esc(u.email)+'" required></label>'+
+'<label>Pantry Role<select name="sj_role">'+
+'<option value="director_admin"'+(u.role==="admin"?' selected':'')+'>Director / Admin (Full Access)</option>'+
+'<option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option>'+
+'<option value="intake_staff"'+(u.role!=="admin"?' selected':'')+'>Intake Volunteer (Check-in &amp; Visits)</option>'+
+'<option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option>'+
+'<option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option>'+
+'<option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option>'+
+'</select></label>'+
+'<label>Account Status<select name="active"><option value="true"'+(u.active?' selected':'')+'>Active</option><option value="false"'+(!u.active?' selected':'')+'>Disabled</option></select></label>'+
+'<label class="wide">New Password (leave blank to keep current)<input name="password" type="password" minlength="8" placeholder="Optional — 8+ characters"></label>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'</form>',()=>{
+$("#edit-user-form").onsubmit=async ev=>{
+ev.preventDefault();
+const d=Object.fromEntries(new FormData(ev.target));
+const sjRole=d.sj_role||"intake_staff";
+const coreRole=sjRole==="director_admin"?"admin":"staff";
+const body={email:d.email.trim(),role:coreRole,active:d.active==="true"};
+if(d.password&&d.password.trim())body.password=d.password.trim();
+try{
+await api("/admin/users/"+u.id,{method:"PATCH",body:JSON.stringify(body)});
+api("/st-josephs/roles",{method:"POST",body:JSON.stringify({user_email:d.email.trim(),role:sjRole})}).catch(()=>{});
+closeModal();toast("Account updated!");await refreshUsers();
+}catch(err){toast(err.message)}
+};
+});
+});
+};
+refreshUsers().catch(err=>{const el=$("#teamUserList");if(el)el.textContent=err.message});
 $("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{const fd=Object.fromEntries(new FormData(e.target));const sjRole=fd.sj_role||"intake_staff";const coreRole=sjRole==="director_admin"?"admin":"staff";await api("/admin/users",{method:"POST",body:JSON.stringify({email:fd.email,password:fd.password,role:coreRole})});api("/st-josephs/roles",{method:"POST",body:JSON.stringify({user_email:fd.email,role:sjRole})}).catch(()=>{});e.target.reset();await refreshUsers();msg.textContent="Account created with role "+sjRole+".";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
 const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div>');render()})});
 const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable MFA",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});

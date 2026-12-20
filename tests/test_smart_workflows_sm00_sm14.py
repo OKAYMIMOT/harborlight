@@ -232,3 +232,65 @@ def test_sm07_sm08_sm09_sm10_sm12_sm13_and_ui_assets():
     js = Path("static/smart_workflows_ui.js").read_text(encoding="utf-8")
     for token in ("FlowRunner", "Practice Mode", "Help me", "Read it to me", "sm-undo-bar"):
         assert token in js
+
+
+def test_no_pilot_buttons_and_simple_edits_for_households_volunteers_users():
+    c = _client()
+    # 1. Verify no Load/Delete/Clear Pilot Data buttons remain in UI scripts
+    app_js = Path("static/app.js").read_text(encoding="utf-8")
+    pilot_js = Path("static/pilot_ui.js").read_text(encoding="utf-8")
+    for forbidden in ("Load Pilot Data", "Delete Pilot Data", "Load Fresh Pilot Data", "Clear Pilot Data"):
+        assert forbidden not in app_js
+        assert forbidden not in pilot_js
+    assert "data-edit-hh" in app_js
+    assert "data-edit-vol" in app_js
+    assert "data-edit-user" in app_js
+
+    # 2. Edit household after creation
+    hh = c.post(
+        "/api/requests",
+        json={"name": "Before Edit Family", "household": 2, "need": "Standard Household Bag", "urgency": "Standard"},
+    )
+    assert hh.status_code == 200
+    rid = hh.json()["id"]
+    upd_hh = c.patch(
+        f"/api/requests/{rid}",
+        json={"name": "After Edit Family", "household": 5, "phone": "909-555-0199", "notes": "Updated note"},
+    )
+    assert upd_hh.status_code == 200
+    assert upd_hh.json()["name"] == "After Edit Family"
+    assert upd_hh.json()["household"] == 5
+    assert upd_hh.json()["phone"] == "909-555-0199"
+
+    # 3. Edit volunteer after creation
+    vol = c.post(
+        "/api/people",
+        json={"name": "Sam Helper", "role": "Intake Volunteer", "email": "sam@example.org", "phone": "909-555-1111", "availability": "Tue", "skills": "Intake"},
+    )
+    assert vol.status_code == 200
+    pid = vol.json()["id"]
+    upd_vol = c.patch(
+        f"/api/people/{pid}",
+        json={"name": "Sam Driver", "role": "Delivery Driver", "availability": "Tue/Thu", "status": "Active"},
+    )
+    assert upd_vol.status_code == 200
+    assert upd_vol.json()["name"] == "Sam Driver"
+    assert upd_vol.json()["role"] == "Delivery Driver"
+    assert upd_vol.json()["availability"] == "Tue/Thu"
+
+    # 4. Edit team user account after creation
+    usr = c.post(
+        "/api/admin/users",
+        json={"email": "editme.user@stjosephs.org", "password": "TempPassword123!", "role": "staff"},
+    )
+    if usr.status_code == 200:
+        uid = usr.json()["id"]
+    else:
+        users = c.get("/api/admin/users").json()
+        uid = next(u["id"] for u in users if u["email"] == "editme.user@stjosephs.org")
+    upd_usr = c.patch(
+        f"/api/admin/users/{uid}",
+        json={"email": "editme.user@stjosephs.org", "role": "admin", "active": True},
+    )
+    assert upd_usr.status_code == 200
+    assert upd_usr.json()["role"] == "admin"

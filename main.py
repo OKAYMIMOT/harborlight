@@ -1019,6 +1019,37 @@ def admin_create_user(payload:dict,request:Request):
     try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,u["org_id"] if u else DEFAULT_ORG_ID))
     except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
+@app.patch("/api/admin/users/{uid}")
+def admin_update_user(uid:int,payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    with connect() as c:
+        target=c.execute("SELECT id,email,role,active FROM users WHERE id=?",(uid,)).fetchone()
+        if not target:raise HTTPException(404,"User not found.")
+        new_email=str(payload.get("email",target["email"])).strip().lower()
+        new_role=str(payload.get("role",target["role"])).strip().lower()
+        new_active=payload.get("active",bool(target["active"]))
+        new_pw=str(payload.get("password") or "").strip()
+        if "@" not in new_email or len(new_email)>254:raise HTTPException(400,"Valid email required.")
+        if new_role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
+        if not isinstance(new_active,bool):raise HTTPException(400,"active must be boolean.")
+        if new_pw and not PASSWORD_MIN_LENGTH<=len(new_pw)<=200:raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
+        if u and uid==u["uid"] and not new_active:raise HTTPException(400,"Cannot disable your own account.")
+        demoting_or_disabling_admin=(target["role"]=="admin" and target["active"] and (new_role!="admin" or not new_active))
+        if demoting_or_disabling_admin and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1").fetchone()["total"]<=1:
+            raise HTTPException(400,"At least one active administrator must remain.")
+        try:
+            if new_pw:
+                c.execute("UPDATE users SET email=?,role=?,active=?,password_hash=? WHERE id=?",(new_email,new_role,int(new_active),password_hash(new_pw),uid))
+            else:
+                c.execute("UPDATE users SET email=?,role=?,active=? WHERE id=?",(new_email,new_role,int(new_active),uid))
+        except DB_INTEGRITY_ERRORS:
+            raise HTTPException(409,"Another account already uses that email.")
+        if not new_active:
+            c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+        c.commit()
+    return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
+
 @app.patch("/api/admin/users/{uid}/active")
 def admin_set_active(uid:int,payload:dict,request:Request):
     u=getattr(request.state,"user",None)
@@ -1229,9 +1260,23 @@ def get_request_workflow(rid:int):
 
 @app.patch("/api/requests/{rid}")
 def update_request(rid:int,payload:dict,request:Request):
-    allowed={"status","urgency","follow_up","notes"}
+    allowed={"status","urgency","follow_up","notes","name","household","need","phone","email"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
+    if "name" in changes:
+        changes["name"]=str(changes["name"] or "").strip()
+        if not changes["name"]:raise HTTPException(400,"Household name cannot be empty.")
+    if "household" in changes:
+        try:
+            hh_val=int(changes["household"])
+            if hh_val<1 or hh_val>50:raise ValueError
+            changes["household"]=hh_val
+        except (TypeError,ValueError):
+            raise HTTPException(400,"Household size must be between 1 and 50.")
+    if "need" in changes:
+        changes["need"]=str(changes["need"] or "").strip() or "Standard Household Bag"
+    if "phone" in changes:changes["phone"]=str(changes["phone"] or "").strip()[:60]
+    if "email" in changes:changes["email"]=str(changes["email"] or "").strip()[:160]
     has_status="status" in changes
     target=changes.get("status")
     if has_status and (not isinstance(target,str) or not target.strip()):
@@ -1470,6 +1515,27 @@ def add_person(x:Person):
         ).fetchone()
         pid=row["id"] if row else None
     return one("SELECT * FROM people WHERE id=?",(pid,)) if pid else {"ok":True,"name":x.name,"role":x.role}
+@app.patch("/api/people/{person_id}")
+def update_person(person_id:int,payload:dict):
+    allowed={"name","role","email","phone","availability","skills","status"}
+    changes={k:v for k,v in payload.items() if k in allowed}
+    if not changes:
+        raise HTTPException(400,"No permitted fields supplied.")
+    if "name" in changes:
+        changes["name"]=str(changes["name"] or "").strip()
+        if not changes["name"]:
+            raise HTTPException(400,"Volunteer name cannot be empty.")
+    if "status" in changes and changes["status"] not in ("Active","Inactive"):
+        raise HTTPException(400,"Status must be Active or Inactive.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    with connect() as c:
+        existing=c.execute("SELECT id FROM people WHERE id=? AND org_id=?",(person_id,org_id)).fetchone()
+        if not existing:
+            raise HTTPException(404,"Volunteer not found.")
+        stmt=",".join(f"{k}=?" for k in changes)
+        c.execute(f"UPDATE people SET {stmt} WHERE id=? AND org_id=?",(*changes.values(),person_id,org_id))
+    return one("SELECT * FROM people WHERE id=?",(person_id,))
+
 @app.delete("/api/people/{person_id}")
 def delete_person(person_id:int,request:Request):
     user=getattr(request.state,"user",None)

@@ -103,44 +103,7 @@
       return btn;
     }
 
-    // 1. Load Pilot Data
-    bar.appendChild(
-      makeBtn("Load Pilot Data", async (ev) => {
-        const btn = ev.currentTarget;
-        btn.disabled = true;
-        const orig = btn.textContent;
-        btn.textContent = "Loading…";
-        try {
-          const headers = await postHeaders();
-          const res = await fetch("/api/pilot/seed", { method: "POST", credentials: "same-origin", headers });
-          const rawText = await res.text();
-          let data = {};
-          try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = { detail: rawText || "Server error" }; }
-          if (!res.ok) throw new Error(data.detail || "Sign in first to seed pilot data.");
-          if (data.already_seeded) {
-            showToast("Pilot data is already loaded in this workspace.");
-          } else {
-            const s = data.seeded || {};
-            const total = Object.values(s).reduce((a, b) => a + (Number(b) || 0), 0);
-            showToast(
-              "Pilot data loaded (" + total + " example records: " + (s.inventory || 0) + " inventory, " + (s.requests || 0) + " requests, " + (s.people || 0) + " people, " + (s.shifts || 0) + " shifts, " + (s.donors || 0) + " donors)."
-            );
-          }
-          if (typeof window.__hlRefreshView === "function") {
-            window.__hlRefreshView();
-          } else {
-            setTimeout(() => window.location.reload(), 600);
-          }
-        } catch (err) {
-          showToast(err.message);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = orig;
-        }
-      }, true)
-    );
-
-    // 2. Quick Smart Intake (Styled Modal)
+    // Quick Smart Intake (Styled Modal)
     bar.appendChild(
       makeBtn("Quick Smart Intake", () => {
         openStyledModal(
