@@ -1018,17 +1018,19 @@ const needCards=needs.map(n=>'<div class="simple-row-card"><div class="simple-ro
 const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.donor_type)+' · Last gift: '+esc(x.last_gift||"—")+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-donor-ledger="'+x.id+'" data-donor-name="'+esc(x.name)+'">View History</button></div></div>').join("")||'<div class="ui-state state-empty">No donors added yet.</div>';
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
-content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or print the Needs List.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button></div></div>'+
+const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
+content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or view the Needs List.")+
+'<section class="subpage-shell">'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab is-active" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
 '<button type="button" class="simple-tab" data-itab="expiring">2. Expiring Soon ('+lots.length+')</button>'+
-'<button type="button" class="simple-tab" data-itab="needs">3. Needs List &amp; Donors</button>'+
+'<button type="button" class="simple-tab" data-itab="needs">3. Needs List</button>'+
 '</div>'+
 '<div data-ipanel="shelves">'+
-'<div class="actions" style="margin-top:0;margin-bottom:14px"><button type="button" class="secondary" id="filter-all">Show All ('+a.length+')</button><button type="button" class="secondary" id="filter-low">Low Stock Only ('+lowCount+')</button><button type="button" class="secondary" id="add">+ Add New Item</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button></div>'+
+lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'<details class="simple-more"><summary><span>More: Import Inventory from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></details>'+
+'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Scan with Camera, Prepare Bags &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
 '</div>'+
 '<div data-ipanel="expiring" hidden>'+
 panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
@@ -1036,15 +1038,21 @@ panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Exp
 '<div data-ipanel="needs" hidden>'+
 panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
 panel("Donors",'<div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" style="margin-top:16px"></div>','<button type="button" class="secondary" id="add-donor-btn">+ Add Donor</button>')+
-'</div>';
+'</div>'+
+'</section>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-itab]").forEach(t=>t.onclick=()=>{
 content.querySelectorAll("[data-itab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-ipanel]").forEach(p=>p.hidden=p.dataset.ipanel!==t.dataset.itab);
 });
 
-$("#filter-all").onclick=()=>content.querySelectorAll("[data-inv-low]").forEach(el=>el.style.display="");
-$("#filter-low").onclick=()=>content.querySelectorAll("[data-inv-low]").forEach(el=>el.style.display=el.dataset.invLow==="1"?"":"none");
+const lowToggleBtn=$("#filter-low-toggle");
+if(lowToggleBtn)lowToggleBtn.onclick=()=>{
+const next=lowToggleBtn.getAttribute("aria-pressed")!=="true";
+lowToggleBtn.setAttribute("aria-pressed",next?"true":"false");
+lowToggleBtn.textContent=next?"Showing Low Stock Only ("+lowCount+") — Show All":"Show Low Stock Only ("+lowCount+")";
+content.querySelectorAll("[data-inv-low]").forEach(el=>{el.style.display=!next||el.dataset.invLow==="1"?"":"none"});
+};
 $("#add").onclick=()=>openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}));
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();

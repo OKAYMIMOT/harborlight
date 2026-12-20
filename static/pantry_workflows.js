@@ -149,6 +149,12 @@
   }
 
   async function renderFoodSafetyAndRestock() {
+    // Removed redundant Food Safety & Restock Watch panel; Inventory uses guided Expiring Soon tab.
+    document.getElementById("pantry-safety-restock-panel")?.remove();
+    return;
+  }
+
+  async function _legacyRenderFoodSafetyAndRestock() {
     const box = ensureContainer("pantry-safety-restock-panel");
     if (!box) return;
     box.innerHTML = '<div class="panel-head"><h2>Food Safety, Needs Attention &amp; Restock Watch</h2><span class="muted">Loading…</span></div>';
