@@ -2272,11 +2272,19 @@ body.has-scenic-bg .topbar {
 }
 
 body.has-scenic-bg .bento-home {
-  background: rgba(255, 255, 255, 0.80);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
-  border: 1px solid rgba(255, 255, 255, 0.70);
-  box-shadow: 0 18px 42px rgba(17, 34, 29, 0.14);
+  background: rgba(255, 255, 255, 0.32) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 14px 36px rgba(17, 34, 29, 0.16);
+}
+
+body.has-scenic-bg .bento-greeting h2,
+body.has-scenic-bg .bento-greeting p,
+body.has-scenic-bg .bento-attention-title,
+body.has-scenic-bg .bento-attention-row,
+body.has-scenic-bg .simple-page-title {
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.85);
 }
 
 body.has-scenic-bg .bento-tile {
@@ -2301,10 +2309,10 @@ body.has-scenic-bg .bento-tile--settings { background: rgba(71, 85, 105, 0.90); 
 body.has-scenic-bg .bento-tile--settings:hover { background: rgba(51, 65, 85, 0.96); }
 
 body.has-scenic-bg .bento-attention {
-  background: rgba(255, 255, 255, 0.80);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.70);
+  background: rgba(255, 255, 255, 0.36) !important;
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.58);
 }
 
 body.has-scenic-bg .panel,
@@ -2315,19 +2323,20 @@ body.has-scenic-bg .simple-kpi,
 body.has-scenic-bg .simple-row-card,
 body.has-scenic-bg .card,
 body.has-scenic-bg .app-footer {
-  background: rgba(255, 255, 255, 0.80);
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
-  border: 1px solid rgba(255, 255, 255, 0.70);
+  background: rgba(255, 255, 255, 0.32) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
 }
 
 body.has-scenic-bg button.secondary,
 body.has-scenic-bg .btn.secondary,
 body.has-scenic-bg .simple-tab:not(.is-active),
 body.has-scenic-bg .back-home-btn {
-  background: rgba(255, 255, 255, 0.80);
+  background: rgba(255, 255, 255, 0.42) !important;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  border-color: rgba(255, 255, 255, 0.65);
 }
 
 /* Keep form inputs, tables, and modals solid opaque for crisp readability */
@@ -2469,7 +2478,7 @@ body.has-scenic-bg textarea {
 }
 
 body.has-scenic-bg .subpage-shell {
-  background: rgba(255, 255, 255, 0.80);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  background: rgba(255, 255, 255, 0.32) !important;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
 }
