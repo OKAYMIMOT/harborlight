@@ -359,23 +359,6 @@ def clear_pilot_sandbox(request: Request):
             c.execute("DELETE FROM donors WHERE id=?", (dr["id"],))
             deleted["donors"] += 1
 
-        # 6. Delete pilot St. Joseph's records
-        for sql, params in [
-            ("DELETE FROM sj_households WHERE org_id=? AND (created_by='pilot_seed' OR primary_contact LIKE 'Fictional Household%' OR primary_contact LIKE '%(Pilot)%')", (org_id,)),
-            ("DELETE FROM sj_inventory_lots WHERE org_id=? AND recorded_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_pantry_needs WHERE org_id=? AND updated_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_package_batches WHERE org_id=? AND prepared_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_holiday_events WHERE org_id=? AND created_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_deliveries WHERE org_id=? AND created_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_expenses WHERE org_id=? AND recorded_by='pilot_seed'", (org_id,)),
-            ("DELETE FROM sj_contacts WHERE org_id=? AND organization_name LIKE '%(Pilot)%'", (org_id,)),
-        ]:
-            try:
-                cur = c.execute(sql, params)
-                deleted["st_josephs"] += max(0, cur.rowcount or 0)
-            except Exception:
-                pass
-
         m.append_audit_event(
             c,
             (user or {}).get("uid") or (user or {}).get("id"),
@@ -384,6 +367,30 @@ def clear_pilot_sandbox(request: Request):
             stamp(),
             org_id,
         )
+
+    # 6. Delete pilot St. Joseph's records in isolated transactions so a missing table on Postgres never aborts the main transaction
+    for sql, params in [
+        ("DELETE FROM sj_households WHERE org_id=? AND (created_by='pilot_seed' OR primary_contact LIKE 'Fictional Household%' OR primary_contact LIKE '%(Pilot)%')", (org_id,)),
+        ("DELETE FROM sj_inventory_lots WHERE org_id=? AND recorded_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_pantry_needs WHERE org_id=? AND updated_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_package_batches WHERE org_id=? AND prepared_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_holiday_events WHERE org_id=? AND created_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_deliveries WHERE org_id=? AND created_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_expenses WHERE org_id=? AND recorded_by='pilot_seed'", (org_id,)),
+        ("DELETE FROM sj_contacts WHERE org_id=? AND organization_name LIKE '%(Pilot)%'", (org_id,)),
+    ]:
+        try:
+            with m.connect() as sc:
+                cur = sc.execute(sql, params)
+                deleted["st_josephs"] += max(0, int(getattr(cur, "rowcount", 0) or 0))
+        except Exception:
+            pass
+    try:
+        import st_josephs_ops as sj
+        for k in list(sj._SJ_MEM.keys()):
+            sj._SJ_MEM[k] = [r for r in sj._SJ_MEM[k] if r.get("org_id") != org_id]
+    except Exception:
+        pass
 
     total = sum(deleted.values())
     return {"ok": True, "deleted": deleted, "total_deleted": total}

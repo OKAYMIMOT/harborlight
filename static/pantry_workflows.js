@@ -289,7 +289,7 @@
     const key = v + ":" + main.children.length;
     if (key === _lastRenderedKey && main.querySelector(".pantry-workflow-panel")) return;
     _lastRenderedKey = key;
-    if (v === "home") renderHomePriorities();
+    if (v === "home") return;
     else if (v === "distribution") renderGuidedCheckin();
     else if (v === "inventory") renderFoodSafetyAndRestock();
     else if (v === "volunteers") renderVolunteerTasks();
