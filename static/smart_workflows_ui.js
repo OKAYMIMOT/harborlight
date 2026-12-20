@@ -791,8 +791,8 @@
       ${expRows}
       <div style="display:grid;gap:8px;margin-top:12px">${pullRows}</div>
       <div class="actions" style="margin-top:16px">
-        <a class="btn" href="#inventory" onclick="document.getElementById('modal').close()">Open Full Inventory</a>
-        <button type="button" class="secondary" onclick="document.getElementById('modal').close()">Close</button>
+        <a class="btn" href="#inventory" data-close-modal>Open Full Inventory</a>
+        <button type="button" class="secondary" data-close-modal>Close</button>
       </div>
     `;
     if (typeof modal.showModal === "function" && !modal.open) modal.showModal();
@@ -883,7 +883,7 @@
       <div class="table-wrap"><table><thead><tr><th>Task</th><th>Target</th><th>Measured Median</th></tr></thead><tbody>${flowRows}</tbody></table></div>
       <div class="actions" style="margin-top:14px">
         <button type="button" class="secondary" id="sm-rebuild-btn">Rebuild Patterns from Records</button>
-        <button type="button" onclick="document.getElementById('modal').close()">Close</button>
+        <button type="button" data-close-modal>Close</button>
       </div>
     `;
     if (typeof modal.showModal === "function" && !modal.open) modal.showModal();

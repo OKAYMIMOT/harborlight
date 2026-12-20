@@ -63,6 +63,7 @@ function metric(label,value,sub=""){return '<div class="card"><div class="label"
 function openForm(title,fields,submit){const draftKey="form_"+title.toLowerCase().replace(/[^a-z0-9]+/g,"_");$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2><form id="entry" class="fields">'+fields+'<div class="wide"><p id="form-action-state" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save record</button></div></form>';$("#modal").showModal();const form=$("#entry"),stateEl=$("#form-action-state"),btn=form.querySelector('button[type="submit"]');const savedDraft=loadSafeDraft(draftKey);if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}stateEl.textContent="Restored unsent draft from this session."}form.oninput=()=>saveSafeDraft(draftKey,Object.fromEntries(new FormData(form)));form.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));btn.disabled=true;stateEl.textContent="Pending — waiting for server confirmation...";try{await submit(d);clearSafeDraft(draftKey);stateEl.textContent="Saved — confirmed by server.";$("#modal").close();toast("Saved");render()}catch(err){saveSafeDraft(draftKey,d);stateEl.textContent="Failed — unsent draft preserved. "+err.message;toast(err.message)}finally{btn.disabled=false}}}
 function openModal(title,bodyHtml,onReady){$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2>'+bodyHtml;if(!$("#modal").open)$("#modal").showModal();if(typeof onReady==="function")onReady()}
 function closeModal(){if($("#modal").open)$("#modal").close()}
+if(typeof document!=="undefined")document.addEventListener("click",e=>{if(e.target&&e.target.closest&&e.target.closest("[data-close-modal]"))closeModal()});
 const field=(name,label,type="text",wide=false,req=true)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'"'+(req?" required":"")+'></label>';
 
 function openCsvImportModal(defaultTarget="households"){
@@ -77,7 +78,7 @@ openModal("Import Spreadsheet (CSV)",
 '</select></label>'+
 '<label class="wide">1. Choose a .csv file from your computer<input id="csv-file-input" type="file" accept=".csv,text/csv"></label>'+
 '<label class="wide">Or paste CSV rows directly<textarea id="csv-text-input" rows="4" placeholder="Name,Size,County,ZIP,Phone\nMaria Garcia,4,San Bernardino,92315,555-0142"></textarea></label>'+
-'<div class="wide actions"><button type="button" id="csv-preview-btn">2. Preview Import</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'<div class="wide actions"><button type="button" id="csv-preview-btn">2. Preview Import</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
 '</form>'+
 '<div id="csv-preview-out" style="margin-top:14px" aria-live="polite"></div>',()=>{
 const fileEl=$("#csv-file-input"),txtEl=$("#csv-text-input"),outEl=$("#csv-preview-out"),tgtEl=$("#csv-target");
@@ -292,7 +293,7 @@ $("#modal-content").querySelectorAll("[data-referral-followup]").forEach(button=
 $("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>button.onclick=async()=>{if(!confirm("Create an email draft to the provider? No beneficiary identifiers will be included, and nothing will be sent."))return;try{const result=await api("/referrals/"+button.dataset.providerEmail+"/communications/draft",{method:"POST",body:"{}"});toast("Email draft #"+result.message_id+" created; consent and approval are required.");refresh()}catch(err){toast(err.message)}});
 
 }catch(err){
-$("#modal-content").innerHTML='<h2 id="modal-title">Household Details &amp; History</h2><div class="ui-state state-error" style="margin:12px 0">Could not load this household\'s details: '+esc(err.message)+'</div><div class="actions"><button type="button" id="wf-retry-btn">Try Again</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>';
+$("#modal-content").innerHTML='<h2 id="modal-title">Household Details &amp; History</h2><div class="ui-state state-error" style="margin:12px 0">Could not load this household\'s details: '+esc(err.message)+'</div><div class="actions"><button type="button" id="wf-retry-btn">Try Again</button><button type="button" class="secondary" data-close-modal>Close</button></div>';
 const retryBtn=$("#wf-retry-btn");if(retryBtn)retryBtn.onclick=()=>openWorkflow(id);
 toast(err.message);
 }
@@ -308,7 +309,7 @@ openModal("Receive Donation",
 '<label>How many?<input name="quantity" type="number" min="1" max="10000" value="10" required></label>'+
 '<label>Expiration date (optional)<input name="use_by_date" type="date"></label>'+
 '<div class="wide"><p id="don-form-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
-'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save Donation</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()" style="min-height:52px">Cancel</button></div>'+
+'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save Donation</button><button type="button" class="secondary" data-close-modal style="min-height:52px">Cancel</button></div>'+
 '</form>',()=>{
 $("#simple-donation-form").onsubmit=async e=>{
 e.preventDefault();
@@ -881,7 +882,7 @@ openModal("Edit Household — "+hh.name,
 '<label>Phone<input name="phone" type="tel" value="'+esc(hh.phone||"")+'"></label>'+
 '<label>Email<input name="email" type="email" value="'+esc(hh.email||"")+'"></label>'+
 '<label class="wide">Notes<textarea name="notes" rows="3">'+esc(hh.notes||"")+'</textarea></label>'+
-'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
 '</form>',()=>{
 $("#edit-hh-form").onsubmit=async ev=>{
 ev.preventDefault();
@@ -1213,7 +1214,7 @@ openModal("Edit Volunteer — "+v.name,
 '<label>Email<input name="email" type="email" value="'+esc(v.email||"")+'"></label>'+
 '<label class="wide">Availability<input name="availability" type="text" value="'+esc(v.availability||"")+'" placeholder="e.g., Tue/Thu mornings"></label>'+
 '<label class="wide">Skills / notes<input name="skills" type="text" value="'+esc(v.skills||"")+'"></label>'+
-'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
 '</form>',()=>{
 $("#edit-vol-form").onsubmit=async ev=>{
 ev.preventDefault();
@@ -1267,7 +1268,7 @@ return '<div class="simple-row-card"><div class="simple-row-main"><div class="si
 openModal("Attendance — "+shift.title,
 '<p class="muted" style="margin-top:0">'+esc(shift.shift_date)+' · '+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+'</p>'+
 '<div class="simple-card-list" style="margin-bottom:16px">'+rows+'</div>'+
-'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">Choose recommended volunteer…</option>'+recommendedVolOpts(shift.title,"id")+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit">Assign to Shift</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div></form>',()=>{
+'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">Choose recommended volunteer…</option>'+recommendedVolOpts(shift.title,"id")+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit">Assign to Shift</button><button type="button" class="secondary" data-close-modal>Done</button></div></form>',()=>{
 $("#roster-assign-form").onsubmit=async e=>{
 e.preventDefault();
 const fd=Object.fromEntries(new FormData(e.target));
@@ -1324,7 +1325,7 @@ if($("#rep-money-add"))$("#rep-money-add").onclick=()=>window.HarborlightStJosep
 content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>{
 const ex=expenses[Number(el.dataset.viewReceiptIdx)];
 if(!ex||!ex.receipt_image_data)return;
-openModal("Receipt Photo — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:70vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
+openModal("Receipt Photo — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:70vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
 });
 content.querySelectorAll("[data-confirm-receipt]").forEach(b=>b.onclick=async()=>{
 try{await api("/st-josephs/expenses/"+b.dataset.confirmReceipt+"/confirm-receipt",{method:"PATCH",body:"{}"});toast("Receipt confirmed");render()}catch(err){toast(err.message)}
@@ -1431,7 +1432,7 @@ openModal("Edit Team Account — "+u.email,
 '</select></label>'+
 '<label>Account Status<select name="active"><option value="true"'+(u.active?' selected':'')+'>Active</option><option value="false"'+(!u.active?' selected':'')+'>Disabled</option></select></label>'+
 '<label class="wide">New Password (leave blank to keep current)<input name="password" type="password" minlength="8" placeholder="Optional — 8+ characters"></label>'+
-'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Cancel</button></div>'+
+'<div class="wide actions"><button type="submit">Save Changes</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
 '</form>',()=>{
 $("#edit-user-form").onsubmit=async ev=>{
 ev.preventDefault();
@@ -1451,7 +1452,7 @@ closeModal();toast("Account updated!");await refreshUsers();
 };
 refreshUsers().catch(err=>{const el=$("#teamUserList");if(el)el.textContent=err.message});
 $("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{const fd=Object.fromEntries(new FormData(e.target));const sjRole=fd.sj_role||"intake_staff";const coreRole=sjRole==="director_admin"?"admin":"staff";await api("/admin/users",{method:"POST",body:JSON.stringify({email:fd.email,password:fd.password,role:coreRole})});api("/st-josephs/roles",{method:"POST",body:JSON.stringify({user_email:fd.email,role:sjRole})}).catch(()=>{});e.target.reset();await refreshUsers();msg.textContent="Account created with role "+sjRole+".";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
-const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Done</button></div>');render()})});
+const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" data-close-modal>Done</button></div>');render()})});
 const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable MFA",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});
 content.querySelectorAll("[data-privacy-export]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyExport;button.disabled=true;try{const response=await fetch("/api/admin/privacy/requests/"+id+"/export",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});if(!response.ok)throw Error("Export failed ("+response.status+").");const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="harborlight-record-"+id+".json";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Record export downloaded.")}catch(err){toast(err.message)}finally{button.disabled=false}});
 content.querySelectorAll("[data-privacy-redact]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyRedact;if(!confirm("Permanently redact direct identifiers from this record?"))return;const reference=prompt("Enter external verification reference (8–120 characters):");if(reference===null)return;button.disabled=true;try{await api("/admin/privacy/requests/"+id+"/redact",{method:"POST",body:JSON.stringify({confirm:true,verification_reference:reference})});toast("Identifiers redacted");render()}catch(err){toast(err.message)}finally{button.disabled=false}});
@@ -1538,7 +1539,7 @@ render();
 updatePreview();
 });
 }catch(err){
-openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" onclick="document.getElementById(\'modal\').close()">Close</button></div>');
+openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
 }
 };
 function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}

@@ -597,10 +597,13 @@ def get_rbac_matrix(request: Request):
 
 
 @router.post("/rbac/assign")
+@router.post("/roles")
 def assign_role(payload: RoleAssignRequest, request: Request):
     _require_permission(request, "rbac:manage")
-    if payload.role not in ROLE_PERMISSIONS:
+    canonical_role = ROLE_ALIASES.get(payload.role.strip().lower(), payload.role.strip().lower())
+    if canonical_role not in ROLE_PERMISSIONS:
         raise HTTPException(400, f"Unknown role '{payload.role}'.")
+    payload.role = canonical_role
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)

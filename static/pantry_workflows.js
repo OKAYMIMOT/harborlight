@@ -210,9 +210,19 @@
           "</div>" +
           rows;
         document.getElementById("pantry-add-task-btn").addEventListener("click", async function () {
-          const title = document.getElementById("pantry-task-title").value.trim();
+          const titleInput = document.getElementById("pantry-task-title");
+          const title = titleInput.value.trim();
           const assignee = document.getElementById("pantry-task-assignee").value.trim();
-          if (!title) return;
+          if (!title) {
+            titleInput.focus();
+            const toastEl = document.getElementById("toast");
+            if (toastEl) {
+              toastEl.textContent = "Type a daily task first, then tap Add Task.";
+              toastEl.className = "toast show";
+              setTimeout(() => { toastEl.className = ""; }, 2800);
+            }
+            return;
+          }
           await apiJson("/api/pantry/volunteers/tasks", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
