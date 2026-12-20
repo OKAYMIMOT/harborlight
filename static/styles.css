@@ -2264,37 +2264,58 @@ body.has-scenic-bg .main-column {
 }
 
 body.has-scenic-bg .topbar {
-  background: rgba(255, 255, 255, 0.90);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.55);
 }
 
 body.has-scenic-bg .bento-home {
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.80);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 18px 42px rgba(17, 34, 29, 0.14);
 }
 
 body.has-scenic-bg .bento-attention {
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
 }
 
-/* Keep forms, tables, modals, panels, and subpage bars solid opaque */
 body.has-scenic-bg .panel,
 body.has-scenic-bg .subpage-back-bar,
-body.has-scenic-bg .simple-row-card,
+body.has-scenic-bg .simple-more,
 body.has-scenic-bg .simple-kpi,
+body.has-scenic-bg .app-footer {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+}
+
+/* Keep form inputs, tables, row cards, and modals solid opaque for crisp readability */
+body.has-scenic-bg .simple-row-card,
 body.has-scenic-bg .table-wrap,
 body.has-scenic-bg dialog,
-body.has-scenic-bg .app-footer {
+body.has-scenic-bg input,
+body.has-scenic-bg select,
+body.has-scenic-bg textarea {
   background: #ffffff;
 }
 
 @supports not (backdrop-filter: blur(1px)) {
   body.has-scenic-bg .topbar,
   body.has-scenic-bg .bento-home,
-  body.has-scenic-bg .bento-attention {
-    background: #ffffff;
+  body.has-scenic-bg .bento-attention,
+  body.has-scenic-bg .panel,
+  body.has-scenic-bg .subpage-back-bar,
+  body.has-scenic-bg .simple-more,
+  body.has-scenic-bg .simple-kpi,
+  body.has-scenic-bg .app-footer {
+    background: rgba(255, 255, 255, 0.94);
   }
 }
 

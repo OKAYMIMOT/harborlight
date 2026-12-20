@@ -844,16 +844,7 @@
 
   function installHelpLayerControls() {
     document.getElementById("sm-practice-banner")?.remove();
-    const topRight = document.querySelector(".topbar-right");
-    if (topRight && !document.getElementById("sm-topbar-help")) {
-      const helpBtn = document.createElement("button");
-      helpBtn.type = "button";
-      helpBtn.id = "sm-topbar-help";
-      helpBtn.className = "secondary sm-topbar-btn";
-      helpBtn.textContent = "Help me";
-      helpBtn.addEventListener("click", () => openHelpModal());
-      topRight.prepend(helpBtn);
-    }
+    document.getElementById("sm-topbar-help")?.remove();
   }
 
   if (document.readyState === "loading") {
