@@ -192,6 +192,11 @@
   }
 
   async function renderVolunteerTasks() {
+    document.getElementById("pantry-volunteer-tasks-panel")?.remove();
+    return;
+  }
+
+  async function _legacyRenderVolunteerTasks() {
     const box = ensureContainer("pantry-volunteer-tasks-panel");
     if (!box) return;
     box.innerHTML = '<div class="panel-head"><h2>Today\'s Volunteer Task Checklist</h2><span class="muted">Loading…</span></div>';

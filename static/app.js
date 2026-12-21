@@ -11,7 +11,7 @@ function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===i
 function isLargeTextEnabled(){return false}
 function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
 function bindLargeTextToggles(){applyLargeTextMode()}
-function subpageBackBar(helperText){return '<div class="subpage-back-bar"><a class="back-home-btn" href="#home">&larr; Back to Home</a><span class="subpage-helper">'+esc(helperText)+'</span></div>'}
+function subpageBackBar(){return '<div class="subpage-back-row"><a class="back-home-pill" href="#home">&larr; Back to Home</a></div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false;
 window.__hlGetCsrfToken=()=>csrfToken;

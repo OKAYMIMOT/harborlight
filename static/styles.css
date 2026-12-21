@@ -2494,3 +2494,110 @@ body.has-scenic-bg .subpage-shell {
   backdrop-filter: blur(12px) saturate(135%);
   -webkit-backdrop-filter: blur(12px) saturate(135%);
 }
+
+/* ==========================================================================
+   Clean Subpage Back Pill, High-Contrast Subpage Surface & Styled Dropdowns
+   ========================================================================== */
+.subpage-back-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.back-home-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: var(--pine);
+  font-size: 14.5px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(17, 34, 29, 0.10);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.back-home-pill:hover {
+  background: #ffffff;
+  color: var(--pine-hover);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+/* Give every non-Home subpage a clean readable frosted glass card so no text ever sits on raw scenery */
+body.has-scenic-bg:not(.is-home-view) main#content {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 24px;
+  box-shadow: 0 18px 44px rgba(17, 34, 29, 0.16);
+  margin-top: 8px;
+  margin-bottom: 28px;
+  padding: 22px 24px 32px;
+}
+
+body.has-scenic-bg:not(.is-home-view) main#content .subpage-shell {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+/* High-contrast text on frosted glass surfaces */
+body.has-scenic-bg .muted,
+body.has-scenic-bg .simple-row-meta,
+body.has-scenic-bg .simple-kpi-label,
+body.has-scenic-bg label {
+  color: #1e352f;
+}
+
+body.has-scenic-bg h1,
+body.has-scenic-bg h2,
+body.has-scenic-bg h3,
+body.has-scenic-bg .simple-page-title,
+body.has-scenic-bg .simple-row-title {
+  color: #0e1f1a;
+}
+
+/* Clean, modern custom-styled <select> dropdowns */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23164236' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+  padding-right: 42px;
+  border: 1.5px solid #cbd8d2;
+  border-radius: 12px;
+  color: #11221d;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(17, 34, 29, 0.05);
+}
+
+select:hover {
+  border-color: var(--pine);
+}
+
+select:focus {
+  border-color: var(--pine);
+  box-shadow: 0 0 0 3px rgba(22, 66, 54, 0.16);
+}
+
+select option {
+  background: #ffffff;
+  color: #11221d;
+  font-weight: 500;
+  padding: 10px 12px;
+}
