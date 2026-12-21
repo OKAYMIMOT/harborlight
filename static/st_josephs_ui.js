@@ -378,7 +378,7 @@
           <img id="sj-exp-preview" alt="Receipt preview">
           <div class="receipt-preview-meta">
             <strong id="sj-exp-filename">Receipt attached</strong>
-            <span class="muted">Saved safely in your Receipts &amp; Reports library.</span>
+            <span id="sj-exp-ocr-status" class="muted">Saved safely in your Receipts &amp; Reports library.</span>
           </div>
           <button type="button" class="secondary" id="sj-exp-clear-photo" style="min-height:38px;padding:6px 12px;font-size:13.5px">Remove</button>
         </div>
@@ -409,9 +409,44 @@
           const prev = document.getElementById("sj-exp-preview");
           const wrap = document.getElementById("sj-exp-preview-wrap");
           const fname = document.getElementById("sj-exp-filename");
+          const ocrStatus = document.getElementById("sj-exp-ocr-status");
           if (prev) prev.src = receiptDataUrl;
           if (fname) fname.textContent = file.name || "Receipt photo attached";
           if (wrap) wrap.style.display = "flex";
+          if (ocrStatus) ocrStatus.textContent = "Reading receipt and filling in details…";
+
+          sjFetch("/ai/receipt-ocr-upload", {
+            method: "POST",
+            body: JSON.stringify({
+              filename: file.name || "receipt.jpg",
+              mime_type: "image/jpeg",
+              image_base64: receiptDataUrl,
+            }),
+          }).then((ocr) => {
+            const form = document.getElementById("sj-exp-form");
+            if (!form) return;
+            let filled = 0;
+            if (ocr.vendor && form.vendor) { form.vendor.value = ocr.vendor; filled++; }
+            if (ocr.total != null && !Number.isNaN(Number(ocr.total)) && form.amount) {
+              form.amount.value = Number(ocr.total).toFixed(2);
+              filled++;
+            }
+            if (ocr.category && form.category) {
+              const opts = Array.from(form.category.options).map((o) => o.value);
+              if (opts.includes(ocr.category)) form.category.value = ocr.category;
+            }
+            const summary = ocr.purpose || (Array.isArray(ocr.line_items) && ocr.line_items.length
+              ? ocr.line_items.slice(0, 4).map((i) => i.name || "").filter(Boolean).join(", ")
+              : "");
+            if (summary && form.purpose) { form.purpose.value = summary; filled++; }
+            if (ocrStatus) {
+              ocrStatus.textContent = filled > 0
+                ? "Receipt read automatically — double-check details and tap Save Expense."
+                : "Photo attached — enter the store and total below.";
+            }
+          }).catch(() => {
+            if (ocrStatus) ocrStatus.textContent = "Photo attached — enter the store and total below.";
+          });
         };
         img.src = String(reader.result || "");
       };

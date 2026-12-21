@@ -2747,3 +2747,35 @@ button:active,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.floating-brand-logo {
+  position: fixed;
+  top: 14px;
+  left: 18px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.floating-brand-logo img {
+  height: 54px;
+  width: auto;
+  display: block;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.28));
+}
+
+.floating-brand-logo:hover {
+  transform: scale(1.03);
+}
+
+@media (max-width: 720px) {
+  .floating-brand-logo {
+    top: 10px;
+    left: 12px;
+  }
+  .floating-brand-logo img {
+    height: 42px;
+  }
+}

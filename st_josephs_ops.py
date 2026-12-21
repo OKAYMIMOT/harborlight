@@ -2185,7 +2185,10 @@ async def ai_receipt_ocr_upload(payload: AiImageUploadRequest, request: Request)
     prompt = (
         "Extract readable receipt fields for a food pantry purchase. Return strict JSON with keys: "
         "vendor (string or null), purchase_date (YYYY-MM-DD or null), subtotal (number or null), "
-        "tax (number or null), total (number or null), line_items (array of {name, quantity, price}). "
+        "tax (number or null), total (number or null), "
+        "category (one of 'Food Purchase', 'Supplies', 'Utilities', 'Other'), "
+        "purpose (short 3-8 word summary of what was bought, or null), "
+        "line_items (array of {name, quantity, price}). "
         "Never invent unreadable totals or dates."
     )
     ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
@@ -2199,6 +2202,8 @@ async def ai_receipt_ocr_upload(payload: AiImageUploadRequest, request: Request)
         "subtotal": ai.get("subtotal"),
         "tax": ai.get("tax"),
         "total": ai.get("total"),
+        "category": ai.get("category") or "Food Purchase",
+        "purpose": ai.get("purpose") or "",
         "line_items": ai.get("line_items") or [],
         "image_ref": saved_path,
     }
