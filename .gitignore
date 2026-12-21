@@ -7,3 +7,7 @@ __pycache__/
 
 # St. Joseph's camera uploads (restricted local storage)
 data/st_josephs_uploads/
+
+# Local Terraform state / lockfile
+.terraform/
+.terraform.lock.hcl
