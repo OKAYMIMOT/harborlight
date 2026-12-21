@@ -654,11 +654,12 @@ def create_household(payload: HouseholdCreateRequest, request: Request):
             "SELECT id, primary_contact, zip_code FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
             (org_id, payload.primary_contact.strip()),
         ).fetchall()
-        cur = c.execute(
+        row = c.execute(
             """
             INSERT INTO sj_households
             (org_id, primary_contact, county, zip_code, contact_info, household_size, intake_date, notes, created_by, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
             """,
             (
                 org_id,
@@ -673,9 +674,9 @@ def create_household(payload: HouseholdCreateRequest, request: Request):
                 now,
                 now,
             ),
-        )
-        hh_id = cur.lastrowid
-        _audit(c, org_id, actor, "household_create", "household", hh_id, f"zip={zip_clean}")
+        ).fetchone()
+        hh_id = row["id"] if row else None
+        _audit(c, org_id, actor, "household_create", "household", hh_id or 0, f"zip={zip_clean}")
     return {
         "id": hh_id,
         "primary_contact": payload.primary_contact.strip(),

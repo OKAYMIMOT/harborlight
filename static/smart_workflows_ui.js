@@ -454,12 +454,32 @@
             });
             document.getElementById("sm-nn-save")?.addEventListener("click", async () => {
               flow.countTap();
-              const z = (zipEl?.value || "").replace(/\D/g, "").slice(0, 5) || "92315";
+              const rawZip = (zipEl?.value || "").replace(/\D/g, "").slice(0, 5);
+              if (rawZip && rawZip.length !== 5) {
+                showNotice("Please enter a 5-digit ZIP code (for example, 92315).");
+                zipEl?.focus();
+                return;
+              }
+              const z = rawZip || "92315";
               const sz = Math.max(1, Number(document.getElementById("sm-nn-size")?.value || 1));
               flow.state.zip = z;
               flow.state.size = sz;
+              const saveBtn = document.getElementById("sm-nn-save");
+              if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "Saving…"; }
               try {
-                const res = await assistFetch("/api/st-josephs/households", {
+                // 1. Save to canonical Harborlight requests/households table (works on SQLite + Postgres)
+                const coreRes = await assistFetch("/api/requests", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    name: flow.state.name,
+                    household: sz,
+                    need: "Standard Household Bag",
+                    urgency: "Standard",
+                    notes: `County: ${flow.state.county} · ZIP: ${z}`,
+                  }),
+                });
+                // 2. Sync to St. Joseph's households table for ZIP/county reporting
+                await assistFetch("/api/st-josephs/households", {
                   method: "POST",
                   body: JSON.stringify({
                     primary_contact: flow.state.name,
@@ -467,13 +487,14 @@
                     zip_code: z,
                     household_size: sz,
                   }),
-                });
+                }).catch(() => {});
                 const u = await assistFetch("/undo/register", {
                   method: "POST",
-                  body: JSON.stringify({ target_table: "sj_households", target_id: String(res.id || ""), undo_action: "delete" }),
+                  body: JSON.stringify({ target_table: "requests", target_id: String(coreRes.id || ""), undo_action: "delete" }),
                 }).catch(() => ({}));
-                flow.finish(`Added <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, u.undo_token || null);
+                flow.finish(`Added &amp; checked in <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, u.undo_token || null);
               } catch (err) {
+                if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "Save & Check in"; }
                 showNotice(err.message);
               }
             });
@@ -605,6 +626,7 @@
               const exp = expEl?.value || "";
               if (!nm) { showNotice("Please enter or tap an item name."); return; }
               try {
+                // Save to St. Joseph's lot ledger AND sync to core inventory shelves
                 const res = await assistFetch("/api/st-josephs/inventory/receive", {
                   method: "POST",
                   body: JSON.stringify({
@@ -618,6 +640,17 @@
                     best_by_date: exp,
                   }),
                 });
+                await assistFetch("/api/inventory", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    name: nm,
+                    category: cat,
+                    quantity: qty,
+                    unit: "units",
+                    reorder_at: 5,
+                    location: flow.state.location,
+                  }),
+                }).catch(() => {});
                 const u = await assistFetch("/undo/register", {
                   method: "POST",
                   body: JSON.stringify({ target_table: "sj_inventory_lots", target_id: String(res.id || ""), undo_action: "delete" }),
