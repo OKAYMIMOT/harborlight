@@ -2388,8 +2388,73 @@ def _run_one_time_clean_slate_wipe() -> None:
             _current_org_id.reset(tok)
 
 
+def _ensure_starter_pantry_population() -> None:
+    """Populate core pantry inventory, today's/upcoming volunteer shifts, and local donors if empty."""
+    try:
+        orgs = query("SELECT id FROM organizations ORDER BY id")
+    except Exception:
+        orgs = [{"id": DEFAULT_ORG_ID}]
+    if not orgs:
+        orgs = [{"id": DEFAULT_ORG_ID}]
+    today_s = datetime.now(timezone.utc).date().isoformat()
+    tomorrow_s = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    now_s = now()
+    starter_inventory = [
+        ("Spaghetti", "Dry Goods", 48, "boxes", 12, "Shelf B1"),
+        ("Ravioli", "Canned Goods", 42, "cans", 12, "Shelf B1"),
+        ("Frozen Pizza", "Frozen", 24, "boxes", 8, "Freezer 1"),
+        ("Hot Dogs", "Refrigerated", 30, "packs", 10, "Fridge 1"),
+        ("Rice", "Dry Goods", 60, "bags", 15, "Shelf A1"),
+        ("Peanut Butter", "Pantry Staples", 36, "jars", 10, "Shelf A2"),
+        ("Canned Soup", "Canned Goods", 72, "cans", 20, "Shelf B2"),
+        ("Pasta Sauce", "Canned Goods", 40, "jars", 12, "Shelf B1"),
+        ("Canned Beans", "Canned Goods", 64, "cans", 15, "Shelf B2"),
+        ("Oatmeal", "Breakfast", 28, "boxes", 8, "Shelf A3"),
+        ("Cereal", "Breakfast", 32, "boxes", 10, "Shelf A3"),
+        ("Bread", "Bakery", 22, "loaves", 8, "Table 1"),
+        ("Milk", "Refrigerated", 18, "gallons", 8, "Fridge 2"),
+        ("Fresh Produce", "Produce", 45, "bags", 12, "Cooler 1"),
+    ]
+    starter_shifts = [
+        ("Morning Intake & Check-In", f"{today_s} 09:00", "Main Desk", 4, "Open"),
+        ("Stockroom & Bag Packing", f"{today_s} 10:00", "Pantry Stockroom", 4, "Open"),
+        ("Afternoon Distribution & Delivery", f"{today_s} 13:00", "Loading Bay", 3, "Open"),
+        ("Tomorrow Morning Restock & Intake", f"{tomorrow_s} 09:00", "Main Desk", 4, "Open"),
+    ]
+    starter_donors = [
+        ("Stater Bros. Big Bear", "Store Manager", "donations@staterbros.local", "909-555-0140", "In-Kind", "Weekly grocery & produce donations"),
+        ("Vons Big Bear Lake", "Community Desk", "community@vons.local", "909-555-0141", "In-Kind", "Bakery, dairy, and shelf staples"),
+        ("Mountain Pantry Partners", "Coordinator", "partners@bigbearpantry.local", "909-555-0142", "Partner", "Regional surplus food sharing"),
+    ]
+    with connect() as c:
+        for o in orgs:
+            oid = o["id"]
+            inv_cnt = c.execute("SELECT COUNT(*) AS n FROM inventory WHERE org_id=?", (oid,)).fetchone()["n"]
+            if inv_cnt == 0:
+                for name, cat, qty, unit, reorder, loc in starter_inventory:
+                    c.execute(
+                        "INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",
+                        (name, cat, qty, unit, reorder, loc, now_s, oid),
+                    )
+            sh_cnt = c.execute("SELECT COUNT(*) AS n FROM shifts WHERE org_id=?", (oid,)).fetchone()["n"]
+            if sh_cnt == 0:
+                for title, dt, loc, spots, status in starter_shifts:
+                    c.execute(
+                        "INSERT INTO shifts(title,shift_date,location,spots,status,created_at,org_id) VALUES(?,?,?,?,?,?,?)",
+                        (title, dt, loc, spots, status, now_s, oid),
+                    )
+            dn_cnt = c.execute("SELECT COUNT(*) AS n FROM donors WHERE org_id=?", (oid,)).fetchone()["n"]
+            if dn_cnt == 0:
+                for name, contact, email, phone, kind, notes in starter_donors:
+                    c.execute(
+                        "INSERT INTO donors(name,contact,email,phone,kind,notes,created_at,org_id) VALUES(?,?,?,?,?,?,?,?)",
+                        (name, contact, email, phone, kind, notes, now_s, oid),
+                    )
+
+
 if not os.getenv("PYTEST_CURRENT_TEST"):
     _run_one_time_clean_slate_wipe()
+    _ensure_starter_pantry_population()
 
 
 

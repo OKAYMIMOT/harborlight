@@ -1,5 +1,6 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
+let _lastRenderedView="",_savedOpenDrawers=[];
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
@@ -628,7 +629,15 @@ const assistantBtn=$("#open-assistant-btn");
 if(assistantBtn)assistantBtn.onclick=()=>openAssistantModal("ask");
 }
 
-async function render(){try{
+async function render(){
+const sameView=_lastRenderedView===view;
+const prevScrollY=sameView?window.scrollY:0;
+if(sameView){
+_savedOpenDrawers=Array.from(content.querySelectorAll("details")).map((d,i)=>d.open?i:-1).filter(i=>i>=0);
+}else{
+_savedOpenDrawers=[];
+}
+try{
 view=normalizeView(view);
 if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
 const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
@@ -727,7 +736,7 @@ const attnItems=(attn.items||[]).map(item=>{
 const openBtn=item.action==="open_workflow"&&item.record_id
 ?'<button type="button" class="secondary" data-open-workflow="'+item.record_id+'">Open record</button>'
 :'<a class="btn secondary" href="#'+esc(item.nav_view||"home")+'">Open '+esc(item.nav_view||"section")+'</a>';
-return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-snooze="'+esc(item.item_key)+'">Snooze 24h</button><button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
+return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
 });
 
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
@@ -832,8 +841,7 @@ replyBox.className="ui-state state-error";
 replyBox.textContent="Could not answer right now: "+err.message;
 }
 };
-content.querySelectorAll("[data-attn-snooze]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnSnooze)+"/dismiss",{method:"POST",body:JSON.stringify({action:"snoozed",snooze_hours:24,reason:"Snoozed from Home"})});toast("Snoozed for 24 hours");render()}catch(err){toast(err.message)}});
-content.querySelectorAll("[data-attn-dismiss]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnDismiss)+"/dismiss",{method:"POST",body:JSON.stringify({action:"dismissed",reason:"Dismissed from Home"})});toast("Item dismissed (history preserved)");render()}catch(err){toast(err.message)}});
+content.querySelectorAll("[data-attn-dismiss]").forEach(btn=>btn.onclick=async()=>{try{await api("/attention-queue/"+encodeURIComponent(btn.dataset.attnDismiss)+"/dismiss",{method:"POST",body:JSON.stringify({action:"dismissed",reason:"Dismissed from Home"})});toast("Item dismissed");render()}catch(err){toast(err.message)}});
 const showDis=$("#show-dismissed-attn");
 if(showDis)showDis.onclick=async()=>{
 const allAttn=await api("/attention-queue?include_dismissed=true",{noCache:true});
@@ -1605,6 +1613,14 @@ content.innerHTML=panel("External Providers (Deferred Module)",'<p class="muted"
 content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener("change",()=>changeStatus(Number(el.dataset.changeStatus),el.value)));
 content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener("click",()=>openWorkflow(Number(el.dataset.openWorkflow))));
 content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
+_lastRenderedView=view;
+if(_savedOpenDrawers.length){
+const allD=content.querySelectorAll("details");
+_savedOpenDrawers.forEach(idx=>{if(allD[idx])allD[idx].open=true});
+}
+if(sameView&&prevScrollY>0){
+requestAnimationFrame(()=>window.scrollTo(0,prevScrollY));
+}
 }catch(e){content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>{
