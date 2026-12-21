@@ -6,8 +6,8 @@
 (function () {
   "use strict";
 
-  const INTERVAL_MS = 3600000; // 60 minutes
-  const STORAGE_PREFIX = "hl_bg_pref_v1:";
+  const INTERVAL_MS = 900000; // 15 minutes for noticeable smooth rotation during shifts
+  const STORAGE_PREFIX = "hl_bg_pref_v2:";
 
   const SCENES = [
     {
@@ -291,7 +291,7 @@
     const now = nowProvider();
     const elapsed = Math.max(0, now - pref.anchor);
     const remainder = elapsed % INTERVAL_MS;
-    const delay = Math.max(1000, INTERVAL_MS - remainder);
+    const delay = Math.min(60000, Math.max(1000, INTERVAL_MS - remainder));
     timerId = setTimeout(() => {
       timerId = null;
       reconcile();

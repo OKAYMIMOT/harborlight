@@ -47,6 +47,6 @@ def test_scenic_html_css_and_controller_contract():
     assert "rgba(255, 255, 255, 0.52)" in css
 
     js = (ROOT / "static" / "scenic_backgrounds.js").read_text(encoding="utf-8")
-    assert "3600000" in js
+    assert "900000" in js
     assert "visibilitychange" in js
     assert "isWorkflowBusy" in js

@@ -2241,6 +2241,8 @@ body.elderly-large-text textarea {
   background-size: cover;
   background-repeat: no-repeat;
   background-position: 50% 50%;
+  filter: blur(4px);
+  transform: scale(1.03);
   opacity: 0;
   transition: opacity 800ms ease-in-out;
   will-change: opacity;

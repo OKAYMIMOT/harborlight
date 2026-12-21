@@ -2461,8 +2461,8 @@ def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, 
                 subtracted = min(cur_qty, float(needed))
                 remaining = max(0.0, cur_qty - subtracted)
                 c.execute(
-                    "UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?",
-                    (remaining, now, inv_row["id"]),
+                    "UPDATE inventory SET quantity = CASE WHEN quantity >= ? THEN quantity - ? ELSE 0 END, updated_at = ? WHERE id = ?",
+                    (subtracted, subtracted, now, inv_row["id"]),
                 )
                 try:
                     c.execute(
