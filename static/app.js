@@ -799,7 +799,7 @@ box.textContent=err.message;
 }
 }
 
-chatForm.onsubmit=async e=>{
+if(chatForm)chatForm.onsubmit=async e=>{
 e.preventDefault();
 const text=chatInput.value.trim();
 if(!text)return;
