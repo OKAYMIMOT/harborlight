@@ -572,14 +572,14 @@ if APP_ENV!="production" and not AUTH_DISABLED and not one("SELECT id FROM users
 
 def _apply_security_headers(response,path):
     response.headers["X-Content-Type-Options"]="nosniff"
-    response.headers["X-Frame-Options"]="DENY"
+    response.headers["X-Frame-Options"]="SAMEORIGIN"
     response.headers["X-Permitted-Cross-Domain-Policies"]="none"
     response.headers["X-DNS-Prefetch-Control"]="off"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"]="camera=(self), microphone=(self), geolocation=()"
     response.headers["Cross-Origin-Opener-Policy"]="same-origin"
     response.headers["Cross-Origin-Resource-Policy"]="same-origin"
-    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; frame-ancestors 'self'"
     if APP_ENV=="production":
         response.headers["Strict-Transport-Security"]="max-age=31536000"
     if path.startswith("/api/"):
