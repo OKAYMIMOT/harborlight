@@ -42,7 +42,7 @@ async function requireAdminMfaEnrollment(){
   };
  });
 }
-function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");const lbl=document.getElementById("user-label"),av=document.getElementById("user-avatar");if(lbl)lbl.textContent=email||(currentUserRole==="admin"?"Administrator":"Staff");if(av&&email)av.textContent=email.trim()[0].toUpperCase();if(document.getElementById("hl-logout"))return;const b=document.createElement("button");b.id="hl-logout";b.className="secondary";b.textContent="Sign out";b.onclick=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{csrfToken="";currentUserRole="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});if(lbl)lbl.textContent="Team workspace";if(av)av.textContent="H";b.remove();showLogin()}};(document.querySelector(".topbar-right")||document.querySelector("header"))?.appendChild(b)}
+function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{csrfToken="";currentUserRole="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
 async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if((location.hash==="#privacy"||location.hash==="#settings")&&currentUserRole!=="admin")location.hash="#home";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}render()}catch(e){showLogin()}}
 const apiCache=new Map();
@@ -54,7 +54,7 @@ function clearSafeDraft(key){try{sessionStorage.removeItem("hl_draft_"+key)}catc
 function updateConnectionBadge(state,label){const top=$("#connection-status"),side=$("#sidebar-connection-status");if(top){top.innerHTML="<i></i>"+esc(label);top.dataset.state=state}if(side){side.innerHTML='<span class="workspace-dot"></span>'+esc(label);side.dataset.state=state}}
 async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&navigator.onLine===false){updateConnectionBadge("offline","Offline — drafts preserved");return false}try{const r=await fetch("/api/resilience/status",{cache:"no-store",credentials:"same-origin"});if(!r.ok){updateConnectionBadge("degraded","Service degraded");return false}const d=await r.json();updateConnectionBadge(d.status||"online",d.status==="online"?"Workspace online":d.status==="degraded"?"Service degraded":"Service offline");return d.status==="online"}catch(_){updateConnectionBadge("offline","Connection lost — retrying");return false}}
 if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;apiCache.clear();render()};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
-async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<3000)return hit.data}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{apiCache.clear()}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")}
+async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<60000)return hit.data}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{apiCache.clear()}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
 function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
@@ -636,7 +636,6 @@ bindLargeTextToggles(document);
 const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
-content.innerHTML='<section class="panel"><p class="muted" style="padding:18px 0">Loading…</p></section>';
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
@@ -646,6 +645,7 @@ api("/reports/summary?period=today").catch(()=>null),
 api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
+setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/holidays","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},250);
 const today=todayIso();
 const m=summary?.metrics||{};
 const sjP=sjHome?.priorities||{};
@@ -844,7 +844,7 @@ $("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick
 }
 
 if(view==="households"){
-const r=await api("/requests",{noCache:true});
+const r=await api("/requests");
 const cards=r.map(x=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 return '<div class="simple-row-card" data-req-row="'+esc((x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")).toLowerCase())+'">'+
@@ -978,27 +978,80 @@ apiCache.clear();render();
 
 content.querySelectorAll("[data-edit-rot-week]").forEach(btn=>btn.onclick=()=>{
 const wk=Number(btn.dataset.editRotWeek);
-const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" Household Bag",core_items:[],rotating_items:[],notes:""};
-const coreLines=(plan.inherited_week1_core?[]:(plan.core_items||[])).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
-const rotLines=(plan.rotating_items||[]).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
-const parseLines=txt=>String(txt||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
-const pts=l.split(",").map(s=>s.trim());
-return {item_name:pts[0],quantity:Math.max(1,Number(pts[1]||1)),unit:pts[2]||"units"};
+const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" General Bag",core_items:[],rotating_items:[],notes:""};
+const selectedMap=new Map();
+(plan.core_items||[]).forEach(it=>{if(!plan.inherited_week1_core)selectedMap.set(it.item_name.toLowerCase(),{item_name:it.item_name,quantity:Number(it.quantity||1),unit:it.unit||"units",scope:"core"})});
+(plan.rotating_items||[]).forEach(it=>selectedMap.set(it.item_name.toLowerCase(),{item_name:it.item_name,quantity:Number(it.quantity||1),unit:it.unit||"units",scope:"rotating"}));
+const allChoices=[];
+const seenC=new Set();
+const addChoice=(name,unit)=>{const k=String(name||"").trim().toLowerCase();if(!k||seenC.has(k))return;seenC.add(k);allChoices.push({item_name:name.trim(),unit:unit||"units"})};
+inv.forEach(x=>addChoice(x.name,x.unit));
+(plan.core_items||[]).forEach(x=>addChoice(x.item_name,x.unit));
+(plan.rotating_items||[]).forEach(x=>addChoice(x.item_name,x.unit));
+["Spaghetti","Ravioli","Frozen Pizza","Hot Dogs","Rice","Canned Beans","Peanut Butter","Canned Soup"].forEach(nm=>addChoice(nm,"units"));
+
+function renderPickerRows(){
+return allChoices.map((ch,idx)=>{
+const key=ch.item_name.toLowerCase();
+const sel=selectedMap.get(key);
+const checked=!!sel;
+const qty=sel?sel.quantity:1;
+const scope=sel?sel.scope:(wk===1?"core":"rotating");
+return '<div class="simple-row-card" style="padding:10px 12px;gap:10px;align-items:center;border-color:'+(checked?'var(--pine)':'var(--border)')+';background:'+(checked?'var(--pine-soft)':'#ffffff')+'">'+
+'<label style="flex-direction:row;align-items:center;gap:10px;flex:1;margin:0;cursor:pointer"><input type="checkbox" data-bp-chk="'+idx+'"'+(checked?' checked':'')+' style="width:22px;height:22px;min-height:22px"><span><strong>'+esc(ch.item_name)+'</strong></span></label>'+
+'<div style="display:flex;align-items:center;gap:6px"'+(checked?'':' hidden')+' data-bp-ctrls="'+idx+'">'+
+'<button type="button" class="secondary" data-bp-dec="'+idx+'" style="min-height:36px;padding:4px 12px">&minus;</button>'+
+'<strong data-bp-qty="'+idx+'" style="min-width:24px;text-align:center">'+qty+'</strong>'+
+'<button type="button" class="secondary" data-bp-inc="'+idx+'" style="min-height:36px;padding:4px 12px">+</button>'+
+'<select data-bp-scope="'+idx+'" style="min-height:36px;padding:4px 32px 4px 10px;font-size:13.5px;width:auto"><option value="core"'+(scope==="core"?' selected':'')+'>Every week</option><option value="rotating"'+(scope==="rotating"?' selected':'')+'>Week '+wk+' only</option></select>'+
+'</div></div>';
+}).join("");
+}
+
+openModal("Build Week "+wk+" General Bag",
+'<p class="muted" style="margin-top:0">Tap each item to include in Week '+wk+' bags and pick the quantity per bag.</p>'+
+'<div id="bp-list" style="display:grid;gap:8px;max-height:330px;overflow:auto;margin-bottom:12px">'+renderPickerRows()+'</div>'+
+'<div style="display:flex;gap:8px;margin-bottom:14px"><input id="bp-custom-name" type="text" placeholder="Add another item name…" style="flex:1;min-height:42px"><button type="button" class="secondary" id="bp-custom-add" style="min-height:42px">+ Add</button></div>'+
+'<div class="actions"><button type="button" id="bp-save-btn">Save Week '+wk+' Bag</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>',()=>{
+const listEl=$("#bp-list");
+function bindPicker(){
+listEl.querySelectorAll("[data-bp-chk]").forEach(chk=>chk.onchange=()=>{
+const ch=allChoices[Number(chk.dataset.bpChk)];
+if(chk.checked)selectedMap.set(ch.item_name.toLowerCase(),{item_name:ch.item_name,quantity:1,unit:ch.unit,scope:wk===1?"core":"rotating"});
+else selectedMap.delete(ch.item_name.toLowerCase());
+listEl.innerHTML=renderPickerRows();bindPicker();
 });
-openModal("Edit Week "+wk+" Household Bag Plan",
-'<form id="rot-week-form" class="fields">'+
-'<label class="wide">Week Title<input name="title" type="text" value="'+esc(plan.title)+'" required></label>'+
-'<label class="wide">'+(wk===1?'Base Staples (shared with Weeks 2–4 automatically)':'Base Staples (leave blank to keep Week 1\'s base staples)')+'<textarea name="core_text" rows="4" placeholder="Rice, 1, bag\nCanned Beans, 2, cans\nPeanut Butter, 1, jar">'+esc(coreLines)+'</textarea></label>'+
-'<label class="wide">Week '+wk+' Rotating / Different Items (one per line: Item, Qty, Unit)<textarea name="rot_text" rows="4" placeholder="Pasta & Sauce, 1, set\nCanned Soup, 2, cans">'+esc(rotLines)+'</textarea></label>'+
-'<label class="wide">Notes (optional)<input name="notes" type="text" value="'+esc(plan.notes||"")+'"></label>'+
-'<div class="wide actions"><button type="submit">Save Week '+wk+'</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
-'</form>',()=>{
-$("#rot-week-form").onsubmit=async ev=>{
-ev.preventDefault();
-const d=Object.fromEntries(new FormData(ev.target));
+listEl.querySelectorAll("[data-bp-dec]").forEach(b=>b.onclick=()=>{
+const ch=allChoices[Number(b.dataset.bpDec)];const s=selectedMap.get(ch.item_name.toLowerCase());
+if(s&&s.quantity>1){s.quantity-=1;listEl.innerHTML=renderPickerRows();bindPicker()}
+});
+listEl.querySelectorAll("[data-bp-inc]").forEach(b=>b.onclick=()=>{
+const ch=allChoices[Number(b.dataset.bpInc)];const s=selectedMap.get(ch.item_name.toLowerCase());
+if(s){s.quantity+=1;listEl.innerHTML=renderPickerRows();bindPicker()}
+});
+listEl.querySelectorAll("[data-bp-scope]").forEach(sel=>sel.onchange=()=>{
+const ch=allChoices[Number(sel.dataset.bpScope)];const s=selectedMap.get(ch.item_name.toLowerCase());
+if(s)s.scope=sel.value;
+});
+}
+bindPicker();
+$("#bp-custom-add").onclick=()=>{
+const nm=($("#bp-custom-name")?.value||"").trim();
+if(!nm)return;
+addChoice(nm,"units");
+selectedMap.set(nm.toLowerCase(),{item_name:nm,quantity:1,unit:"units",scope:wk===1?"core":"rotating"});
+$("#bp-custom-name").value="";
+listEl.innerHTML=renderPickerRows();bindPicker();
+};
+$("#bp-save-btn").onclick=async()=>{
+const core_items=[],rotating_items=[];
+selectedMap.forEach(v=>{
+const entry={item_name:v.item_name,quantity:v.quantity,unit:v.unit};
+if(v.scope==="core")core_items.push(entry);else rotating_items.push(entry);
+});
 try{
-await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:d.title.trim(),core_items:parseLines(d.core_text),rotating_items:parseLines(d.rot_text),notes:d.notes||""})});
-closeModal();toast("Saved Week "+wk+" bag plan!");apiCache.clear();render();
+await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:"Week "+wk+" General Bag",core_items,rotating_items,notes:""})});
+closeModal();toast("Saved Week "+wk+" General Bag!");apiCache.clear();render();
 }catch(err){toast(err.message)}
 };
 });
@@ -1157,7 +1210,7 @@ content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=(
 }
 
 if(view==="volunteers"){
-const [p,s,delRes]=await Promise.all([api("/people",{noCache:true}),api("/shifts",{noCache:true}),api("/st-josephs/deliveries",{noCache:true}).catch(()=>({deliveries:[]}))]);
+const [p,s,delRes]=await Promise.all([api("/people"),api("/shifts"),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
 const deliveries=delRes?.deliveries||[];
 const volunteersOnly=p.filter(x=>x.status==="Active"&&String(x.role||"").toLowerCase()!=="client");
 
@@ -1474,7 +1527,7 @@ const securityBody=currentMfaEnabled
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
 content.innerHTML=subpageBackBar("Manage team accounts and account security.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
 panel("1. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel("2. Account Security (MFA)",securityBody)+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
@@ -1484,6 +1537,7 @@ panel("2. Account Security (MFA)",securityBody)+
 '</details>';
 bindLargeTextToggles(content);
 
+if($("#settings-signout-btn"))$("#settings-signout-btn").onclick=()=>window.__hlSignOut?.();
 if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
 const refreshUsers=async()=>{
 const users=await api("/admin/users",{noCache:true});
