@@ -2629,3 +2629,12 @@ select option {
 .bento-check-stock-btn:hover {
   background: #ffffff;
 }
+
+/* Perfectly center Home dashboard vertically & horizontally */
+body.is-home-view main#content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px 18px;
+}
