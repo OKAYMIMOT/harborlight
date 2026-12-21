@@ -930,7 +930,7 @@ return '<div class="simple-row-card"><div class="simple-row-main"><div class="si
 }).join("");
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
 
-const dTab=["give","rotating","recent"].includes(activeTabs.distribution)?activeTabs.distribution:"give";
+const dTab=["give","rotating"].includes(activeTabs.distribution)?activeTabs.distribution:"give";
 content.innerHTML=subpageBackBar("Hand out food bags or plan the 1–4 week rotating bag menu.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div><div class="simple-row-actions"><button type="button" id="dist-bags-btn">Prepare General Bags</button></div></div>'+
 '<div class="simple-kpi-strip">'+
@@ -941,11 +941,9 @@ content.innerHTML=subpageBackBar("Hand out food bags or plan the 1–4 week rota
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab'+(dTab==="give"?" is-active":"")+'" data-dtab="give">1. Hand Out Food</button>'+
 '<button type="button" class="simple-tab'+(dTab==="rotating"?" is-active":"")+'" data-dtab="rotating">2. 4-Week Bag Plan</button>'+
-'<button type="button" class="simple-tab'+(dTab==="recent"?" is-active":"")+'" data-dtab="recent">3. Recent Pickups</button>'+
 '</div>'+
-'<div data-dpanel="give"'+(dTab!=="give"?" hidden":"")+'>'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'</div>'+
-'<div data-dpanel="rotating"'+(dTab!=="rotating"?" hidden":"")+'>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
-'<div data-dpanel="recent"'+(dTab!=="recent"?" hidden":"")+'>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
+'<div data-dpanel="give"'+(dTab!=="give"?" hidden":"")+'>'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'<details class="simple-more"><summary><span>Recent Pickups ('+r.length+')</span><span>Open &rsaquo;</span></summary><div class="simple-card-list">'+distCards+'</div></details></div>'+
+'<div data-dpanel="rotating"'+(dTab!=="rotating"?" hidden":"")+'>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-build-rot-week]").forEach(btn=>btn.onclick=()=>{
 const wk=Number(btn.dataset.buildRotWeek);
@@ -1136,25 +1134,22 @@ const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
-const iTab=["shelves","expiring","needs"].includes(activeTabs.inventory)?activeTabs.inventory:"shelves";
+const iTab=["shelves","needs"].includes(activeTabs.inventory)?activeTabs.inventory:"shelves";
 content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or view the Needs List.")+
 '<section class="subpage-shell">'+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab'+(iTab==="shelves"?" is-active":"")+'" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
-'<button type="button" class="simple-tab'+(iTab==="expiring"?" is-active":"")+'" data-itab="expiring">2. Expiring Soon ('+lots.length+')</button>'+
-'<button type="button" class="simple-tab'+(iTab==="needs"?" is-active":"")+'" data-itab="needs">3. Needs List</button>'+
+'<button type="button" class="simple-tab'+(iTab==="needs"?" is-active":"")+'" data-itab="needs">2. Needs List &amp; Expiring ('+lots.length+')</button>'+
 '</div>'+
 '<div data-ipanel="shelves"'+(iTab!=="shelves"?" hidden":"")+'>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Paste Shop Codes, Scan with Camera, Prepare Bags &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-paste-codes-btn">Paste Shop Codes (Stater Bros.)</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
-'</div>'+
-'<div data-ipanel="expiring"'+(iTab!=="expiring"?" hidden":"")+'>'+
-panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
+'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Paste Shop Codes, Scan with Camera &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-paste-codes-btn">Paste Shop Codes (Stater Bros.)</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
 '</div>'+
 '<div data-ipanel="needs"'+(iTab!=="needs"?" hidden":"")+'>'+
 panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-monthly-order-btn">Monthly Restock Order</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
+panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
 panel("Donors",'<div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" style="margin-top:16px"></div>','<button type="button" class="secondary" id="add-donor-btn">+ Add Donor</button>')+
 '</div>'+
 '</section>';
@@ -1265,13 +1260,12 @@ const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="si
 
 const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
 
-const vTab=["deliveries","assign","directory"].includes(activeTabs.volunteers)?activeTabs.volunteers:"deliveries";
+const vTab=["deliveries","assign"].includes(activeTabs.volunteers)?activeTabs.volunteers:"deliveries";
 content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Deliveries</h2></div><div class="simple-row-actions"><button type="button" id="vol-assign-delivery-btn">+ Add Home Delivery</button><button type="button" class="secondary" id="add">+ Add Volunteer</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab'+(vTab==="deliveries"?" is-active":"")+'" data-vtab="deliveries">1. Home Deliveries ('+deliveries.length+')</button>'+
-'<button type="button" class="simple-tab'+(vTab==="assign"?" is-active":"")+'" data-vtab="assign">2. Assign Jobs &amp; Shifts ('+s.length+')</button>'+
-'<button type="button" class="simple-tab'+(vTab==="directory"?" is-active":"")+'" data-vtab="directory">3. Volunteer Directory ('+volunteersOnly.length+')</button>'+
+'<button type="button" class="simple-tab'+(vTab==="assign"?" is-active":"")+'" data-vtab="assign">2. Volunteers &amp; Shifts ('+volunteersOnly.length+')</button>'+
 '</div>'+
 '<div data-vpanel="deliveries"'+(vTab!=="deliveries"?" hidden":"")+'>'+
 '<p class="muted" style="margin:0 0 14px">Pick a recommended driver right on any stop below, or mark stops Out for Delivery / Delivered.</p>'+
@@ -1279,10 +1273,8 @@ content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveri
 '</div>'+
 '<div data-vpanel="assign"'+(vTab!=="assign"?" hidden":"")+'>'+
 panel("Assign a Volunteer to a Job",quickAssignHtml)+
-panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>')+
-'</div>'+
-'<div data-vpanel="directory"'+(vTab!=="directory"?" hidden":"")+'>'+
 panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
+panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>')+
 '</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{

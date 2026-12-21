@@ -1924,11 +1924,26 @@ body.elderly-large-text textarea {
 
 @media (max-width: 900px) {
   .bento-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px;
   }
   .bento-tile--hero,
+  .bento-tile--settings,
   .bento-attention {
-    grid-column: span 2;
+    grid-column: span 2 !important;
+  }
+  .bento-tile--settings {
+    order: 9 !important;
+    min-height: 58px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 10px !important;
+    padding: 12px 16px !important;
+  }
+  .bento-attention {
+    order: 10 !important;
+    padding: 12px 14px !important;
   }
 }
 
@@ -2864,24 +2879,28 @@ button, .btn {
   }
 
   #content {
-    padding: 20px 16px 32px !important;
+    padding: 28px 18px 42px !important;
+    max-width: 440px;
+    margin: 0 auto;
   }
 
   #content.is-home-view {
     min-height: 100dvh;
     justify-content: center;
-    padding: 22px 16px 32px !important;
+    padding: 32px 18px 44px !important;
   }
 
   .bento-home {
-    padding: 14px 12px 16px;
+    padding: 12px 11px 14px;
     border-radius: 20px;
-    background: rgba(255, 255, 255, 0.50) !important;
+    background: rgba(255, 255, 255, 0.38) !important;
+    backdrop-filter: blur(10px) saturate(135%);
+    -webkit-backdrop-filter: blur(10px) saturate(135%);
   }
 
   .bento-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 9px;
+    gap: 8px;
   }
 
   .bento-tile--hero,
@@ -2890,38 +2909,38 @@ button, .btn {
   }
 
   .bento-attention {
-    order: 10;
-    padding: 14px !important;
+    order: 10 !important;
+    padding: 12px 14px !important;
   }
 
   .bento-tile {
-    min-height: 92px;
-    padding: 13px 12px;
-    border-radius: 15px;
+    min-height: 78px;
+    padding: 11px 12px;
+    border-radius: 14px;
   }
 
   .bento-tile--hero {
-    min-height: 104px;
+    min-height: 88px;
   }
 
   .bento-tile--settings {
     grid-column: span 2 !important;
-    min-height: 68px;
-    order: 9;
+    min-height: 56px !important;
+    order: 9 !important;
   }
 
   .bento-tile-title {
-    font-size: 15px !important;
+    font-size: 14.5px !important;
   }
 
   .bento-tile-sub {
-    font-size: 13px !important;
+    font-size: 12.5px !important;
   }
 
   .subpage-shell {
     padding: 14px 12px;
     border-radius: 18px;
-    background: rgba(255, 255, 255, 0.68) !important;
+    background: rgba(255, 255, 255, 0.56) !important;
   }
 
   .simple-page-head {
