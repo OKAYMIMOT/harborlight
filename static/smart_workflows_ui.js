@@ -940,12 +940,22 @@
           question: "Paste serial / barcode codes from the store",
           render(bodySlot, primarySlot, flow) {
             bodySlot.innerHTML = `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+                <button type="button" class="secondary sm-chip-btn" data-pc-store="Stater Bros.">Stater Bros.</button>
+                <button type="button" class="secondary sm-chip-btn" data-pc-store="Vons">Vons</button>
+              </div>
               <div class="fields">
-                <label class="wide">Store / Donor name<input id="sm-pc-donor" type="text" value="${esc(flow.state.donor)}" placeholder="Example: Stater Bros." required></label>
+                <label class="wide">Store / Donor name<input id="sm-pc-donor" type="text" value="${esc(flow.state.donor)}" placeholder="Example: Stater Bros. or Vons" required></label>
                 <label class="wide">Paste codes (one per line — e.g. 0016000275287 x 6 or code, item name, qty)<textarea id="sm-pc-raw" rows="6" placeholder="0016000275287, Cheerios Cereal, 6&#10;0041196910155 x 12">${esc(flow.state.rawCodes)}</textarea></label>
               </div>
             `;
             primarySlot.innerHTML = `<button type="button" id="sm-pc-parse">Match Codes &rsaquo;</button>`;
+            bodySlot.querySelectorAll("[data-pc-store]").forEach((b) => {
+              b.addEventListener("click", () => {
+                const inp = document.getElementById("sm-pc-donor");
+                if (inp) inp.value = b.dataset.pcStore;
+              });
+            });
             document.getElementById("sm-pc-raw")?.focus();
             document.getElementById("sm-pc-parse")?.addEventListener("click", async () => {
               const donor = (document.getElementById("sm-pc-donor")?.value || "Stater Bros.").trim();
@@ -1005,6 +1015,56 @@
     runner.start();
   }
 
+  async function openMonthlyRestockOrderFlow() {
+    let data = { month_label: "This Month", order_month: "", items: [] };
+    try { data = await assistFetch("/inventory/monthly-order"); } catch (_) {}
+    const runner = new FlowRunner({
+      flowName: "monthly_restock_order",
+      title: "Monthly Restock Order",
+      initialState: { vendor: "Stater Bros. / Vons", items: data.items || [] },
+      steps: [
+        {
+          question: `${data.month_label || "Monthly"} Restock Order (Always-In-Stock Staples)`,
+          render(bodySlot, primarySlot, flow) {
+            const rows = (flow.state.items || []).map((it, idx) => `
+              <div class="simple-row-card" style="padding:10px 12px;gap:10px;flex-wrap:wrap">
+                <div style="flex:1;min-width:170px">
+                  <strong>${esc(it.item_name)}</strong>
+                  <div class="muted" style="font-size:13px">On hand: ${it.on_hand} ${esc(it.unit)} · Monthly target: ${it.monthly_target}</div>
+                </div>
+                <label style="width:96px;margin:0">Order Qty<input type="number" min="0" data-mo-qty="${idx}" value="${Number(it.order_qty || 0)}" style="min-height:40px"></label>
+              </div>
+            `).join("") || `<p class="muted">All staple items are currently at or above monthly target stock. Add targets under Needs List to include staples here.</p>`;
+            bodySlot.innerHTML = `
+              <label style="margin-bottom:10px">Store / Supplier<input id="sm-mo-vendor" type="text" value="${esc(flow.state.vendor)}" placeholder="Stater Bros., Vons, or Food Bank"></label>
+              <div style="display:grid;gap:8px;max-height:320px;overflow:auto">${rows}</div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-mo-confirm">Confirm &amp; Print Order</button>`;
+            document.getElementById("sm-mo-confirm")?.addEventListener("click", async () => {
+              flow.countTap();
+              const vendor = (document.getElementById("sm-mo-vendor")?.value || "Stater Bros. / Vons").trim();
+              const ordered = (flow.state.items || []).map((it, idx) => ({
+                item_name: it.item_name,
+                order_qty: Math.max(0, Number(bodySlot.querySelector(`[data-mo-qty="${idx}"]`)?.value || it.order_qty || 0)),
+                unit: it.unit || "units",
+              })).filter((x) => x.order_qty > 0);
+              try {
+                await assistFetch("/inventory/monthly-order", {
+                  method: "POST",
+                  body: JSON.stringify({ vendor_name: vendor, order_month: data.order_month, items: ordered }),
+                });
+                flow.finish(`Logged <strong>${esc(data.month_label || "Monthly")}</strong> restock order for <strong>${esc(vendor)}</strong> (${ordered.length} staple item(s)).`, null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
   function installHelpLayerControls() {
     document.getElementById("sm-practice-banner")?.remove();
     document.getElementById("sm-topbar-help")?.remove();
@@ -1021,6 +1081,7 @@
     openSmartNewNeighborFlow,
     openSmartDonationFlow,
     openSmartPasteCodesFlow,
+    openMonthlyRestockOrderFlow,
     openSmartAddItemFlow,
     openSmartAddVolunteerFlow,
     openUseFirstModal,

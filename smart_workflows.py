@@ -2502,3 +2502,92 @@ def commit_pasted_shop_codes(payload: CommitCodesIn, request: Request):
         "remembered_codes": remembered_codes,
         "donor_name": donor,
     }
+
+
+# ---------------------------------------------------------------------------
+# Monthly Restock Order (Always-In-Stock Staples, Ordered Once a Month)
+# ---------------------------------------------------------------------------
+
+class MonthlyOrderConfirmIn(BaseModel):
+    vendor_name: str = Field(default="Stater Bros. / Vons", max_length=120)
+    order_month: Optional[str] = None
+    items: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@router.get("/api/assist/inventory/monthly-order")
+def get_monthly_restock_order(request: Request):
+    """Build the once-a-month restock order for items St. Joseph's always keeps in stock."""
+    ensure_smart_workflow_tables()
+    role = _require_role_perm(request, "inventory:read")
+    org_id = _org_id(request)
+    month_str = date.today().strftime("%Y-%m")
+    m = _m()
+    with m.connect() as c:
+        inv = _safe_rows(c, "SELECT id, name, category, quantity, unit, reorder_at FROM inventory WHERE org_id = ? ORDER BY name ASC", (org_id,))
+        needs = _safe_rows(c, "SELECT item_name, target_quantity, priority FROM sj_pantry_needs WHERE org_id = ?", (org_id,))
+
+    by_name: Dict[str, Dict[str, Any]] = {}
+    for row in inv:
+        key = str(row["name"]).strip().lower()
+        qty = float(row.get("quantity") or 0)
+        reord = float(row.get("reorder_at") or 10)
+        monthly_target = max(reord * 2.0, 20.0)
+        by_name[key] = {
+            "item_name": row["name"],
+            "category": row.get("category") or "General",
+            "on_hand": qty,
+            "monthly_target": monthly_target,
+            "order_qty": max(0, int(math.ceil(monthly_target - qty))),
+            "unit": row.get("unit") or "units",
+        }
+    for n in needs:
+        key = str(n["item_name"]).strip().lower()
+        target = float(n.get("target_quantity") or 20)
+        if key in by_name:
+            by_name[key]["monthly_target"] = max(by_name[key]["monthly_target"], target)
+            by_name[key]["order_qty"] = max(0, int(math.ceil(by_name[key]["monthly_target"] - by_name[key]["on_hand"])))
+        else:
+            by_name[key] = {
+                "item_name": n["item_name"],
+                "category": "Staple",
+                "on_hand": 0,
+                "monthly_target": target,
+                "order_qty": max(1, int(math.ceil(target))),
+                "unit": "units",
+            }
+
+    order_items = [v for v in by_name.values() if v["order_qty"] > 0]
+    order_items.sort(key=lambda x: (-x["order_qty"], x["item_name"]))
+    return {
+        "role": role,
+        "order_month": month_str,
+        "month_label": date.today().strftime("%B %Y"),
+        "items": order_items,
+    }
+
+
+@router.post("/api/assist/inventory/monthly-order")
+def confirm_monthly_restock_order(payload: MonthlyOrderConfirmIn, request: Request):
+    """Log the confirmed monthly restock order for St. Joseph's staples."""
+    ensure_smart_workflow_tables()
+    _require_role_perm(request, "inventory:write")
+    org_id = _org_id(request)
+    actor = _actor(request)
+    month_str = (payload.order_month or date.today().strftime("%Y-%m"))[:7]
+    m = _m()
+    with m.connect() as c:
+        _audit(
+            c,
+            org_id,
+            actor,
+            "monthly_restock_order",
+            "inventory",
+            month_str,
+            f"Vendor: {payload.vendor_name}; {len(payload.items)} item(s) ordered",
+        )
+    return {
+        "confirmed": True,
+        "order_month": month_str,
+        "vendor_name": payload.vendor_name,
+        "item_count": len(payload.items),
+    }

@@ -1069,7 +1069,7 @@ lowToggleHtml+
 panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
 '</div>'+
 '<div data-ipanel="needs" hidden>'+
-panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
+panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-monthly-order-btn">Monthly Restock Order</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
 panel("Donors",'<div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" style="margin-top:16px"></div>','<button type="button" class="secondary" id="add-donor-btn">+ Add Donor</button>')+
 '</div>'+
 '</section>';
@@ -1092,6 +1092,7 @@ if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJos
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
 if($("#inv-receive-lot-btn"))$("#inv-receive-lot-btn").onclick=()=>window.HarborlightStJosephsUI?.openReceiveFoodForm?.();
+if($("#inv-monthly-order-btn"))$("#inv-monthly-order-btn").onclick=()=>window.HarborlightSmart?.openMonthlyRestockOrderFlow?.();
 if($("#inv-print-needs-btn"))$("#inv-print-needs-btn").onclick=()=>window.HarborlightStJosephsUI?.printNeedsList?.(needs);
 if($("#inv-set-need-btn"))$("#inv-set-need-btn").onclick=()=>openForm("Set Pantry Need Target",field("item_name","Item name")+field("target_quantity","Target stock quantity","number")+'<label class="wide">Priority<select name="priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>',d=>api("/st-josephs/needs",{method:"POST",body:JSON.stringify({item_name:d.item_name,target_quantity:Number(d.target_quantity),priority:d.priority})}));
 if($("#inv-trace-btn"))$("#inv-trace-btn").onclick=()=>{
