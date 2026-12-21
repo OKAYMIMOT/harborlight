@@ -922,8 +922,12 @@ const quickForm='<form id="dist-record-form" class="fields">'+
 const holCards=holEvents.map(ev=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ev.name)+'</div><div class="simple-row-meta">'+esc(ev.event_date)+' · '+esc(ev.package_type)+' · <strong>'+ev.prepared_packages+'</strong> of '+ev.planned_packages+' packed ('+ev.distributed_packages+' given)</div></div><div class="simple-row-actions">'+pill(ev.status)+'</div></div>').join("")||'<div class="ui-state state-empty">No holiday drives yet. Tap <strong>Create Holiday Drive</strong> to plan Easter, Thanksgiving, or Christmas.</div>';
 const rotPlans=rotRes?.plans||[];
 const rotCards=rotPlans.map(pl=>{
-const itemsText=(pl.items||[]).length?(pl.items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"No items planned yet — tap Edit Week to set this week's bag.";
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+itemsText+(pl.notes?' · '+esc(pl.notes):'')+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
+const coreText=(pl.core_items||[]).length?(pl.core_items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"";
+const rotText=(pl.rotating_items||[]).length?(pl.rotating_items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"";
+const summaryHtml=(coreText||rotText)
+?( (coreText?'<div><strong>Same every week'+(pl.inherited_week1_core?' (from Week 1)':'')+':</strong> '+coreText+'</div>':'') + (rotText?'<div><strong>Week '+pl.week_number+' variety:</strong> '+rotText+'</div>':'') )
+:"No items planned yet — tap Edit Week to set Week 1's base staples and this week's rotating items.";
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+summaryHtml+(pl.notes?'<div>'+esc(pl.notes)+'</div>':'')+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
 }).join("");
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
 
@@ -941,30 +945,32 @@ content.innerHTML=subpageBackBar("Hand out food bags, plan the 1–4 week rotati
 '<button type="button" class="simple-tab" data-dtab="recent">4. Recent Pickups</button>'+
 '</div>'+
 '<div data-dpanel="give">'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'</div>'+
-'<div data-dpanel="rotating" hidden>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Plan what goes into each household bag across Weeks 1–4 so returning families get variety.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
+'<div data-dpanel="rotating" hidden>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
 '<div data-dpanel="holidays" hidden>'+panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<div class="simple-card-list">'+holCards+'</div>','<button type="button" id="dist-holiday-btn">+ Create Holiday Drive</button>')+'</div>'+
 '<div data-dpanel="recent" hidden>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-edit-rot-week]").forEach(btn=>btn.onclick=()=>{
 const wk=Number(btn.dataset.editRotWeek);
-const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" Household Bag",items:[],notes:""};
-const lines=(plan.items||[]).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
+const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" Household Bag",core_items:[],rotating_items:[],notes:""};
+const coreLines=(plan.inherited_week1_core?[]:(plan.core_items||[])).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
+const rotLines=(plan.rotating_items||[]).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
+const parseLines=txt=>String(txt||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
+const pts=l.split(",").map(s=>s.trim());
+return {item_name:pts[0],quantity:Math.max(1,Number(pts[1]||1)),unit:pts[2]||"units"};
+});
 openModal("Edit Week "+wk+" Household Bag Plan",
 '<form id="rot-week-form" class="fields">'+
 '<label class="wide">Week Title<input name="title" type="text" value="'+esc(plan.title)+'" required></label>'+
-'<label class="wide">Items per bag (one per line: Item Name, Qty, Unit)<textarea name="items_text" rows="5" placeholder="Canned Soup, 2, cans\nPasta, 1, box\nPeanut Butter, 1, jar">'+esc(lines)+'</textarea></label>'+
+'<label class="wide">'+(wk===1?'Base Staples (shared with Weeks 2–4 automatically)':'Base Staples (leave blank to keep Week 1\'s base staples)')+'<textarea name="core_text" rows="4" placeholder="Rice, 1, bag\nCanned Beans, 2, cans\nPeanut Butter, 1, jar">'+esc(coreLines)+'</textarea></label>'+
+'<label class="wide">Week '+wk+' Rotating / Different Items (one per line: Item, Qty, Unit)<textarea name="rot_text" rows="4" placeholder="Pasta & Sauce, 1, set\nCanned Soup, 2, cans">'+esc(rotLines)+'</textarea></label>'+
 '<label class="wide">Notes (optional)<input name="notes" type="text" value="'+esc(plan.notes||"")+'"></label>'+
 '<div class="wide actions"><button type="submit">Save Week '+wk+'</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
 '</form>',()=>{
 $("#rot-week-form").onsubmit=async ev=>{
 ev.preventDefault();
 const d=Object.fromEntries(new FormData(ev.target));
-const items=String(d.items_text||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
-const pts=l.split(",").map(s=>s.trim());
-return {item_name:pts[0],quantity:Math.max(1,Number(pts[1]||1)),unit:pts[2]||"units"};
-});
 try{
-await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:d.title.trim(),items,notes:d.notes||""})});
+await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:d.title.trim(),core_items:parseLines(d.core_text),rotating_items:parseLines(d.rot_text),notes:d.notes||""})});
 closeModal();toast("Saved Week "+wk+" bag plan!");apiCache.clear();render();
 }catch(err){toast(err.message)}
 };

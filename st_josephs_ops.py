@@ -2312,13 +2312,29 @@ def get_director_home(request: Request):
 
 class RotatingBagPlanIn(BaseModel):
     title: str = Field(default="", max_length=120)
+    core_items: List[Dict[str, Any]] = Field(default_factory=list)
+    rotating_items: List[Dict[str, Any]] = Field(default_factory=list)
     items: List[Dict[str, Any]] = Field(default_factory=list)
     notes: str = Field(default="", max_length=500)
 
 
+def _clean_bag_items(raw_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out = []
+    for it in raw_items or []:
+        nm = str(it.get("item_name") or it.get("name") or "").strip()
+        if not nm:
+            continue
+        out.append({
+            "item_name": nm,
+            "quantity": max(1, int(it.get("quantity") or 1)),
+            "unit": str(it.get("unit") or "units").strip() or "units",
+        })
+    return out
+
+
 @router.get("/rotating-bag-plans")
 def get_rotating_bag_plans(request: Request):
-    """Return the 1-4 week rotating household bag menu and current active week."""
+    """Return the 1-4 week rotating household bag menu where Weeks 2-4 inherit Week 1 core staples + week-specific rotating items."""
     _require_permission(request, "inventory:read")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
@@ -2333,39 +2349,59 @@ def get_rotating_bag_plans(request: Request):
         ).fetchall():
             d = dict(r)
             try:
-                items = json.loads(d.get("items_json") or "[]")
+                parsed = json.loads(d.get("items_json") or "[]")
             except Exception:
-                items = []
+                parsed = []
+            if isinstance(parsed, dict):
+                core_items = _clean_bag_items(parsed.get("core_items", []))
+                rotating_items = _clean_bag_items(parsed.get("rotating_items", []))
+            else:
+                core_items = _clean_bag_items(parsed)
+                rotating_items = []
             rows_by_week[int(d["week_number"])] = {
                 "week_number": int(d["week_number"]),
                 "title": d["title"],
-                "items": items,
+                "core_items": core_items,
+                "rotating_items": rotating_items,
                 "notes": d.get("notes") or "",
                 "updated_by": d.get("updated_by") or "",
                 "updated_at": d.get("updated_at") or "",
                 "is_active_week": int(d["week_number"]) == active_week,
             }
 
+    week1_core = rows_by_week.get(1, {}).get("core_items", [])
     plans = []
     for wk in range(1, 5):
         if wk in rows_by_week:
-            plans.append(rows_by_week[wk])
+            rec = rows_by_week[wk]
+            effective_core = rec["core_items"] if rec["core_items"] else (week1_core if wk > 1 else [])
+            inherited = bool(wk > 1 and not rec["core_items"] and week1_core)
+            plans.append({
+                **rec,
+                "core_items": effective_core,
+                "inherited_week1_core": inherited,
+                "items": effective_core + rec["rotating_items"],
+            })
         else:
+            effective_core = week1_core if wk > 1 else []
             plans.append({
                 "week_number": wk,
                 "title": f"Week {wk} Household Bag",
-                "items": [],
+                "core_items": effective_core,
+                "rotating_items": [],
+                "inherited_week1_core": bool(wk > 1 and week1_core),
+                "items": list(effective_core),
                 "notes": "",
                 "updated_by": "",
                 "updated_at": "",
                 "is_active_week": wk == active_week,
             })
-    return {"active_week": active_week, "plans": plans}
+    return {"active_week": active_week, "week1_core_items": week1_core, "plans": plans}
 
 
 @router.put("/rotating-bag-plans/{week_number}")
 def save_rotating_bag_plan(week_number: int, payload: RotatingBagPlanIn, request: Request):
-    """Create or update a Week 1-4 rotating household bag plan."""
+    """Create or update a Week 1-4 rotating household bag plan (core staples + week-specific rotating items)."""
     _require_permission(request, "packages:write")
     if week_number < 1 or week_number > 4:
         raise HTTPException(400, "week_number must be between 1 and 4.")
@@ -2374,16 +2410,9 @@ def save_rotating_bag_plan(week_number: int, payload: RotatingBagPlanIn, request
     actor = _actor(request)
     now = _now_iso()
     title = payload.title.strip() or f"Week {week_number} Household Bag"
-    clean_items = []
-    for it in payload.items:
-        nm = str(it.get("item_name") or it.get("name") or "").strip()
-        if not nm:
-            continue
-        clean_items.append({
-            "item_name": nm,
-            "quantity": max(1, int(it.get("quantity") or 1)),
-            "unit": str(it.get("unit") or "units").strip() or "units",
-        })
+    core_items = _clean_bag_items(payload.core_items or payload.items)
+    rotating_items = _clean_bag_items(payload.rotating_items)
+    stored_blob = json.dumps({"core_items": core_items, "rotating_items": rotating_items})
     m = _m()
     with m.connect() as c:
         c.execute("DELETE FROM sj_rotating_bag_plans WHERE org_id = ? AND week_number = ?", (org_id, week_number))
@@ -2392,13 +2421,15 @@ def save_rotating_bag_plan(week_number: int, payload: RotatingBagPlanIn, request
             INSERT INTO sj_rotating_bag_plans (org_id, week_number, title, items_json, notes, updated_by, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (org_id, week_number, title, json.dumps(clean_items), payload.notes.strip(), actor, now),
+            (org_id, week_number, title, stored_blob, payload.notes.strip(), actor, now),
         )
-        _audit(c, org_id, actor, "update_rotating_bag_plan", "sj_rotating_bag_plans", str(week_number), f"{len(clean_items)} items")
+        _audit(c, org_id, actor, "update_rotating_bag_plan", "sj_rotating_bag_plans", str(week_number), f"{len(core_items)} core + {len(rotating_items)} rotating")
     return {
         "week_number": week_number,
         "title": title,
-        "items": clean_items,
+        "core_items": core_items,
+        "rotating_items": rotating_items,
+        "items": core_items + rotating_items,
         "notes": payload.notes.strip(),
         "updated_by": actor,
         "updated_at": now,
