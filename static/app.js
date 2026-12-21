@@ -712,8 +712,8 @@ const bentoHomeHtml=
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
 '</a>'+
-'<div class="bento-attention" aria-label="Needs your attention">'+
-'<h3 class="bento-attention-title">Needs your attention</h3>'+
+'<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
+'<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
 '<ul class="bento-attention-list">'+bentoAttentionRows.slice(0,3).join("")+'</ul>'+
 '</div>'+
 '<a class="bento-tile bento-tile--settings" href="'+(currentUserRole==="admin"?"#settings":"#households")+'" id="tile-settings">'+
