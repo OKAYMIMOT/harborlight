@@ -1,4 +1,5 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
+const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
@@ -645,7 +646,7 @@ api("/reports/summary?period=today").catch(()=>null),
 api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
-setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/holidays","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries","/st-josephs/expenses","/st-josephs/contacts","/reports/summary?period=month","/admin/operations/status","/admin/users","/assist/intake/suggest","/assist/donations/suggest"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},200);
+setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries","/st-josephs/expenses","/st-josephs/contacts","/reports/summary?period=month","/admin/operations/status","/admin/users","/assist/intake/suggest","/assist/donations/suggest"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},200);
 const today=todayIso();
 const m=summary?.metrics||{};
 const sjP=sjHome?.priorities||{};
@@ -897,11 +898,10 @@ closeModal();toast("Household updated!");apiCache.clear();render();
 }
 
 if(view==="distribution"){
-const [r,inv,batchesRes,holidaysRes,rotRes]=await Promise.all([
+const [r,inv,batchesRes,rotRes]=await Promise.all([
 api("/requests"),
 api("/inventory"),
 api("/st-josephs/package-batches").catch(()=>({batches:[],reconcile:{built:0,given:0,on_hand:0}})),
-api("/st-josephs/holidays").catch(()=>({events:[]})),
 api("/st-josephs/rotating-bag-plans").catch(()=>({active_week:1,plans:[]}))
 ]);
 const today=todayIso();
@@ -909,7 +909,6 @@ const todayDist=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,toda
 const activeHouseholds=r.filter(x=>x.status!=="Cancelled");
 const itemOpts=inv.filter(x=>Number(x.available_quantity??x.quantity)>0).map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+x.available_quantity+' '+esc(x.unit)+' available)</option>').join("");
 const rec=batchesRes?.reconcile||{built:0,given:0,on_hand:0};
-const holEvents=holidaysRes?.events||[];
 
 const quickForm='<form id="dist-record-form" class="fields">'+
 '<label class="wide">1. Who is picking up?<input name="household_name" list="hl-household-list" required placeholder="Type household name…"><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
@@ -919,7 +918,6 @@ const quickForm='<form id="dist-record-form" class="fields">'+
 '<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
 '<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save &amp; Give Bags</button></div></form>';
 
-const holCards=holEvents.map(ev=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ev.name)+'</div><div class="simple-row-meta">'+esc(ev.event_date)+' · '+esc(ev.package_type)+' · <strong>'+ev.prepared_packages+'</strong> of '+ev.planned_packages+' packed ('+ev.distributed_packages+' given)</div></div><div class="simple-row-actions">'+pill(ev.status)+'</div></div>').join("")||'<div class="ui-state state-empty">No holiday drives yet. Tap <strong>Create Holiday Drive</strong> to plan Easter, Thanksgiving, or Christmas.</div>';
 const rotPlans=rotRes?.plans||[];
 const rotCards=rotPlans.map(pl=>{
 const coreText=(pl.core_items||[]).length?(pl.core_items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"";
@@ -931,7 +929,8 @@ return '<div class="simple-row-card"><div class="simple-row-main"><div class="si
 }).join("");
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
 
-content.innerHTML=subpageBackBar("Hand out food bags, plan the 1–4 week rotating bag menu, or track holiday packages.")+
+const dTab=["give","rotating","recent"].includes(activeTabs.distribution)?activeTabs.distribution:"give";
+content.innerHTML=subpageBackBar("Hand out food bags or plan the 1–4 week rotating bag menu.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div><div class="simple-row-actions"><button type="button" id="dist-bags-btn">Prepare General Bags</button></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Pickups Today</div><div class="simple-kpi-num">'+todayDist.length+'</div></div>'+
@@ -939,15 +938,13 @@ content.innerHTML=subpageBackBar("Hand out food bags, plan the 1–4 week rotati
 '<div class="simple-kpi"><div class="simple-kpi-label">Active Bag Week</div><div class="simple-kpi-num">Week '+(rotRes?.active_week||1)+'</div></div>'+
 '</div>'+
 '<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab is-active" data-dtab="give">1. Hand Out Food</button>'+
-'<button type="button" class="simple-tab" data-dtab="rotating">2. 4-Week Bag Plan</button>'+
-'<button type="button" class="simple-tab" data-dtab="holidays">3. Holiday Drives ('+holEvents.length+')</button>'+
-'<button type="button" class="simple-tab" data-dtab="recent">4. Recent Pickups</button>'+
+'<button type="button" class="simple-tab'+(dTab==="give"?" is-active":"")+'" data-dtab="give">1. Hand Out Food</button>'+
+'<button type="button" class="simple-tab'+(dTab==="rotating"?" is-active":"")+'" data-dtab="rotating">2. 4-Week Bag Plan</button>'+
+'<button type="button" class="simple-tab'+(dTab==="recent"?" is-active":"")+'" data-dtab="recent">3. Recent Pickups</button>'+
 '</div>'+
-'<div data-dpanel="give">'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'</div>'+
-'<div data-dpanel="rotating" hidden>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
-'<div data-dpanel="holidays" hidden>'+panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<div class="simple-card-list">'+holCards+'</div>','<button type="button" id="dist-holiday-btn">+ Create Holiday Drive</button>')+'</div>'+
-'<div data-dpanel="recent" hidden>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
+'<div data-dpanel="give"'+(dTab!=="give"?" hidden":"")+'>'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'</div>'+
+'<div data-dpanel="rotating"'+(dTab!=="rotating"?" hidden":"")+'>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
+'<div data-dpanel="recent"'+(dTab!=="recent"?" hidden":"")+'>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-build-rot-week]").forEach(btn=>btn.onclick=()=>{
 const wk=Number(btn.dataset.buildRotWeek);
@@ -1057,10 +1054,10 @@ closeModal();toast("Saved Week "+wk+" General Bag!");apiCache.clear();render();
 });
 });
 content.querySelectorAll("[data-dtab]").forEach(t=>t.onclick=()=>{
+activeTabs.distribution=t.dataset.dtab;
 content.querySelectorAll("[data-dtab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-dpanel]").forEach(p=>p.hidden=p.dataset.dpanel!==t.dataset.dtab);
 });
-if($("#dist-holiday-btn"))$("#dist-holiday-btn").onclick=()=>window.HarborlightStJosephsUI?.openHolidayForm?.();
 if($("#dist-bags-btn"))$("#dist-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#dist-proxy-print"))$("#dist-proxy-print").onclick=()=>window.HarborlightStJosephsUI?.printNeighborProxyForm?.();
 
@@ -1138,29 +1135,31 @@ const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
+const iTab=["shelves","expiring","needs"].includes(activeTabs.inventory)?activeTabs.inventory:"shelves";
 content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or view the Needs List.")+
 '<section class="subpage-shell">'+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab is-active" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
-'<button type="button" class="simple-tab" data-itab="expiring">2. Expiring Soon ('+lots.length+')</button>'+
-'<button type="button" class="simple-tab" data-itab="needs">3. Needs List</button>'+
+'<button type="button" class="simple-tab'+(iTab==="shelves"?" is-active":"")+'" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
+'<button type="button" class="simple-tab'+(iTab==="expiring"?" is-active":"")+'" data-itab="expiring">2. Expiring Soon ('+lots.length+')</button>'+
+'<button type="button" class="simple-tab'+(iTab==="needs"?" is-active":"")+'" data-itab="needs">3. Needs List</button>'+
 '</div>'+
-'<div data-ipanel="shelves">'+
+'<div data-ipanel="shelves"'+(iTab!=="shelves"?" hidden":"")+'>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
 '<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Paste Shop Codes, Scan with Camera, Prepare Bags &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-paste-codes-btn">Paste Shop Codes (Stater Bros.)</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
 '</div>'+
-'<div data-ipanel="expiring" hidden>'+
+'<div data-ipanel="expiring"'+(iTab!=="expiring"?" hidden":"")+'>'+
 panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
 '</div>'+
-'<div data-ipanel="needs" hidden>'+
+'<div data-ipanel="needs"'+(iTab!=="needs"?" hidden":"")+'>'+
 panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-monthly-order-btn">Monthly Restock Order</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
 panel("Donors",'<div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" style="margin-top:16px"></div>','<button type="button" class="secondary" id="add-donor-btn">+ Add Donor</button>')+
 '</div>'+
 '</section>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-itab]").forEach(t=>t.onclick=()=>{
+activeTabs.inventory=t.dataset.itab;
 content.querySelectorAll("[data-itab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-ipanel]").forEach(p=>p.hidden=p.dataset.ipanel!==t.dataset.itab);
 });
@@ -1265,26 +1264,28 @@ const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="si
 
 const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
 
+const vTab=["deliveries","assign","directory"].includes(activeTabs.volunteers)?activeTabs.volunteers:"deliveries";
 content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Deliveries</h2></div><div class="simple-row-actions"><button type="button" id="vol-assign-delivery-btn">+ Add Home Delivery</button><button type="button" class="secondary" id="add">+ Add Volunteer</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab is-active" data-vtab="deliveries">1. Home Deliveries ('+deliveries.length+')</button>'+
-'<button type="button" class="simple-tab" data-vtab="assign">2. Assign Jobs &amp; Shifts ('+s.length+')</button>'+
-'<button type="button" class="simple-tab" data-vtab="directory">3. Volunteer Directory ('+volunteersOnly.length+')</button>'+
+'<button type="button" class="simple-tab'+(vTab==="deliveries"?" is-active":"")+'" data-vtab="deliveries">1. Home Deliveries ('+deliveries.length+')</button>'+
+'<button type="button" class="simple-tab'+(vTab==="assign"?" is-active":"")+'" data-vtab="assign">2. Assign Jobs &amp; Shifts ('+s.length+')</button>'+
+'<button type="button" class="simple-tab'+(vTab==="directory"?" is-active":"")+'" data-vtab="directory">3. Volunteer Directory ('+volunteersOnly.length+')</button>'+
 '</div>'+
-'<div data-vpanel="deliveries">'+
+'<div data-vpanel="deliveries"'+(vTab!=="deliveries"?" hidden":"")+'>'+
 '<p class="muted" style="margin:0 0 14px">Pick a recommended driver right on any stop below, or mark stops Out for Delivery / Delivered.</p>'+
 '<div class="simple-card-list">'+delCards+'</div>'+
 '</div>'+
-'<div data-vpanel="assign" hidden>'+
+'<div data-vpanel="assign"'+(vTab!=="assign"?" hidden":"")+'>'+
 panel("Assign a Volunteer to a Job",quickAssignHtml)+
 panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>')+
 '</div>'+
-'<div data-vpanel="directory" hidden>'+
+'<div data-vpanel="directory"'+(vTab!=="directory"?" hidden":"")+'>'+
 panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
 '</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
+activeTabs.volunteers=t.dataset.vtab;
 content.querySelectorAll("[data-vtab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-vpanel]").forEach(pn=>pn.hidden=pn.dataset.vpanel!==t.dataset.vtab);
 });
@@ -1427,13 +1428,14 @@ const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Con
 return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
+const rTab=["report","money"].includes(activeTabs.reports)?activeTabs.reports:"report";
 content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div><div class="simple-row-actions"><button type="button" id="rep-money-add">+ Record Expense / Receipt</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab is-active" data-rtab="report">1. Pantry Report</button>'+
-'<button type="button" class="simple-tab" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
+'<button type="button" class="simple-tab'+(rTab==="report"?" is-active":"")+'" data-rtab="report">1. Pantry Report</button>'+
+'<button type="button" class="simple-tab'+(rTab==="money"?" is-active":"")+'" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
 '</div>'+
-'<div data-rpanel="report">'+
+'<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
 '<details class="simple-more"><summary><span>More: Custom Dates, Weekly Brief &amp; Metric Definitions</span><span>Open &rsaquo;</span></summary>'+
@@ -1442,13 +1444,14 @@ content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or lo
 '<h3>Metric Definitions</h3><ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received food in the selected period.</li><li><strong>Individuals served:</strong> Total people in those households.</li><li><strong>Total visits:</strong> All recorded household visits.</li><li><strong>Total distributions:</strong> Completed food bags given out.</li></ul>'+
 '</details>'+
 '</div>'+
-'<div data-rpanel="money" hidden>'+
+'<div data-rpanel="money"'+(rTab!=="money"?" hidden":"")+'>'+
 '<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">$'+Number(expSum?.total_spending||0).toFixed(2)+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">To Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
 '<section class="panel" style="padding:16px 20px;margin-bottom:16px"><div class="actions" style="margin-top:0"><button type="button" id="printReceiptsReportBtn">Print / Save PDF Receipts Report</button><a class="btn secondary" href="/api/st-josephs/expenses/export.csv">Download Expenses CSV</a></div></section>'+
 '<div class="simple-card-list">'+expCards+'</div>'+
 '</div>';
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-rtab]").forEach(t=>t.onclick=()=>{
+activeTabs.reports=t.dataset.rtab;
 content.querySelectorAll("[data-rtab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-rpanel]").forEach(pn=>pn.hidden=pn.dataset.rpanel!==t.dataset.rtab);
 });
