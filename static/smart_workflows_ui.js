@@ -516,7 +516,8 @@
               <div style="display:grid;gap:8px;margin-bottom:12px">${buttons || '<p class="muted">No regular donors recorded yet — type a name below.</p>'}</div>
               <label>Or type a new donor name<input id="sm-don-new" type="text" placeholder="Example: Smith Market"></label>
             `;
-            primarySlot.innerHTML = `<button type="button" id="sm-don-next1">Next &rsaquo;</button>`;
+            primarySlot.innerHTML = `<button type="button" class="secondary" id="sm-don-paste-codes">Paste Shop Codes</button><button type="button" id="sm-don-next1">Next &rsaquo;</button>`;
+            document.getElementById("sm-don-paste-codes")?.addEventListener("click", () => openSmartPasteCodesFlow());
             bodySlot.querySelectorAll("[data-pick-donor]").forEach((btn) => {
               btn.addEventListener("click", () => {
                 flow.state.donor = btn.dataset.pickDonor;
@@ -929,6 +930,81 @@
     runner.start();
   }
 
+  function openSmartPasteCodesFlow(defaultDonor = "Stater Bros.") {
+    const runner = new FlowRunner({
+      flowName: "paste_shop_codes",
+      title: "Paste Shop Serial Codes",
+      initialState: { donor: defaultDonor, rawCodes: "", parsed: [] },
+      steps: [
+        {
+          question: "Paste serial / barcode codes from the store",
+          render(bodySlot, primarySlot, flow) {
+            bodySlot.innerHTML = `
+              <div class="fields">
+                <label class="wide">Store / Donor name<input id="sm-pc-donor" type="text" value="${esc(flow.state.donor)}" placeholder="Example: Stater Bros." required></label>
+                <label class="wide">Paste codes (one per line — e.g. 0016000275287 x 6 or code, item name, qty)<textarea id="sm-pc-raw" rows="6" placeholder="0016000275287, Cheerios Cereal, 6&#10;0041196910155 x 12">${esc(flow.state.rawCodes)}</textarea></label>
+              </div>
+            `;
+            primarySlot.innerHTML = `<button type="button" id="sm-pc-parse">Match Codes &rsaquo;</button>`;
+            document.getElementById("sm-pc-raw")?.focus();
+            document.getElementById("sm-pc-parse")?.addEventListener("click", async () => {
+              const donor = (document.getElementById("sm-pc-donor")?.value || "Stater Bros.").trim();
+              const raw = (document.getElementById("sm-pc-raw")?.value || "").trim();
+              if (!raw) { showNotice("Paste at least one serial or barcode code first."); return; }
+              flow.state.donor = donor;
+              flow.state.rawCodes = raw;
+              try {
+                const res = await assistFetch("/donations/parse-codes", {
+                  method: "POST",
+                  body: JSON.stringify({ donor_name: donor, raw_codes: raw }),
+                });
+                flow.state.parsed = res.items || [];
+                if (!flow.state.parsed.length) { showNotice("No valid codes found."); return; }
+                flow.next();
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+        {
+          question: "Confirm items to add to shelves",
+          render(bodySlot, primarySlot, flow) {
+            const rows = (flow.state.parsed || []).map((it, idx) => `
+              <div class="simple-row-card" style="padding:10px 12px;gap:10px;flex-wrap:wrap">
+                <div style="flex:1;min-width:180px">
+                  <div class="muted" style="font-size:12.5px">Code: <strong>${esc(it.code)}</strong> ${it.matched ? '<span class="pill active">Remembered</span>' : '<span class="pill pending">New code</span>'}</div>
+                  <input type="text" data-pc-name="${idx}" value="${esc(it.item_name)}" placeholder="Enter item name (remembered next time)" style="margin-top:4px;min-height:40px">
+                </div>
+                <label style="width:90px;margin:0">Qty<input type="number" min="1" data-pc-qty="${idx}" value="${Number(it.quantity || 1)}" style="min-height:40px"></label>
+              </div>
+            `).join("");
+            bodySlot.innerHTML = `<div style="display:grid;gap:8px;max-height:340px;overflow:auto">${rows}</div>`;
+            primarySlot.innerHTML = `<button type="button" id="sm-pc-commit">Save Donation</button>`;
+            document.getElementById("sm-pc-commit")?.addEventListener("click", async () => {
+              flow.countTap();
+              const items = (flow.state.parsed || []).map((it, idx) => {
+                const nm = (bodySlot.querySelector(`[data-pc-name="${idx}"]`)?.value || "").trim() || `Item ${it.code}`;
+                const qty = Math.max(1, Number(bodySlot.querySelector(`[data-pc-qty="${idx}"]`)?.value || it.quantity || 1));
+                return { code: it.code, item_name: nm, category: it.category || "General", quantity: qty, unit: it.unit || "units", storage_location: it.storage_location || "Main Pantry" };
+              });
+              try {
+                const res = await assistFetch("/donations/commit-codes", {
+                  method: "POST",
+                  body: JSON.stringify({ donor_name: flow.state.donor, items }),
+                });
+                flow.finish(`Saved <strong>${res.saved_items}</strong> item(s) from <strong>${esc(res.donor_name)}</strong> (${res.remembered_codes} code(s) remembered for next time).`, null);
+              } catch (err) {
+                showNotice(err.message);
+              }
+            });
+          },
+        },
+      ],
+    });
+    runner.start();
+  }
+
   function installHelpLayerControls() {
     document.getElementById("sm-practice-banner")?.remove();
     document.getElementById("sm-topbar-help")?.remove();
@@ -944,6 +1020,7 @@
     openSmartIntakeFlow,
     openSmartNewNeighborFlow,
     openSmartDonationFlow,
+    openSmartPasteCodesFlow,
     openSmartAddItemFlow,
     openSmartAddVolunteerFlow,
     openUseFirstModal,

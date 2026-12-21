@@ -2346,3 +2346,159 @@ def sm13_quality_dashboard(request: Request):
         "flows": flow_summary,
         "help_button_use_by_screen": dict(help_by_screen),
     }
+
+
+# ---------------------------------------------------------------------------
+# Bulk Copy/Paste Serial & Barcode Codes from Shop Donations (e.g., Stater Bros.)
+# ---------------------------------------------------------------------------
+
+class PasteCodesIn(BaseModel):
+    donor_name: str = Field(default="Stater Bros.", max_length=120)
+    raw_codes: str = Field(min_length=1, max_length=20000)
+
+
+class CommitCodesItem(BaseModel):
+    code: str = Field(default="", max_length=120)
+    item_name: str = Field(min_length=1, max_length=120)
+    category: str = Field(default="General", max_length=80)
+    quantity: float = Field(default=1, gt=0)
+    unit: str = Field(default="units", max_length=40)
+    storage_location: str = Field(default="Main Pantry", max_length=80)
+
+
+class CommitCodesIn(BaseModel):
+    donor_name: str = Field(default="Stater Bros.", max_length=120)
+    items: List[CommitCodesItem] = Field(min_length=1)
+
+
+@router.post("/api/assist/donations/parse-codes")
+def parse_pasted_shop_codes(payload: PasteCodesIn, request: Request):
+    """Parse pasted serial/UPC/SKU codes from store donations (e.g., Stater Bros.) and match remembered aliases."""
+    ensure_smart_workflow_tables()
+    _require_role_perm(request, "inventory:write")
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        aliases = {
+            str(r["barcode_or_alias"]).strip().lower(): dict(r)
+            for r in _safe_rows(c, "SELECT barcode_or_alias, item_name, category, default_shelf_life_days FROM item_alias WHERE org_id = ?", (org_id,))
+        }
+
+    parsed = []
+    for raw_line in payload.raw_codes.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # Support: "012345678905", "012345678905 x 6", "012345678905, Cheerios Cereal, 4", or tab-separated
+        parts = [p.strip() for p in re.split(r"[\t,;|]+", line) if p.strip()]
+        code = ""
+        item_name = ""
+        qty = 1
+        if len(parts) == 1:
+            m_qty = re.match(r"^([A-Za-z0-9\-_.]+)\s*(?:x|\*|\s+)\s*(\d+)$", parts[0], re.I)
+            if m_qty:
+                code = m_qty.group(1)
+                qty = max(1, int(m_qty.group(2)))
+            else:
+                code = parts[0]
+        elif len(parts) == 2:
+            code = parts[0]
+            if parts[1].isdigit():
+                qty = max(1, int(parts[1]))
+            else:
+                item_name = parts[1]
+        else:
+            code = parts[0]
+            if parts[1].isdigit():
+                qty = max(1, int(parts[1]))
+                item_name = parts[2]
+            else:
+                item_name = parts[1]
+                if parts[2].isdigit():
+                    qty = max(1, int(parts[2]))
+
+        hit = aliases.get(code.lower())
+        matched = bool(hit)
+        resolved_name = item_name or (hit["item_name"] if hit else "")
+        category = hit["category"] if hit else "General"
+        parsed.append({
+            "code": code,
+            "matched": matched,
+            "item_name": resolved_name,
+            "category": category,
+            "quantity": qty,
+            "unit": "units",
+            "storage_location": DEFAULT_STORAGE_BY_CATEGORY.get(category.lower(), "Main Pantry"),
+        })
+
+    return {
+        "donor_name": payload.donor_name.strip() or "Stater Bros.",
+        "total_lines": len(parsed),
+        "matched_count": sum(1 for x in parsed if x["matched"]),
+        "unknown_count": sum(1 for x in parsed if not x["matched"]),
+        "items": parsed,
+    }
+
+
+@router.post("/api/assist/donations/commit-codes")
+def commit_pasted_shop_codes(payload: CommitCodesIn, request: Request):
+    """Save confirmed shop-code donation items to inventory & lots and remember every code for next time."""
+    ensure_smart_workflow_tables()
+    _require_role_perm(request, "inventory:write")
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    today_str = date.today().isoformat()
+    donor = payload.donor_name.strip() or "Stater Bros."
+    m = _m()
+    saved_count = 0
+    remembered_codes = 0
+
+    with m.connect() as c:
+        for it in payload.items:
+            nm = it.item_name.strip()
+            cat = it.category.strip() or "General"
+            loc = it.storage_location.strip() or "Main Pantry"
+            qty = float(it.quantity)
+            unit = it.unit.strip() or "units"
+            code = it.code.strip()
+
+            c.execute(
+                """
+                INSERT INTO sj_inventory_lots
+                (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity, unit, lot_number, storage_location, received_date, inspection_status, recorded_by, created_at)
+                VALUES (?, 'donated', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)
+                """,
+                (org_id, donor, nm, cat, qty, qty, unit, code, loc, today_str, actor, now),
+            )
+            existing_inv = c.execute(
+                "SELECT id, quantity FROM inventory WHERE org_id = ? AND lower(name) = lower(?)",
+                (org_id, nm),
+            ).fetchone()
+            if existing_inv:
+                c.execute(
+                    "UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
+                    (qty, now, existing_inv["id"]),
+                )
+            else:
+                c.execute(
+                    "INSERT INTO inventory(name, category, quantity, unit, reorder_at, location, updated_at, org_id) VALUES (?, ?, ?, ?, 5, ?, ?, ?)",
+                    (nm, cat, qty, unit, loc, now, org_id),
+                )
+            saved_count += 1
+
+            if code:
+                c.execute("DELETE FROM item_alias WHERE org_id = ? AND barcode_or_alias = ?", (org_id, code))
+                c.execute(
+                    "INSERT INTO item_alias (org_id, barcode_or_alias, item_name, category, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (org_id, code, nm, cat, now),
+                )
+                remembered_codes += 1
+
+        _audit(c, org_id, actor, "commit_shop_codes", "sj_inventory_lots", donor, f"Saved {saved_count} items ({remembered_codes} codes remembered)")
+
+    return {
+        "saved_items": saved_count,
+        "remembered_codes": remembered_codes,
+        "donor_name": donor,
+    }

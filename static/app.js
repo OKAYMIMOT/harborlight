@@ -897,11 +897,12 @@ closeModal();toast("Household updated!");apiCache.clear();render();
 }
 
 if(view==="distribution"){
-const [r,inv,batchesRes,holidaysRes]=await Promise.all([
+const [r,inv,batchesRes,holidaysRes,rotRes]=await Promise.all([
 api("/requests"),
 api("/inventory"),
 api("/st-josephs/package-batches").catch(()=>({batches:[],reconcile:{built:0,given:0,on_hand:0}})),
-api("/st-josephs/holidays").catch(()=>({events:[]}))
+api("/st-josephs/holidays").catch(()=>({events:[]})),
+api("/st-josephs/rotating-bag-plans").catch(()=>({active_week:1,plans:[]}))
 ]);
 const today=todayIso();
 const todayDist=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
@@ -919,24 +920,56 @@ const quickForm='<form id="dist-record-form" class="fields">'+
 '<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save &amp; Give Bags</button></div></form>';
 
 const holCards=holEvents.map(ev=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ev.name)+'</div><div class="simple-row-meta">'+esc(ev.event_date)+' · '+esc(ev.package_type)+' · <strong>'+ev.prepared_packages+'</strong> of '+ev.planned_packages+' packed ('+ev.distributed_packages+' given)</div></div><div class="simple-row-actions">'+pill(ev.status)+'</div></div>').join("")||'<div class="ui-state state-empty">No holiday drives yet. Tap <strong>Create Holiday Drive</strong> to plan Easter, Thanksgiving, or Christmas.</div>';
+const rotPlans=rotRes?.plans||[];
+const rotCards=rotPlans.map(pl=>{
+const itemsText=(pl.items||[]).length?(pl.items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"No items planned yet — tap Edit Week to set this week's bag.";
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+itemsText+(pl.notes?' · '+esc(pl.notes):'')+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
+}).join("");
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
 
-content.innerHTML=subpageBackBar("Hand out food bags, pack general bags, or track holiday packages.")+
+content.innerHTML=subpageBackBar("Hand out food bags, plan the 1–4 week rotating bag menu, or track holiday packages.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div><div class="simple-row-actions"><button type="button" id="dist-bags-btn">Prepare General Bags</button></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Pickups Today</div><div class="simple-kpi-num">'+todayDist.length+'</div></div>'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Bags Ready Now</div><div class="simple-kpi-num">'+rec.on_hand+'</div></div>'+
-'<div class="simple-kpi"><div class="simple-kpi-label">Holiday Drives</div><div class="simple-kpi-num">'+holEvents.length+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Active Bag Week</div><div class="simple-kpi-num">Week '+(rotRes?.active_week||1)+'</div></div>'+
 '</div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab is-active" data-dtab="give">1. Hand Out Food</button>'+
-'<button type="button" class="simple-tab" data-dtab="holidays">2. Holiday Drives ('+holEvents.length+')</button>'+
-'<button type="button" class="simple-tab" data-dtab="recent">3. Recent Pickups</button>'+
+'<button type="button" class="simple-tab" data-dtab="rotating">2. 4-Week Bag Plan</button>'+
+'<button type="button" class="simple-tab" data-dtab="holidays">3. Holiday Drives ('+holEvents.length+')</button>'+
+'<button type="button" class="simple-tab" data-dtab="recent">4. Recent Pickups</button>'+
 '</div>'+
 '<div data-dpanel="give">'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'</div>'+
+'<div data-dpanel="rotating" hidden>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Plan what goes into each household bag across Weeks 1–4 so returning families get variety.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>'+
 '<div data-dpanel="holidays" hidden>'+panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<div class="simple-card-list">'+holCards+'</div>','<button type="button" id="dist-holiday-btn">+ Create Holiday Drive</button>')+'</div>'+
 '<div data-dpanel="recent" hidden>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
 bindLargeTextToggles(content);
+content.querySelectorAll("[data-edit-rot-week]").forEach(btn=>btn.onclick=()=>{
+const wk=Number(btn.dataset.editRotWeek);
+const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" Household Bag",items:[],notes:""};
+const lines=(plan.items||[]).map(it=>it.item_name+", "+it.quantity+", "+it.unit).join("\n");
+openModal("Edit Week "+wk+" Household Bag Plan",
+'<form id="rot-week-form" class="fields">'+
+'<label class="wide">Week Title<input name="title" type="text" value="'+esc(plan.title)+'" required></label>'+
+'<label class="wide">Items per bag (one per line: Item Name, Qty, Unit)<textarea name="items_text" rows="5" placeholder="Canned Soup, 2, cans\nPasta, 1, box\nPeanut Butter, 1, jar">'+esc(lines)+'</textarea></label>'+
+'<label class="wide">Notes (optional)<input name="notes" type="text" value="'+esc(plan.notes||"")+'"></label>'+
+'<div class="wide actions"><button type="submit">Save Week '+wk+'</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
+'</form>',()=>{
+$("#rot-week-form").onsubmit=async ev=>{
+ev.preventDefault();
+const d=Object.fromEntries(new FormData(ev.target));
+const items=String(d.items_text||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
+const pts=l.split(",").map(s=>s.trim());
+return {item_name:pts[0],quantity:Math.max(1,Number(pts[1]||1)),unit:pts[2]||"units"};
+});
+try{
+await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:d.title.trim(),items,notes:d.notes||""})});
+closeModal();toast("Saved Week "+wk+" bag plan!");apiCache.clear();render();
+}catch(err){toast(err.message)}
+};
+});
+});
 content.querySelectorAll("[data-dtab]").forEach(t=>t.onclick=()=>{
 content.querySelectorAll("[data-dtab]").forEach(b=>b.classList.toggle("is-active",b===t));
 content.querySelectorAll("[data-dpanel]").forEach(p=>p.hidden=p.dataset.dpanel!==t.dataset.dtab);
@@ -1030,7 +1063,7 @@ content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires
 '<div data-ipanel="shelves">'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Scan with Camera, Prepare Bags &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
+'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Paste Shop Codes, Scan with Camera, Prepare Bags &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-paste-codes-btn">Paste Shop Codes (Stater Bros.)</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
 '</div>'+
 '<div data-ipanel="expiring" hidden>'+
 panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
@@ -1054,6 +1087,7 @@ lowToggleBtn.textContent=next?"Showing Low Stock Only ("+lowCount+") — Show Al
 content.querySelectorAll("[data-inv-low]").forEach(el=>{el.style.display=!next||el.dataset.invLow==="1"?"":"none"});
 };
 $("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}))}};
+if($("#inv-paste-codes-btn"))$("#inv-paste-codes-btn").onclick=()=>window.HarborlightSmart?.openSmartPasteCodesFlow?.("Stater Bros.");
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");

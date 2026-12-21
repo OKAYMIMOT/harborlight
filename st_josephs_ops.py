@@ -389,6 +389,18 @@ def ensure_st_josephs_tables() -> None:
                 updated_at TEXT NOT NULL,
                 UNIQUE(org_id, item_key)
             );
+
+            CREATE TABLE IF NOT EXISTS sj_rotating_bag_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                week_number INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                items_json TEXT NOT NULL DEFAULT '[]',
+                notes TEXT DEFAULT '',
+                updated_by TEXT DEFAULT 'system',
+                updated_at TEXT NOT NULL,
+                UNIQUE(org_id, week_number)
+            );
             """
     if getattr(m, "DATABASE_URL", ""):
         ddl = ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
@@ -2291,4 +2303,103 @@ def get_director_home(request: Request):
             "todays_visits": int(todays_visits),
             "receipts_to_confirm": int(receipts_to_confirm),
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rotating 1-4 Week Household Bag Plans
+# ---------------------------------------------------------------------------
+
+class RotatingBagPlanIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    items: List[Dict[str, Any]] = Field(default_factory=list)
+    notes: str = Field(default="", max_length=500)
+
+
+@router.get("/rotating-bag-plans")
+def get_rotating_bag_plans(request: Request):
+    """Return the 1-4 week rotating household bag menu and current active week."""
+    _require_permission(request, "inventory:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    iso_week = date.today().isocalendar()[1]
+    active_week = ((iso_week - 1) % 4) + 1
+    m = _m()
+    rows_by_week: Dict[int, Dict[str, Any]] = {}
+    with m.connect() as c:
+        for r in c.execute(
+            "SELECT week_number, title, items_json, notes, updated_by, updated_at FROM sj_rotating_bag_plans WHERE org_id = ? ORDER BY week_number ASC",
+            (org_id,),
+        ).fetchall():
+            d = dict(r)
+            try:
+                items = json.loads(d.get("items_json") or "[]")
+            except Exception:
+                items = []
+            rows_by_week[int(d["week_number"])] = {
+                "week_number": int(d["week_number"]),
+                "title": d["title"],
+                "items": items,
+                "notes": d.get("notes") or "",
+                "updated_by": d.get("updated_by") or "",
+                "updated_at": d.get("updated_at") or "",
+                "is_active_week": int(d["week_number"]) == active_week,
+            }
+
+    plans = []
+    for wk in range(1, 5):
+        if wk in rows_by_week:
+            plans.append(rows_by_week[wk])
+        else:
+            plans.append({
+                "week_number": wk,
+                "title": f"Week {wk} Household Bag",
+                "items": [],
+                "notes": "",
+                "updated_by": "",
+                "updated_at": "",
+                "is_active_week": wk == active_week,
+            })
+    return {"active_week": active_week, "plans": plans}
+
+
+@router.put("/rotating-bag-plans/{week_number}")
+def save_rotating_bag_plan(week_number: int, payload: RotatingBagPlanIn, request: Request):
+    """Create or update a Week 1-4 rotating household bag plan."""
+    _require_permission(request, "packages:write")
+    if week_number < 1 or week_number > 4:
+        raise HTTPException(400, "week_number must be between 1 and 4.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    title = payload.title.strip() or f"Week {week_number} Household Bag"
+    clean_items = []
+    for it in payload.items:
+        nm = str(it.get("item_name") or it.get("name") or "").strip()
+        if not nm:
+            continue
+        clean_items.append({
+            "item_name": nm,
+            "quantity": max(1, int(it.get("quantity") or 1)),
+            "unit": str(it.get("unit") or "units").strip() or "units",
+        })
+    m = _m()
+    with m.connect() as c:
+        c.execute("DELETE FROM sj_rotating_bag_plans WHERE org_id = ? AND week_number = ?", (org_id, week_number))
+        c.execute(
+            """
+            INSERT INTO sj_rotating_bag_plans (org_id, week_number, title, items_json, notes, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (org_id, week_number, title, json.dumps(clean_items), payload.notes.strip(), actor, now),
+        )
+        _audit(c, org_id, actor, "update_rotating_bag_plan", "sj_rotating_bag_plans", str(week_number), f"{len(clean_items)} items")
+    return {
+        "week_number": week_number,
+        "title": title,
+        "items": clean_items,
+        "notes": payload.notes.strip(),
+        "updated_by": actor,
+        "updated_at": now,
     }

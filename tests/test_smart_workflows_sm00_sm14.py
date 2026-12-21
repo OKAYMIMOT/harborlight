@@ -298,3 +298,65 @@ def test_no_pilot_buttons_and_simple_edits_for_households_volunteers_users():
     )
     assert upd_usr.status_code == 200
     assert upd_usr.json()["role"] == "admin"
+
+
+def test_rotating_4_week_bag_plans_and_stater_bros_code_paste():
+    c = _client()
+    # 1. Rotating 1-4 week household bag plan
+    upd = c.put(
+        "/api/st-josephs/rotating-bag-plans/2",
+        json={
+            "title": "Week 2 — Pasta & Soup Bag",
+            "items": [
+                {"item_name": "Canned Soup", "quantity": 2, "unit": "cans"},
+                {"item_name": "Pasta", "quantity": 1, "unit": "box"},
+            ],
+            "notes": "Add fresh bread when available",
+        },
+        headers={"X-StJosephs-Role": "director"},
+    )
+    assert upd.status_code == 200
+    assert len(upd.json()["items"]) == 2
+
+    plans = c.get("/api/st-josephs/rotating-bag-plans", headers={"X-StJosephs-Role": "inventory_staff"})
+    assert plans.status_code == 200
+    body = plans.json()
+    assert 1 <= body["active_week"] <= 4
+    assert len(body["plans"]) == 4
+    wk2 = next(p for p in body["plans"] if p["week_number"] == 2)
+    assert wk2["title"] == "Week 2 — Pasta & Soup Bag"
+
+    # 2. Copy & paste shop serial/barcode codes (e.g., Stater Bros.)
+    p1 = c.post(
+        "/api/assist/donations/parse-codes",
+        json={"donor_name": "Stater Bros.", "raw_codes": "0016000275287, Cheerios Cereal, 6\n0041196910155 x 4"},
+        headers={"X-StJosephs-Role": "inventory_staff"},
+    )
+    assert p1.status_code == 200
+    assert p1.json()["total_lines"] == 2
+
+    cm = c.post(
+        "/api/assist/donations/commit-codes",
+        json={
+            "donor_name": "Stater Bros.",
+            "items": [
+                {"code": "0016000275287", "item_name": "Cheerios Cereal", "category": "Dry Goods", "quantity": 6, "unit": "boxes"},
+                {"code": "0041196910155", "item_name": "Tomato Soup", "category": "Canned Goods", "quantity": 4, "unit": "cans"},
+            ],
+        },
+        headers={"X-StJosephs-Role": "inventory_staff"},
+    )
+    assert cm.status_code == 200
+    assert cm.json()["saved_items"] == 2
+    assert cm.json()["remembered_codes"] == 2
+
+    # Second paste of the same serial code is automatically matched!
+    p2 = c.post(
+        "/api/assist/donations/parse-codes",
+        json={"donor_name": "Stater Bros.", "raw_codes": "0016000275287 x 8"},
+        headers={"X-StJosephs-Role": "inventory_staff"},
+    )
+    assert p2.status_code == 200
+    assert p2.json()["matched_count"] == 1
+    assert p2.json()["items"][0]["item_name"] == "Cheerios Cereal"
+    assert p2.json()["items"][0]["quantity"] == 8
