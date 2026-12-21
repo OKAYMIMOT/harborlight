@@ -2686,3 +2686,64 @@ button:active,
     animation: none !important;
   }
 }
+
+.receipt-upload-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.receipt-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(21, 60, 50, 0.35);
+  background: rgba(244, 247, 246, 0.9);
+  color: var(--pine);
+  font-weight: 700;
+  font-size: 14.5px;
+  cursor: pointer;
+}
+
+.receipt-upload-btn:hover {
+  background: rgba(21, 60, 50, 0.08);
+  border-color: var(--pine);
+}
+
+.receipt-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.receipt-preview-card img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.receipt-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.receipt-preview-meta strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

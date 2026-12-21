@@ -1420,17 +1420,18 @@ const expenses=expRes?.expenses||[];
 const pendingReceipts=expenses.filter(ex=>ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed")).length;
 const expCards=expenses.map((ex,idx)=>{
 const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&!ex.receipt_image_data&&ex.review_status!=="confirmed");
-const recBadge=pending?pill("Receipt to confirm"):pill("Confirmed");
-const photoBtn=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'"><button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View Photo</button>':'';
-const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm Receipt</button>':(ex.receipt_image_data?'':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>');
+const recBadge=pending?pill("Receipt to confirm"):pill("Saved");
+const dlName=("receipt-"+String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date")+".jpg");
+const photoBtn=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'"><button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View</button><a class="btn secondary" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download</a>':'';
+const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm</button>':(ex.receipt_image_data?'':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>');
 return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No expenses recorded yet. Tap <strong>+ Record Expense / Receipt</strong> to add a receipt.</div>';
+}).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
 content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div><div class="simple-row-actions"><button type="button" id="rep-money-add">+ Record Expense / Receipt</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab is-active" data-rtab="report">1. Pantry Report</button>'+
-'<button type="button" class="simple-tab" data-rtab="money">2. Money &amp; Receipts ('+(pendingReceipts?pendingReceipts+' to confirm':expenses.length)+')</button>'+
+'<button type="button" class="simple-tab" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
 '</div>'+
 '<div data-rpanel="report">'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
@@ -1442,7 +1443,8 @@ content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or lo
 '</details>'+
 '</div>'+
 '<div data-rpanel="money" hidden>'+
-'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">$'+Number(expSum?.total_spending||0).toFixed(2)+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Receipts to Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
+'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">$'+Number(expSum?.total_spending||0).toFixed(2)+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">To Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
+'<section class="panel" style="padding:16px 20px;margin-bottom:16px"><div class="actions" style="margin-top:0"><button type="button" id="printReceiptsReportBtn">Print / Save PDF Receipts Report</button><a class="btn secondary" href="/api/st-josephs/expenses/export.csv">Download Expenses CSV</a></div></section>'+
 '<div class="simple-card-list">'+expCards+'</div>'+
 '</div>';
 bindLargeTextToggles(content);
@@ -1451,10 +1453,19 @@ content.querySelectorAll("[data-rtab]").forEach(b=>b.classList.toggle("is-active
 content.querySelectorAll("[data-rpanel]").forEach(pn=>pn.hidden=pn.dataset.rpanel!==t.dataset.rtab);
 });
 if($("#rep-money-add"))$("#rep-money-add").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
+if($("#printReceiptsReportBtn"))$("#printReceiptsReportBtn").onclick=()=>{
+const w=window.open("","_blank","width=900,height=760");
+if(!w){toast("Allow pop-ups to print or save the PDF receipts report.");return}
+const rowsHtml=expenses.map(ex=>'<tr><td>'+esc(ex.purchase_date)+'</td><td>'+esc(ex.vendor)+'</td><td>'+esc(ex.category)+'</td><td>$'+Number(ex.amount||0).toFixed(2)+'</td><td>'+esc(ex.purpose||"")+'</td><td>'+(ex.receipt_image_data?'Attached':'—')+'</td></tr>').join("")||'<tr><td colspan="6">No expenses recorded.</td></tr>';
+const photosHtml=expenses.filter(ex=>ex.receipt_image_data).map(ex=>'<div style="page-break-inside:avoid;margin:18px 0;padding:12px;border:1px solid #ddd;border-radius:10px"><strong>'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+' ('+esc(ex.purchase_date)+')</strong><br><img src="'+ex.receipt_image_data+'" style="max-width:100%;max-height:420px;margin-top:8px;border-radius:8px"></div>').join("");
+w.document.write('<!doctype html><html><head><title>Harborlight Receipts &amp; Expenses Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:820px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>Saint Joseph\'s Food Pantry — Receipts &amp; Expenses Library</h1><p class="meta">Total Spent: $'+Number(expSum?.total_spending||0).toFixed(2)+' · '+expenses.length+' saved record(s) · Generated: '+new Date().toLocaleString()+'</p><table><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Amount</th><th>Notes</th><th>Receipt</th></tr>'+rowsHtml+'</table>'+(photosHtml?'<h2>Saved Receipt Photos</h2>'+photosHtml:'')+'</body></html>');
+w.document.close();w.focus();w.print();
+};
 content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>{
 const ex=expenses[Number(el.dataset.viewReceiptIdx)];
 if(!ex||!ex.receipt_image_data)return;
-openModal("Receipt Photo — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:70vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
+const dlName=("receipt-"+String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date")+".jpg");
+openModal("Receipt — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:66vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><a class="btn" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download Receipt Photo</a><button type="button" class="secondary" data-close-modal>Close</button></div>');
 });
 content.querySelectorAll("[data-confirm-receipt]").forEach(b=>b.onclick=async()=>{
 try{await api("/st-josephs/expenses/"+b.dataset.confirmReceipt+"/confirm-receipt",{method:"PATCH",body:"{}"});toast("Receipt confirmed");render()}catch(err){toast(err.message)}

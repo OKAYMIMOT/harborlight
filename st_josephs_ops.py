@@ -1617,7 +1617,7 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
                 """
                 INSERT INTO sj_expenses
                 (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, receipt_image_data, inventory_lot_id, review_status, recorded_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 (
                     org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
@@ -1626,7 +1626,9 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
                     payload.inventory_lot_id, final_status, actor, now_s,
                 ),
             )
-            expense_id = getattr(cur, "lastrowid", None)
+            row_id = cur.fetchone()
+            expense_id = row_id["id"] if row_id else getattr(cur, "lastrowid", None)
+            _audit(c, org_id, actor, "expense_created", "sj_expenses", str(expense_id or ""), f"{payload.vendor.strip()} ${payload.amount:.2f}")
     except Exception:
         expense_id = len(_SJ_MEM["expenses"]) + 1
         final_ref = payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ("PHOTO_RECEIPT" if payload.receipt_image_data else ""))
@@ -1679,10 +1681,51 @@ def list_expenses(request: Request):
     rows: list[dict[str, Any]] = []
     try:
         with m.connect() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC LIMIT 100", (org_id,)).fetchall()]
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC LIMIT 500", (org_id,)).fetchall()]
     except Exception:
         rows = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
     return {"expenses": rows}
+
+
+@router.get("/expenses/export.csv")
+def export_expenses_csv(request: Request):
+    import csv
+    import io
+    from fastapi.responses import Response
+
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    try:
+        with m.connect() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC", (org_id,)).fetchall()]
+    except Exception:
+        rows = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "Date", "Vendor", "Amount ($)", "Category", "Notes / Purpose", "Receipt Status", "Receipt Attached", "Recorded By", "Recorded At"])
+    for r in rows:
+        has_photo = "Yes" if r.get("receipt_image_data") else "No"
+        writer.writerow([
+            r.get("id", ""),
+            r.get("purchase_date", ""),
+            r.get("vendor", ""),
+            f"{float(r.get('amount') or 0):.2f}",
+            r.get("category", ""),
+            r.get("purpose", ""),
+            r.get("review_status", ""),
+            has_photo,
+            r.get("recorded_by", ""),
+            r.get("created_at", ""),
+        ])
+    filename = f"harborlight-expenses-receipts-{date.today().isoformat()}.csv"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.patch("/expenses/{expense_id}/confirm-receipt")

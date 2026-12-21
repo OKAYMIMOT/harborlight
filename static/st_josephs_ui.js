@@ -353,46 +353,78 @@
   function openExpenseForm() {
     let receiptDataUrl = "";
     openModal(
-      "Record Expense & Receipt Photo",
-      `<form id="sj-exp-form" style="display:grid;gap:12px">
+      "Record Expense & Receipt",
+      `<form id="sj-exp-form" style="display:grid;gap:14px">
         <label>Store / Vendor <input name="vendor" required placeholder="e.g., Stater Bros Big Bear"></label>
         <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
         <label>Category <select name="category"><option value="Food Purchase">Food Purchase</option><option value="Supplies">Supplies &amp; Bags</option><option value="Utilities">Utilities</option><option value="Other">Other</option></select></label>
         <label>What was bought? (optional) <input name="purpose" placeholder="e.g., Weekly produce and milk"></label>
-        <label>Take or Choose Receipt Photo
-          <input id="sj-exp-photo" type="file" accept="image/*" capture="environment">
-        </label>
-        <div id="sj-exp-preview-wrap" style="display:none;align-items:center;gap:12px">
-          <img id="sj-exp-preview" alt="Receipt preview" style="width:90px;height:90px;object-fit:cover;border-radius:10px;border:1.5px solid #cbd5e1">
-          <span class="muted" style="font-size:14px">Receipt photo attached — will be saved in Reports &amp; Money!</span>
+        <div>
+          <span style="display:block;font-weight:700;font-size:14.5px;margin-bottom:8px;color:var(--ink)">Receipt Photo</span>
+          <div class="receipt-upload-row">
+            <button type="button" class="receipt-upload-btn" id="sj-btn-take-photo">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Take Photo</span>
+            </button>
+            <button type="button" class="receipt-upload-btn" id="sj-btn-upload-photo">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Upload Photo</span>
+            </button>
+          </div>
+          <input id="sj-exp-camera" type="file" accept="image/*" capture="environment" hidden>
+          <input id="sj-exp-upload" type="file" accept="image/*" hidden>
+        </div>
+        <div id="sj-exp-preview-wrap" class="receipt-preview-card" style="display:none">
+          <img id="sj-exp-preview" alt="Receipt preview">
+          <div class="receipt-preview-meta">
+            <strong id="sj-exp-filename">Receipt attached</strong>
+            <span class="muted">Saved safely in your Receipts &amp; Reports library.</span>
+          </div>
+          <button type="button" class="secondary" id="sj-exp-clear-photo" style="min-height:38px;padding:6px 12px;font-size:13.5px">Remove</button>
         </div>
         <label>If no receipt, why? (optional) <input name="no_receipt_reason" placeholder="Leave blank if photo attached"></label>
         <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Expense</button><button type="button" class="secondary" id="sj-cancel-exp" style="min-height:50px">Cancel</button></div>
       </form>`
     );
     document.getElementById("sj-cancel-exp")?.addEventListener("click", closeModal);
-    document.getElementById("sj-exp-photo")?.addEventListener("change", (ev) => {
+    const camInput = document.getElementById("sj-exp-camera");
+    const upInput = document.getElementById("sj-exp-upload");
+    document.getElementById("sj-btn-take-photo")?.addEventListener("click", () => camInput?.click());
+    document.getElementById("sj-btn-upload-photo")?.addEventListener("click", () => upInput?.click());
+
+    function handleReceiptFile(ev) {
       const file = ev.target.files && ev.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-          const maxW = 900;
+          const maxW = 1200;
           const scale = img.width > maxW ? maxW / img.width : 1;
           const canvas = document.createElement("canvas");
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          receiptDataUrl = canvas.toDataURL("image/jpeg", 0.78);
+          receiptDataUrl = canvas.toDataURL("image/jpeg", 0.82);
           const prev = document.getElementById("sj-exp-preview");
           const wrap = document.getElementById("sj-exp-preview-wrap");
+          const fname = document.getElementById("sj-exp-filename");
           if (prev) prev.src = receiptDataUrl;
+          if (fname) fname.textContent = file.name || "Receipt photo attached";
           if (wrap) wrap.style.display = "flex";
         };
         img.src = String(reader.result || "");
       };
       reader.readAsDataURL(file);
+    }
+    camInput?.addEventListener("change", handleReceiptFile);
+    upInput?.addEventListener("change", handleReceiptFile);
+    document.getElementById("sj-exp-clear-photo")?.addEventListener("click", () => {
+      receiptDataUrl = "";
+      if (camInput) camInput.value = "";
+      if (upInput) upInput.value = "";
+      const wrap = document.getElementById("sj-exp-preview-wrap");
+      if (wrap) wrap.style.display = "none";
     });
     document.getElementById("sj-exp-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -409,7 +441,7 @@
             no_receipt_reason: fd.get("no_receipt_reason") || "",
           }),
         });
-        showToast(`Saved $${res.amount} expense` + (receiptDataUrl ? " with receipt photo!" : "!"));
+        showToast(`Saved $${Number(res.amount || 0).toFixed(2)} expense` + (receiptDataUrl ? " to Receipts Library!" : "!"));
         closeModal();
         if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
