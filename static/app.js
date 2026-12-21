@@ -12,7 +12,7 @@ function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===i
 function isLargeTextEnabled(){return false}
 function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
 function bindLargeTextToggles(){applyLargeTextMode()}
-function subpageBackBar(){return '<div class="subpage-back-row"><a class="back-home-pill" href="#home">&larr; Back to Home</a></div>'}
+function subpageBackBar(){document.body.classList.remove("is-home-view");return '<div class="subpage-back-row"><a class="back-home-pill" href="#home">&larr; Back to Home</a></div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false;
 window.__hlGetCsrfToken=()=>csrfToken;
@@ -54,7 +54,7 @@ function loadSafeDraft(key){try{const raw=sessionStorage.getItem("hl_draft_"+key
 function clearSafeDraft(key){try{sessionStorage.removeItem("hl_draft_"+key)}catch(_){}}
 function updateConnectionBadge(state,label){const top=$("#connection-status"),side=$("#sidebar-connection-status");if(top){top.innerHTML="<i></i>"+esc(label);top.dataset.state=state}if(side){side.innerHTML='<span class="workspace-dot"></span>'+esc(label);side.dataset.state=state}}
 async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&navigator.onLine===false){updateConnectionBadge("offline","Offline — drafts preserved");return false}try{const r=await fetch("/api/resilience/status",{cache:"no-store",credentials:"same-origin"});if(!r.ok){updateConnectionBadge("degraded","Service degraded");return false}const d=await r.json();updateConnectionBadge(d.status||"online",d.status==="online"?"Workspace online":d.status==="degraded"?"Service degraded":"Service offline");return d.status==="online"}catch(_){updateConnectionBadge("offline","Connection lost — retrying");return false}}
-if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;apiCache.clear();render()};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
+if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;for(const [k,v] of apiCache.entries()){if(Date.now()-v.ts>15000&&!v.revalidating){v.revalidating=true;api(k,{noCache:true}).catch(()=>{}).finally(()=>{v.revalidating=false})}}};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
 async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{apiCache.clear()}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
 function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
@@ -631,12 +631,12 @@ if(assistantBtn)assistantBtn.onclick=()=>openAssistantModal("ask");
 async function render(){try{
 view=normalizeView(view);
 if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
-document.body.classList.toggle("is-home-view",view==="home");
 const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
 bindLargeTextToggles(document);
 const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
+const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="home");
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
@@ -646,6 +646,7 @@ api("/reports/summary?period=today").catch(()=>null),
 api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
+applyViewShell();
 setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries","/st-josephs/expenses","/st-josephs/contacts","/reports/summary?period=month","/admin/operations/status","/admin/users","/assist/intake/suggest","/assist/donations/suggest"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},200);
 const today=todayIso();
 const m=summary?.metrics||{};
