@@ -43,3 +43,15 @@
   - Added **1. Appearance** panel inside `#settings` (Rotate hourly, Keep one background with 5 previews, Plain background).
 - Installed the Saint Joseph's Food Pantry mountain-cross logo (`static/saint-josephs-logo.png`) in the top-left header.
 - Verified with `tests/test_scenic_backgrounds.py`, `tests/test_st_josephs_final_pr_and_ui.py`, `tests/test_smart_workflows_sm00_sm14.py`, and `qa/test_scenic_backgrounds_e2e.py`.
+
+
+## 2026-12-20 — OKF Summary: Smart Workflows, Clean Slate, Frosted Scenic UI & St. Joseph's Pantry Operations
+- **Smart Workflows (`smart_workflows.py`, `static/smart_workflows_ui.js`):** Implemented `SM-00` through `SM-13` (with `SM-14` disabled by default) — Assist Engine, 2-step `FlowRunner` (New Visit, Add New Neighbor, Receive Donation, Add Food Item, Add Volunteer, Paste Shop Codes), 10-second Undo bar, tap/time telemetry, role-checked suggestions, and California ZIP-to-city/county lookup.
+- **Playwright Stress & Monkey Testing (`qa/playwright_monkey_stress.py`, `qa/test_scenic_backgrounds_e2e.py`):** Audited all 8 views and 46+ controls in Chromium; fixed 13 CSP-blocked inline modal `onclick` handlers (`data-close-modal`), added `/api/st-josephs/roles` alias with `ROLE_ALIASES`, fixed `#pantry-add-task-btn` empty-input feedback, and updated CSP for Google Fonts.
+- **Clean-Slate Production Workspace:** Removed all Load/Delete Pilot Data buttons, Practice Mode, Pilot UI bar, Larger Text button, Help me/Read it to me buttons, and auto-seeding; added one-time clean-slate wipe (`clean_slate_wipe_20261220_v2`) preserving user accounts; added simple 1-click Edit modals & `PATCH` endpoints for Households, Volunteers, and Team User Accounts.
+- **Visual & Layout Polish:** Installed the Saint Joseph's Food Pantry logo in the top-left transparent header alongside live date & time; tuned frosted-glass panels (`0.52` alpha) over the 5 hourly Big Bear WebP backgrounds; centered the workspace cleanly at `860px`; simplified Inventory to 2 primary actions + 3 guided tabs; streamlined Settings to Team Accounts & MFA.
+- **St. Joseph's Pantry Operations Additions:**
+  - **1–4 Week Rotating Household Bag Plans** (`GET`/`PUT /api/st-josephs/rotating-bag-plans/{1..4}`): Week 1 sets base staples inherited across Weeks 2–4, while each week carries its own rotating variety items.
+  - **Copy & Paste Shop Serial/Barcode Codes** (`POST /api/assist/donations/parse-codes` & `/commit-codes`): 2-step flow with **Stater Bros.** and **Vons** quick chips; remembers codes automatically in `item_alias`.
+  - **Once-a-Month Staple Restock Order** (`GET`/`POST /api/assist/inventory/monthly-order`): Generates and logs the monthly order for always-in-stock staples.
+- **Live Production Deployment:** All commits (`3f0c90a` through `be8ad1f`) verified via pytest + Playwright and deployed live via GitHub Actions `CD - Build & Push to ECR`.
