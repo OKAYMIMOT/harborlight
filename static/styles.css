@@ -2784,13 +2784,13 @@ button:active,
   }
 
   #content {
-    padding: 62px 12px 28px !important;
+    padding: 16px 12px 28px !important;
   }
 
   #content.is-home-view {
     min-height: 100dvh;
     justify-content: flex-start;
-    padding-top: 64px !important;
+    padding-top: 16px !important;
   }
 
   .bento-home {
@@ -2808,6 +2808,10 @@ button:active,
     grid-column: span 2 !important;
   }
 
+  .bento-attention {
+    order: 10;
+  }
+
   .bento-tile {
     min-height: 118px;
     padding: 16px 14px;
@@ -2821,6 +2825,7 @@ button:active,
   .bento-tile--settings {
     grid-column: span 2 !important;
     min-height: 92px;
+    order: 9;
   }
 
   .bento-tile-title {
