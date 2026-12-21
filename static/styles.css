@@ -521,9 +521,9 @@ main#content {
    ========================================================================== */
 main#content {
   width: 100%;
-  max-width: 1040px;
+  max-width: 860px;
   margin: 0 auto;
-  padding: 18px 20px 44px;
+  padding: 14px 18px 36px;
   flex: 1;
 }
 
@@ -2288,6 +2288,7 @@ body.has-scenic-bg .bento-home {
   -webkit-backdrop-filter: blur(12px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 14px 36px rgba(17, 34, 29, 0.16);
+  padding: 20px 22px 22px;
 }
 
 body.has-scenic-bg .bento-greeting h2,

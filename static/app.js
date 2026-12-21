@@ -4,7 +4,8 @@ const VALID_VIEWS=new Set(["home","households","distribution","inventory","volun
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
 function todayIso(){return new Date().toISOString().slice(0,10)}
 function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
-function shortReadableDate(){return new Date().toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}
+function shortReadableDate(){const d=new Date();return d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})+" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}
+if(typeof window!=="undefined")setInterval(()=>{const el=document.getElementById("topbar-date");if(el)el.textContent=shortReadableDate()},30000);
 function timeOfDayGreeting(){const h=new Date().getHours();return h<12?"Good morning":h<17?"Good afternoon":"Good evening"}
 function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===iso}
 function isLargeTextEnabled(){return false}
@@ -680,7 +681,6 @@ bentoAttentionRows.push('<li class="bento-attention-row"><span>All caught up —
 
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="Saint Joseph\'s Food Pantry Home">'+
-'<div class="bento-greeting"><h2>'+esc(timeOfDayGreeting())+'</h2><p>What would you like to do today?</p></div>'+
 '<div class="bento-grid">'+
 '<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
