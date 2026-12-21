@@ -304,17 +304,8 @@
 
   let _lastRenderedKey = "";
   function enhanceActiveView() {
-    const main = document.getElementById("content");
-    if (!main || main.querySelector(".loading")) return;
-    const v = currentView();
-    const key = v + ":" + main.children.length;
-    if (key === _lastRenderedKey && main.querySelector(".pantry-workflow-panel")) return;
-    _lastRenderedKey = key;
-    if (v === "home") return;
-    else if (v === "distribution") renderGuidedCheckin();
-    else if (v === "inventory") renderFoodSafetyAndRestock();
-    else if (v === "volunteers") renderVolunteerTasks();
-    else if (v === "reports") renderReportsSummaryAndCloseout();
+    // Legacy injected panels removed — all views are rendered natively by app.js & smart_workflows_ui.js
+    return;
   }
 
   function boot() {
