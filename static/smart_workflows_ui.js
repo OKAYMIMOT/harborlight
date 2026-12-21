@@ -262,8 +262,16 @@
   async function openSmartIntakeFlow() {
     let data = { expected_today: [], recent_visitors: [], matches: [], duplicate_warnings: [] };
     try {
-      data = await assistFetch("/intake/suggest");
+      const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
+      if (cache["/api/assist/intake/suggest"]?.data) data = cache["/api/assist/intake/suggest"].data;
     } catch (_) {}
+    // Refresh in background after opening modal instantaneously
+    assistFetch("/intake/suggest").then((fresh) => {
+      if (fresh && runner && runner.stepIndex === 0) {
+        runner.state.searchData = fresh;
+        if (typeof runner._refreshIntakeList === "function") runner._refreshIntakeList(fresh);
+      }
+    }).catch(() => {});
 
     const runner = new FlowRunner({
       flowName: "returning_checkin",
@@ -329,6 +337,7 @@
               `;
             }
 
+            flow._refreshIntakeList = renderList;
             renderList(flow.state.searchData);
             let debounce = null;
             inputEl?.addEventListener("input", () => {
@@ -512,8 +521,10 @@
   async function openSmartDonationFlow() {
     let data = { suggested_donors: [], storage_suggestion: { location: "Main Pantry Shelf B2", reason: "" }, shelf_life: {} };
     try {
-      data = await assistFetch("/donations/suggest");
+      const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
+      if (cache["/api/assist/donations/suggest"]?.data) data = cache["/api/assist/donations/suggest"].data;
     } catch (_) {}
+    assistFetch("/donations/suggest").catch(() => {});
 
     const runner = new FlowRunner({
       flowName: "receive_donation",
