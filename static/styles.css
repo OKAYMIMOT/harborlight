@@ -2283,10 +2283,10 @@ body.has-scenic-bg .pantry-logo-img {
 }
 
 body.has-scenic-bg .bento-home {
-  background: rgba(255, 255, 255, 0.32) !important;
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.52) !important;
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 14px 36px rgba(17, 34, 29, 0.16);
 }
 
@@ -2320,10 +2320,10 @@ body.has-scenic-bg .bento-tile--settings { background: rgba(71, 85, 105, 0.90); 
 body.has-scenic-bg .bento-tile--settings:hover { background: rgba(51, 65, 85, 0.96); }
 
 body.has-scenic-bg .bento-attention {
-  background: rgba(255, 255, 255, 0.36) !important;
-  backdrop-filter: blur(10px) saturate(135%);
-  -webkit-backdrop-filter: blur(10px) saturate(135%);
-  border: 1px solid rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.56) !important;
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
 }
 
 body.has-scenic-bg .panel,
@@ -2334,20 +2334,20 @@ body.has-scenic-bg .simple-kpi,
 body.has-scenic-bg .simple-row-card,
 body.has-scenic-bg .card,
 body.has-scenic-bg .app-footer {
-  background: rgba(255, 255, 255, 0.32) !important;
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.52) !important;
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
 }
 
 body.has-scenic-bg button.secondary,
 body.has-scenic-bg .btn.secondary,
 body.has-scenic-bg .simple-tab:not(.is-active),
 body.has-scenic-bg .back-home-btn {
-  background: rgba(255, 255, 255, 0.42) !important;
+  background: rgba(255, 255, 255, 0.62) !important;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border-color: rgba(255, 255, 255, 0.65);
+  border-color: rgba(255, 255, 255, 0.72);
 }
 
 /* Keep form inputs, tables, and modals solid opaque for crisp readability */
@@ -2489,7 +2489,7 @@ body.has-scenic-bg textarea {
 }
 
 body.has-scenic-bg .subpage-shell {
-  background: rgba(255, 255, 255, 0.32) !important;
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  background: rgba(255, 255, 255, 0.52) !important;
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
 }

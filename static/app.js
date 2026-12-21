@@ -1405,40 +1405,16 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this administrator account with an authenticator app.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-const bgApi=window.HarborlightBackgrounds;
-const bgPref=bgApi?bgApi.readPref():{mode:"auto",fixedId:"big-bear-mountain-view"};
-const bgScenes=bgApi?bgApi.SCENES:[];
-const appearanceBody='<p class="muted" style="margin-top:0">Choose how Big Bear scenic backgrounds appear behind the dashboard. Saved for your account on this device.</p>'+
-'<div class="bg-mode-options" role="group" aria-label="Background mode">'+
-'<button type="button" class="secondary bg-mode-btn'+(bgPref.mode==="auto"?' is-selected':'')+'" data-bg-mode="auto" aria-pressed="'+(bgPref.mode==="auto"?'true':'false')+'">Rotate backgrounds (Hourly)</button>'+
-'<button type="button" class="secondary bg-mode-btn'+(bgPref.mode==="fixed"?' is-selected':'')+'" data-bg-mode="fixed" aria-pressed="'+(bgPref.mode==="fixed"?'true':'false')+'">Keep one background</button>'+
-'<button type="button" class="secondary bg-mode-btn'+(bgPref.mode==="plain"?' is-selected':'')+'" data-bg-mode="plain" aria-pressed="'+(bgPref.mode==="plain"?'true':'false')+'">Plain background</button>'+
-'</div>'+
-'<div class="bg-preview-grid" id="bg-preview-grid">'+
-bgScenes.map(sc=>'<button type="button" class="bg-preview-card'+(bgPref.mode==="fixed"&&bgPref.fixedId===sc.id?' is-selected':'')+'" data-bg-fixed="'+esc(sc.id)+'" aria-pressed="'+(bgPref.mode==="fixed"&&bgPref.fixedId===sc.id?'true':'false')+'"><img class="bg-preview-thumb" src="'+esc(sc.assetUrl)+'" alt="'+esc(sc.label)+'" loading="lazy"><span class="bg-preview-label">'+esc(sc.label)+'</span></button>').join("")+
-'</div>';
-
-content.innerHTML=subpageBackBar("Adjust Appearance, Smart Suggestions, or manage team accounts.")+
+content.innerHTML=subpageBackBar("Manage team accounts and account security.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
-panel("1. Appearance",appearanceBody)+
-panel("2. Smart Suggestions & Quality",'<p class="muted" style="margin-top:0">Manage Smart Suggestion rules, shadow mode, and tap quality metrics.</p><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="settings-smart-quality">Smart Suggestions &amp; Quality</button></div>')+
-panel("3. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
-panel("4. Account Security (MFA)",securityBody)+
+panel("1. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel("2. Account Security (MFA)",securityBody)+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
 '<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
 '<h3>Privacy Export &amp; Redaction</h3>'+table(["Reference","Name","Need","Status","Actions"],rows)+
 '</details>';
 bindLargeTextToggles(content);
-if(bgApi){
-const syncAppearanceUi=(p)=>{
-content.querySelectorAll("[data-bg-mode]").forEach(btn=>{const on=btn.dataset.bgMode===p.mode;btn.classList.toggle("is-selected",on);btn.setAttribute("aria-pressed",on?"true":"false")});
-content.querySelectorAll("[data-bg-fixed]").forEach(btn=>{const on=p.mode==="fixed"&&btn.dataset.bgFixed===p.fixedId;btn.classList.toggle("is-selected",on);btn.setAttribute("aria-pressed",on?"true":"false")});
-};
-content.querySelectorAll("[data-bg-mode]").forEach(btn=>btn.onclick=()=>{const p=bgApi.setPreference({mode:btn.dataset.bgMode});syncAppearanceUi(p);toast(p.mode==="auto"?"Hourly background rotation enabled.":p.mode==="plain"?"Plain background selected.":"Fixed background selected.")});
-content.querySelectorAll("[data-bg-fixed]").forEach(btn=>btn.onclick=()=>{const p=bgApi.setPreference({mode:"fixed",fixedId:btn.dataset.bgFixed});syncAppearanceUi(p);toast("Background set to "+(bgScenes.find(s=>s.id===p.fixedId)?.label||"selected scene")+".")});
-}
-if($("#settings-smart-quality"))$("#settings-smart-quality").onclick=()=>window.HarborlightSmart?.openSmartQualityModal?.();
 
 if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
 const refreshUsers=async()=>{
