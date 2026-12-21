@@ -927,7 +927,7 @@ const rotText=(pl.rotating_items||[]).length?(pl.rotating_items||[]).map(it=>it.
 const summaryHtml=(coreText||rotText)
 ?( (coreText?'<div><strong>Same every week'+(pl.inherited_week1_core?' (from Week 1)':'')+':</strong> '+coreText+'</div>':'') + (rotText?'<div><strong>Week '+pl.week_number+' variety:</strong> '+rotText+'</div>':'') )
 :"No items planned yet — tap Edit Week to set Week 1's base staples and this week's rotating items.";
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+summaryHtml+(pl.notes?'<div>'+esc(pl.notes)+'</div>':'')+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+summaryHtml+(pl.notes?'<div>'+esc(pl.notes)+'</div>':'')+'</div></div><div class="simple-row-actions"><button type="button" data-build-rot-week="'+pl.week_number+'">Confirm Completed Bag(s)</button><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
 }).join("");
 const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
 
@@ -949,6 +949,33 @@ content.innerHTML=subpageBackBar("Hand out food bags, plan the 1–4 week rotati
 '<div data-dpanel="holidays" hidden>'+panel("Holiday Drives (Easter · Thanksgiving · Christmas)",'<div class="simple-card-list">'+holCards+'</div>','<button type="button" id="dist-holiday-btn">+ Create Holiday Drive</button>')+'</div>'+
 '<div data-dpanel="recent" hidden>'+panel("Recent Pickups",'<div class="simple-card-list">'+distCards+'</div>')+'</div>';
 bindLargeTextToggles(content);
+content.querySelectorAll("[data-build-rot-week]").forEach(btn=>btn.onclick=()=>{
+const wk=Number(btn.dataset.buildRotWeek);
+const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" General Bag",items:[]};
+const itemsList=(plan.items||[]).length
+?'<ul style="margin:8px 0 14px;padding-left:20px">'+(plan.items||[]).map(it=>'<li><strong>'+it.quantity+' '+esc(it.unit)+'</strong> '+esc(it.item_name)+' per bag</li>').join("")+'</ul>'
+:'<p class="muted">No items listed in this week\'s bag yet. Tap Edit Week first to add items.</p>';
+openModal("Confirm Completed "+plan.title,
+'<p class="muted" style="margin-top:0">Confirming completed bags will automatically subtract these items from your pantry inventory and add to Bags Ready Now.</p>'+
+itemsList+
+'<form id="build-rot-week-form" class="fields">'+
+'<label class="wide">How many General Bags did you complete?<input name="bag_count" type="number" min="1" max="500" value="1" required style="font-size:18px;min-height:50px"></label>'+
+'<div class="wide actions"><button type="submit">Confirm &amp; Subtract from Inventory</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
+'</form>',()=>{
+$("#build-rot-week-form").onsubmit=async ev=>{
+ev.preventDefault();
+const cnt=Math.max(1,Number(new FormData(ev.target).get("bag_count")||1));
+try{
+const res=await api("/st-josephs/rotating-bag-plans/"+wk+"/build-bags",{method:"POST",body:JSON.stringify({bag_count:cnt})});
+const subCount=(res.deductions||[]).filter(d=>d.matched_inventory).length;
+closeModal();
+toast("Confirmed "+cnt+" Week "+wk+" General Bag(s)! Subtracted "+subCount+" item(s) from inventory.");
+apiCache.clear();render();
+}catch(err){toast(err.message)}
+};
+});
+});
+
 content.querySelectorAll("[data-edit-rot-week]").forEach(btn=>btn.onclick=()=>{
 const wk=Number(btn.dataset.editRotWeek);
 const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" Household Bag",core_items:[],rotating_items:[],notes:""};

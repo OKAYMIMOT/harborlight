@@ -2333,6 +2333,18 @@ def _clean_bag_items(raw_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+DEFAULT_WEEKLY_ROTATING_ITEMS: Dict[int, List[Dict[str, Any]]] = {
+    1: [{"item_name": "Spaghetti", "quantity": 1, "unit": "box"}],
+    2: [{"item_name": "Ravioli", "quantity": 1, "unit": "can"}],
+    3: [{"item_name": "Frozen Pizza", "quantity": 1, "unit": "box"}],
+    4: [{"item_name": "Hot Dogs", "quantity": 1, "unit": "pack"}],
+}
+
+
+class BuildWeeklyBagsIn(BaseModel):
+    bag_count: int = Field(default=1, ge=1, le=500)
+
+
 @router.get("/rotating-bag-plans")
 def get_rotating_bag_plans(request: Request):
     """Return the 1-4 week rotating household bag menu where Weeks 2-4 inherit Week 1 core staples + week-specific rotating items."""
@@ -2385,19 +2397,136 @@ def get_rotating_bag_plans(request: Request):
             })
         else:
             effective_core = week1_core if wk > 1 else []
+            default_rot = list(DEFAULT_WEEKLY_ROTATING_ITEMS.get(wk, []))
             plans.append({
                 "week_number": wk,
-                "title": f"Week {wk} Household Bag",
+                "title": f"Week {wk} General Bag",
                 "core_items": effective_core,
-                "rotating_items": [],
+                "rotating_items": default_rot,
                 "inherited_week1_core": bool(wk > 1 and week1_core),
-                "items": list(effective_core),
+                "items": list(effective_core) + default_rot,
                 "notes": "",
                 "updated_by": "",
                 "updated_at": "",
                 "is_active_week": wk == active_week,
             })
     return {"active_week": active_week, "week1_core_items": week1_core, "plans": plans}
+
+
+@router.post("/rotating-bag-plans/{week_number}/build-bags")
+def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, request: Request):
+    """Confirm completed General Bags for Week 1-4 and subtract each item * bag_count from pantry inventory."""
+    _require_permission(request, "packages:write")
+    if week_number < 1 or week_number > 4:
+        raise HTTPException(400, "week_number must be between 1 and 4.")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    today_str = date.today().isoformat()
+
+    # Resolve effective items for this week (base staples + rotating variety)
+    plans_data = get_rotating_bag_plans(request)
+    plan = next((p for p in plans_data["plans"] if p["week_number"] == week_number), None)
+    bag_items = (plan or {}).get("items") or []
+    bag_count = int(payload.bag_count)
+    deductions: List[Dict[str, Any]] = []
+
+    m = _m()
+    with m.connect() as c:
+        for it in bag_items:
+            nm = str(it.get("item_name") or "").strip()
+            per_bag = max(1, int(it.get("quantity") or 1))
+            needed = per_bag * bag_count
+            if not nm:
+                continue
+
+            # 1. Subtract from core `inventory` table (case-insensitive exact or partial match)
+            inv_row = c.execute(
+                "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) = lower(?) LIMIT 1",
+                (org_id, nm),
+            ).fetchone()
+            if not inv_row:
+                inv_row = c.execute(
+                    "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) LIKE lower(?) ORDER BY quantity DESC LIMIT 1",
+                    (org_id, f"%{nm}%"),
+                ).fetchone()
+
+            subtracted = 0
+            remaining = None
+            matched_inventory = False
+            if inv_row:
+                matched_inventory = True
+                cur_qty = float(inv_row["quantity"] or 0)
+                subtracted = min(cur_qty, float(needed))
+                remaining = max(0.0, cur_qty - subtracted)
+                c.execute(
+                    "UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?",
+                    (remaining, now, inv_row["id"]),
+                )
+                try:
+                    c.execute(
+                        "INSERT INTO movements(item_id, delta, reason, actor, created_at, org_id) VALUES(?, ?, ?, ?, ?, ?)",
+                        (inv_row["id"], -subtracted, f"Completed {bag_count} Week {week_number} General Bag(s)", actor, now, org_id),
+                    )
+                except Exception:
+                    pass
+
+            # 2. Also subtract FEFO from `sj_inventory_lots` if matching lots exist
+            rem_to_take = float(needed)
+            lots = c.execute(
+                """
+                SELECT id, available_quantity FROM sj_inventory_lots
+                WHERE org_id = ? AND available_quantity > 0 AND lower(item_name) LIKE lower(?)
+                ORDER BY CASE WHEN use_by_date != '' THEN use_by_date WHEN best_by_date != '' THEN best_by_date ELSE '9999-12-31' END ASC
+                """,
+                (org_id, f"%{nm}%"),
+            ).fetchall()
+            for lot in lots:
+                if rem_to_take <= 0:
+                    break
+                avail = float(lot["available_quantity"] or 0)
+                take = min(avail, rem_to_take)
+                c.execute(
+                    "UPDATE sj_inventory_lots SET available_quantity = ? WHERE id = ?",
+                    (max(0.0, avail - take), lot["id"]),
+                )
+                rem_to_take -= take
+
+            deductions.append({
+                "item_name": nm,
+                "per_bag": per_bag,
+                "total_needed": needed,
+                "subtracted": subtracted,
+                "remaining_in_inventory": remaining,
+                "matched_inventory": matched_inventory,
+            })
+
+        # 3. Record the completed General Bags batch so "Bags Ready Now" increments
+        c.execute(
+            """
+            INSERT INTO sj_package_batches
+            (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, created_at)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?)
+            """,
+            (org_id, f"Week {week_number} General Bag", bag_count, bag_count, today_str, actor, now),
+        )
+        _audit(
+            c,
+            org_id,
+            actor,
+            "confirm_weekly_general_bags",
+            "sj_package_batches",
+            f"week_{week_number}",
+            f"Completed {bag_count} bag(s); processed {len(deductions)} item(s)",
+        )
+
+    return {
+        "confirmed": True,
+        "week_number": week_number,
+        "bag_count": bag_count,
+        "deductions": deductions,
+    }
 
 
 @router.put("/rotating-bag-plans/{week_number}")

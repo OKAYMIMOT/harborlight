@@ -360,3 +360,46 @@ def test_rotating_4_week_bag_plans_and_stater_bros_code_paste():
     assert p2.json()["matched_count"] == 1
     assert p2.json()["items"][0]["item_name"] == "Cheerios Cereal"
     assert p2.json()["items"][0]["quantity"] == 8
+
+
+def test_weekly_general_bag_confirm_subtracts_from_inventory():
+    c = _client()
+    # Add Spaghetti (20) and Rice (30) to inventory
+    sp = c.post(
+        "/api/inventory",
+        json={"name": "Spaghetti", "category": "Dry Goods", "quantity": 20, "unit": "boxes", "reorder_at": 5, "location": "Shelf B1"},
+    )
+    assert sp.status_code == 200
+    rc = c.post(
+        "/api/inventory",
+        json={"name": "Rice", "category": "Dry Goods", "quantity": 30, "unit": "bags", "reorder_at": 5, "location": "Shelf B2"},
+    )
+    assert rc.status_code == 200
+
+    # Set Week 1 bag: 2 Rice (base staple) + 1 Spaghetti (Week 1 rotating)
+    w1 = c.put(
+        "/api/st-josephs/rotating-bag-plans/1",
+        json={
+            "title": "Week 1 General Bag",
+            "core_items": [{"item_name": "Rice", "quantity": 2, "unit": "bags"}],
+            "rotating_items": [{"item_name": "Spaghetti", "quantity": 1, "unit": "box"}],
+        },
+        headers={"X-StJosephs-Role": "director"},
+    )
+    assert w1.status_code == 200
+
+    # Confirm 3 completed Week 1 General Bags -> subtracts 6 Rice & 3 Spaghetti
+    bld = c.post(
+        "/api/st-josephs/rotating-bag-plans/1/build-bags",
+        json={"bag_count": 3},
+        headers={"X-StJosephs-Role": "inventory_staff"},
+    )
+    assert bld.status_code == 200
+    body = bld.json()
+    assert body["confirmed"] is True
+    assert body["bag_count"] == 3
+    by_name = {d["item_name"]: d for d in body["deductions"]}
+    assert by_name["Rice"]["subtracted"] == 6
+    assert by_name["Rice"]["remaining_in_inventory"] == 24
+    assert by_name["Spaghetti"]["subtracted"] == 3
+    assert by_name["Spaghetti"]["remaining_in_inventory"] == 17
