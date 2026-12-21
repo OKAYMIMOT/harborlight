@@ -676,7 +676,7 @@ if(openRequests>0&&bentoAttentionRows.length<4){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
 }
 if(!bentoAttentionRows.length){
-bentoAttentionRows.push('<li class="bento-attention-row"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn" href="#inventory">Check stock &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn bento-check-stock-btn" href="#inventory">Check stock &rsaquo;</a></li>');
 }
 
 const bentoHomeHtml=
@@ -755,13 +755,13 @@ const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift"
 
 const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+attentionHtml+scheduleHtml+'</details>';
 
-content.innerHTML=bentoHomeHtml+homeChatHtml+moreDetailsHtml;
+content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
 if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
 
 const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
-attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));
+if(chatForm&&chatInput)attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));
 content.querySelectorAll(".home-chat-chip").forEach(ch=>ch.onclick=()=>{chatInput.value=ch.dataset.prompt;chatForm.requestSubmit()});
 
 async function runHomeChatEdit(text){

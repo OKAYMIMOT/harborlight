@@ -2603,3 +2603,29 @@ select option {
   font-weight: 500;
   padding: 10px 12px;
 }
+
+/* Centered clean Needs Your Attention empty state */
+.bento-attention-row--empty {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 12px 8px 6px;
+}
+
+.bento-check-stock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(22, 66, 54, 0.18);
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.bento-check-stock-btn:hover {
+  background: #ffffff;
+}
