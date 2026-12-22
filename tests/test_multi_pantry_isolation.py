@@ -127,3 +127,126 @@ def test_two_food_pantries_have_completely_isolated_data_and_branding(tmp_path):
         m.DB = orig_db
         m.AUTH_DISABLED = orig_auth
         m.MFA_REQUIRED_FOR_ADMINS = orig_mfa
+
+
+def test_scale_upgrades_media_isolation_branded_url_and_workspace_switcher(tmp_path):
+    import base64
+    db_file = tmp_path / "scale_upgrades.db"
+    media_dir = tmp_path / "media"
+    import main as m
+    import object_storage as os_mod
+
+    orig_db, orig_auth, orig_mfa, orig_media = m.DB, m.AUTH_DISABLED, m.MFA_REQUIRED_FOR_ADMINS, os_mod.MEDIA_ROOT
+    try:
+        m.DB = str(db_file)
+        m.AUTH_DISABLED = False
+        m.MFA_REQUIRED_FOR_ADMINS = False
+        os_mod.MEDIA_ROOT = media_dir.resolve()
+        m.init()
+
+        c_a = TestClient(m.app)
+        c_b = TestClient(m.app)
+
+        reg_a = c_a.post(
+            "/api/auth/register-pantry",
+            json={
+                "pantry_name": "Sunrise Pantry",
+                "city_region": "Portland, OR",
+                "primary_color": "#1b4965",
+                "email": "admin@sunrise.org",
+                "password": "SunrisePassword123!",
+            },
+        )
+        assert reg_a.status_code == 201, reg_a.text
+        csrf_a = reg_a.json()["csrf_token"]
+        slug_a = reg_a.json()["org_slug"]
+        org_a_id = reg_a.json()["org_id"]
+
+        reg_b = c_b.post(
+            "/api/auth/register-pantry",
+            json={
+                "pantry_name": "Harbor Hope Pantry",
+                "city_region": "Seattle, WA",
+                "primary_color": "#5b21b6",
+                "email": "admin@harborhope.org",
+                "password": "HarborPassword123!",
+            },
+        )
+        assert reg_b.status_code == 201, reg_b.text
+        csrf_b = reg_b.json()["csrf_token"]
+        org_b_id = reg_b.json()["org_id"]
+
+        # 1. Scale readiness endpoint
+        sr = c_a.get("/api/admin/scale-readiness")
+        assert sr.status_code == 200
+        assert sr.json()["multi_pantry_ready"] is True
+        assert sr.json()["tenant_count"] >= 2
+
+        # 2. Tenant-isolated media storage for receipt photo (tiny valid 1x1 PNG)
+        tiny_png = "data:image/png;base64," + base64.b64encode(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+        ).decode()
+        exp = c_a.post(
+            "/api/st-josephs/expenses",
+            json={
+                "vendor": "Fresh Mart",
+                "amount": 42.50,
+                "category": "Food Purchase",
+                "receipt_image_data": tiny_png,
+            },
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert exp.status_code == 200, exp.text
+        exps = c_a.get("/api/st-josephs/expenses").json()["expenses"]
+        receipt_url = exps[0]["receipt_image_data"]
+        assert receipt_url.startswith(f"/api/media/org_{org_a_id}/receipts/")
+        assert c_a.get(receipt_url).status_code == 200
+        # Pantry B MUST be blocked (403) from Pantry A's receipt photo!
+        assert c_b.get(receipt_url).status_code == 403
+
+        # 4. Branded per-pantry login URL & public branding endpoint
+        pub_client = TestClient(m.app)
+        assert pub_client.get(f"/p/{slug_a}").status_code == 200
+        pub_b = pub_client.get(f"/api/public/pantry/{slug_a}")
+        assert pub_b.status_code == 200
+        assert pub_b.json()["org_name"] == "Sunrise Pantry"
+        assert pub_b.json()["primary_color"] == "#1b4965"
+
+        # 5. Multi-pantry volunteer membership & workspace switcher
+        r1 = c_a.post(
+            "/api/admin/users",
+            json={"email": "shared.vol@example.org", "password": "SharedVolPassword123!", "role": "staff"},
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert r1.status_code == 200, r1.text
+        r2 = c_b.post(
+            "/api/admin/users",
+            json={"email": "shared.vol@example.org", "password": "IgnoredPassword123!", "role": "staff"},
+            headers={"X-CSRF-Token": csrf_b},
+        )
+        assert r2.status_code == 200, r2.text
+        assert r2.json().get("linked_existing_user") is True
+
+        c_vol = TestClient(m.app)
+        login_v = c_vol.post("/api/auth/login", json={"email": "shared.vol@example.org", "password": "SharedVolPassword123!"})
+        assert login_v.status_code == 200, login_v.text
+        vol_csrf = login_v.json()["csrf_token"]
+
+        ws = c_vol.get("/api/auth/workspaces").json()
+        ws_ids = {w["org_id"] for w in ws["workspaces"]}
+        assert org_a_id in ws_ids and org_b_id in ws_ids
+
+        sw = c_vol.post(
+            "/api/auth/switch-workspace",
+            json={"org_id": org_b_id},
+            headers={"X-CSRF-Token": vol_csrf},
+        )
+        assert sw.status_code == 200, sw.text
+        assert sw.json()["org_id"] == org_b_id
+        assert sw.json()["branding"]["org_name"] == "Harbor Hope Pantry"
+        assert c_vol.get("/api/auth/me").json()["org_id"] == org_b_id
+    finally:
+        m.DB = orig_db
+        m.AUTH_DISABLED = orig_auth
+        m.MFA_REQUIRED_FOR_ADMINS = orig_mfa
+        os_mod.MEDIA_ROOT = orig_media

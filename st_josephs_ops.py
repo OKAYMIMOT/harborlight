@@ -463,6 +463,38 @@ def ensure_st_josephs_tables() -> None:
                     c.execute("ALTER TABLE sj_expenses ADD COLUMN receipt_image_data TEXT DEFAULT ''")
             except Exception:
                 pass
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
+                "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",
+                "CREATE INDEX IF NOT EXISTS idx_sj_expenses_org_date ON sj_expenses(org_id, purchase_date)",
+                "CREATE INDEX IF NOT EXISTS idx_sj_visits_org_date ON sj_visits(org_id, visit_date)",
+                "CREATE INDEX IF NOT EXISTS idx_sj_households_org_contact ON sj_households(org_id, primary_contact)",
+            ):
+                try:
+                    c.execute(idx_sql)
+                except Exception:
+                    pass
+            if getattr(m, "DATABASE_URL", ""):
+                sj_rls_tables = (
+                    "sj_audit_log", "sj_role_assignments", "sj_households", "sj_visits",
+                    "sj_eligibility", "sj_neighbor_authorizations", "sj_deliveries",
+                    "sj_inventory_lots", "sj_package_templates", "sj_package_batches",
+                    "sj_needs", "sj_holidays", "sj_expenses", "sj_contacts",
+                    "sj_ai_drafts", "sj_camera_catalog", "sj_rotating_bag_plans",
+                )
+                for tbl in sj_rls_tables:
+                    try:
+                        c.raw.execute(f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY")
+                        c.raw.execute(f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY")
+                        pol = f"tenant_scope_{tbl}"
+                        c.raw.execute(f"DROP POLICY IF EXISTS {pol} ON {tbl}")
+                        c.raw.execute(
+                            f"CREATE POLICY {pol} ON {tbl} "
+                            f"USING (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT) "
+                            f"WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
+                        )
+                    except Exception:
+                        pass
     except Exception:
         pass
 
@@ -987,38 +1019,26 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
     now = _now_iso()
     status = "assigned" if payload.assigned_volunteer.strip() else "waiting_for_assignment"
     m = _m()
-    del_id = None
-    try:
-        with m.connect() as c:
-            if payload.household_id and payload.household_id > 0:
-                hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
-                if not hh:
-                    req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
-                    if not req_hh:
-                        raise HTTPException(404, "Household not found.")
-            cur = c.execute(
-                """
-                INSERT INTO sj_deliveries
-                (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
-                    payload.assigned_volunteer.strip(), payload.package_type, payload.package_quantity, status, actor, now, now,
-                ),
-            )
-            del_id = getattr(cur, "lastrowid", None)
-    except HTTPException:
-        raise
-    except Exception:
-        del_id = len(_SJ_MEM["deliveries"]) + 1
-        _SJ_MEM["deliveries"].append({
-            "id": del_id, "org_id": org_id, "household_id": payload.household_id or 0,
-            "delivery_address": payload.delivery_address.strip(), "delivery_instructions": payload.delivery_instructions.strip(),
-            "assigned_volunteer": payload.assigned_volunteer.strip(), "package_type": payload.package_type,
-            "package_quantity": payload.package_quantity, "status": status, "issue_note": "",
-            "visit_id": None, "created_by": actor, "created_at": now, "updated_at": now,
-        })
+    with m.connect() as c:
+        if payload.household_id and payload.household_id > 0:
+            hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+            if not hh:
+                req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+                if not req_hh:
+                    raise HTTPException(404, "Household not found.")
+        cur = c.execute(
+            """
+            INSERT INTO sj_deliveries
+            (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+            """,
+            (
+                org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
+                payload.assigned_volunteer.strip(), payload.package_type, payload.package_quantity, status, actor, now, now,
+            ),
+        )
+        row = cur.fetchone()
+        del_id = row["id"] if row else getattr(cur, "lastrowid", None)
     return {"id": del_id or 1, "status": status, "assigned_volunteer": payload.assigned_volunteer.strip()}
 
 
@@ -1031,17 +1051,13 @@ def list_deliveries(request: Request):
     if role not in ROLE_PERMISSIONS or ("deliveries:view_all" not in ROLE_PERMISSIONS[role] and "deliveries:view_assigned" not in ROLE_PERMISSIONS[role]):
         raise HTTPException(403, "Not permitted to view deliveries.")
     m = _m()
-    try:
-        with m.connect() as c:
-            if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
-                rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
-            else:
-                identities = _driver_identities(c, org_id, actor)
-                all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
-                rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
-    except Exception:
-        all_mem = [r for r in _SJ_MEM["deliveries"] if r.get("org_id") == org_id]
-        rows = all_mem if "deliveries:view_all" in ROLE_PERMISSIONS[role] else [r for r in all_mem if str(r.get("assigned_volunteer", "")).strip().lower() == actor.strip().lower()]
+    with m.connect() as c:
+        if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
+            rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+        else:
+            identities = _driver_identities(c, org_id, actor)
+            all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+            rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
     return {"deliveries": rows}
 
 
@@ -1341,33 +1357,22 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
     now_s = _now_iso()
     m = _m()
     batch_id = None
-    try:
-        with m.connect() as c:
-            cur = c.execute(
-                """
-                INSERT INTO sj_package_batches
-                (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, holiday_event_id, created_at)
-                VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
-                """,
-                (org_id, payload.package_type, payload.prepared_qty, payload.prepared_qty, pdate, actor, payload.holiday_event_id, now_s),
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_package_batches
+            (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, holiday_event_id, created_at)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?) RETURNING id
+            """,
+            (org_id, payload.package_type, payload.prepared_qty, payload.prepared_qty, pdate, actor, payload.holiday_event_id, now_s),
+        )
+        row = cur.fetchone()
+        batch_id = row["id"] if row else getattr(cur, "lastrowid", None)
+        if payload.holiday_event_id:
+            c.execute(
+                "UPDATE sj_holiday_events SET prepared_packages = prepared_packages + ? WHERE id=? AND org_id=?",
+                (payload.prepared_qty, payload.holiday_event_id, org_id),
             )
-            batch_id = getattr(cur, "lastrowid", None)
-            if payload.holiday_event_id:
-                c.execute(
-                    "UPDATE sj_holiday_events SET prepared_packages = prepared_packages + ? WHERE id=? AND org_id=?",
-                    (payload.prepared_qty, payload.holiday_event_id, org_id),
-                )
-    except Exception:
-        batch_id = len(_SJ_MEM["package_batches"]) + 1
-        _SJ_MEM["package_batches"].append({
-            "id": batch_id,
-            "org_id": org_id,
-            "package_type": payload.package_type,
-            "prepared_qty": payload.prepared_qty,
-            "prepared_date": pdate,
-            "prepared_by": actor,
-            "created_at": now_s,
-        })
     # Also sync prepared bags directly into core inventory & movements so Distribution & Inventory show them immediately
     try:
         with m.connect() as c:
@@ -1401,12 +1406,8 @@ def list_package_batches(request: Request):
         pass
     org_id = _org_id(request)
     m = _m()
-    rows: list[dict[str, Any]] = []
-    try:
-        with m.connect() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_package_batches WHERE org_id=? ORDER BY id DESC LIMIT 30", (org_id,)).fetchall()]
-    except Exception:
-        rows = [r for r in _SJ_MEM["package_batches"] if r.get("org_id") == org_id]
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_package_batches WHERE org_id=? ORDER BY id DESC LIMIT 30", (org_id,)).fetchall()]
     built = sum(int(r.get("prepared_qty") or 0) for r in rows)
     given = sum(int(r.get("distributed_qty") or 0) for r in rows)
     on_hand = sum(int(r.get("remaining_qty", r.get("prepared_qty", 0)) or 0) for r in rows)
@@ -1493,44 +1494,28 @@ def create_holiday_event(payload: HolidayEventRequest, request: Request):
     actor = _actor(request)
     now_s = _now_iso()
     m = _m()
-    ev_id = None
-    try:
-        with m.connect() as c:
-            cur = c.execute(
-                """
-                INSERT INTO sj_holiday_events
-                (org_id, template_type, name, event_date, package_type, planned_packages, created_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (org_id, payload.template_type, payload.name.strip(), payload.event_date, payload.package_type, payload.planned_packages, actor, now_s),
-            )
-            ev_id = getattr(cur, "lastrowid", None)
-    except Exception:
-        ev_id = len(_SJ_MEM["holidays"]) + 1
-        _SJ_MEM["holidays"].append({
-            "id": ev_id, "org_id": org_id, "template_type": payload.template_type,
-            "name": payload.name.strip(), "event_date": payload.event_date,
-            "package_type": payload.package_type, "planned_packages": payload.planned_packages,
-            "created_by": actor, "created_at": now_s,
-        })
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_holiday_events
+            (org_id, template_type, name, event_date, package_type, planned_packages, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+            """,
+            (org_id, payload.template_type, payload.name.strip(), payload.event_date, payload.package_type, payload.planned_packages, actor, now_s),
+        )
+        row = cur.fetchone()
+        ev_id = row["id"] if row else getattr(cur, "lastrowid", None)
     return {"id": ev_id or 1, "template_type": payload.template_type, "status": "planned"}
 
 
 @router.get("/holidays")
 def list_holiday_events(request: Request):
     _require_permission(request, "home:read")
-    try:
-        ensure_st_josephs_tables()
-    except Exception:
-        pass
+    ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
-    rows: list[dict[str, Any]] = []
-    try:
-        with m.connect() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_holiday_events WHERE org_id=? ORDER BY event_date ASC, id DESC", (org_id,)).fetchall()]
-    except Exception:
-        rows = [r for r in _SJ_MEM["holidays"] if r.get("org_id") == org_id]
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_holiday_events WHERE org_id=? ORDER BY event_date ASC, id DESC", (org_id,)).fetchall()]
     return {"events": rows}
 
 
@@ -1656,37 +1641,32 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
     now_s = _now_iso()
     linked_inv_id = None
     expense_id = None
-    try:
-        with m.connect() as c:
-            final_ref = payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ("PHOTO_RECEIPT" if payload.receipt_image_data else ""))
-            final_status = "confirmed" if (payload.receipt_ref or payload.receipt_image_data or payload.no_receipt_reason) else (payload.review_status if payload.review_status in ("pending_receipt", "confirmed") else "pending_receipt")
-            cur = c.execute(
-                """
-                INSERT INTO sj_expenses
-                (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, receipt_image_data, inventory_lot_id, review_status, recorded_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-                """,
-                (
-                    org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
-                    payload.purpose or payload.no_receipt_reason, payload.funding_source,
-                    final_ref, payload.receipt_image_data or "",
-                    payload.inventory_lot_id, final_status, actor, now_s,
-                ),
-            )
-            row_id = cur.fetchone()
-            expense_id = row_id["id"] if row_id else getattr(cur, "lastrowid", None)
-            _audit(c, org_id, actor, "expense_created", "sj_expenses", str(expense_id or ""), f"{payload.vendor.strip()} ${payload.amount:.2f}")
-    except Exception:
-        expense_id = len(_SJ_MEM["expenses"]) + 1
-        final_ref = payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ("PHOTO_RECEIPT" if payload.receipt_image_data else ""))
-        final_status = "confirmed" if (payload.receipt_ref or payload.receipt_image_data or payload.no_receipt_reason) else (payload.review_status if payload.review_status in ("pending_receipt", "confirmed") else "pending_receipt")
-        _SJ_MEM["expenses"].append({
-            "id": expense_id, "org_id": org_id, "purchase_date": pdate,
-            "vendor": payload.vendor.strip(), "amount": payload.amount,
-            "category": payload.category.strip(), "purpose": payload.purpose or payload.no_receipt_reason,
-            "receipt_ref": final_ref, "receipt_image_data": payload.receipt_image_data or "",
-            "review_status": final_status, "recorded_by": actor, "created_at": now_s,
-        })
+    stored_receipt_url = payload.receipt_image_data or ""
+    if stored_receipt_url:
+        try:
+            from object_storage import store_tenant_media
+            stored_receipt_url = store_tenant_media(org_id, "receipts", stored_receipt_url)
+        except ValueError as err:
+            raise HTTPException(400, str(err))
+    with m.connect() as c:
+        final_ref = payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ("PHOTO_RECEIPT" if stored_receipt_url else ""))
+        final_status = "confirmed" if (payload.receipt_ref or stored_receipt_url or payload.no_receipt_reason) else (payload.review_status if payload.review_status in ("pending_receipt", "confirmed") else "pending_receipt")
+        cur = c.execute(
+            """
+            INSERT INTO sj_expenses
+            (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, receipt_image_data, inventory_lot_id, review_status, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+            """,
+            (
+                org_id, pdate, payload.vendor.strip(), payload.amount, payload.category.strip(),
+                payload.purpose or payload.no_receipt_reason, payload.funding_source,
+                final_ref, stored_receipt_url,
+                payload.inventory_lot_id, final_status, actor, now_s,
+            ),
+        )
+        row_id = cur.fetchone()
+        expense_id = row_id["id"] if row_id else getattr(cur, "lastrowid", None)
+        _audit(c, org_id, actor, "expense_created", "sj_expenses", str(expense_id or ""), f"{payload.vendor.strip()} ${payload.amount:.2f}")
     # Auto-link food purchase expenses into core inventory & movements ledger
     qty_to_post = int(payload.inventory_quantity or 0)
     item_name = str(payload.inventory_item_name or "").strip()
@@ -1719,18 +1699,11 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
 @router.get("/expenses")
 def list_expenses(request: Request):
     _require_permission(request, "expenses:read")
-    try:
-        ensure_st_josephs_tables()
-    except Exception:
-        pass
+    ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
-    rows: list[dict[str, Any]] = []
-    try:
-        with m.connect() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC LIMIT 500", (org_id,)).fetchall()]
-    except Exception:
-        rows = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC LIMIT 500", (org_id,)).fetchall()]
     return {"expenses": rows}
 
 
@@ -1744,11 +1717,8 @@ def export_expenses_csv(request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
-    try:
-        with m.connect() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC", (org_id,)).fetchall()]
-    except Exception:
-        rows = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC", (org_id,)).fetchall()]
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -1782,20 +1752,12 @@ def confirm_expense_receipt(expense_id: int, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     m = _m()
-    try:
-        with m.connect() as c:
-            row = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
-            if not row:
-                raise HTTPException(404, "Expense not found.")
-            c.execute("UPDATE sj_expenses SET review_status='confirmed' WHERE id=? AND org_id=?", (expense_id, org_id))
-            _audit(c, org_id, actor, "expense_receipt_confirmed", "sj_expenses", str(expense_id), "Receipt confirmed")
-    except HTTPException:
-        raise
-    except Exception:
-        for ex in _SJ_MEM["expenses"]:
-            if ex.get("id") == expense_id and ex.get("org_id") == org_id:
-                ex["review_status"] = "confirmed"
-                break
+    with m.connect() as c:
+        row = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Expense not found.")
+        c.execute("UPDATE sj_expenses SET review_status='confirmed' WHERE id=? AND org_id=?", (expense_id, org_id))
+        _audit(c, org_id, actor, "expense_receipt_confirmed", "sj_expenses", str(expense_id), "Receipt confirmed")
     return {"id": expense_id, "review_status": "confirmed"}
 
 
@@ -1805,15 +1767,10 @@ def expenses_summary(request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
-    try:
-        with m.connect() as c:
-            total = c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"]
-            by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
-        return {"total_spending": float(total), "by_category": [dict(r) for r in by_cat]}
-    except Exception:
-        exps = [r for r in _SJ_MEM["expenses"] if r.get("org_id") == org_id]
-        total = sum(float(r.get("amount") or 0) for r in exps)
-        return {"total_spending": total, "by_category": []}
+    with m.connect() as c:
+        total = c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"]
+        by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
+    return {"total_spending": float(total), "by_category": [dict(r) for r in by_cat]}
 
 
 @router.post("/contacts")
@@ -1823,32 +1780,21 @@ def create_contact(payload: ContactCreateRequest, request: Request):
     org_id = _org_id(request)
     now_s = _now_iso()
     m = _m()
-    cid = None
-    try:
-        with m.connect() as c:
-            cur = c.execute(
-                """
-                INSERT INTO sj_contacts
-                (org_id, organization_name, contact_name, role, email, phone, address, website, category, preferred_contact, notes, active, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                """,
-                (
-                    org_id, payload.organization_name.strip(), payload.contact_name.strip(), payload.role,
-                    payload.email, payload.phone, payload.address, payload.website, payload.category,
-                    payload.preferred_contact, payload.notes, now_s,
-                ),
-            )
-            cid = getattr(cur, "lastrowid", None)
-    except Exception:
-        cid = len(_SJ_MEM["contacts"]) + 1
-        _SJ_MEM["contacts"].append({
-            "id": cid, "org_id": org_id, "organization_name": payload.organization_name.strip(),
-            "contact_name": payload.contact_name.strip(), "role": payload.role,
-            "email": payload.email, "phone": payload.phone, "address": payload.address,
-            "website": payload.website, "category": payload.category,
-            "preferred_contact": payload.preferred_contact, "notes": payload.notes,
-            "active": 1, "created_at": now_s,
-        })
+    with m.connect() as c:
+        cur = c.execute(
+            """
+            INSERT INTO sj_contacts
+            (org_id, organization_name, contact_name, role, email, phone, address, website, category, preferred_contact, notes, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) RETURNING id
+            """,
+            (
+                org_id, payload.organization_name.strip(), payload.contact_name.strip(), payload.role,
+                payload.email, payload.phone, payload.address, payload.website, payload.category,
+                payload.preferred_contact, payload.notes, now_s,
+            ),
+        )
+        row = cur.fetchone()
+        cid = row["id"] if row else getattr(cur, "lastrowid", None)
     return {"id": cid or 1, "organization_name": payload.organization_name.strip(), "active": True}
 
 
@@ -1859,15 +1805,11 @@ def list_contacts(request: Request, q: str = Query(default="")):
     org_id = _org_id(request)
     like = f"%{q.strip()}%"
     m = _m()
-    try:
-        with m.connect() as c:
-            rows = [dict(r) for r in c.execute(
-                "SELECT * FROM sj_contacts WHERE org_id=? AND active=1 AND (organization_name LIKE ? OR contact_name LIKE ?) ORDER BY organization_name ASC",
-                (org_id, like, like),
-            ).fetchall()]
-    except Exception:
-        needle = q.strip().lower()
-        rows = [r for r in _SJ_MEM["contacts"] if r.get("org_id") == org_id and (not needle or needle in str(r.get("organization_name", "")).lower() or needle in str(r.get("contact_name", "")).lower())]
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM sj_contacts WHERE org_id=? AND active=1 AND (organization_name LIKE ? OR contact_name LIKE ?) ORDER BY organization_name ASC",
+            (org_id, like, like),
+        ).fetchall()]
     return {"contacts": rows}
 
 
@@ -2122,33 +2064,28 @@ def confirm_camera_catalog(payload: CatalogConfirmRequest, request: Request):
                 (inv_id, qty_int, "Camera scan intake", f"Confirmed by {actor}", now, org_id),
             )
     catalog_rows: list[dict[str, Any]] = []
-    try:
-        with m.connect() as c:
-            for item in grouped:
-                key = re.sub(r"\s+", " ", item["item_name"].lower())
-                c.execute(
-                    """
-                    INSERT INTO sj_camera_catalog
-                    (org_id, item_key, item_name, category, total_quantity, unit, capture_count, last_image_ref, updated_by, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-                    ON CONFLICT(org_id, item_key) DO UPDATE SET
-                        total_quantity = sj_camera_catalog.total_quantity + excluded.total_quantity,
-                        capture_count = sj_camera_catalog.capture_count + 1,
-                        last_image_ref = excluded.last_image_ref,
-                        updated_by = excluded.updated_by,
-                        updated_at = excluded.updated_at
-                    """,
-                    (org_id, key, item["item_name"], item["category"], item["quantity"], item["unit"], payload.image_ref, actor, now),
-                )
-            rows = c.execute(
-                "SELECT item_name, category, total_quantity, unit, capture_count, updated_at FROM sj_camera_catalog WHERE org_id=? ORDER BY item_name ASC",
-                (org_id,),
-            ).fetchall()
-            catalog_rows = [dict(r) for r in rows]
-    except Exception:
+    with m.connect() as c:
         for item in grouped:
-            _SJ_MEM["catalog"].append({"item_name": item["item_name"], "category": item["category"], "total_quantity": item["quantity"], "unit": item["unit"], "capture_count": 1, "updated_at": now})
-        catalog_rows = list(_SJ_MEM["catalog"])
+            key = re.sub(r"\s+", " ", item["item_name"].lower())
+            c.execute(
+                """
+                INSERT INTO sj_camera_catalog
+                (org_id, item_key, item_name, category, total_quantity, unit, capture_count, last_image_ref, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(org_id, item_key) DO UPDATE SET
+                    total_quantity = sj_camera_catalog.total_quantity + excluded.total_quantity,
+                    capture_count = sj_camera_catalog.capture_count + 1,
+                    last_image_ref = excluded.last_image_ref,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (org_id, key, item["item_name"], item["category"], item["quantity"], item["unit"], payload.image_ref, actor, now),
+            )
+        rows = c.execute(
+            "SELECT item_name, category, total_quantity, unit, capture_count, updated_at FROM sj_camera_catalog WHERE org_id=? ORDER BY item_name ASC",
+            (org_id,),
+        ).fetchall()
+        catalog_rows = [dict(r) for r in rows]
     return {"status": "confirmed", "items_added": len(grouped), "catalog": catalog_rows}
 
 

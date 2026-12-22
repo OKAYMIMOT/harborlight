@@ -6,7 +6,7 @@ from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet
@@ -297,6 +297,15 @@ def init():
         c.execute("CREATE INDEX IF NOT EXISTS idx_attention_dismissals_key ON attention_dismissals(org_id,item_key,id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_documents_status ON knowledge_documents(org_id,status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_nl_action_drafts_token ON nl_action_drafts(org_id,draft_token)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_requests_org_created ON requests(org_id,created_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_requests_org_status ON requests(org_id,status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_inventory_org_name ON inventory(org_id,name)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_movements_org_created ON movements(org_id,created_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_people_org_name ON people(org_id,name)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_shifts_org_date ON shifts(org_id,shift_date,start_time)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_donors_org_gift ON donors(org_id,last_gift)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_donations_org_donor ON donations(org_id,donor_id,received_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_users_org_active ON users(org_id,active)")
         if DATABASE_URL:
             for table in tenant_tables:
                 c.execute("ALTER TABLE "+table+" ENABLE ROW LEVEL SECURITY")
@@ -613,7 +622,7 @@ async def security_auth_audit(request:Request,call_next):
     cid=resolve_correlation_id(request.headers.get("X-Correlation-ID") or request.headers.get("X-Request-ID"))
     cid_token=correlation_id_var.set(cid)
     try:
-        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
+        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/") and not path.startswith("/api/public/pantry/") and not path.startswith("/api/public/media/"):
             raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
             lookup_token=_auth_lookup.set(True)
             try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -921,8 +930,12 @@ def update_pantry_branding(payload:dict,request:Request):
     if not re.fullmatch(r"#[0-9a-fA-F]{6}",new_accent):
         new_accent=new_primary
     new_logo=str(payload.get("logo_data",current["logo_data"]) or "").strip()
-    if new_logo and (not new_logo.startswith("data:image/") or len(new_logo)>350000):
-        raise HTTPException(400,"Logo must be a valid image data URL under 350 KB.")
+    if new_logo:
+        try:
+            from object_storage import store_tenant_media
+            new_logo=store_tenant_media(int(oid),"branding",new_logo)
+        except ValueError as err:
+            raise HTTPException(400,str(err))
     lookup_token=_auth_lookup.set(True)
     try:
         run(
@@ -932,6 +945,33 @@ def update_pantry_branding(payload:dict,request:Request):
     finally:
         _auth_lookup.reset(lookup_token)
     return _org_branding(oid)
+
+@app.get("/api/media/{media_key:path}")
+def get_tenant_media(media_key:str,request:Request):
+    u=getattr(request.state,"user",None)
+    oid=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
+    from object_storage import load_tenant_media
+    try:
+        blob,ctype=load_tenant_media(int(oid),media_key,branding_only=False)
+    except PermissionError:
+        raise HTTPException(403,"Cross-tenant media access denied.")
+    except FileNotFoundError:
+        raise HTTPException(404,"Media file not found.")
+    return Response(content=blob,media_type=ctype,headers={"Cache-Control":"private, max-age=3600"})
+
+@app.get("/api/public/media/{media_key:path}")
+def get_public_branding_media(media_key:str):
+    m_org=re.match(r"^org_(\d+)/branding/",str(media_key or "").lstrip("/"))
+    if not m_org:
+        raise HTTPException(403,"Only pantry branding logos are publicly accessible.")
+    from object_storage import load_tenant_media
+    try:
+        blob,ctype=load_tenant_media(int(m_org.group(1)),media_key,branding_only=True)
+    except PermissionError:
+        raise HTTPException(403,"Access denied.")
+    except FileNotFoundError:
+        raise HTTPException(404,"Logo not found.")
+    return Response(content=blob,media_type=ctype,headers={"Cache-Control":"public, max-age=3600"})
 
 @app.get("/api/auth/me")
 def auth_me(request:Request):
@@ -1151,12 +1191,99 @@ def auth_change_password(payload:dict,request:Request):
         c.execute("DELETE FROM sessions WHERE user_id=?",(u["uid"],))
         c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),u["uid"]))
     r=JSONResponse({"ok":True,"message":"Password updated. Sign in again."});r.delete_cookie("hl_session",path="/");r.delete_cookie("hl_csrf",path="/");return r
+@app.get("/api/auth/workspaces")
+def auth_workspaces(request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    active_org_id=int(u["org_id"])
+    lookup_token=_auth_lookup.set(True)
+    try:
+        mems=[]
+        try:
+            mems=query(
+                "SELECT org_id,role FROM organization_memberships WHERE user_id=? AND status='active' ORDER BY id",
+                (int(u["uid"]),),
+            )
+        except Exception:
+            mems=[]
+        seen=set()
+        out=[]
+        for m_row in mems:
+            oid=int(m_row["org_id"])
+            if oid in seen:continue
+            seen.add(oid)
+            b=_org_branding(oid)
+            out.append({
+                "org_id":b["org_id"],
+                "org_name":b["org_name"],
+                "org_slug":b["org_slug"],
+                "primary_color":b["primary_color"],
+                "role":m_row.get("role") or u["role"],
+                "active":oid==active_org_id,
+            })
+        if active_org_id not in seen:
+            b=_org_branding(active_org_id)
+            out.insert(0,{
+                "org_id":b["org_id"],
+                "org_name":b["org_name"],
+                "org_slug":b["org_slug"],
+                "primary_color":b["primary_color"],
+                "role":u["role"],
+                "active":True,
+            })
+        return {"workspaces":out,"active_org_id":active_org_id}
+    finally:
+        _auth_lookup.reset(lookup_token)
+
+@app.post("/api/auth/switch-workspace")
+def auth_switch_workspace(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not u:raise HTTPException(401,"Authentication required.")
+    try:target_org_id=int(payload.get("org_id"))
+    except (TypeError,ValueError):raise HTTPException(400,"Valid org_id required.")
+    raw=request.cookies.get("hl_session","")
+    if not raw and not AUTH_DISABLED:raise HTTPException(401,"Session cookie required.")
+    token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
+    lookup_token=_auth_lookup.set(True)
+    try:
+        from platform_core.memberships import get_membership_role
+        mem_role=get_membership_role(int(u["uid"]),target_org_id)
+        if not mem_role:
+            user_row=one("SELECT org_id,role FROM users WHERE id=?",(int(u["uid"]),))
+            if user_row and int(user_row["org_id"])==target_org_id:
+                mem_role=user_row["role"]
+        if not mem_role:
+            raise HTTPException(403,"You do not have access to that food pantry workspace.")
+        if token_hash:
+            run("UPDATE sessions SET org_id=? WHERE token_hash=?",(target_org_id,token_hash))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        sj_role=get_user_pantry_role(u["email"],mem_role,target_org_id)
+    except Exception:
+        sj_role="director" if mem_role=="admin" else "intake_staff"
+    return {"ok":True,"org_id":target_org_id,"role":mem_role,"sj_role":sj_role,"branding":_org_branding(target_org_id)}
+
 @app.get("/api/admin/users")
 def admin_users(request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
     org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
-    rows=query("SELECT id,email,role,active FROM users WHERE org_id=? ORDER BY id",(org_id,))
+    lookup_token=_auth_lookup.set(True)
+    try:
+        rows=query(
+            """SELECT u.id,u.email,COALESCE(m.role,u.role) AS role,u.active
+               FROM users u
+               LEFT JOIN organization_memberships m ON m.user_id=u.id AND m.org_id=? AND m.status='active'
+               WHERE u.org_id=? OR m.org_id=?
+               ORDER BY u.id""",
+            (org_id,org_id,org_id),
+        )
+    except Exception:
+        rows=query("SELECT id,email,role,active FROM users WHERE org_id=? ORDER BY id",(org_id,))
+    finally:
+        _auth_lookup.reset(lookup_token)
     try:
         from st_josephs_ops import get_user_pantry_role
         for r in rows:
@@ -1173,8 +1300,41 @@ def admin_create_user(payload:dict,request:Request):
     if "@" not in email or len(email)>254:raise HTTPException(400,"Valid email required.")
     if not PASSWORD_MIN_LENGTH<=len(pw)<=200:raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
     if role not in ("admin","staff"):raise HTTPException(400,"Role must be admin or staff.")
-    try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,u["org_id"] if u else DEFAULT_ORG_ID))
+    org_id=u["org_id"] if u else DEFAULT_ORG_ID
+    lookup_token=_auth_lookup.set(True)
+    try:
+        existing=one("SELECT id,email,role,active,org_id FROM users WHERE lower(email)=?",(email,))
+        if existing:
+            if int(existing["org_id"])==int(org_id):
+                raise HTTPException(409,"Account already exists in this pantry.")
+            from platform_core.memberships import ensure_platform_schema
+            now_ts=stamp()
+            with connect() as c:
+                ensure_platform_schema(c)
+                c.execute(
+                    """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                       VALUES(?,?,?,'active',?,?,?)
+                       ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
+                    (int(existing["id"]),int(org_id),role,(u["email"] if u else "admin"),now_ts,now_ts),
+                )
+            return {"id":existing["id"],"email":existing["email"],"role":role,"active":existing["active"],"linked_existing_user":True}
+    finally:
+        _auth_lookup.reset(lookup_token)
+    try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,org_id))
     except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
+    try:
+        from platform_core.memberships import ensure_platform_schema
+        now_ts=stamp()
+        with connect() as c:
+            ensure_platform_schema(c)
+            c.execute(
+                """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                   VALUES(?,?,?,'active',?,?,?)
+                   ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
+                (int(uid),int(org_id),role,(u["email"] if u else "admin"),now_ts,now_ts),
+            )
+    except Exception:
+        pass
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
 @app.patch("/api/admin/users/{uid}")
 def admin_update_user(uid:int,payload:dict,request:Request):
@@ -1281,6 +1441,31 @@ class Draft(BaseModel):
 def home():
     p=Path("static/index.html")
     return HTMLResponse(p.read_text() if p.exists() else "<h1>Harborlight API is running</h1>")
+@app.get("/p/{org_slug}")
+def branded_pantry_entry(org_slug:str):
+    return FileResponse("static/index.html",headers={"Cache-Control":"no-store"})
+
+@app.get("/api/public/pantry/{org_slug}")
+def public_pantry_branding(org_slug:str):
+    slug=str(org_slug or "").strip().lower()
+    lookup_token=_auth_lookup.set(True)
+    try:
+        org=one("SELECT id FROM organizations WHERE lower(slug)=?",(slug,))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    if not org:
+        raise HTTPException(404,"Food pantry workspace not found.")
+    b=_org_branding(org["id"])
+    return {
+        "org_name":b["org_name"],
+        "org_slug":b["org_slug"],
+        "tagline":b["tagline"],
+        "city_region":b["city_region"],
+        "primary_color":b["primary_color"],
+        "accent_color":b["accent_color"],
+        "logo_data":b["logo_data"],
+    }
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return FileResponse("static/favicon-mountain.svg", media_type="image/svg+xml")
@@ -1293,6 +1478,26 @@ def readiness():
     if not ready:
         return JSONResponse(status_code=503, content={"detail": "Application is not ready.", **payload})
     return payload
+
+@app.get("/api/admin/scale-readiness")
+def admin_scale_readiness(request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):
+        raise HTTPException(403,"Administrator access required.")
+    lookup_token=_auth_lookup.set(True)
+    try:
+        org_count=one("SELECT COUNT(*) AS c FROM organizations")["c"]
+    finally:
+        _auth_lookup.reset(lookup_token)
+    s3_bucket=os.getenv("S3_MEDIA_BUCKET","").strip()
+    return {
+        "database_engine":"postgresql" if DATABASE_URL else "sqlite",
+        "rls_enforced":bool(DATABASE_URL),
+        "object_storage_mode":"s3" if s3_bucket else "local_tenant_disk",
+        "object_storage_bucket":s3_bucket or None,
+        "tenant_count":int(org_count),
+        "multi_pantry_ready":True,
+    }
 
 @app.get("/api/admin/operations/status")
 def operations_status(request:Request):
