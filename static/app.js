@@ -647,6 +647,7 @@ const titles={home:"Home",households:"Households",distribution:"Distribution",in
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
 const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="home");
+applyViewShell();
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
@@ -1214,8 +1215,10 @@ content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=(
 }
 
 if(view==="volunteers"){
-const [p,s,delRes]=await Promise.all([api("/people"),api("/shifts"),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
-const deliveries=delRes?.deliveries||[];
+const [pRaw,sRaw,delRes]=await Promise.all([api("/people").catch(()=>[]),api("/shifts").catch(()=>[]),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
+const p=Array.isArray(pRaw)?pRaw:[];
+const s=Array.isArray(sRaw)?sRaw:[];
+const deliveries=Array.isArray(delRes?.deliveries)?delRes.deliveries:[];
 const volunteersOnly=p.filter(x=>x.status==="Active"&&String(x.role||"").toLowerCase()!=="client");
 
 function recommendedVolOpts(jobTitle,valueMode="id"){
@@ -1248,7 +1251,7 @@ btns='<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="mi
 if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
 if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
 }
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(d.delivery_address)+'</div><div class="simple-row-meta">'+d.package_quantity+' &times; '+esc(d.package_type)+' · Driver: <strong>'+esc(d.assigned_volunteer||"Not assigned yet")+'</strong>'+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div></div><div class="simple-row-actions">'+pill(d.status.replace(/_/g," "))+btns+'</div></div>';
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(d.delivery_address)+'</div><div class="simple-row-meta">'+d.package_quantity+' &times; '+esc(d.package_type)+' · Driver: <strong>'+esc(d.assigned_volunteer||"Not assigned yet")+'</strong>'+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div></div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Assign Home Delivery</strong> to add a stop.</div>';
 
 const quickAssignHtml='<form id="vol-quick-assign-form" class="fields">'+
