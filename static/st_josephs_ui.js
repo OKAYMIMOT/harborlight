@@ -217,7 +217,7 @@
       "Assign Home Delivery",
       `<form id="sj-del-form" style="display:grid;gap:12px">
         <label>Household (optional) <select name="household_id">${hhOpts}</select></label>
-        <label>Delivery Address <input name="delivery_address" required placeholder="e.g., 412 Pine Knot Ave, Big Bear Lake"></label>
+        <label>Delivery Address <input name="delivery_address" required placeholder="e.g., 412 Main St, Apt 2"></label>
         <label>Drop-off Note (optional) <input name="delivery_instructions" placeholder="e.g., Leave on front porch"></label>
         <label>Choose Volunteer Driver (Recommended first) <select name="assigned_volunteer">${driverOpts}</select></label>
         <label>How many General Household Bags? <input name="package_quantity" type="number" min="1" value="1" required></label>
@@ -323,7 +323,7 @@
     openModal(
       "Record Expense & Receipt",
       `<form id="sj-exp-form" style="display:grid;gap:14px">
-        <label>Store / Vendor <input name="vendor" required placeholder="e.g., Stater Bros Big Bear"></label>
+        <label>Store / Vendor <input name="vendor" required placeholder="e.g., Local Grocery Market"></label>
         <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00"></label>
         <label>Category <select name="category"><option value="Food Purchase">Food Purchase</option><option value="Supplies">Supplies &amp; Bags</option><option value="Utilities">Utilities</option><option value="Other">Other</option></select></label>
         <label>What was bought? (optional) <input name="purpose" placeholder="e.g., Weekly produce and milk"></label>
@@ -587,8 +587,8 @@
       ? items.map((n) => `<tr><td>${n.item_name}</td><td>${n.shortage}</td><td>${n.priority}</td></tr>`).join("")
       : `<tr><td colspan="3">No active shortages listed.</td></tr>`;
     w.document.write(
-      `<!doctype html><html><head><title>St. Joseph's Food Pantry — Donor Needs List</title></head><body style="font-family:sans-serif;padding:24px">` +
-      `<h1>St. Joseph's Food Pantry — Current Food Needs</h1><p>Big Bear, CA · Donor-Safe List (No Household Information)</p>` +
+      `<!doctype html><html><head><title>${esc(window.__hlPantryName || "Food Pantry")} — Donor Needs List</title></head><body style="font-family:sans-serif;padding:24px">` +
+      `<h1>${esc(window.__hlPantryName || "Food Pantry")} — Current Food Needs</h1><p>${esc(window.__hlPantryRegion || "Community Pantry")} · Donor-Safe List (No Household Information)</p>` +
       `<table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%"><tr><th>Item</th><th>Needed Qty</th><th>Priority</th></tr>${rows}</table>` +
       `<script>window.print();</script></body></html>`
     );
@@ -600,7 +600,7 @@
     if (!w) return;
     w.document.write(
       `<!doctype html><html><head><title>Authorized Neighbor Pickup Form</title></head><body style="font-family:sans-serif;padding:24px">` +
-      `<h1>St. Joseph's Food Pantry — Authorized Neighbor Pickup Form</h1>` +
+      `<h1>${esc(window.__hlPantryName || "Food Pantry")} — Authorized Neighbor Pickup Form</h1>` +
       `<p>Receiving Household Name: _______________________________________</p>` +
       `<p>County / ZIP: ___________________________ &nbsp; Household Size: _______</p>` +
       `<p>Authorized Representative Name: __________________________________</p>` +

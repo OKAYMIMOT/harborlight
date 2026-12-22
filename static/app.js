@@ -51,13 +51,40 @@ badgeEl.textContent=prof.badge;
 badgeEl.dataset.role=currentUserRole==="admin"?"admin":(currentPantryRole||"staff");
 }
 }
-function applyPantryBranding(orgName,orgSlug){
-  currentOrgName=String(orgName||"").trim();
-  currentOrgSlug=String(orgSlug||"").trim();
-  if(currentOrgName){
-    const sub=document.querySelector(".brand p, .brand-subtitle");
-    if(sub)sub.textContent=currentOrgName;
-    document.title=currentOrgName+" · Harborlight";
+let currentBranding={org_name:"Harborlight Pantry",org_slug:"default",tagline:"Simple daily food pantry care.",city_region:"",primary_color:"#153c32",accent_color:"#2e6f5e",logo_data:""};
+function applyPantryBranding(orgNameOrObj,orgSlug){
+  if(orgNameOrObj&&typeof orgNameOrObj==="object"){
+    currentBranding={...currentBranding,...orgNameOrObj};
+  }else if(orgNameOrObj){
+    currentBranding={...currentBranding,org_name:String(orgNameOrObj).trim(),org_slug:String(orgSlug||currentBranding.org_slug||"").trim()};
+  }
+  currentOrgName=String(currentBranding.org_name||"Harborlight Pantry").trim();
+  currentOrgSlug=String(currentBranding.org_slug||"").trim();
+  window.__hlPantryName=currentOrgName;
+  window.__hlPantryRegion=String(currentBranding.city_region||"").trim();
+  window.__hlPantryBranding=currentBranding;
+  document.title=currentOrgName+" · Harborlight";
+  const nameEl=document.getElementById("sidebar-pantry-name");
+  if(nameEl)nameEl.textContent=currentOrgName;
+  const tagEl=document.getElementById("sidebar-pantry-tagline");
+  if(tagEl)tagEl.textContent=currentBranding.tagline||"Simple daily food pantry care.";
+  const logoEl=document.getElementById("sidebar-pantry-logo");
+  if(logoEl){
+    if(currentBranding.logo_data){
+      logoEl.innerHTML='<img src="'+currentBranding.logo_data+'" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">';
+    }else{
+      const initials=currentOrgName.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("")||"HL";
+      logoEl.textContent=initials;
+      logoEl.style.fontWeight="800";
+      logoEl.style.fontSize="12px";
+    }
+  }
+  const color=currentBranding.primary_color||"#153c32";
+  if(/^#[0-9a-fA-F]{6}$/.test(color)){
+    document.documentElement.style.setProperty("--pine",color);
+    document.documentElement.style.setProperty("--accent",currentBranding.accent_color||color);
+    const metaTheme=document.querySelector('meta[name="theme-color"]');
+    if(metaTheme)metaTheme.setAttribute("content",color);
   }
 }
 function clearTenantCaches(){
@@ -67,7 +94,7 @@ function clearTenantCaches(){
 window.__hlGetCsrfToken=()=>csrfToken;
 window.__hlRefreshCsrfToken=async()=>{try{const r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});const d=await r.json().catch(()=>({}));if(d&&d.authenticated&&d.csrf_token){csrfToken=d.csrf_token;return csrfToken}}catch(_){}return ""};
 window.__hlRefreshView=()=>{apiCache.clear();render();};
-function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";const demoBtn=demoLoginEnabled?'<button type="button" id="hl-demo-login" class="secondary">Preview live nonprofit demo</button>':'';e.innerHTML='<div class="auth-backdrop"><form id="hl-login-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Community operations workspace</p></div></div><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@organization.org"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label id="hl-mfa-field">Authenticator or recovery code<input name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[A-Za-z0-9-]{6,64}"></label><button type="submit">Sign in</button>'+demoBtn+'<button type="button" id="hl-forgot-password" class="secondary">Forgot password?</button><div id="hl-login-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);const demoEl=document.getElementById("hl-demo-login");if(demoEl){demoEl.onclick=async()=>{demoEl.disabled=true;try{const r=await fetch("/api/auth/demo-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:"{}"});const j=await r.json();if(!r.ok)throw Error(j.detail||"Demo sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"admin";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||"demo");initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message;demoEl.disabled=false}}}document.getElementById("hl-forgot-password").onclick=async()=>{const email=prompt("Enter the email address associated with your Harborlight account:");if(!email)return;try{const r=await fetch("/api/auth/password-reset/request",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({email})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to request recovery.");document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-login-error").textContent=err.message}};document.getElementById("hl-login-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(j.mfa_required){const field=document.getElementById("hl-mfa-field");field.style.display="grid";field.querySelector("input").required=true;field.querySelector("input").focus();document.getElementById("hl-login-error").textContent="Enter your six-digit authenticator code or an unused recovery code.";return}if(!r.ok)throw Error(j.detail||"Sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"staff";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);if(j.mfa_enrollment_required){await requireAdminMfaEnrollment();return}initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message}}}
+function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";const demoBtn=demoLoginEnabled?'<button type="button" id="hl-demo-login" class="secondary">Preview live nonprofit demo</button>':'';e.innerHTML='<div class="auth-backdrop"><div class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Universal food pantry platform</p></div></div><div class="auth-mode-tabs" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px"><button type="button" id="hl-tab-signin" class="active">Sign In</button><button type="button" id="hl-tab-register" class="secondary">Register New Pantry</button></div><form id="hl-login-form" style="display:grid;gap:12px"><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@yourpantry.org"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label id="hl-mfa-field">Authenticator or recovery code<input name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[A-Za-z0-9-]{6,64}"></label><button type="submit">Sign in</button>'+demoBtn+'<button type="button" id="hl-forgot-password" class="secondary">Forgot password?</button></form><form id="hl-register-form" style="display:none;gap:12px"><label>Food Pantry Name<input name="pantry_name" type="text" required minlength="2" maxlength="120" placeholder="e.g., Valley Hope Food Pantry"></label><label>City / Service Area (optional)<input name="city_region" type="text" maxlength="120" placeholder="e.g., Riverside, CA"></label><label>Theme Color<select name="primary_color"><option value="#153c32">Forest Pine</option><option value="#1b4965">Ocean Navy</option><option value="#9a3412">Warm Terracotta</option><option value="#5b21b6">Plum Berry</option><option value="#1e293b">Mountain Slate</option><option value="#3f6212">Harvest Olive</option></select></label><label>Admin Email<input name="email" type="email" required autocomplete="username" placeholder="director@yourpantry.org"></label><label>Admin Password (8+ chars)<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><button type="submit">Create Isolated Pantry Workspace</button></form><div id="hl-login-error" class="auth-error" role="alert"></div></div></div>';document.body.appendChild(e);const signInForm=document.getElementById("hl-login-form"),regForm=document.getElementById("hl-register-form"),tabSign=document.getElementById("hl-tab-signin"),tabReg=document.getElementById("hl-tab-register"),errBox=document.getElementById("hl-login-error");tabSign.onclick=()=>{signInForm.style.display="grid";regForm.style.display="none";tabSign.className="active";tabReg.className="secondary";errBox.textContent=""};tabReg.onclick=()=>{signInForm.style.display="none";regForm.style.display="grid";tabReg.className="active";tabSign.className="secondary";errBox.textContent=""};regForm.onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));errBox.textContent="";try{const r=await fetch("/api/auth/register-pantry",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(!r.ok)throw Error(j.detail||"Could not register pantry.");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole="admin";currentPantryRole="director";currentMfaEnabled=false;if(j.branding)applyPantryBranding(j.branding);applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);initAuth()}catch(err){errBox.textContent=err.message}};const demoEl=document.getElementById("hl-demo-login");if(demoEl){demoEl.onclick=async()=>{demoEl.disabled=true;try{const r=await fetch("/api/auth/demo-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:"{}"});const j=await r.json();if(!r.ok)throw Error(j.detail||"Demo sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"admin";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||"demo");initAuth()}catch(err){errBox.textContent=err.message;demoEl.disabled=false}}}document.getElementById("hl-forgot-password").onclick=async()=>{const email=prompt("Enter the email address associated with your Harborlight account:");if(!email)return;try{const r=await fetch("/api/auth/password-reset/request",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({email})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to request recovery.");errBox.textContent=j.message}catch(err){errBox.textContent=err.message}};signInForm.onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(j.mfa_required){const field=document.getElementById("hl-mfa-field");field.style.display="grid";field.querySelector("input").required=true;field.querySelector("input").focus();errBox.textContent="Enter your six-digit authenticator code or an unused recovery code.";return}if(!r.ok)throw Error(j.detail||"Sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"staff";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);if(j.mfa_enrollment_required){await requireAdminMfaEnrollment();return}initAuth()}catch(err){errBox.textContent=err.message}}}
 async function requireAdminMfaEnrollment(){
  const logoutAndLogin=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}catch(_){}csrfToken="";currentUserRole="";document.getElementById("hl-logout")?.remove();closeModal();showLogin();};
  openModal("Administrator MFA Enrollment",'<p class="muted">Administrator accounts must enroll in multi-factor authentication before using Harborlight.</p><form id="hl-mfa-step1" class="fields"><label class="wide">Current password<input name="password" type="password" required autocomplete="current-password"></label><div class="wide actions"><button type="submit">Continue</button><button type="button" id="hl-mfa-cancel" class="secondary">Cancel</button></div></form><div id="hl-mfa-err" class="auth-error" role="alert"></div>',()=>{
@@ -95,7 +122,7 @@ async function requireAdminMfaEnrollment(){
 }
 function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
-async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.org_name,d.org_slug);applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
+async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map(),apiInflight=new Map();
 function invalidateCacheFor(path){
 const p=String(path||"");
@@ -780,7 +807,7 @@ const canRep=isViewAllowed("reports");
 const canContacts=isViewAllowed("contacts");
 const canHH=isViewAllowed("households");
 const bentoHomeHtml=
-'<section class="bento-home" aria-label="Saint Joseph\'s Food Pantry Home">'+
+'<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
 (canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
@@ -1359,9 +1386,9 @@ if(qaf)qaf.onsubmit=async e=>{
 e.preventDefault();
 const d=Object.fromEntries(new FormData(qaf));
 const [stTime,enTime]=String(d.slot||"09:00|12:00").split("|");
-const locMap={"Home Deliveries":"Big Bear Valley","Inventory Recording":"Pantry Warehouse","Inventory Expiration Check":"Cold Storage & Pantry","Food Distribution":"St. Joseph's Pantry"};
+const locMap={"Home Deliveries":(currentBranding.city_region||"Local Delivery Area"),"Inventory Recording":"Pantry Warehouse","Inventory Expiration Check":"Cold Storage & Pantry","Food Distribution":(currentOrgName||"Main Pantry")};
 try{
-const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.job,shift_date:d.shift_date,start_time:stTime,end_time:enTime,location:locMap[d.job]||"St. Joseph's Pantry",capacity:3,required_skills:d.job,person_id:d.person_id?Number(d.person_id):null})});
+const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.job,shift_date:d.shift_date,start_time:stTime,end_time:enTime,location:locMap[d.job]||(currentOrgName||"Main Pantry"),capacity:3,required_skills:d.job,person_id:d.person_id?Number(d.person_id):null})});
 toast("Assigned volunteer to "+d.job+"!");
 apiCache.clear();
 render();
@@ -1436,7 +1463,7 @@ if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
 '<label class="wide">Assign Volunteer (optional)<select name="person_id"><option value="">Leave open for now</option>'+recommendedVolOpts("Food Distribution","id")+'</select></label>',
 async d=>{
 const [st,en]=String(d.slot||"09:00|12:00").split("|");
-await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:"St. Joseph's Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
+await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:currentOrgName||"Main Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
 });
 
 async function loadRoster(shiftId){
@@ -1523,7 +1550,7 @@ const w=window.open("","_blank","width=900,height=760");
 if(!w){toast("Allow pop-ups to print or save the PDF receipts report.");return}
 const rowsHtml=expenses.map(ex=>'<tr><td>'+esc(ex.purchase_date)+'</td><td>'+esc(ex.vendor)+'</td><td>'+esc(ex.category)+'</td><td>$'+Number(ex.amount||0).toFixed(2)+'</td><td>'+esc(ex.purpose||"")+'</td><td>'+(ex.receipt_image_data?'Attached':'—')+'</td></tr>').join("")||'<tr><td colspan="6">No expenses recorded.</td></tr>';
 const photosHtml=expenses.filter(ex=>ex.receipt_image_data).map(ex=>'<div style="page-break-inside:avoid;margin:18px 0;padding:12px;border:1px solid #ddd;border-radius:10px"><strong>'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+' ('+esc(ex.purchase_date)+')</strong><br><img src="'+ex.receipt_image_data+'" style="max-width:100%;max-height:420px;margin-top:8px;border-radius:8px"></div>').join("");
-w.document.write('<!doctype html><html><head><title>Harborlight Receipts &amp; Expenses Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:820px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>Saint Joseph\'s Food Pantry — Receipts &amp; Expenses Library</h1><p class="meta">Total Spent: $'+Number(expSum?.total_spending||0).toFixed(2)+' · '+expenses.length+' saved record(s) · Generated: '+new Date().toLocaleString()+'</p><table><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Amount</th><th>Notes</th><th>Receipt</th></tr>'+rowsHtml+'</table>'+(photosHtml?'<h2>Saved Receipt Photos</h2>'+photosHtml:'')+'</body></html>');
+w.document.write('<!doctype html><html><head><title>'+esc(currentOrgName||"Food Pantry")+' — Receipts &amp; Expenses Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:820px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>'+esc(currentOrgName||"Food Pantry")+' — Receipts &amp; Expenses Library</h1><p class="meta">Total Spent: $'+Number(expSum?.total_spending||0).toFixed(2)+' · '+expenses.length+' saved record(s) · Generated: '+new Date().toLocaleString()+'</p><table><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Amount</th><th>Notes</th><th>Receipt</th></tr>'+rowsHtml+'</table>'+(photosHtml?'<h2>Saved Receipt Photos</h2>'+photosHtml:'')+'</body></html>');
 w.document.close();w.focus();w.print();
 };
 content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>{
@@ -1559,7 +1586,7 @@ $("#printBoardReportBtn").onclick=()=>{
 const w=window.open("","_blank","width=840,height=740");
 if(!w){toast("Allow pop-ups to print or save the PDF report.");return}
 const notesPrint=(data.incomplete_data_notes||[]).map(n=>'<li>'+esc(n)+'</li>').join("");
-w.document.write('<!doctype html><html><head><title>Harborlight Pantry Report — '+esc(data.period_label)+'</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:780px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}.brief{background:#f4f7f6;border-left:4px solid #153c32;padding:12px 16px;margin-bottom:20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:9px 12px;text-align:left}th{background:#f5f5f5}.notes{font-size:.9rem;color:#444;margin-top:18px}</style></head><body><h1>Harborlight — Big Bear Food Pantry Report</h1><p class="meta">Period: '+esc(data.period_label)+' · Generated: '+esc(data.generated_at)+' · Deterministic totals</p><div class="brief">'+esc(data.daily_briefing)+'</div><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Households Served</td><td>'+m.households_served+'</td></tr><tr><td>Individuals Served</td><td>'+m.individuals_served+'</td></tr><tr><td>Total Visits</td><td>'+m.total_visits+'</td></tr><tr><td>Total Distributions</td><td>'+m.total_distributions+'</td></tr><tr><td>Food Received (units)</td><td>'+m.food_received+'</td></tr><tr><td>Food Distributed (units)</td><td>'+m.food_distributed+'</td></tr><tr><td>Donations Recorded</td><td>'+m.donations_count+' ($'+Number(m.monetary_donations_total||0).toFixed(2)+' monetary, '+m.in_kind_donations_count+' in-kind)</td></tr><tr><td>Estimated Volunteer Hours</td><td>'+m.estimated_volunteer_hours+'</td></tr></table>'+(notesPrint?'<div class="notes"><strong>Data Completeness Notes:</strong><ul>'+notesPrint+'</ul></div>':'')+'</body></html>');
+w.document.write('<!doctype html><html><head><title>'+esc(currentOrgName||"Food Pantry")+' Report — '+esc(data.period_label)+'</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:780px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}.brief{background:#f4f7f6;border-left:4px solid '+esc(currentBranding.primary_color||"#153c32")+';padding:12px 16px;margin-bottom:20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:9px 12px;text-align:left}th{background:#f5f5f5}.notes{font-size:.9rem;color:#444;margin-top:18px}</style></head><body><h1>'+esc(currentOrgName||"Food Pantry")+' — Pantry Report</h1><p class="meta">Period: '+esc(data.period_label)+' · Generated: '+esc(data.generated_at)+' · Deterministic totals</p><div class="brief">'+esc(data.daily_briefing)+'</div><table><tr><th>Metric</th><th>Value</th></tr><tr><td>Households Served</td><td>'+m.households_served+'</td></tr><tr><td>Individuals Served</td><td>'+m.individuals_served+'</td></tr><tr><td>Total Visits</td><td>'+m.total_visits+'</td></tr><tr><td>Total Distributions</td><td>'+m.total_distributions+'</td></tr><tr><td>Food Received (units)</td><td>'+m.food_received+'</td></tr><tr><td>Food Distributed (units)</td><td>'+m.food_distributed+'</td></tr><tr><td>Donations Recorded</td><td>'+m.donations_count+' ($'+Number(m.monetary_donations_total||0).toFixed(2)+' monetary, '+m.in_kind_donations_count+' in-kind)</td></tr><tr><td>Estimated Volunteer Hours</td><td>'+m.estimated_volunteer_hours+'</td></tr></table>'+(notesPrint?'<div class="notes"><strong>Data Completeness Notes:</strong><ul>'+notesPrint+'</ul></div>':'')+'</body></html>');
 w.document.close();w.focus();w.print();
 };
 }
@@ -1602,10 +1629,20 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this administrator account with an authenticator app.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-content.innerHTML=subpageBackBar("Manage team accounts and account security.")+
+content.innerHTML=subpageBackBar("Customize your pantry's workspace, team accounts, and security.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
-panel("1. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
-panel("2. Account Security (MFA)",securityBody)+
+panel("1. Pantry Branding & Separate UI Identity",
+'<p class="muted" style="margin-top:0">Customize how your food pantry appears to your staff, volunteers, and printed reports. Every pantry on Harborlight has its own isolated data and custom UI.</p>'+
+'<form id="pantryBrandingForm" class="fields">'+
+'<label class="wide">Food Pantry Name<input name="org_name" type="text" required maxlength="120" value="'+esc(currentBranding.org_name||"")+'"></label>'+
+'<label>Tagline / Subtitle<input name="tagline" type="text" maxlength="160" value="'+esc(currentBranding.tagline||"Simple daily food pantry care.")+'"></label>'+
+'<label>City / Service Area<input name="city_region" type="text" maxlength="120" placeholder="e.g., Austin, TX" value="'+esc(currentBranding.city_region||"")+'"></label>'+
+'<label>Workspace Theme Color<input name="primary_color" type="color" value="'+esc(currentBranding.primary_color||"#153c32")+'" style="min-height:46px;padding:4px"></label>'+
+'<label>Custom Pantry Logo (optional)<input id="pantryLogoFile" type="file" accept="image/*"></label>'+
+'<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
+'</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>')+
+panel("2. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel("3. Account Security (MFA)",securityBody)+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
 '<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
@@ -1614,6 +1651,36 @@ panel("2. Account Security (MFA)",securityBody)+
 bindLargeTextToggles(content);
 
 if($("#settings-signout-btn"))$("#settings-signout-btn").onclick=()=>window.__hlSignOut?.();
+let pendingLogoData=currentBranding.logo_data||"";
+const logoInput=$("#pantryLogoFile");
+if(logoInput)logoInput.onchange=()=>{
+const f=logoInput.files&&logoInput.files[0];if(!f)return;
+const fr=new FileReader();
+fr.onload=()=>{
+const img=new Image();
+img.onload=()=>{
+const c=document.createElement("canvas");c.width=128;c.height=128;
+c.getContext("2d").drawImage(img,0,0,128,128);
+pendingLogoData=c.toDataURL("image/png");
+toast("Logo ready — click Save Pantry Branding.");
+};
+img.src=String(fr.result||"");
+};
+fr.readAsDataURL(f);
+};
+if($("#clearPantryLogoBtn"))$("#clearPantryLogoBtn").onclick=()=>{pendingLogoData="";toast("Logo cleared — click Save Pantry Branding.")};
+if($("#pantryBrandingForm"))$("#pantryBrandingForm").onsubmit=async e=>{
+e.preventDefault();
+const msg=$("#pantryBrandingMsg");
+const d=Object.fromEntries(new FormData(e.target));
+msg.textContent="Saving pantry branding…";
+try{
+const updated=await api("/pantry/branding",{method:"PATCH",body:JSON.stringify({org_name:d.org_name,tagline:d.tagline,city_region:d.city_region,primary_color:d.primary_color,accent_color:d.primary_color,logo_data:pendingLogoData})});
+applyPantryBranding(updated);
+msg.textContent="Pantry branding saved!";
+toast("Pantry branding updated!");
+}catch(err){msg.textContent=err.message;toast(err.message)}
+};
 if($("#settings-import-csv"))$("#settings-import-csv").onclick=()=>openCsvImportModal("households");
 const refreshUsers=async()=>{
 const users=await api("/admin/users",{noCache:true});

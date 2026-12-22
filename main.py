@@ -248,6 +248,16 @@ def init():
         ):
             if column not in session_columns:
                 c.execute("ALTER TABLE sessions ADD COLUMN "+column+" "+definition)
+        org_columns={item[0] for item in c.execute("SELECT * FROM organizations LIMIT 0").description}
+        for column,definition in (
+            ("tagline","TEXT NOT NULL DEFAULT 'Simple daily food pantry care.'"),
+            ("city_region","TEXT NOT NULL DEFAULT ''"),
+            ("primary_color","TEXT NOT NULL DEFAULT '#153c32'"),
+            ("accent_color","TEXT NOT NULL DEFAULT '#2e6f5e'"),
+            ("logo_data","TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in org_columns:
+                c.execute("ALTER TABLE organizations ADD COLUMN "+column+" "+definition)
         global DEFAULT_ORG_ID
         organization=c.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()
         if not organization:
@@ -804,6 +814,14 @@ def auth_demo_login(request:Request):
 def auth_register_pantry(payload:dict,request:Request):
     """Self-service multi-pantry onboarding: creates a brand-new isolated organization + admin user + active session."""
     pantry_name=str(payload.get("pantry_name","") or "").strip()
+    city_region=str(payload.get("city_region","") or "").strip()[:120]
+    tagline=str(payload.get("tagline","") or "").strip()[:160] or "Simple daily food pantry care."
+    primary_color=str(payload.get("primary_color","") or "").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}",primary_color):
+        primary_color="#153c32"
+    accent_color=str(payload.get("accent_color","") or "").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}",accent_color):
+        accent_color=primary_color
     email=str(payload.get("email","") or "").strip().lower()
     password=str(payload.get("password","") or "")
     if len(pantry_name)<2 or len(pantry_name)>120:
@@ -823,7 +841,10 @@ def auth_register_pantry(payload:dict,request:Request):
         while one("SELECT id FROM organizations WHERE slug=?",(slug,)):
             slug=f"{base_slug[:42]}-{suffix}"
             suffix+=1
-        org_id=run("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(pantry_name,slug,stamp()))
+        org_id=run(
+            "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data) VALUES(?,?,?,?,?,?,?,'')",
+            (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color),
+        )
         pw_hash=password_hash(password)
         user_id=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,'admin',1,?)",(email,pw_hash,org_id))
         try:
@@ -846,26 +867,83 @@ def auth_register_pantry(payload:dict,request:Request):
     finally:
         _current_org_id.reset(org_token)
     response=JSONResponse({
-        "ok":True,"email":email,"role":"admin","csrf_token":csrf,
+        "ok":True,"email":email,"role":"admin","sj_role":"director","csrf_token":csrf,
         "org_id":org_id,"org_name":pantry_name,"org_slug":slug,
+        "branding":{"org_id":org_id,"org_name":pantry_name,"org_slug":slug,"tagline":tagline,"city_region":city_region,"primary_color":primary_color,"accent_color":accent_color,"logo_data":""},
         "mfa_enabled":False,"mfa_enrollment_required":False,
     },status_code=201)
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
 
+def _org_branding(org_id:int|None)->dict:
+    oid=int(org_id) if org_id else int(DEFAULT_ORG_ID or 1)
+    lookup_token=_auth_lookup.set(True)
+    try:
+        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data FROM organizations WHERE id=?",(oid,))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    if not org:
+        return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":""}
+    return {
+        "org_id":org["id"],
+        "org_name":org["name"] or "Harborlight Pantry",
+        "org_slug":org["slug"] or "default",
+        "tagline":org.get("tagline") or "Simple daily food pantry care.",
+        "city_region":org.get("city_region") or "",
+        "primary_color":org.get("primary_color") or "#153c32",
+        "accent_color":org.get("accent_color") or "#2e6f5e",
+        "logo_data":org.get("logo_data") or "",
+    }
+
+@app.get("/api/pantry/branding")
+def get_pantry_branding(request:Request):
+    u=getattr(request.state,"user",None)
+    oid=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
+    return _org_branding(oid)
+
+@app.patch("/api/pantry/branding")
+def update_pantry_branding(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):
+        raise HTTPException(403,"Administrator access required to customize pantry branding.")
+    oid=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
+    current=_org_branding(oid)
+    new_name=str(payload.get("org_name",current["org_name"]) or "").strip()
+    if len(new_name)<2 or len(new_name)>120:
+        raise HTTPException(400,"Pantry name must be between 2 and 120 characters.")
+    new_tagline=str(payload.get("tagline",current["tagline"]) or "").strip()[:160] or "Simple daily food pantry care."
+    new_region=str(payload.get("city_region",current["city_region"]) or "").strip()[:120]
+    new_primary=str(payload.get("primary_color",current["primary_color"]) or "").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}",new_primary):
+        raise HTTPException(400,"Primary color must be a valid hex color (e.g., #153c32).")
+    new_accent=str(payload.get("accent_color",payload.get("primary_color",current["accent_color"])) or "").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}",new_accent):
+        new_accent=new_primary
+    new_logo=str(payload.get("logo_data",current["logo_data"]) or "").strip()
+    if new_logo and (not new_logo.startswith("data:image/") or len(new_logo)>350000):
+        raise HTTPException(400,"Logo must be a valid image data URL under 350 KB.")
+    lookup_token=_auth_lookup.set(True)
+    try:
+        run(
+            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=? WHERE id=?",
+            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,oid),
+        )
+    finally:
+        _auth_lookup.reset(lookup_token)
+    return _org_branding(oid)
+
 @app.get("/api/auth/me")
 def auth_me(request:Request):
     if AUTH_DISABLED:
-        org=one("SELECT id,name,slug FROM organizations WHERE id=?",(DEFAULT_ORG_ID,)) if DEFAULT_ORG_ID else None
+        b=_org_branding(DEFAULT_ORG_ID)
         return {"authenticated":True,"email":"local-development","role":"admin","sj_role":"director","csrf_token":"local-development",
-                "org_id":org["id"] if org else DEFAULT_ORG_ID,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default"}
+                "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
     try:
         u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,s.org_id AS session_org_id,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
         active_org_id=(u["session_org_id"] or u["org_id"]) if u else None
-        org=one("SELECT id,name,slug FROM organizations WHERE id=?",(active_org_id,)) if active_org_id else None
     finally: _auth_lookup.reset(lookup_token)
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
@@ -881,8 +959,9 @@ def auth_me(request:Request):
         sj_role=get_user_pantry_role(u["email"],u["role"],active_org_id)
     except Exception:
         sj_role="director" if u["role"]=="admin" else "intake_staff"
+    b=_org_branding(active_org_id)
     return {"authenticated":True,"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
-        "org_id":active_org_id,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default",
+        "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
@@ -1076,10 +1155,10 @@ def auth_change_password(payload:dict,request:Request):
 def admin_users(request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
-    rows=query("SELECT id,email,role,active FROM users ORDER BY id")
+    org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
+    rows=query("SELECT id,email,role,active FROM users WHERE org_id=? ORDER BY id",(org_id,))
     try:
         from st_josephs_ops import get_user_pantry_role
-        org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
         for r in rows:
             r["sj_role"]=get_user_pantry_role(r["email"],r["role"],org_id)
     except Exception:
@@ -1101,8 +1180,9 @@ def admin_create_user(payload:dict,request:Request):
 def admin_update_user(uid:int,payload:dict,request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
+    org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
-        target=c.execute("SELECT id,email,role,active FROM users WHERE id=?",(uid,)).fetchone()
+        target=c.execute("SELECT id,email,role,active FROM users WHERE id=? AND org_id=?",(uid,org_id)).fetchone()
         if not target:raise HTTPException(404,"User not found.")
         new_email=str(payload.get("email",target["email"])).strip().lower()
         new_role=str(payload.get("role",target["role"])).strip().lower()
@@ -1114,19 +1194,19 @@ def admin_update_user(uid:int,payload:dict,request:Request):
         if new_pw and not PASSWORD_MIN_LENGTH<=len(new_pw)<=200:raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
         if u and uid==u["uid"] and not new_active:raise HTTPException(400,"Cannot disable your own account.")
         demoting_or_disabling_admin=(target["role"]=="admin" and target["active"] and (new_role!="admin" or not new_active))
-        if demoting_or_disabling_admin and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1").fetchone()["total"]<=1:
+        if demoting_or_disabling_admin and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1 AND org_id=?",(org_id,)).fetchone()["total"]<=1:
             raise HTTPException(400,"At least one active administrator must remain.")
         try:
             if new_pw:
-                c.execute("UPDATE users SET email=?,role=?,active=?,password_hash=? WHERE id=?",(new_email,new_role,int(new_active),password_hash(new_pw),uid))
+                c.execute("UPDATE users SET email=?,role=?,active=?,password_hash=? WHERE id=? AND org_id=?",(new_email,new_role,int(new_active),password_hash(new_pw),uid,org_id))
             else:
-                c.execute("UPDATE users SET email=?,role=?,active=? WHERE id=?",(new_email,new_role,int(new_active),uid))
+                c.execute("UPDATE users SET email=?,role=?,active=? WHERE id=? AND org_id=?",(new_email,new_role,int(new_active),uid,org_id))
         except DB_INTEGRITY_ERRORS:
             raise HTTPException(409,"Another account already uses that email.")
         if not new_active:
             c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
         c.commit()
-    return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
+    return one("SELECT id,email,role,active FROM users WHERE id=? AND org_id=?",(uid,org_id))
 
 @app.patch("/api/admin/users/{uid}/active")
 def admin_set_active(uid:int,payload:dict,request:Request):
@@ -1135,11 +1215,12 @@ def admin_set_active(uid:int,payload:dict,request:Request):
     active=payload.get("active")
     if not isinstance(active,bool):raise HTTPException(400,"active must be boolean.")
     if u and uid==u["uid"]:raise HTTPException(400,"Cannot disable your own account.")
+    org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
-        target=c.execute("SELECT id,role,active FROM users WHERE id=?",(uid,)).fetchone()
+        target=c.execute("SELECT id,role,active FROM users WHERE id=? AND org_id=?",(uid,org_id)).fetchone()
         if not target:raise HTTPException(404,"User not found.")
-        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1").fetchone()["total"]<=1:raise HTTPException(400,"At least one active administrator must remain.")
-        c.execute("UPDATE users SET active=? WHERE id=?",(int(active),uid))
+        if not active and target["role"]=="admin" and target["active"] and c.execute("SELECT COUNT(*) AS total FROM users WHERE role='admin' AND active=1 AND org_id=?",(org_id,)).fetchone()["total"]<=1:raise HTTPException(400,"At least one active administrator must remain.")
+        c.execute("UPDATE users SET active=? WHERE id=? AND org_id=?",(int(active),uid,org_id))
         if not active:
             c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
             c.execute("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",(time.time(),uid))
@@ -1362,13 +1443,14 @@ def add_request(x:Intake,request:Request):
 def get_request_workflow(rid:int,request:Request):
     if _request_pantry_role(request)=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
-    request_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    request_row=one("SELECT * FROM requests WHERE id=? AND org_id=?",(rid,org_id))
     if not request_row:raise HTTPException(404,"Request not found.")
     if not _is_admin_user(request):
         request_row=_redact_request_pii(request_row)
-    assessments=query("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC",(rid,))
-    allocations=query("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? ORDER BY a.id DESC",(rid,))
-    events=query("SELECT * FROM fulfillment_events WHERE request_id=? ORDER BY id DESC",(rid,))
+    assessments=query("SELECT * FROM request_assessments WHERE request_id=? AND org_id=? ORDER BY id DESC",(rid,org_id))
+    allocations=query("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? AND a.org_id=? ORDER BY a.id DESC",(rid,org_id))
+    events=query("SELECT * FROM fulfillment_events WHERE request_id=? AND org_id=? ORDER BY id DESC",(rid,org_id))
     return {"request":request_row,"assessments":assessments,"allocations":allocations,"events":events}
 
 @app.patch("/api/requests/{rid}")
@@ -1604,18 +1686,21 @@ def add_item(x:Item):
 @app.post("/api/inventory/{iid}/movement")
 def movement(iid:int,x:Movement):
     if x.delta==0:raise HTTPException(400,"Stock movement must be non-zero.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
         if not DATABASE_URL: c.execute("BEGIN IMMEDIATE")
-        lock_sql="SELECT quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else "")
-        item=c.execute(lock_sql,(iid,)).fetchone()
+        lock_sql="SELECT quantity FROM inventory WHERE id=? AND org_id=?"+(" FOR UPDATE" if DATABASE_URL else "")
+        item=c.execute(lock_sql,(iid,org_id)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
-        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(iid,)).fetchone()["total"]
+        reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND org_id=? AND status='Reserved'",(iid,org_id)).fetchone()["total"]
         if item["quantity"]+x.delta<reserved:raise HTTPException(409,"Movement would consume stock already reserved for an open request.")
-        c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=?",(x.delta,stamp(),iid))
-        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),_current_org_id.get() or DEFAULT_ORG_ID)); c.commit()
-    return one("SELECT * FROM inventory WHERE id=?",(iid,))
+        c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=? AND org_id=?",(x.delta,stamp(),iid,org_id))
+        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),org_id)); c.commit()
+    return one("SELECT * FROM inventory WHERE id=? AND org_id=?",(iid,org_id))
 @app.get("/api/inventory/{iid}/movements")
-def movements(iid:int):return query("SELECT * FROM movements WHERE item_id=? ORDER BY id DESC",(iid,))
+def movements(iid:int):
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    return query("SELECT * FROM movements WHERE item_id=? AND org_id=? ORDER BY id DESC",(iid,org_id))
 @app.get("/api/people")
 def get_people():return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/people")
@@ -1688,11 +1773,12 @@ def add_shift(x:Shift):
 
 @app.get("/api/shifts/{shift_id}/assignments")
 def get_shift_assignments(shift_id:int):
-    shift=one("SELECT id FROM shifts WHERE id=?",(shift_id,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    shift=one("SELECT id FROM shifts WHERE id=? AND org_id=?",(shift_id,org_id))
     if not shift:raise HTTPException(404,"Shift not found.")
     return query("""SELECT a.*,p.name person_name,p.role person_role,p.skills
         FROM volunteer_shift_assignments a JOIN people p ON p.id=a.person_id
-        WHERE a.shift_id=? ORDER BY a.created_at,a.id""",(shift_id,))
+        WHERE a.shift_id=? AND a.org_id=? ORDER BY a.created_at,a.id""",(shift_id,org_id))
 
 @app.post("/api/shifts/{shift_id}/assignments")
 def assign_volunteer(shift_id:int,payload:dict,request:Request):
@@ -1770,9 +1856,10 @@ def add_donor(payload:dict):
 
 @app.get("/api/donors/{donor_id}/donations")
 def get_donor_donations(donor_id:int):
-    donor=one("SELECT id FROM donors WHERE id=?",(donor_id,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    donor=one("SELECT id FROM donors WHERE id=? AND org_id=?",(donor_id,org_id))
     if not donor:raise HTTPException(404,"Donor not found.")
-    return query("SELECT * FROM donations WHERE donor_id=? ORDER BY received_at DESC,id DESC",(donor_id,))
+    return query("SELECT * FROM donations WHERE donor_id=? AND org_id=? ORDER BY received_at DESC,id DESC",(donor_id,org_id))
 
 @app.post("/api/donors/{donor_id}/donations")
 def record_donation(donor_id:int,payload:Donation,request:Request):
@@ -1816,15 +1903,16 @@ def update_donation_acknowledgement(donation_id:int,payload:dict,request:Request
     return one("SELECT * FROM donations WHERE id=?",(donation_id,))
 @app.get("/api/report")
 def report():
-    status=query("SELECT status,count(*) count FROM requests GROUP BY status")
-    needs=query("SELECT need,count(*) count FROM requests GROUP BY need ORDER BY count DESC")
-    inv=query("SELECT name,quantity,unit,reorder_at FROM inventory ORDER BY quantity")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    status=query("SELECT status,count(*) count FROM requests WHERE org_id=? GROUP BY status",(org_id,))
+    needs=query("SELECT need,count(*) count FROM requests WHERE org_id=? GROUP BY need ORDER BY count DESC",(org_id,))
+    inv=query("SELECT name,quantity,unit,reorder_at FROM inventory WHERE org_id=? ORDER BY quantity",(org_id,))
     total=sum(x["count"] for x in status); done=sum(x["count"] for x in status if x["status"]=="Fulfilled")
     since=(date.today()-timedelta(days=6)).isoformat()
-    movements=query("SELECT m.delta,m.reason,m.created_at,i.name item_name,i.unit FROM movements m JOIN inventory i ON i.id=m.item_id WHERE substr(m.created_at,1,10)>=? ORDER BY m.id DESC",(since,))
+    movements=query("SELECT m.delta,m.reason,m.created_at,i.name item_name,i.unit FROM movements m JOIN inventory i ON i.id=m.item_id WHERE m.org_id=? AND substr(m.created_at,1,10)>=? ORDER BY m.id DESC",(org_id,since))
     distributed=sum(abs(x["delta"]) for x in movements if x["delta"]<0)
     received=sum(x["delta"] for x in movements if x["delta"]>0)
-    urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at")
+    urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE org_id=? AND urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at",(org_id,))
     return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
 _GEMINI_MODEL_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -2386,7 +2474,8 @@ def privacy_redact_request(rid:int,payload:dict,request:Request):
 def export_requests(request:Request):
     if not _is_admin_user(request):
         raise HTTPException(403,"Administrator access required to export household records.")
-    data=query("SELECT ref,name,household,need,urgency,status,assigned_to,created_at FROM requests ORDER BY created_at DESC")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    data=query("SELECT ref,name,household,need,urgency,status,assigned_to,created_at FROM requests WHERE org_id=? ORDER BY created_at DESC",(org_id,))
     out=io.StringIO(); writer=csv.DictWriter(out,fieldnames=list(data[0]) if data else ["ref"]); writer.writeheader()
     for row in data:
         for k,v in row.items():
