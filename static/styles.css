@@ -698,6 +698,75 @@ button.card.card-clickable:active {
   line-height: 1;
 }
 
+/* High-contrast colorful Today's Activity stat cards (matching Home bento tiles for elderly readability) */
+button.card.card-clickable[data-stat-card] {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+}
+button.card.card-clickable[data-stat-card] .label,
+button.card.card-clickable[data-stat-card] .metric,
+button.card.card-clickable[data-stat-card] .muted,
+button.card.card-clickable[data-stat-card] .card-chevron {
+  color: #ffffff !important;
+}
+button.card.card-clickable[data-stat-card] .muted {
+  opacity: 0.9;
+}
+button.card.card-clickable[data-stat-card] .card-chevron {
+  opacity: 0.9;
+}
+button.card.card-clickable[data-stat-card="households"] {
+  background: rgba(27, 77, 62, 0.94) !important;
+}
+button.card.card-clickable[data-stat-card="households"]:hover {
+  background: rgba(19, 58, 46, 0.98) !important;
+}
+button.card.card-clickable[data-stat-card="individuals"] {
+  background: rgba(15, 118, 110, 0.94) !important;
+}
+button.card.card-clickable[data-stat-card="individuals"]:hover {
+  background: rgba(17, 94, 89, 0.98) !important;
+}
+button.card.card-clickable[data-stat-card="distributions"] {
+  background: rgba(29, 78, 216, 0.94) !important;
+}
+button.card.card-clickable[data-stat-card="distributions"]:hover {
+  background: rgba(30, 64, 175, 0.98) !important;
+}
+button.card.card-clickable[data-stat-card="pending"] {
+  background: rgba(157, 23, 77, 0.94) !important;
+}
+button.card.card-clickable[data-stat-card="pending"]:hover {
+  background: rgba(131, 24, 67, 0.98) !important;
+}
+button.card.card-clickable[data-stat-card="donations"] {
+  background: rgba(180, 83, 9, 0.94) !important;
+}
+button.card.card-clickable[data-stat-card="donations"]:hover {
+  background: rgba(146, 64, 14, 0.98) !important;
+}
+
+/* Distinct purple-tinted Today's Volunteer Schedule pane (matching Volunteers tile) */
+section.panel.schedule-panel {
+  background: rgba(109, 40, 217, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+section.panel.schedule-panel h2 {
+  color: #ffffff !important;
+}
+section.panel.schedule-panel .btn.secondary {
+  background: rgba(255, 255, 255, 0.95) !important;
+  color: #4c1d95 !important;
+  border-color: transparent !important;
+}
+section.panel.schedule-panel .table-wrap {
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 12px;
+  color: var(--ink);
+}
+
 /* ==========================================================================
    Buttons — Harborlight Pine Green, Secondary & Danger
    ========================================================================== */

@@ -779,7 +779,7 @@ const attentionBody=attnItems.length
 :'<div class="ui-state state-success">No active attention items right now. All monitored queues look healthy.</div>';
 const attentionAction=attn.dismissed_count?'<button type="button" class="secondary" id="show-dismissed-attn">Show dismissed ('+attn.dismissed_count+')</button>':"";
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
-const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
+const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2><a class="btn secondary" href="#volunteers">Full schedule</a></div>'+table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows)+'</section>';
 
 const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
 
