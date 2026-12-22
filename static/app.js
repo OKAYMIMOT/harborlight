@@ -1,6 +1,6 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
-let _lastRenderedView="",_savedOpenDrawers=[];
+let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false;
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
@@ -58,9 +58,9 @@ async function requireAdminMfaEnrollment(){
   };
  });
 }
-function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
+function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
-async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.org_name,d.org_slug);document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if((location.hash==="#privacy"||location.hash==="#settings")&&currentUserRole!=="admin")location.hash="#home";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}render()}catch(e){showLogin()}}
+async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.org_name,d.org_slug);document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if((location.hash==="#privacy"||location.hash==="#settings")&&currentUserRole!=="admin")location.hash="#home";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map();
 const RETRYABLE_STATUSES=new Set([408,429,502,503,504]);
 function makeIdempotencyKey(prefix="hl"){const rand=Math.random().toString(36).slice(2,10);return prefix+"-"+Date.now().toString(36)+"-"+rand}
@@ -644,6 +644,7 @@ if(assistantBtn)assistantBtn.onclick=()=>openAssistantModal("ask");
 }
 
 async function render(){
+const renderSeq=++_renderSeq;
 const sameView=_lastRenderedView===view;
 const prevScrollY=sameView?window.scrollY:0;
 if(sameView){
@@ -779,7 +780,7 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+attentionHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
 
 content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
@@ -1632,7 +1633,7 @@ _savedOpenDrawers.forEach(idx=>{if(allD[idx])allD[idx].open=true});
 if(sameView&&prevScrollY>0){
 requestAnimationFrame(()=>window.scrollTo(0,prevScrollY));
 }
-}catch(e){content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
+}catch(e){if(renderSeq!==_renderSeq)return;if(e&&/sign in/i.test(String(e.message||"")))return;content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>{
 openModal("Adjust Stock",'<p class="muted" style="padding:14px 0">Loading item…</p>');
@@ -1704,7 +1705,7 @@ updatePreview();
 openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
 }
 };
-function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));render()}
+function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&authReady&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));if(authReady)render()}
 function initMobileMenu(){
 const menuButton=document.getElementById("mobile-menu");
 const sidebar=document.getElementById("sidebar");
@@ -1733,4 +1734,4 @@ link.setAttribute("aria-current","page");
 }
 }));
 }
-window.addEventListener("hashchange",()=>{closeModal();syncViewFromHash()});initMobileMenu();initGlobalSearch();if(location.hash)syncViewFromHash();initAuth();
+window.addEventListener("hashchange",()=>{closeModal();syncViewFromHash()});initMobileMenu();initGlobalSearch();initAuth();
