@@ -3168,3 +3168,29 @@ button, .btn {
   color:#153c32;
   margin-bottom:4px;
 }
+
+/* Clean single-button Sign In & Register footer links */
+.auth-link-btn{
+  background:none !important;
+  border:none !important;
+  box-shadow:none !important;
+  color:var(--pine,#153c32) !important;
+  font-weight:700;
+  font-size:13.5px;
+  padding:0 !important;
+  min-height:auto !important;
+  cursor:pointer;
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.auth-link-btn:hover{
+  opacity:.8;
+}
+.auth-footer-switch{
+  margin-top:6px;
+  padding-top:14px;
+  border-top:1px solid rgba(21,60,50,.12);
+  text-align:center;
+  font-size:13.5px;
+  color:var(--muted,#52605b);
+}
