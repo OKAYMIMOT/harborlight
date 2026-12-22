@@ -50,6 +50,42 @@
       successNote:"Guarda este número de referencia si te comunicas con la organización sobre esta solicitud.",
       footerPowered:"Impulsado por operaciones comunitarias Harborlight",
       esNotice:"Por favor comparte solo la información necesaria para entender tu solicitud. Enviar este formulario no garantiza asistencia ni establece elegibilidad. No incluyas números de Seguro Social, datos bancarios, contraseñas ni historiales médicos."
+    },
+    fr:{
+      kicker:"SOUTIEN COMMUNAUTAIRE HARBORLIGHT",title:"Demander de l'aide",orgPrefix:"Envoyer une demande à ",
+      nameLabel:"Votre nom",needLabel:"Type d'aide",chooseCategory:"Choisir une catégorie",householdLabel:"Taille du foyer",
+      phoneLabel:"Numéro de téléphone",emailLabel:"Adresse e-mail",urgencyLabel:"Niveau d'urgence",urgencyStandard:"Standard",urgencyUrgent:"Urgent",
+      notesLabel:"Décrivez brièvement votre besoin",notesPlaceholder:"N'incluez aucune information financière ou médicale sensible.",
+      contactHelp:"Indiquez au moins un moyen de contact.",privacyAck:"J'ai lu l'avis de confidentialité ci-dessus.",
+      submitBtn:"Envoyer la demande",submitting:"Envoi en cours…",successTitle:"Votre demande a été envoyée.",refPrefix:"Référence : ",
+      successNote:"Conservez ce numéro de référence.",footerPowered:"Propulsé par Harborlight",esNotice:null
+    },
+    pt:{
+      kicker:"APOIO COMUNITÁRIO HARBORLIGHT",title:"Solicitar assistência",orgPrefix:"Enviar solicitação para ",
+      nameLabel:"Seu nome",needLabel:"Tipo de assistência",chooseCategory:"Escolha uma categoria",householdLabel:"Tamanho da família",
+      phoneLabel:"Telefone",emailLabel:"E-mail",urgencyLabel:"Urgência",urgencyStandard:"Padrão",urgencyUrgent:"Urgente",
+      notesLabel:"Conte brevemente o que você precisa",notesPlaceholder:"Não inclua informações financeiras ou médicas sensíveis.",
+      contactHelp:"Informe pelo menos um meio de contato.",privacyAck:"Li o aviso de privacidade acima.",
+      submitBtn:"Enviar solicitação",submitting:"Enviando…",successTitle:"Sua solicitação foi enviada.",refPrefix:"Referência: ",
+      successNote:"Guarde este número de referência.",footerPowered:"Desenvolvido por Harborlight",esNotice:null
+    },
+    ar:{
+      kicker:"دعم المجتمع - هاربورلايت",title:"طلب مساعدة غذائية",orgPrefix:"تقديم طلب إلى ",
+      nameLabel:"الاسم الكامل",needLabel:"نوع المساعدة",chooseCategory:"اختر الفئة",householdLabel:"عدد أفراد الأسرة",
+      phoneLabel:"رقم الهاتف",emailLabel:"البريد الإلكتروني",urgencyLabel:"مدى الاستعجال",urgencyStandard:"عادي",urgencyUrgent:"عاجل",
+      notesLabel:"صف احتياجك باختصار",notesPlaceholder:"لا تشارك معلومات مالية أو طبية حساسة.",
+      contactHelp:"يرجى تقديم وسيلة تواصل واحدة على الأقل.",privacyAck:"قرأت إشعار الخصوصية أعلاه.",
+      submitBtn:"إرسال الطلب",submitting:"جارٍ الإرسال…",successTitle:"تم إرسال طلبك بنجاح.",refPrefix:"المرجع: ",
+      successNote:"احتفظ بهذا الرقم المرجعي.",footerPowered:"بدعم من هاربورلايت",esNotice:null
+    },
+    zh:{
+      kicker:"HARBORLIGHT 社区援助",title:"申请食物援助",orgPrefix:"提交申请至 ",
+      nameLabel:"您的姓名",needLabel:"援助类型",chooseCategory:"选择类别",householdLabel:"家庭人数",
+      phoneLabel:"联系电话",emailLabel:"电子邮箱",urgencyLabel:"紧急程度",urgencyStandard:"普通",urgencyUrgent:"紧急",
+      notesLabel:"请简述您的需求",notesPlaceholder:"请勿填写敏感金融或医疗信息。",
+      contactHelp:"请至少提供一种联系方式。",privacyAck:"我已阅读上述隐私声明。",
+      submitBtn:"提交申请",submitting:"正在提交…",successTitle:"您的申请已提交。",refPrefix:"参考编号：",
+      successNote:"请妥善保存此参考编号。",footerPowered:"由 Harborlight 提供支持",esNotice:null
     }
   };
   const params=new URLSearchParams(location.search);
@@ -61,6 +97,7 @@
     lang=I18N[next]?next:"en";
     const t=I18N[lang];
     document.documentElement.lang=lang;
+    document.documentElement.dir=lang==="ar"?"rtl":"ltr";
     const kicker=document.getElementById("public-kicker");if(kicker)kicker.textContent=t.kicker;
     const title=document.getElementById("public-title");if(title)title.textContent=t.title;
     const notes=document.getElementById("notes");if(notes)notes.placeholder=t.notesPlaceholder;

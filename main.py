@@ -260,6 +260,8 @@ def init():
             ("currency_symbol","TEXT NOT NULL DEFAULT '$'"),
             ("unit_system","TEXT NOT NULL DEFAULT 'imperial'"),
             ("country_code","TEXT NOT NULL DEFAULT 'US'"),
+            ("custom_domain","TEXT NOT NULL DEFAULT ''"),
+            ("suspended","INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in org_columns:
                 c.execute("ALTER TABLE organizations ADD COLUMN "+column+" "+definition)
@@ -916,11 +918,11 @@ def _org_branding(org_id:int|None)->dict:
     oid=int(org_id) if org_id else int(DEFAULT_ORG_ID or 1)
     lookup_token=_auth_lookup.set(True)
     try:
-        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code FROM organizations WHERE id=?",(oid,))
+        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code,custom_domain,suspended FROM organizations WHERE id=?",(oid,))
     finally:
         _auth_lookup.reset(lookup_token)
     if not org:
-        return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":"","default_language":"en","currency_code":"USD","currency_symbol":"$","unit_system":"imperial","country_code":"US"}
+        return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":"","default_language":"en","currency_code":"USD","currency_symbol":"$","unit_system":"imperial","country_code":"US","custom_domain":"","suspended":False}
     return {
         "org_id":org["id"],
         "org_name":org["name"] or "Harborlight Pantry",
@@ -935,6 +937,8 @@ def _org_branding(org_id:int|None)->dict:
         "currency_symbol":org.get("currency_symbol") or "$",
         "unit_system":org.get("unit_system") or "imperial",
         "country_code":org.get("country_code") or "US",
+        "custom_domain":org.get("custom_domain") or "",
+        "suspended":bool(org.get("suspended") or 0),
     }
 
 @app.get("/api/pantry/branding")
@@ -976,11 +980,12 @@ def update_pantry_branding(payload:dict,request:Request):
     new_units=str(payload.get("unit_system",current["unit_system"]) or "imperial").strip().lower()
     if new_units not in ("imperial","metric"):new_units=current["unit_system"]
     new_country=str(payload.get("country_code",current["country_code"]) or "US").strip().upper()[:4]
+    new_domain=str(payload.get("custom_domain",current.get("custom_domain","")) or "").strip().lower()[:180]
     lookup_token=_auth_lookup.set(True)
     try:
         run(
-            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=? WHERE id=?",
-            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,oid),
+            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=?,custom_domain=? WHERE id=?",
+            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,new_domain,oid),
         )
     finally:
         _auth_lookup.reset(lookup_token)
@@ -1610,6 +1615,19 @@ def accept_invite(payload:dict,request:Request):
     resp.set_cookie("hl_session",sess_tok,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     resp.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return resp
+
+@app.get("/api/public/pantry/by-host")
+def public_pantry_by_host(request:Request):
+    host=str(request.headers.get("host","") or "").split(":")[0].strip().lower()
+    if not host:raise HTTPException(404,"Not found.")
+    lookup_token=_auth_lookup.set(True)
+    try:
+        org=one("SELECT id FROM organizations WHERE lower(custom_domain)=? AND custom_domain!=''",(host,))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    if not org:raise HTTPException(404,"No pantry mapped to this domain.")
+    b=_org_branding(org["id"])
+    return {k:b[k] for k in ("org_name","org_slug","tagline","city_region","primary_color","accent_color","logo_data","default_language","currency_code","currency_symbol","unit_system","country_code")}
 
 @app.get("/api/public/pantry/{org_slug}")
 def public_pantry_branding(org_slug:str):
@@ -2382,6 +2400,23 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
             "dietary_accommodations":diet_counts,
         },
     }
+
+@app.patch("/api/platform/pantries/{org_id}/status")
+def platform_set_pantry_status(org_id:int,payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    allowed={e.strip().lower() for e in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if e.strip()}
+    caller_email=str((u or {}).get("email","") or "").strip().lower()
+    if not AUTH_DISABLED and (not u or u["role"]!="admin" or (allowed and caller_email not in allowed)):
+        raise HTTPException(403,"Platform super-admin access required.")
+    suspended=bool(payload.get("suspended",False))
+    lookup_token=_auth_lookup.set(True)
+    try:
+        target=one("SELECT id,name FROM organizations WHERE id=?",(org_id,))
+        if not target:raise HTTPException(404,"Pantry not found.")
+        run("UPDATE organizations SET suspended=? WHERE id=?",(int(suspended),org_id))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    return {"ok":True,"org_id":org_id,"name":target["name"],"suspended":suspended}
 
 @app.get("/api/platform/overview")
 def platform_super_admin_overview(request:Request):

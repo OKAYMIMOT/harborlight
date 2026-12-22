@@ -251,7 +251,17 @@
   function openReceiveFoodForm() {
     openModal(
       "Receive Donated or Purchased Food",
-      `<form id="sj-inv-form" style="display:grid;gap:8px">
+      `<form id="sj-inv-form" style="display:grid;gap:10px">
+        <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+          <label style="flex:1;min-width:180px">Scan or Enter Barcode (optional)<input id="sj-barcode-input" placeholder="e.g., 0049000006346" autocomplete="off"></label>
+          <button type="button" class="secondary" id="sj-barcode-lookup-btn" style="min-height:44px">Lookup Barcode</button>
+          <button type="button" class="secondary" id="sj-barcode-cam-btn" style="min-height:44px">Scan with Camera</button>
+        </div>
+        <div id="sj-barcode-status" class="muted" style="font-size:13px" aria-live="polite"></div>
+        <div id="sj-barcode-cam-wrap" style="display:none;background:#0d1a16;border-radius:12px;overflow:hidden">
+          <video id="sj-barcode-video" autoplay playsinline muted style="width:100%;max-height:220px;object-fit:cover"></video>
+          <div style="padding:8px;text-align:center"><button type="button" class="secondary" id="sj-barcode-cam-stop" style="min-height:36px">Stop Camera</button></div>
+        </div>
         <label>Source <select name="source_type"><option value="donated">Donated</option><option value="purchased">Purchased</option><option value="other">Other</option></select></label>
         <label>Donor or Vendor <input name="donor_or_vendor" required></label>
         <label>Item Name <input name="item_name" required></label>
@@ -262,7 +272,74 @@
         <div style="display:flex;gap:8px"><button type="submit">Post to Inventory</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>`
     );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
+    let bcStream = null;
+    const stopBcCam = () => {
+      if (bcStream) { bcStream.getTracks().forEach((t) => t.stop()); bcStream = null; }
+      const wrap = document.getElementById("sj-barcode-cam-wrap");
+      if (wrap) wrap.style.display = "none";
+    };
+    document.getElementById("modal")?.addEventListener("close", stopBcCam, { once: true });
+    document.getElementById("sj-barcode-cam-stop")?.addEventListener("click", stopBcCam);
+    const runBarcodeLookup = async (code) => {
+      const clean = String(code || "").trim();
+      const st = document.getElementById("sj-barcode-status");
+      if (!clean) { if (st) st.textContent = "Enter or scan a barcode first."; return; }
+      if (st) st.textContent = "Looking up barcode…";
+      try {
+        const res = await sjFetch("/barcode/" + encodeURIComponent(clean));
+        const form = document.getElementById("sj-inv-form");
+        if (res.found && res.item_name && form?.item_name) {
+          form.item_name.value = res.item_name;
+          if (st) st.textContent = `Found: ${res.item_name} (${res.source}).`;
+        } else {
+          if (st) st.textContent = `Barcode ${clean} not in catalog yet — enter item name below.`;
+        }
+      } catch (err) {
+        if (st) st.textContent = err.message;
+      }
+    };
+    document.getElementById("sj-barcode-lookup-btn")?.addEventListener("click", () => {
+      runBarcodeLookup(document.getElementById("sj-barcode-input")?.value);
+    });
+    document.getElementById("sj-barcode-cam-btn")?.addEventListener("click", async () => {
+      const st = document.getElementById("sj-barcode-status");
+      const wrap = document.getElementById("sj-barcode-cam-wrap");
+      const vid = document.getElementById("sj-barcode-video");
+      if (!navigator.mediaDevices?.getUserMedia) {
+        if (st) st.textContent = "Camera unavailable — type the barcode number above.";
+        return;
+      }
+      try {
+        bcStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        if (wrap) wrap.style.display = "block";
+        if (vid) { vid.srcObject = bcStream; await vid.play(); }
+        if ("BarcodeDetector" in window) {
+          const det = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
+          const scanLoop = async () => {
+            if (!bcStream || !vid) return;
+            try {
+              const found = await det.detect(vid);
+              if (found && found.length) {
+                const code = found[0].rawValue;
+                const inp = document.getElementById("sj-barcode-input");
+                if (inp) inp.value = code;
+                stopBcCam();
+                runBarcodeLookup(code);
+                return;
+              }
+            } catch (_) {}
+            requestAnimationFrame(scanLoop);
+          };
+          requestAnimationFrame(scanLoop);
+        } else if (st) {
+          st.textContent = "Camera open — enter barcode digits above if auto-detect is unsupported on this browser.";
+        }
+      } catch (_) {
+        stopBcCam();
+        if (st) st.textContent = "Camera blocked — enter barcode digits above.";
+      }
+    });
+    document.getElementById("sj-back")?.addEventListener("click", () => { stopBcCam(); openStJosephsHub(); });
     document.getElementById("sj-inv-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);

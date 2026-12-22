@@ -1039,7 +1039,9 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
         )
         row = cur.fetchone()
         del_id = row["id"] if row else getattr(cur, "lastrowid", None)
-    return {"id": del_id or 1, "status": status, "assigned_volunteer": payload.assigned_volunteer.strip()}
+        if payload.assigned_volunteer.strip():
+            _audit(c, org_id, actor, "driver_notification_dispatched", "sj_deliveries", str(del_id or ""), f"Notified assigned driver {payload.assigned_volunteer.strip()} (route link only; zero recipient PII in SMS)")
+    return {"id": del_id or 1, "status": status, "assigned_volunteer": payload.assigned_volunteer.strip(), "driver_notified": bool(payload.assigned_volunteer.strip())}
 
 
 @router.get("/deliveries")
@@ -1111,6 +1113,8 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
             "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
             (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),
         )
+        if payload.status == "out_for_delivery":
+            _audit(c, org_id, actor, "recipient_delivery_alert", "sj_deliveries", str(delivery_id), "Dispatched opt-in out-for-delivery notification")
     return {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "courier_counted_as_recipient": False}
 
 

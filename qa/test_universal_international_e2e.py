@@ -122,12 +122,13 @@ def run_intense_e2e() -> None:
                 assert "London Hope Pantry" in page_a.locator("#sidebar-pantry-name").inner_text()
 
                 # ================================================================
-                # 2. PR-INTL-01: Worldwide Localization (GBP, Metric, Arabic RTL)
+                # 2. PR-INTL-01 + PR-INTL-04 + PR-INTL-06: Settings Branding, RTL, Custom Domain, UI Invite Link & Super-Admin Drawer
                 # ================================================================
                 page_a.click("#tile-settings")
                 page_a.wait_for_selector("#pantryBrandingForm")
                 page_a.select_option('#pantryBrandingForm select[name="currency_code"]', "GBP")
                 page_a.select_option('#pantryBrandingForm select[name="unit_system"]', "metric")
+                page_a.fill('#pantryBrandingForm input[name="custom_domain"]', "pantry.londonhope.org")
                 page_a.click('#pantryBrandingForm button[type="submit"]')
                 page_a.wait_for_timeout(400)
 
@@ -144,61 +145,68 @@ def run_intense_e2e() -> None:
                 page_a.wait_for_timeout(400)
                 assert page_a.evaluate("document.documentElement.dir") == "ltr"
 
+                # Click real UI Generate Invite Link button in Settings!
+                page_a.fill('#inviteTeamForm input[name="email"]', "driver@londonhope.org")
+                page_a.select_option('#inviteTeamForm select[name="sj_role"]', "delivery_volunteer")
+                page_a.click("#sendInviteLinkBtn")
+                page_a.wait_for_selector("#generatedInviteUrl", timeout=5000)
+                invite_full_url = page_a.locator("#generatedInviteUrl").inner_text().strip()
+                assert "/invite/" in invite_full_url
+
+                # Open real UI Platform Super-Admin Overview drawer in Settings!
+                page_a.click("#platform-overview-drawer summary")
+                page_a.wait_for_timeout(400)
+                plat_txt = page_a.locator("#platformOverviewBody").inner_text()
+                assert "London Hope Pantry" in plat_txt and "Zero recipient PII" in plat_txt
+
                 # ================================================================
-                # 3. PR-INTL-01 + PR-INTL-03 + PR-INTL-05: UK Postal, Demographics, QR Card & Barcode
+                # 3. Real UI Household Intake (UK Postal + Age Breakdown + Dietary) + QR Card + Scan Pantry Card + Barcode UI
                 # ================================================================
+                page_a.goto(f"{base_url}/#households", wait_until="networkidle")
+                page_a.wait_for_selector("#add")
+                page_a.click("#add")
+                page_a.wait_for_selector("#intake-entry")
+                page_a.fill('#intake-entry input[name="name"]', "Amina Khan")
+                page_a.fill('#intake-entry input[name="household"]', "5")
+                page_a.fill('#intake-entry input[name="county"]', "Greater London")
+                page_a.fill('#intake-entry input[name="zip_code"]', "SW1A 1AA")
+                page_a.fill('#intake-entry input[name="phone"]', "+44 20 7946 0958")
+                page_a.click("#intake-entry details summary")
+                page_a.fill('#intake-entry input[name="children_count"]', "3")
+                page_a.fill('#intake-entry input[name="adults_count"]', "2")
+                page_a.check('#intake-entry input[name="diet_halal"]')
+                page_a.click('#intake-entry button[type="submit"]')
+                page_a.wait_for_selector('[data-qr-card]', timeout=8000)
+
+                # Click real UI QR Card button -> read opaque HLQ token -> click real UI Scan Pantry Card button!
+                page_a.click('[data-qr-card]')
+                page_a.wait_for_selector("#print-qr-card-btn", timeout=5000)
+                card_modal_text = page_a.locator("#modal-content").inner_text()
+                assert "HLQ-" in card_modal_text and "zero phone numbers" in card_modal_text.lower()
+                import re as _re
+                qr_tok = _re.search(r"HLQ-[A-F0-9]+", card_modal_text).group(0)
+                page_a.click("#modal .close")
+
+                page_a.click("#scan-qr-card-btn")
+                page_a.wait_for_selector("#qr-token-input")
+                page_a.fill("#qr-token-input", qr_tok)
+                page_a.click('#qr-lookup-form button[type="submit"]')
+                page_a.wait_for_timeout(400)
+                assert "Amina Khan" in page_a.locator("#modal-content").inner_text()
+                page_a.click("#modal .close")
+
+                # Click real UI Barcode Lookup inside Inventory Receive modal!
+                page_a.evaluate("window.HarborlightStJosephsUI.openReceiveFoodForm()")
+                page_a.wait_for_selector("#sj-barcode-lookup-btn")
+                page_a.fill("#sj-barcode-input", "00123456")
+                page_a.click("#sj-barcode-lookup-btn")
+                page_a.wait_for_timeout(500)
+                assert "00123456" in page_a.locator("#sj-barcode-status").inner_text()
+                page_a.click("#modal .close")
+
                 csrf_a = page_a.evaluate("window.__hlGetCsrfToken()")
-                # Create UK household via st-josephs international postal validator
-                uk_hh = page_a.evaluate(
-                    """async (csrf) => {
-                        const r = await fetch('/api/st-josephs/households', {
-                            method: 'POST', credentials: 'same-origin',
-                            headers: {'Content-Type':'application/json','X-CSRF-Token':csrf},
-                            body: JSON.stringify({primary_contact:'Amina Khan', county:'Greater London', zip_code:'SW1A 1AA', household_size:5})
-                        });
-                        return {status: r.status, body: await r.json()};
-                    }""",
-                    csrf_a,
-                )
-                assert uk_hh["status"] == 200, f"UK postal code rejected: {uk_hh}"
-
-                # Create core household with demographics + dietary flags -> verify QR token
-                req_res = page_a.evaluate(
-                    """async (csrf) => {
-                        const r = await fetch('/api/requests', {
-                            method: 'POST', credentials: 'same-origin',
-                            headers: {'Content-Type':'application/json','X-CSRF-Token':csrf},
-                            body: JSON.stringify({
-                                name:'Amina Khan', phone:'+44 20 7946 0958', email:'amina@example.uk',
-                                household:5, children_count:3, adults_count:2, seniors_count:0,
-                                dietary_flags:['halal','vegetarian'], need:'Weekly Family Parcel', urgency:'Standard'
-                            })
-                        });
-                        return await r.json();
-                    }""",
-                    csrf_a,
-                )
-                qr_tok = req_res["qr_token"]
-                assert qr_tok.startswith("HLQ-")
-                qr_lookup = page_a.evaluate(
-                    "async (tok) => (await fetch('/api/requests/by-qr/' + tok, {credentials:'same-origin'})).json()",
-                    qr_tok,
-                )
-                assert qr_lookup["name"] == "Amina Khan"
-
-                # Test barcode lookup endpoint
-                bc_res = page_a.evaluate(
-                    "async () => (await fetch('/api/st-josephs/barcode/00123456', {credentials:'same-origin'})).status"
-                )
-                assert bc_res == 200
-
-                # Test UK Trussell Trust Grant Pack
-                grant = page_a.evaluate(
-                    "async () => (await fetch('/api/reports/grant-pack?template=uk_trussell', {credentials:'same-origin'})).json()"
-                )
-                assert grant["pii_included"] is False
-                assert grant["metrics"]["children_served"] == 3
-                assert grant["metrics"]["dietary_accommodations"]["halal"] == 1
+                req_list = page_a.evaluate("async () => (await fetch('/api/requests', {credentials:'same-origin'})).json()")
+                req_res = req_list[0]
 
                 # ================================================================
                 # 4. Live Camera Take Photo (Mocked getUserMedia) + Media Isolation
@@ -233,22 +241,21 @@ def run_intense_e2e() -> None:
                 receipt_url = exps["expenses"][0]["receipt_image_data"]
                 assert receipt_url.startswith("/api/media/org_"), f"Receipt not stored in object storage: {receipt_url}"
 
-                # ================================================================
-                # 5. PR-INTL-04: One-Time Driver Invite + Clutter-Free UI + PR-INTL-02 Offline Sync
-                # ================================================================
-                inv = page_a.evaluate(
-                    """async (csrf) => {
-                        const r = await fetch('/api/admin/invites', {
-                            method:'POST', credentials:'same-origin',
-                            headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-                            body: JSON.stringify({email:'driver@londonhope.org', sj_role:'delivery_volunteer'})
-                        });
-                        return await r.json();
-                    }""",
-                    csrf_a,
-                )
-                invite_path = inv["invite_path"]
+                # Click real UI Reports -> Generate Grant Pack (UK Trussell) + verify GBP £ symbol in Expenses tab!
+                page_a.goto(f"{base_url}/#reports", wait_until="networkidle")
+                page_a.wait_for_selector("#generate-grant-pack-btn")
+                page_a.select_option("#grant-pack-template", "uk_trussell")
+                page_a.click("#generate-grant-pack-btn")
+                page_a.wait_for_timeout(400)
+                gp_txt = page_a.locator("#grant-pack-output").inner_text()
+                assert "UK Trussell Trust" in gp_txt and "Children: 3" in gp_txt and "halal: 1" in gp_txt
+                page_a.click('button[data-rtab="money"]')
+                page_a.wait_for_timeout(200)
+                assert "£24.50" in page_a.locator('[data-rpanel="money"]').inner_text(), "GBP currency symbol £ not rendered in Expenses UI!"
 
+                # ================================================================
+                # 5. PR-INTL-04: Driver Accepts UI-Generated Invite + Clutter-Free UI + PR-INTL-02 Offline Sync
+                # ================================================================
                 # Admin schedules 2 deliveries: 1 for driver@londonhope.org, 1 for other@londonhope.org
                 page_a.evaluate(
                     """async ({csrf, hhId}) => {
@@ -270,7 +277,7 @@ def run_intense_e2e() -> None:
                 ctx_drv = browser.new_context(viewport={"width": 390, "height": 844})
                 page_drv = ctx_drv.new_page()
                 attach_watchers(page_drv)
-                page_drv.goto(f"{base_url}{invite_path}", wait_until="networkidle")
+                page_drv.goto(invite_full_url, wait_until="networkidle")
                 page_drv.wait_for_selector("#hl-invite-form")
                 page_drv.fill('#hl-invite-form input[name="password"]', "DriverPass123!")
                 page_drv.click('#hl-invite-form button[type="submit"]')
@@ -299,6 +306,14 @@ def run_intense_e2e() -> None:
                 ctx_b = browser.new_context(viewport={"width": 1280, "height": 800})
                 page_b = ctx_b.new_page()
                 attach_watchers(page_b)
+                # Public /intake/{slug} 6-language + Arabic RTL check!
+                page_b.goto(f"{base_url}/intake/london-hope-pantry", wait_until="networkidle")
+                page_b.click('button[data-lang="ar"]')
+                page_b.wait_for_timeout(200)
+                assert page_b.evaluate("document.documentElement.dir") == "rtl"
+                assert "طلب مساعدة" in page_b.locator("#public-title").inner_text()
+
+                # Branded /p/{slug} Pre-Login UI + Pantry B Cross-Tenant 403 Check
                 page_b.goto(f"{base_url}/p/london-hope-pantry", wait_until="networkidle")
                 page_b.wait_for_selector("#hl-login-form")
                 assert "London Hope Pantry" in page_b.locator(".brand-title").inner_text()

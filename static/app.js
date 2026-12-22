@@ -306,28 +306,31 @@ render();
 }
 
 function openIntakeForm(){
-const caCounties=["San Bernardino","Riverside","Los Angeles","Orange","San Diego","Kern","Ventura","Inyo","Mono","Other"];
-const countyOpts=caCounties.map(c=>'<option value="'+c+'"'+(c==="San Bernardino"?' selected':'')+'>'+c+' County</option>').join("");
-const fields=field("name","Household name")+field("household","Usual household size (people)","number")+'<label>County<select name="county" required>'+countyOpts+'</select></label><label>ZIP Code<input name="zip_code" type="text" placeholder="92315" pattern="\\d{5}(-\\d{4})?" title="5-digit ZIP code" required></label><label>Food need<input name="need" type="text" value="Standard Household Bag" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+'<label class="wide">Notes (dietary needs, pickup details, etc.)<textarea name="notes" rows="3" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
+const fields=field("name","Household name")+field("household","Usual household size (people)","number")+'<label>City / Region<input name="county" type="text" value="'+esc(currentBranding.city_region||"")+'" placeholder="e.g., London, Ontario, Riverside" required></label><label>Postal / ZIP Code<input name="zip_code" type="text" placeholder="e.g., SW1A 1AA or 92315" maxlength="16" required></label><label>Food need<input name="need" type="text" value="Standard Household Bag" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+
+'<details class="wide" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px"><summary style="font-weight:700;cursor:pointer">Optional: Age Breakdown &amp; Dietary Needs</summary>'+
+'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px"><label>Children (0–17)<input name="children_count" type="number" min="0" max="30" value="0"></label><label>Adults (18–64)<input name="adults_count" type="number" min="0" max="30" value="0"></label><label>Seniors (65+)<input name="seniors_count" type="number" min="0" max="30" value="0"></label></div>'+
+'<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:13.5px"><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_halal" value="halal">Halal</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_kosher" value="kosher">Kosher</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_vegetarian" value="vegetarian">Vegetarian</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_infant" value="infant_formula">Infant Formula</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_gf" value="gluten_free">Gluten-Free</label></div></details>'+
+'<label class="wide">Notes (pickup details, allergies, etc.)<textarea name="notes" rows="2" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
 $("#modal-content").innerHTML='<h2 id="modal-title">Add Household</h2><form id="intake-entry" class="fields">'+fields+'<div class="wide"><p id="intake-triage-result" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save Household</button></div></form>';
 $("#modal").showModal();
 const form=$("#intake-entry"),result=$("#intake-triage-result");
 const savedDraft=loadSafeDraft("intake");
-if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}result.textContent="Restored unsent draft from this session."}
+if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k]&&form.elements[k].type!=="checkbox")form.elements[k].value=v}result.textContent="Restored unsent draft from this session."}
 form.oninput=()=>saveSafeDraft("intake",Object.fromEntries(new FormData(form)));
 form.onsubmit=async e=>{
-e.preventDefault();const d=Object.fromEntries(new FormData(form));
+e.preventDefault();const fd=new FormData(form);const d=Object.fromEntries(fd);
+const dietaryFlags=["diet_halal","diet_kosher","diet_vegetarian","diet_infant","diet_gf"].map(k=>fd.get(k)).filter(Boolean);
 const submitBtn=form.querySelector('.actions button');
 const idemKey=form.dataset.idempotencyKey||makeIdempotencyKey("intake");
 form.dataset.idempotencyKey=idemKey;
 if(submitBtn)submitBtn.disabled=true;
 result.textContent="Saving household...";
 try{
-const locNote=[d.county?"County: "+d.county:"",d.zip_code?"ZIP: "+d.zip_code:""].filter(Boolean).join(" · ");
+const locNote=[d.county?"Region: "+d.county:"",d.zip_code?"Postal: "+d.zip_code:""].filter(Boolean).join(" · ");
 const mergedNotes=[d.notes||"",locNote].filter(Boolean).join(" | ");
-await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({...d,notes:mergedNotes,household:Number(d.household||1)})});
-if(d.zip_code&&/^\d{5}/.test(d.zip_code.trim())){
-api("/st-josephs/households",{method:"POST",body:JSON.stringify({primary_contact:d.name.trim(),county:d.county||"San Bernardino",zip_code:d.zip_code.trim(),phone:d.phone||"",email:d.email||"",household_size:Number(d.household||1),notes:d.notes||""})}).catch(()=>{});
+await api("/requests",{method:"POST",idempotencyKey:idemKey,body:JSON.stringify({name:d.name,need:d.need,urgency:d.urgency,phone:d.phone||"",email:d.email||"",notes:mergedNotes,household:Number(d.household||1),children_count:Number(d.children_count||0),adults_count:Number(d.adults_count||0),seniors_count:Number(d.seniors_count||0),dietary_flags:dietaryFlags})});
+if(d.zip_code&&d.zip_code.trim().length>=2){
+api("/st-josephs/households",{method:"POST",body:JSON.stringify({primary_contact:d.name.trim(),county:d.county||"Local",zip_code:d.zip_code.trim(),phone:d.phone||"",email:d.email||"",household_size:Number(d.household||1),notes:d.notes||""})}).catch(()=>{});
 }
 clearSafeDraft("intake");delete form.dataset.idempotencyKey;$("#modal").close();toast("Household saved");render()}
 catch(err){saveSafeDraft("intake",d);result.textContent="Could not save — your entries are kept so you can try again. "+err.message;toast(err.message)}
@@ -1115,7 +1118,7 @@ const cards=r.map(x=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
-const adminActions=isAdmin?('<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
+const adminActions=isAdmin?('<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button><button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
 return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase())+'">'+
 '<div class="simple-row-main">'+
 '<div class="simple-row-title">'+esc(x.name)+'</div>'+
@@ -1137,10 +1140,29 @@ privacyNotice+
 bindLargeTextToggles(content);
 if($("#scan-qr-card-btn"))$("#scan-qr-card-btn").onclick=()=>{
 openModal("Scan Household Pantry Card",
-'<p class="muted" style="margin-top:0">Enter or scan a privacy-safe Pantry Card code (<code>HLQ-…</code>). No phone numbers or addresses are stored on the card.</p>'+
-'<form id="qr-lookup-form" class="fields"><label class="wide">Pantry Card Code<input name="qr_token" required placeholder="e.g., HLQ-1A2B3C4D" autocomplete="off"></label><div class="wide actions"><button type="submit">Find Family</button><button type="button" class="secondary" data-close-modal>Cancel</button></div></form><div id="qr-lookup-err" class="auth-error" role="alert"></div>',()=>{
+'<p class="muted" style="margin-top:0">Scan or enter a privacy-safe Pantry Card code (<code>HLQ-…</code>). No phone numbers or addresses are stored on the card.</p>'+
+'<div style="margin-bottom:10px"><button type="button" class="secondary" id="qr-cam-start-btn" style="min-height:42px">Scan QR with Camera</button></div>'+
+'<div id="qr-cam-wrap" style="display:none;background:#0d1a16;border-radius:12px;overflow:hidden;margin-bottom:10px"><video id="qr-cam-video" autoplay playsinline muted style="width:100%;max-height:220px;object-fit:cover"></video><div style="padding:8px;text-align:center"><button type="button" class="secondary" id="qr-cam-stop-btn" style="min-height:34px">Stop Camera</button></div></div>'+
+'<form id="qr-lookup-form" class="fields"><label class="wide">Pantry Card Code<input id="qr-token-input" name="qr_token" required placeholder="e.g., HLQ-1A2B3C4D" autocomplete="off"></label><div class="wide actions"><button type="submit">Find Family</button><button type="button" class="secondary" data-close-modal>Cancel</button></div></form><div id="qr-lookup-err" class="auth-error" role="alert"></div>',()=>{
+let qrStream=null;
+const stopQr=()=>{if(qrStream){qrStream.getTracks().forEach(t=>t.stop());qrStream=null}const w=$("#qr-cam-wrap");if(w)w.style.display="none"};
+$("#modal")?.addEventListener("close",stopQr,{once:true});
+$("#qr-cam-stop-btn")?.addEventListener("click",stopQr);
+$("#qr-cam-start-btn")?.addEventListener("click",async()=>{
+if(!navigator.mediaDevices?.getUserMedia){$("#qr-lookup-err").textContent="Camera unavailable — type the HLQ code below.";return}
+try{
+qrStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+$("#qr-cam-wrap").style.display="block";
+const vid=$("#qr-cam-video");vid.srcObject=qrStream;await vid.play();
+if("BarcodeDetector" in window){
+const det=new window.BarcodeDetector({formats:["qr_code"]});
+const loop=async()=>{if(!qrStream)return;try{const hit=await det.detect(vid);if(hit&&hit.length){$("#qr-token-input").value=hit[0].rawValue;stopQr();$("#qr-lookup-form").requestSubmit();return}}catch(_){}requestAnimationFrame(loop)};
+requestAnimationFrame(loop);
+}
+}catch(_){stopQr();$("#qr-lookup-err").textContent="Camera blocked — type the HLQ code below."}
+});
 $("#qr-lookup-form").onsubmit=async ev=>{
-ev.preventDefault();
+ev.preventDefault();stopQr();
 const tok=new FormData(ev.target).get("qr_token");
 try{
 const found=await api("/requests/by-qr/"+encodeURIComponent(String(tok).trim()));
@@ -1150,6 +1172,21 @@ openQuickGiveFoodModal(found);
 };
 });
 };
+content.querySelectorAll("[data-qr-card]").forEach(b=>b.onclick=async()=>{
+try{
+const card=await api("/requests/"+b.dataset.qrCard+"/pantry-card");
+openModal("Digital Pantry Card — "+card.household_name,
+'<div style="border:2px solid var(--pine,#153c32);border-radius:16px;padding:20px;text-align:center;background:#fff">'+
+'<div style="font-size:13px;font-weight:800;color:var(--pine,#153c32);text-transform:uppercase;letter-spacing:.06em">'+esc(card.pantry_name)+'</div>'+
+'<h3 style="margin:8px 0 4px;font-size:22px">'+esc(card.household_name)+'</h3>'+
+'<p class="muted" style="margin:0 0 14px">Household of '+card.household_size+'</p>'+
+'<div style="display:inline-block;padding:14px 22px;border-radius:12px;background:#f4f7f5;border:1px dashed var(--pine,#153c32);font-family:monospace;font-size:22px;font-weight:800;letter-spacing:.08em">'+esc(card.qr_token)+'</div>'+
+'<p class="muted" style="font-size:12px;margin:12px 0 0">Privacy-safe card · Contains zero phone numbers or addresses</p>'+
+'</div><div class="actions" style="margin-top:14px"><button type="button" id="print-qr-card-btn">Print Card</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+$("#print-qr-card-btn").onclick=()=>window.print();
+});
+}catch(err){toast(err.message)}
+});
 if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-req-row]").forEach(el=>{el.style.display=!q||el.dataset.reqRow.includes(q)?"":"none"})};
@@ -1609,13 +1646,14 @@ api("/st-josephs/expenses/summary").catch(()=>({total_spending:0,by_category:[]}
 ]);
 const expenses=expRes?.expenses||[];
 const pendingReceipts=expenses.filter(ex=>ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed")).length;
+const fmtMoney=v=>window.HarborlightI18n?window.HarborlightI18n.formatMoney(v):("$"+Number(v||0).toFixed(2));
 const expCards=expenses.map((ex,idx)=>{
 const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&!ex.receipt_image_data&&ex.review_status!=="confirmed");
 const recBadge=pending?pill("Receipt to confirm"):pill("Saved");
 const dlName=("receipt-"+String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date")+".jpg");
 const photoBtn=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'"><button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View</button><a class="btn secondary" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download</a>':'';
 const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm</button>':(ex.receipt_image_data?'':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>');
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — $'+Number(ex.amount||0).toFixed(2)+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — '+esc(fmtMoney(ex.amount))+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
 const rTab=["report","money"].includes(activeTabs.reports)?activeTabs.reports:"report";
@@ -1628,6 +1666,7 @@ content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or lo
 '<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
+'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for your region.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
 '<details class="simple-more"><summary><span>More: Custom Dates, Weekly Brief &amp; Metric Definitions</span><span>Open &rsaquo;</span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
 '<div class="actions" style="margin-bottom:14px"><button type="button" class="secondary" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-bottom:14px" aria-live="polite"></div>'+
@@ -1635,11 +1674,22 @@ content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or lo
 '</details>'+
 '</div>'+
 '<div data-rpanel="money"'+(rTab!=="money"?" hidden":"")+'>'+
-'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">$'+Number(expSum?.total_spending||0).toFixed(2)+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">To Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
+'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">'+esc(fmtMoney(expSum?.total_spending||0))+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">To Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
 '<section class="panel" style="padding:16px 20px;margin-bottom:16px"><div class="actions" style="margin-top:0"><button type="button" id="printReceiptsReportBtn">Print / Save PDF Receipts Report</button><a class="btn secondary" href="/api/st-josephs/expenses/export.csv">Download Expenses CSV</a></div></section>'+
 '<div class="simple-card-list">'+expCards+'</div>'+
 '</div>';
 bindLargeTextToggles(content);
+if($("#generate-grant-pack-btn"))$("#generate-grant-pack-btn").onclick=async()=>{
+const tpl=$("#grant-pack-template")?.value||"intl_ngo";
+const out=$("#grant-pack-output");
+if(out)out.innerHTML='<div class="ui-state state-loading">Generating regional grant pack…</div>';
+try{
+const g=await api("/reports/grant-pack?template="+encodeURIComponent(tpl),{noCache:true});
+const m=g.metrics||{};
+const diets=Object.entries(m.dietary_accommodations||{}).map(([k,v])=>esc(k)+": "+v).join(" · ")||"None recorded";
+if(out)out.innerHTML='<div class="privacy-shield-banner"><strong>'+esc(g.template_name)+'</strong> ('+esc(g.pantry_name)+' · '+esc(g.currency_code)+' · '+esc(g.unit_system)+')<br>Households: <strong>'+m.unique_households+'</strong> · Individuals: <strong>'+m.total_individuals+'</strong> (Children: '+m.children_served+', Adults: '+m.adults_served+', Seniors: '+m.seniors_served+') · Dietary: '+diets+'</div>';
+}catch(err){if(out)out.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>'}
+};
 content.querySelectorAll("[data-rtab]").forEach(t=>t.onclick=()=>{
 activeTabs.reports=t.dataset.rtab;
 content.querySelectorAll("[data-rtab]").forEach(b=>b.classList.toggle("is-active",b===t));
@@ -1757,12 +1807,14 @@ panel("1. Pantry Branding & Separate UI Identity",
 '<option value="INR"'+(currentBranding.currency_code==="INR"?' selected':'')+'>INR (₹)</option>'+
 '</select></label>'+
 '<label>Weight Units<select name="unit_system"><option value="imperial"'+(currentBranding.unit_system!=="metric"?' selected':'')+'>Imperial (lbs / oz)</option><option value="metric"'+(currentBranding.unit_system==="metric"?' selected':'')+'>Metric (kg / g)</option></select></label>'+
+'<label>Custom Domain (optional)<input name="custom_domain" type="text" placeholder="e.g., app.yourpantry.org" value="'+esc(currentBranding.custom_domain||"")+'"></label>'+
 '<label>Custom Pantry Logo (optional)<input id="pantryLogoFile" type="file" accept="image/*"></label>'+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
 '</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>')+
-panel("2. Team Accounts & Roles",'<form id="newTeamUser" class="fields"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel("2. Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel("3. Account Security (MFA)",securityBody)+
+'<details class="simple-more" id="platform-overview-drawer"><summary><span>Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span>Open &rsaquo;</span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>'+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
 '<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
@@ -1796,7 +1848,7 @@ const msg=$("#pantryBrandingMsg");
 const d=Object.fromEntries(new FormData(e.target));
 msg.textContent="Saving pantry branding…";
 try{
-const updated=await api("/pantry/branding",{method:"PATCH",body:JSON.stringify({org_name:d.org_name,tagline:d.tagline,city_region:d.city_region,primary_color:d.primary_color,accent_color:d.primary_color,logo_data:pendingLogoData,default_language:d.default_language,currency_code:d.currency_code,unit_system:d.unit_system})});
+const updated=await api("/pantry/branding",{method:"PATCH",body:JSON.stringify({org_name:d.org_name,tagline:d.tagline,city_region:d.city_region,primary_color:d.primary_color,accent_color:d.primary_color,logo_data:pendingLogoData,default_language:d.default_language,currency_code:d.currency_code,unit_system:d.unit_system,custom_domain:d.custom_domain||""})});
 applyPantryBranding(updated);
 msg.textContent="Pantry branding saved!";
 toast("Pantry branding updated!");
@@ -1847,6 +1899,28 @@ closeModal();toast("Account updated!");await refreshUsers();
 };
 refreshUsers().catch(err=>{const el=$("#teamUserList");if(el)el.textContent=err.message});
 $("#newTeamUser").onsubmit=async e=>{e.preventDefault();const msg=$("#teamUserMsg");msg.textContent="Creating account...";try{const fd=Object.fromEntries(new FormData(e.target));const sjRole=fd.sj_role||"intake_staff";const coreRole=sjRole==="director_admin"?"admin":"staff";await api("/admin/users",{method:"POST",body:JSON.stringify({email:fd.email,password:fd.password,role:coreRole})});api("/st-josephs/roles",{method:"POST",body:JSON.stringify({user_email:fd.email,role:sjRole})}).catch(()=>{});e.target.reset();await refreshUsers();msg.textContent="Account created with role "+sjRole+".";toast("Account created")}catch(err){msg.textContent=err.message;toast(err.message)}};
+if($("#inviteTeamForm"))$("#inviteTeamForm").onsubmit=async e=>{
+e.preventDefault();
+const fd=Object.fromEntries(new FormData(e.target));
+const box=$("#inviteLinkBox");
+try{
+const inv=await api("/admin/invites",{method:"POST",body:JSON.stringify({email:fd.email,sj_role:fd.sj_role})});
+const fullUrl=location.origin+inv.invite_path;
+if(box)box.innerHTML='<div class="privacy-shield-banner" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>Invite ready for <strong>'+esc(inv.email)+'</strong>: <code id="generatedInviteUrl">'+esc(fullUrl)+'</code></span><button type="button" class="secondary" id="copyGeneratedInviteBtn" style="min-height:34px;padding:4px 10px;font-size:12.5px">Copy Link</button></div>';
+if($("#copyGeneratedInviteBtn"))$("#copyGeneratedInviteBtn").onclick=()=>navigator.clipboard?.writeText(fullUrl).then(()=>toast("Invite link copied!")).catch(()=>toast(fullUrl));
+e.target.reset();toast("One-time invite link generated!");
+}catch(err){if(box)box.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>';toast(err.message)}
+};
+const platDrawer=$("#platform-overview-drawer");
+if(platDrawer)platDrawer.ontoggle=async()=>{
+if(!platDrawer.open)return;
+const body=$("#platformOverviewBody");
+try{
+const ov=await api("/platform/overview",{noCache:true});
+body.innerHTML='<p style="margin:0 0 10px"><strong>'+ov.total_pantries+'</strong> active food pantries on platform · Zero recipient PII exposed.</p>'+
+'<div class="simple-card-list">'+(ov.pantries||[]).map(p=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(p.name)+'</div><div class="simple-row-meta">/p/'+esc(p.slug)+' · '+esc(p.currency_code)+' · '+esc(p.default_language)+' · '+p.user_count+' user(s)</div></div></div>').join("")+'</div>';
+}catch(err){body.textContent=err.message}
+};
 const enable=$("#mfaEnable");if(enable)enable.onclick=()=>openForm("Set up MFA",field("password","Confirm your current password","password"),async d=>{const setup=await api("/auth/mfa/setup",{method:"POST",body:JSON.stringify({password:d.password})});openForm("Verify authenticator app",'<p class="muted">Setup key:</p><pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(setup.secret)+'</pre>'+field("totp_code","Six-digit code"),async c=>{const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code:c.totp_code})});currentMfaEnabled=true;openModal("Save recovery codes",'<pre style="user-select:all;padding:10px;border-radius:8px;background:#f5f2eb">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" class="secondary" data-close-modal>Done</button></div>');render()})});
 const disable=$("#mfaDisable");if(disable)disable.onclick=()=>openForm("Disable MFA",field("password","Confirm your current password","password")+field("totp_code","Authenticator or recovery code"),async d=>{await api("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password:d.password,totp_code:d.totp_code})});currentMfaEnabled=false;csrfToken="";toast("MFA disabled");showLogin()});
 content.querySelectorAll("[data-privacy-export]").forEach(button=>button.onclick=async()=>{const id=button.dataset.privacyExport;button.disabled=true;try{const response=await fetch("/api/admin/privacy/requests/"+id+"/export",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});if(!response.ok)throw Error("Export failed ("+response.status+").");const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="harborlight-record-"+id+".json";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Record export downloaded.")}catch(err){toast(err.message)}finally{button.disabled=false}});
