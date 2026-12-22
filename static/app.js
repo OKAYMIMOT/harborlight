@@ -1304,9 +1304,6 @@ const [stTime,enTime]=String(d.slot||"09:00|12:00").split("|");
 const locMap={"Home Deliveries":"Big Bear Valley","Inventory Recording":"Pantry Warehouse","Inventory Expiration Check":"Cold Storage & Pantry","Food Distribution":"St. Joseph's Pantry"};
 try{
 const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.job,shift_date:d.shift_date,start_time:stTime,end_time:enTime,location:locMap[d.job]||"St. Joseph's Pantry",capacity:3,required_skills:d.job,person_id:d.person_id?Number(d.person_id):null})});
-if(created&&created.id&&d.person_id){
-await api("/shifts/"+created.id+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}).catch(()=>{});
-}
 toast("Assigned volunteer to "+d.job+"!");
 apiCache.clear();
 render();
@@ -1381,10 +1378,7 @@ if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
 '<label class="wide">Assign Volunteer (optional)<select name="person_id"><option value="">Leave open for now</option>'+recommendedVolOpts("Food Distribution","id")+'</select></label>',
 async d=>{
 const [st,en]=String(d.slot||"09:00|12:00").split("|");
-const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:"St. Joseph's Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
-if(created&&created.id&&d.person_id){
-await api("/shifts/"+created.id+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(d.person_id)})}).catch(()=>{});
-}
+await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:"St. Joseph's Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
 });
 
 async function loadRoster(shiftId){
