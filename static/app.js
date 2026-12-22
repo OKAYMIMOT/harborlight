@@ -1169,7 +1169,6 @@ content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires
 '<div data-ipanel="shelves"'+(iTab!=="shelves"?" hidden":"")+'>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'<details class="simple-more" style="margin-top:16px"><summary><span>More tools: Paste Shop Codes, Scan with Camera &amp; Import CSV</span><span>Open &rsaquo;</span></summary><div class="actions" style="margin-top:0"><button type="button" class="secondary" id="inv-paste-codes-btn">Paste Shop Codes (Stater Bros.)</button><button type="button" class="secondary" id="inv-camera-btn">Scan with Camera</button><button type="button" class="secondary" id="inv-bags-btn">Prepare Bags</button><button type="button" class="secondary" id="inv-import-csv">Import CSV</button></div></details>'+
 '</div>'+
 '<div data-ipanel="needs"'+(iTab!=="needs"?" hidden":"")+'>'+
 panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-monthly-order-btn">Monthly Restock Order</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
