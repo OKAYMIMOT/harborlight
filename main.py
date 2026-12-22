@@ -532,10 +532,10 @@ def _totp_code(secret,at=None):
     return f"{value:06d}"
 
 def _matching_totp_counter(secret,code):
-    candidate=str(code or "").strip()
+    candidate=re.sub(r"[\s-]+","",str(code or ""))
     if not candidate.isdigit() or len(candidate)!=6:return None
     now=time.time()
-    for step in (-1,0,1):
+    for step in (-2,-1,0,1,2):
         counter=int(now//30)+step
         if hmac.compare_digest(_totp_code(secret,counter*30),candidate):return counter
     return None
@@ -731,7 +731,7 @@ def auth_login(payload:dict,request:Request):
         if not _consume_mfa_code(user["id"],user["org_id"],_decrypt_mfa_secret(user["mfa_secret"]),user.get("mfa_recovery_codes") or "[]",code):
             _record_login_failure(ip_bucket,LOGIN_RATE_LIMIT_IP_ATTEMPTS)
             _record_login_failure(account_bucket,LOGIN_RATE_LIMIT_ACCOUNT_ATTEMPTS)
-            raise HTTPException(401,"Email, password, or verification code is incorrect.")
+            raise HTTPException(401,"Verification code was not accepted. Wait for a fresh 6-digit code from your authenticator app (or enter a recovery code) and try again.")
     _clear_login_buckets(ip_bucket,account_bucket)
     token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
     org_token=_current_org_id.set(user["org_id"])
