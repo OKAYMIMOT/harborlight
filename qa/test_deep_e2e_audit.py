@@ -123,16 +123,15 @@ def run_audit():
                     page.fill("#sm-nn-size", "4")
                     page.wait_for_timeout(350)
                     page.click("#sm-nn-save")
-                    page.wait_for_timeout(700)
+                    page.wait_for_selector("#sm-done-home", timeout=8000)
+                    done_html = page.locator("#modal-content").text_content() or ""
+                    if "All done!" not in done_html or "Elena Vasquez" not in done_html:
+                        failures.append(f"[Smart Add New Neighbor] Expected 'All done!' with Elena Vasquez, got: {done_html[:200]}")
                     check_toast_error(page, "Smart Add New Neighbor", failures)
-                    # Close flow modal if open
-                    done_btn = page.locator("#modal button").filter(has_text="Done").first
-                    if done_btn.is_visible():
-                        done_btn.click()
-                        page.wait_for_timeout(250)
-                    elif page.locator("#modal").is_visible():
-                        page.keyboard.press("Escape")
-                        page.wait_for_timeout(200)
+                    page.click("#sm-done-home")
+                    page.wait_for_timeout(300)
+                    if page.locator("#modal").is_visible():
+                        failures.append("[Smart Add New Neighbor] Modal did not close after clicking Back to Home")
                 else:
                     failures.append("[Home New Visit] #sm-new-neighbor-btn not visible")
             else:
@@ -152,14 +151,15 @@ def run_audit():
                     page.wait_for_timeout(300)
                     if page.locator("#sm-ci-confirm").is_visible():
                         page.click("#sm-ci-confirm")
-                        page.wait_for_timeout(700)
+                        page.wait_for_selector("#sm-done-home", timeout=8000)
+                        done_html = page.locator("#modal-content").text_content() or ""
+                        if "All done!" not in done_html or "Checked in" not in done_html:
+                            failures.append(f"[Smart Returning Check-In] Expected 'All done!' with 'Checked in', got: {done_html[:200]}")
                         check_toast_error(page, "Smart Returning Check-In", failures)
-                        done_btn = page.locator("#modal button").filter(has_text="Done").first
-                        if done_btn.is_visible():
-                            done_btn.click()
-                        elif page.locator("#modal").is_visible():
-                            page.keyboard.press("Escape")
-                        page.wait_for_timeout(250)
+                        page.click("#sm-done-home")
+                        page.wait_for_timeout(300)
+                        if page.locator("#modal").is_visible():
+                            failures.append("[Smart Returning Check-In] Modal did not close after clicking Back to Home")
                     else:
                         failures.append("[Smart Returning Check-In] #sm-ci-confirm not visible")
                 else:

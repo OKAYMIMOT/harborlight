@@ -76,13 +76,41 @@
     }
   }
 
-  function showNotice(msg) {
+  function showNotice(msg, isError = false) {
     const el = document.getElementById("toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.className = "toast show";
-    clearTimeout(el._smTimer);
-    el._smTimer = setTimeout(() => { el.className = ""; }, 3500);
+    if (el) {
+      el.textContent = msg;
+      el.className = "toast show";
+      clearTimeout(el._smTimer);
+      el._smTimer = setTimeout(() => { el.className = ""; }, 4000);
+    }
+    const modal = document.getElementById("modal");
+    const body = document.getElementById("modal-content");
+    if (modal && modal.open && body) {
+      let banner = document.getElementById("sm-modal-notice");
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "sm-modal-notice";
+        banner.setAttribute("role", "alert");
+        banner.style.cssText = "margin:0 0 12px 0;padding:10px 14px;border-radius:10px;font-size:14px;font-weight:600;";
+        body.prepend(banner);
+      }
+      banner.style.background = isError ? "#fef2f2" : "#ecfdf5";
+      banner.style.color = isError ? "#991b1b" : "#065f46";
+      banner.style.border = isError ? "1px solid #fecaca" : "1px solid #a7f3d0";
+      banner.textContent = msg;
+      banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function invalidateAssistCache(prefix) {
+    try {
+      const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
+      for (const k of Object.keys(cache)) {
+        if (!prefix || k.includes(prefix)) delete cache[k];
+      }
+      localStorage.setItem(ASSIST_CACHE_KEY, JSON.stringify(cache));
+    } catch (_) {}
   }
 
   // -------------------------------------------------------------------------
@@ -258,6 +286,10 @@
       if (undoToken) {
         showUndoBar("Saved. Made a mistake?", undoToken);
       }
+      invalidateAssistCache("/intake/suggest");
+      if (typeof window.__hlRefreshView === "function") {
+        try { window.__hlRefreshView(); } catch (_) {}
+      }
     }
   }
 
@@ -379,37 +411,64 @@
             `;
             primarySlot.innerHTML = `<button type="button" id="sm-ci-confirm">Check in</button>`;
             document.getElementById("sm-ci-confirm")?.addEventListener("click", async () => {
+              const btn = document.getElementById("sm-ci-confirm");
+              if (btn && btn.disabled) return;
               flow.countTap();
-              const size = Number(document.getElementById("sm-ci-size")?.value || h.usual_household_size || 1);
-              const bag = document.getElementById("sm-ci-bag")?.value || "Standard Household Bag";
+              const size = Math.max(1, Number(document.getElementById("sm-ci-size")?.value || h.usual_household_size || 1));
+              const bag = (document.getElementById("sm-ci-bag")?.value || "Standard Household Bag").trim() || "Standard Household Bag";
               const helper = (document.getElementById("sm-ci-helper")?.value || "").trim();
+              if (btn) { btn.disabled = true; btn.textContent = "Checking in…"; }
               try {
                 let undoToken = null;
-                if (h.source === "sj_households") {
-                  const res = await assistFetch("/api/st-josephs/visits", {
+                if (h.source === "sj_households" && h.id) {
+                  try {
+                    const res = await assistFetch("/api/st-josephs/visits", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        household_id: Number(h.id),
+                        individuals_served: size,
+                        package_type: bag,
+                        package_quantity: 1,
+                        service_method: helper ? "authorized_neighbor" : "in_person",
+                      }),
+                    });
+                    const u = await assistFetch("/undo/register", {
+                      method: "POST",
+                      body: JSON.stringify({ target_table: "sj_visits", target_id: String(res.id || ""), undo_action: "delete" }),
+                    }).catch(() => ({}));
+                    undoToken = u.undo_token || null;
+                  } catch (visitErr) {
+                    // Fallback if cached sj_households id is stale: record via general bags endpoint
+                    if (String(visitErr.message || "").toLowerCase().includes("not found")) {
+                      await assistFetch("/api/st-josephs/give-general-bags", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          household_name: h.name || "Neighbor",
+                          household_size: size,
+                          bag_quantity: 1,
+                          notes: helper ? `Helper: ${helper} · ${bag}` : bag,
+                        }),
+                      });
+                    } else {
+                      throw visitErr;
+                    }
+                  }
+                } else {
+                  await assistFetch("/api/st-josephs/give-general-bags", {
                     method: "POST",
                     body: JSON.stringify({
-                      household_id: h.id,
-                      individuals_served: size,
-                      package_type: bag,
-                      package_quantity: 1,
-                      service_method: helper ? "authorized_neighbor" : "in_person",
+                      request_id: h.id ? Number(h.id) : null,
+                      household_name: h.name || "Neighbor",
+                      household_size: size,
+                      bag_quantity: 1,
+                      notes: helper ? `Helper: ${helper} · ${bag}` : bag,
                     }),
                   });
-                  const u = await assistFetch("/undo/register", {
-                    method: "POST",
-                    body: JSON.stringify({ target_table: "sj_visits", target_id: String(res.id || ""), undo_action: "delete" }),
-                  }).catch(() => ({}));
-                  undoToken = u.undo_token || null;
-                } else {
-                  await assistFetch(`/api/requests/${h.id}`, {
-                    method: "PATCH",
-                    body: JSON.stringify({ status: "Fulfilled", household: size }),
-                  }).catch(() => {});
                 }
                 flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${size} people, ${esc(bag)}).`, undoToken);
               } catch (err) {
-                showNotice(err.message);
+                if (btn) { btn.disabled = false; btn.textContent = "Check in"; }
+                showNotice(err.message || "Could not complete check-in. Please try again.", true);
               }
             });
           },
