@@ -63,40 +63,34 @@
     }
 
     const p = home.priorities || {};
+    const pantryTitle = window.__hlPantryName || "Food Pantry";
     const html = `
-      <div style="display:grid;gap:12px">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
-          <div class="card" style="padding:10px"><strong>${p.todays_visits ?? 0}</strong><div>Today's Visits</div></div>
-          <div class="card" style="padding:10px"><strong>${p.donations_awaiting_inspection ?? 0}</strong><div>Awaiting Inspection</div></div>
-          <div class="card" style="padding:10px"><strong>${p.food_expiring_soon ?? 0}</strong><div>Expiring Soon</div></div>
-          <div class="card" style="padding:10px"><strong>${p.deliveries_waiting_assignment ?? 0}</strong><div>Deliveries Waiting</div></div>
+      <div style="display:grid;gap:16px">
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">
+          <div class="card" style="padding:12px 14px"><div style="font-size:1.4rem;font-weight:800;color:var(--pine)">${p.todays_visits ?? 0}</div><div class="muted" style="font-size:13px">Today's Visits</div></div>
+          <div class="card" style="padding:12px 14px"><div style="font-size:1.4rem;font-weight:800;color:var(--pine)">${p.deliveries_waiting_assignment ?? 0}</div><div class="muted" style="font-size:13px">Deliveries Waiting</div></div>
         </div>
-        <div class="sj-action-grid">
-          <button type="button" id="sj-btn-household">New Household (County/ZIP)</button>
-          <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
-          <button type="button" id="sj-btn-delivery" class="secondary">Assign Delivery</button>
-          <button type="button" id="sj-btn-receive" class="secondary">Receive Food / Purchase</button>
-          <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
-          <button type="button" id="sj-btn-expense" class="secondary">Record Expense</button>
-          <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
-          <button type="button" id="sj-btn-ai" class="secondary">Camera / AI Capture</button>
-          <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
-          <button type="button" id="sj-btn-print-needs" class="secondary">Print Needs List</button>
-          <button type="button" id="sj-btn-print-proxy" class="secondary">Print Proxy Form</button>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">
+          <button type="button" id="sj-btn-household" style="min-height:48px">New Household</button>
+          <button type="button" id="sj-btn-receive" class="secondary" style="min-height:48px">Receive Food</button>
+          <button type="button" id="sj-btn-expense" class="secondary" style="min-height:48px">Record Expense</button>
+          <button type="button" id="sj-btn-delivery" class="secondary" style="min-height:48px">Schedule Delivery</button>
         </div>
-        <div>
-          <h3 style="margin:8px 0 4px">Pantry Needs List (Donor-Safe, Zero PII)</h3>
-          <div id="sj-needs-list" style="font-size:0.9rem">
-            ${
-              (needs.needs || []).length
-                ? needs.needs.map((n) => `<div>• <strong>${n.item_name}</strong>: ${n.available_quantity} / ${n.target_quantity} (Shortage: ${n.shortage}, ${n.priority})</div>`).join("")
-                : "<em>No active shortages recorded.</em>"
-            }
+        <details style="border-top:1px solid var(--border);padding-top:12px">
+          <summary style="cursor:pointer;font-weight:700;font-size:14px;color:var(--muted)">More Tools &amp; Printable Forms</summary>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px">
+            <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
+            <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
+            <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
+            <button type="button" id="sj-btn-ai" class="secondary">Camera Scan</button>
+            <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
+            <button type="button" id="sj-btn-print-needs" class="secondary">Print Needs List</button>
+            <button type="button" id="sj-btn-print-proxy" class="secondary">Print Proxy Form</button>
           </div>
-        </div>
+        </details>
       </div>
     `;
-    openModal("St. Joseph's Food Pantry — Daily Operations", html);
+    openModal(pantryTitle + " — Quick Actions", html);
 
     document.getElementById("sj-btn-household")?.addEventListener("click", openHouseholdForm);
     document.getElementById("sj-btn-neighbor")?.addEventListener("click", openNeighborPickupForm);

@@ -15,6 +15,8 @@ function applyLargeTextMode(){document.body.classList.remove("elderly-large-text
 function bindLargeTextToggles(){applyLargeTextMode()}
 function subpageBackBar(_sub="",rightActionHtml=""){return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
+function isInternationalMode(){try{return localStorage.getItem("hl_intl_mode")==="1"}catch(_){return false}}
+function setInternationalMode(enabled){try{localStorage.setItem("hl_intl_mode",enabled?"1":"0")}catch(_){}if(!enabled){window.HarborlightI18n?.setLanguage?.("en",true)}}
 let csrfToken="",currentUserRole="",currentPantryRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
 const ROLE_WORKSPACES={
 director:{views:["home","households","distribution","inventory","volunteers","reports","contacts","settings"],defaultView:"home",badge:"Admin · Full Access",canSeePii:true,label:"Director / Admin"},
@@ -1118,7 +1120,8 @@ const cards=r.map(x=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
-const adminActions=isAdmin?('<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button><button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
+const intlOn=isInternationalMode();
+const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
 return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase())+'">'+
 '<div class="simple-row-main">'+
 '<div class="simple-row-title">'+esc(x.name)+'</div>'+
@@ -1133,7 +1136,7 @@ return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase()
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
 const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
 content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>'+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
 privacyNotice+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
 '<div class="simple-card-list">'+cards+'</div>'+csvMore;
@@ -1666,7 +1669,7 @@ content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or lo
 '<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
-'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for your region.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
+(isInternationalMode()?'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for your region.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>':'')+
 '<details class="simple-more"><summary><span>More: Custom Dates, Weekly Brief &amp; Metric Definitions</span><span>Open &rsaquo;</span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
 '<div class="actions" style="margin-bottom:14px"><button type="button" class="secondary" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-bottom:14px" aria-live="polite"></div>'+
@@ -1780,15 +1783,9 @@ const securityBody=currentMfaEnabled
 :'<p>Protect this administrator account with an authenticator app.</p><div class="actions"><button id="mfaEnable">Set up MFA</button></div>';
 const rows=records.map(x=>'<tr><td>'+esc(x.ref)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.need)+'</td><td>'+esc(x.status)+'</td><td><button class="secondary" data-privacy-export="'+x.id+'">Export</button> <button class="secondary" data-privacy-redact="'+x.id+'" '+(x.name==="Redacted individual"?"disabled":"")+'>Redact</button></td></tr>').join("")||'<tr><td colspan="5">No records found.</td></tr>';
 
-content.innerHTML=subpageBackBar("Customize your pantry's workspace, team accounts, and security.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
-panel("1. Pantry Branding & Separate UI Identity",
-'<p class="muted" style="margin-top:0">Customize how your food pantry appears to your staff, volunteers, and printed reports. Every pantry on Harborlight has its own isolated data and custom UI.</p>'+
-'<form id="pantryBrandingForm" class="fields">'+
-'<label class="wide">Food Pantry Name<input name="org_name" type="text" required maxlength="120" value="'+esc(currentBranding.org_name||"")+'"></label>'+
-'<label>Tagline / Subtitle<input name="tagline" type="text" maxlength="160" value="'+esc(currentBranding.tagline||"Simple daily food pantry care.")+'"></label>'+
-'<label>City / Service Area<input name="city_region" type="text" maxlength="120" placeholder="e.g., Austin, TX" value="'+esc(currentBranding.city_region||"")+'"></label>'+
-'<label>Workspace Theme Color<input name="primary_color" type="color" value="'+esc(currentBranding.primary_color||"#153c32")+'" style="min-height:46px;padding:4px"></label>'+
+const intlMode=isInternationalMode();
+const modeToggleHtml='<section class="panel" style="padding:16px 20px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap"><div><strong style="font-size:15.5px">Workspace Version: '+(intlMode?'International Multi-Pantry Mode':'St. Joseph\'s Simple Mode')+'</strong><div class="muted" style="font-size:13.5px">'+(intlMode?'Showing international languages, currencies, QR cards, grant packs &amp; multi-pantry tools.':'Clean, simple St. Joseph\'s Food Pantry layout with international extras hidden.')+'</div></div><button type="button" id="toggle-intl-mode-btn" class="'+(intlMode?'secondary':'')+'" style="min-height:44px">'+(intlMode?'Switch to St. Joseph\'s Simple Mode':'Turn On International Mode')+'</button></section>';
+const intlBrandingFields=intlMode?(
 '<label>Default Language<select name="default_language">'+
 '<option value="en"'+(currentBranding.default_language==="en"?' selected':'')+'>English</option>'+
 '<option value="es"'+(currentBranding.default_language==="es"?' selected':'')+'>Español</option>'+
@@ -1807,14 +1804,25 @@ panel("1. Pantry Branding & Separate UI Identity",
 '<option value="INR"'+(currentBranding.currency_code==="INR"?' selected':'')+'>INR (₹)</option>'+
 '</select></label>'+
 '<label>Weight Units<select name="unit_system"><option value="imperial"'+(currentBranding.unit_system!=="metric"?' selected':'')+'>Imperial (lbs / oz)</option><option value="metric"'+(currentBranding.unit_system==="metric"?' selected':'')+'>Metric (kg / g)</option></select></label>'+
-'<label>Custom Domain (optional)<input name="custom_domain" type="text" placeholder="e.g., app.yourpantry.org" value="'+esc(currentBranding.custom_domain||"")+'"></label>'+
+'<label>Custom Domain (optional)<input name="custom_domain" type="text" placeholder="e.g., app.yourpantry.org" value="'+esc(currentBranding.custom_domain||"")+'"></label>'
+):'';
+content.innerHTML=subpageBackBar("Manage your pantry, team accounts, and security.")+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
+modeToggleHtml+
+(intlMode?panel("1. Pantry Branding & International Settings",
+'<form id="pantryBrandingForm" class="fields">'+
+'<label class="wide">Food Pantry Name<input name="org_name" type="text" required maxlength="120" value="'+esc(currentBranding.org_name||"")+'"></label>'+
+'<label>Tagline / Subtitle<input name="tagline" type="text" maxlength="160" value="'+esc(currentBranding.tagline||"Simple daily food pantry care.")+'"></label>'+
+'<label>City / Service Area<input name="city_region" type="text" maxlength="120" placeholder="e.g., Austin, TX" value="'+esc(currentBranding.city_region||"")+'"></label>'+
+'<label>Workspace Theme Color<input name="primary_color" type="color" value="'+esc(currentBranding.primary_color||"#153c32")+'" style="min-height:46px;padding:4px"></label>'+
+intlBrandingFields+
 '<label>Custom Pantry Logo (optional)<input id="pantryLogoFile" type="file" accept="image/*"></label>'+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
-'</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>')+
-panel("2. Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
-panel("3. Account Security (MFA)",securityBody)+
-'<details class="simple-more" id="platform-overview-drawer"><summary><span>Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span>Open &rsaquo;</span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>'+
+'</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>'):'')+
+panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel((intlMode?"3. ":"2. ")+"Account Security (MFA)",securityBody)+
+(intlMode?'<details class="simple-more" id="platform-overview-drawer"><summary><span>Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span>Open &rsaquo;</span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>':'')+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
 '<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
@@ -1823,6 +1831,11 @@ panel("3. Account Security (MFA)",securityBody)+
 bindLargeTextToggles(content);
 
 if($("#settings-signout-btn"))$("#settings-signout-btn").onclick=()=>window.__hlSignOut?.();
+if($("#toggle-intl-mode-btn"))$("#toggle-intl-mode-btn").onclick=()=>{
+setInternationalMode(!isInternationalMode());
+toast(isInternationalMode()?"International Multi-Pantry Mode ON":"Switched to St. Joseph's Simple Mode");
+render();
+};
 let pendingLogoData=currentBranding.logo_data||"";
 const logoInput=$("#pantryLogoFile");
 if(logoInput)logoInput.onchange=()=>{
