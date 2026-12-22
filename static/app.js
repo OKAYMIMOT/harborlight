@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
 let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false;
-const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings",distribution:"inventory"};
+const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
 function todayIso(){return new Date().toISOString().slice(0,10)}
@@ -78,7 +78,7 @@ apiCache.clear();
 const VIEW_PREFETCH_ENDPOINTS={
 home:["/requests","/inventory","/people","/shifts","/donors","/reports/summary?period=today","/attention-queue","/st-josephs/home"],
 households:["/requests"],
-distribution:["/requests","/inventory","/st-josephs/package-batches","/st-josephs/rotating-bag-plans"],
+distribution:["/st-josephs/deliveries","/people","/requests"],
 inventory:["/inventory","/donors","/inventory/intelligence","/st-josephs/inventory/lots","/st-josephs/needs"],
 volunteers:["/people","/shifts","/st-josephs/deliveries"],
 reports:["/reports/summary?period=month","/st-josephs/expenses","/donors"],
@@ -726,7 +726,7 @@ if(lowStockItems.length>0){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
 if(deliveriesWaiting>0){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#volunteers">View &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
 }
 if(openRequests>0&&bentoAttentionRows.length<4){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
@@ -746,6 +746,10 @@ const bentoHomeHtml=
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
 '</button>'+
+'<a class="bento-tile bento-tile--distribution" href="#distribution" id="tile-distribution">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Distribution</span></span>'+
+'</a>'+
 '<a class="bento-tile bento-tile--compact bento-tile--inventory" href="#inventory" id="tile-inventory">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Inventory</span></span>'+
@@ -1001,190 +1005,86 @@ closeModal();toast("Household updated!");apiCache.clear();render();
 }
 
 if(view==="distribution"){
-const [r,inv,batchesRes,rotRes]=await Promise.all([
-api("/requests"),
-api("/inventory"),
-api("/st-josephs/package-batches").catch(()=>({batches:[],reconcile:{built:0,given:0,on_hand:0}})),
-api("/st-josephs/rotating-bag-plans").catch(()=>({active_week:1,plans:[]}))
+const [delRes,pRaw,rRaw]=await Promise.all([
+api("/st-josephs/deliveries").catch(()=>({deliveries:[]})),
+api("/people").catch(()=>[]),
+api("/requests").catch(()=>[])
 ]);
-const today=todayIso();
-const todayDist=r.filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
-const activeHouseholds=r.filter(x=>x.status!=="Cancelled");
-const itemOpts=inv.filter(x=>Number(x.available_quantity??x.quantity)>0).map(x=>'<option value="'+x.id+'">'+esc(x.name)+' ('+x.available_quantity+' '+esc(x.unit)+' available)</option>').join("");
-const rec=batchesRes?.reconcile||{built:0,given:0,on_hand:0};
-
-const quickForm='<form id="dist-record-form" class="fields">'+
-'<label class="wide">1. Who is picking up?<input name="household_name" list="hl-household-list" required placeholder="Type household name…"><datalist id="hl-household-list">'+activeHouseholds.map(x=>'<option value="'+esc(x.name)+'">').join("")+'</datalist></label>'+
-'<label>People in household<input name="household_size" type="number" min="1" max="50" value="1" required></label>'+
-'<label>2. How many General Household Bags?<input name="quantity" type="number" min="1" max="50" value="1" required></label>'+
-'<label class="wide">Neighbor / helper name (optional, if picking up for someone else)<input name="rep_name" type="text" placeholder="Leave blank if family picked up themselves"></label>'+
-'<div class="wide"><p id="dist-form-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
-'<div class="wide actions"><button type="submit" style="min-height:52px;font-size:17px">Save &amp; Give Bags</button></div></form>';
-
-const rotPlans=rotRes?.plans||[];
-const rotCards=rotPlans.map(pl=>{
-const coreText=(pl.core_items||[]).length?(pl.core_items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"";
-const rotText=(pl.rotating_items||[]).length?(pl.rotating_items||[]).map(it=>it.quantity+' '+esc(it.unit)+' '+esc(it.item_name)).join(" · "):"";
-const summaryHtml=(coreText||rotText)
-?( (coreText?'<div><strong>Same every week'+(pl.inherited_week1_core?' (from Week 1)':'')+':</strong> '+coreText+'</div>':'') + (rotText?'<div><strong>Week '+pl.week_number+' variety:</strong> '+rotText+'</div>':'') )
-:"No items planned yet — tap Edit Week to set Week 1's base staples and this week's rotating items.";
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(pl.title)+(pl.is_active_week?' <span class="pill active">Active This Week</span>':'')+'</div><div class="simple-row-meta">'+summaryHtml+(pl.notes?'<div>'+esc(pl.notes)+'</div>':'')+'</div></div><div class="simple-row-actions"><button type="button" data-build-rot-week="'+pl.week_number+'">Confirm Completed Bag(s)</button><button type="button" class="secondary" data-edit-rot-week="'+pl.week_number+'">Edit Week</button></div></div>';
+const deliveries=Array.isArray(delRes?.deliveries)?delRes.deliveries:[];
+const people=Array.isArray(pRaw)?pRaw:[];
+const reqs=Array.isArray(rRaw)?rRaw:[];
+const reqById=new Map(reqs.map(x=>[Number(x.id),x]));
+const volunteersOnly=people.filter(x=>x.status==="Active"&&String(x.role||"").toLowerCase()!=="client");
+const sortedDrivers=[...volunteersOnly].sort((a,b)=>{
+const am=/driver|deliver/i.test(String(a.role||"")+" "+String(a.skills||""))?0:1;
+const bm=/driver|deliver/i.test(String(b.role||"")+" "+String(b.skills||""))?0:1;
+return am-bm||String(a.name||"").localeCompare(String(b.name||""));
+});
+const driverOptsHtml='<option value="">Choose a delivery volunteer…</option>'+sortedDrivers.map(v=>{
+const isRec=/driver|deliver/i.test(String(v.role||"")+" "+String(v.skills||""));
+const val=v.email||v.name;
+return '<option value="'+esc(val)+'">'+(isRec?'★ ':'')+esc(v.name)+(v.phone?' ('+esc(v.phone)+')':'')+'</option>';
 }).join("");
-const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">Family of '+x.household+' · '+esc(x.need)+' · '+esc(String(x.updated_at||x.created_at||"—").slice(0,10))+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button></div></div>').join("")||'<div class="ui-state state-empty">No pickups recorded yet.</div>';
+const waitingCount=deliveries.filter(d=>!d.assigned_volunteer||d.status==="waiting_for_assignment").length;
+const outCount=deliveries.filter(d=>d.status==="out_for_delivery").length;
+const doneCount=deliveries.filter(d=>d.status==="delivered").length;
 
-const dTab=["give","rotating"].includes(activeTabs.distribution)?activeTabs.distribution:"give";
-content.innerHTML=subpageBackBar("Hand out food bags or plan the 1–4 week rotating bag menu.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div></div>'+
+const delCards=deliveries.map(d=>{
+const hh=reqById.get(Number(d.household_id||d.request_id||0))||null;
+const recipientName=d.household_name||d.recipient_name||(hh?hh.name:"")||"Household Delivery";
+const phone=d.phone||d.recipient_phone||(hh?hh.phone:"")||"";
+const phoneHtml=phone?'<a href="tel:'+esc(phone)+'" style="font-weight:700;color:var(--pine)">'+esc(phone)+'</a>':'<span class="muted">No phone on file</span>';
+const volObj=volunteersOnly.find(v=>v.email===d.assigned_volunteer||v.name===d.assigned_volunteer);
+const driverLabel=volObj?(volObj.name+(volObj.phone?' · '+volObj.phone:'')):(d.assigned_volunteer||"Not assigned yet");
+let btns='';
+if(!d.assigned_volunteer||d.status==="waiting_for_assignment"){
+btns='<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:46px;max-width:260px">'+driverOptsHtml+'</select><button type="button" data-assign-driver-btn="'+d.id+'">Assign Volunteer</button>';
+}else{
+if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
+if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+}
+return '<div class="simple-row-card"><div class="simple-row-main">'+
+'<div class="simple-row-title">'+esc(recipientName)+'</div>'+
+'<div class="simple-row-meta" style="margin-top:4px"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+'</div>'+
+'<div class="simple-row-meta"><strong>Phone:</strong> '+phoneHtml+'</div>'+
+'<div class="simple-row-meta"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+' · <strong>Driver:</strong> '+esc(driverLabel)+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div>'+
+'</div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
+}).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add a household stop.</div>';
+
+content.innerHTML=subpageBackBar("Home deliveries for households and assigned delivery volunteers.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution — Home Deliveries</h2></div></div>'+
 '<div class="simple-kpi-strip">'+
-'<div class="simple-kpi"><div class="simple-kpi-label">Pickups Today</div><div class="simple-kpi-num">'+todayDist.length+'</div></div>'+
-'<div class="simple-kpi"><div class="simple-kpi-label">Bags Ready Now</div><div class="simple-kpi-num">'+rec.on_hand+'</div></div>'+
-'<div class="simple-kpi"><div class="simple-kpi-label">Active Bag Week</div><div class="simple-kpi-num">Week '+(rotRes?.active_week||1)+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Waiting for Driver</div><div class="simple-kpi-num">'+waitingCount+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Out for Delivery</div><div class="simple-kpi-num">'+outCount+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Delivered</div><div class="simple-kpi-num">'+doneCount+'</div></div>'+
 '</div>'+
-'<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab'+(dTab==="give"?" is-active":"")+'" data-dtab="give">1. Hand Out Food</button>'+
-'<button type="button" class="simple-tab'+(dTab==="rotating"?" is-active":"")+'" data-dtab="rotating">2. 4-Week Bag Plan</button>'+
-'</div>'+
-'<div data-dpanel="give"'+(dTab!=="give"?" hidden":"")+'>'+panel("Record a Food Distribution",quickForm,'<button type="button" class="secondary" id="dist-proxy-print">Print Proxy Form</button>')+'<details class="simple-more"><summary><span>Recent Pickups ('+r.length+')</span><span>Open &rsaquo;</span></summary><div class="simple-card-list">'+distCards+'</div></details></div>'+
-'<div data-dpanel="rotating"'+(dTab!=="rotating"?" hidden":"")+'>'+panel("Rotating 1–4 Week Household Bag Plan",'<p class="muted" style="margin-top:0">Set your base staples in <strong>Week 1</strong> (automatically shared with Weeks 2–4), then add different rotating items for each week so bags stay partially different all month.</p><div class="simple-card-list">'+rotCards+'</div>')+'</div>';
+'<p class="muted" style="margin:0 0 14px">Every home delivery stop shows the household name, address, phone number, and assigned delivery volunteer.</p>'+
+'<div class="simple-card-list">'+delCards+'</div>';
 bindLargeTextToggles(content);
-content.querySelectorAll("[data-build-rot-week]").forEach(btn=>btn.onclick=()=>{
-const wk=Number(btn.dataset.buildRotWeek);
-const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" General Bag",items:[]};
-const itemsList=(plan.items||[]).length
-?'<ul style="margin:8px 0 14px;padding-left:20px">'+(plan.items||[]).map(it=>'<li><strong>'+it.quantity+' '+esc(it.unit)+'</strong> '+esc(it.item_name)+' per bag</li>').join("")+'</ul>'
-:'<p class="muted">No items listed in this week\'s bag yet. Tap Edit Week first to add items.</p>';
-openModal("Confirm Completed "+plan.title,
-'<p class="muted" style="margin-top:0">Confirming completed bags will automatically subtract these items from your pantry inventory and add to Bags Ready Now.</p>'+
-itemsList+
-'<form id="build-rot-week-form" class="fields">'+
-'<label class="wide">How many General Bags did you complete?<input name="bag_count" type="number" min="1" max="500" value="1" required style="font-size:18px;min-height:50px"></label>'+
-'<div class="wide actions"><button type="submit">Confirm &amp; Subtract from Inventory</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>'+
-'</form>',()=>{
-$("#build-rot-week-form").onsubmit=async ev=>{
-ev.preventDefault();
-const cnt=Math.max(1,Number(new FormData(ev.target).get("bag_count")||1));
+if($("#dist-add-delivery-btn"))$("#dist-add-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
+content.querySelectorAll("[data-assign-driver-btn]").forEach(btn=>btn.onclick=async()=>{
+const delId=btn.dataset.assignDriverBtn;
+const sel=content.querySelector('[data-del-driver-for="'+delId+'"]');
+const driver=sel?sel.value:"";
+if(!driver){toast("Choose a delivery volunteer first.");return}
+btn.disabled=true;
 try{
-const res=await api("/st-josephs/rotating-bag-plans/"+wk+"/build-bags",{method:"POST",body:JSON.stringify({bag_count:cnt})});
-const subCount=(res.deductions||[]).filter(d=>d.matched_inventory).length;
-closeModal();
-toast("Confirmed "+cnt+" Week "+wk+" General Bag(s)! Subtracted "+subCount+" item(s) from inventory.");
-apiCache.clear();render();
-}catch(err){toast(err.message)}
-};
-});
-});
-
-content.querySelectorAll("[data-edit-rot-week]").forEach(btn=>btn.onclick=()=>{
-const wk=Number(btn.dataset.editRotWeek);
-const plan=rotPlans.find(p=>Number(p.week_number)===wk)||{week_number:wk,title:"Week "+wk+" General Bag",core_items:[],rotating_items:[],notes:""};
-const selectedMap=new Map();
-(plan.core_items||[]).forEach(it=>{if(!plan.inherited_week1_core)selectedMap.set(it.item_name.toLowerCase(),{item_name:it.item_name,quantity:Number(it.quantity||1),unit:it.unit||"units",scope:"core"})});
-(plan.rotating_items||[]).forEach(it=>selectedMap.set(it.item_name.toLowerCase(),{item_name:it.item_name,quantity:Number(it.quantity||1),unit:it.unit||"units",scope:"rotating"}));
-const allChoices=[];
-const seenC=new Set();
-const addChoice=(name,unit)=>{const k=String(name||"").trim().toLowerCase();if(!k||seenC.has(k))return;seenC.add(k);allChoices.push({item_name:name.trim(),unit:unit||"units"})};
-inv.forEach(x=>addChoice(x.name,x.unit));
-(plan.core_items||[]).forEach(x=>addChoice(x.item_name,x.unit));
-(plan.rotating_items||[]).forEach(x=>addChoice(x.item_name,x.unit));
-["Spaghetti","Ravioli","Frozen Pizza","Hot Dogs","Rice","Canned Beans","Peanut Butter","Canned Soup"].forEach(nm=>addChoice(nm,"units"));
-
-function renderPickerRows(){
-return allChoices.map((ch,idx)=>{
-const key=ch.item_name.toLowerCase();
-const sel=selectedMap.get(key);
-const checked=!!sel;
-const qty=sel?sel.quantity:1;
-const scope=sel?sel.scope:(wk===1?"core":"rotating");
-return '<div class="simple-row-card" style="padding:10px 12px;gap:10px;align-items:center;border-color:'+(checked?'var(--pine)':'var(--border)')+';background:'+(checked?'var(--pine-soft)':'#ffffff')+'">'+
-'<label style="flex-direction:row;align-items:center;gap:10px;flex:1;margin:0;cursor:pointer"><input type="checkbox" data-bp-chk="'+idx+'"'+(checked?' checked':'')+' style="width:22px;height:22px;min-height:22px"><span><strong>'+esc(ch.item_name)+'</strong></span></label>'+
-'<div style="display:flex;align-items:center;gap:6px"'+(checked?'':' hidden')+' data-bp-ctrls="'+idx+'">'+
-'<button type="button" class="secondary" data-bp-dec="'+idx+'" style="min-height:36px;padding:4px 12px">&minus;</button>'+
-'<strong data-bp-qty="'+idx+'" style="min-width:24px;text-align:center">'+qty+'</strong>'+
-'<button type="button" class="secondary" data-bp-inc="'+idx+'" style="min-height:36px;padding:4px 12px">+</button>'+
-'<select data-bp-scope="'+idx+'" style="min-height:36px;padding:4px 32px 4px 10px;font-size:13.5px;width:auto"><option value="core"'+(scope==="core"?' selected':'')+'>Every week</option><option value="rotating"'+(scope==="rotating"?' selected':'')+'>Week '+wk+' only</option></select>'+
-'</div></div>';
-}).join("");
-}
-
-openModal("Build Week "+wk+" General Bag",
-'<p class="muted" style="margin-top:0">Tap each item to include in Week '+wk+' bags and pick the quantity per bag.</p>'+
-'<div id="bp-list" style="display:grid;gap:8px;max-height:330px;overflow:auto;margin-bottom:12px">'+renderPickerRows()+'</div>'+
-'<div style="display:flex;gap:8px;margin-bottom:14px"><input id="bp-custom-name" type="text" placeholder="Add another item name…" style="flex:1;min-height:42px"><button type="button" class="secondary" id="bp-custom-add" style="min-height:42px">+ Add</button></div>'+
-'<div class="actions"><button type="button" id="bp-save-btn">Save Week '+wk+' Bag</button><button type="button" class="secondary" data-close-modal>Cancel</button></div>',()=>{
-const listEl=$("#bp-list");
-function bindPicker(){
-listEl.querySelectorAll("[data-bp-chk]").forEach(chk=>chk.onchange=()=>{
-const ch=allChoices[Number(chk.dataset.bpChk)];
-if(chk.checked)selectedMap.set(ch.item_name.toLowerCase(),{item_name:ch.item_name,quantity:1,unit:ch.unit,scope:wk===1?"core":"rotating"});
-else selectedMap.delete(ch.item_name.toLowerCase());
-listEl.innerHTML=renderPickerRows();bindPicker();
-});
-listEl.querySelectorAll("[data-bp-dec]").forEach(b=>b.onclick=()=>{
-const ch=allChoices[Number(b.dataset.bpDec)];const s=selectedMap.get(ch.item_name.toLowerCase());
-if(s&&s.quantity>1){s.quantity-=1;listEl.innerHTML=renderPickerRows();bindPicker()}
-});
-listEl.querySelectorAll("[data-bp-inc]").forEach(b=>b.onclick=()=>{
-const ch=allChoices[Number(b.dataset.bpInc)];const s=selectedMap.get(ch.item_name.toLowerCase());
-if(s){s.quantity+=1;listEl.innerHTML=renderPickerRows();bindPicker()}
-});
-listEl.querySelectorAll("[data-bp-scope]").forEach(sel=>sel.onchange=()=>{
-const ch=allChoices[Number(sel.dataset.bpScope)];const s=selectedMap.get(ch.item_name.toLowerCase());
-if(s)s.scope=sel.value;
-});
-}
-bindPicker();
-$("#bp-custom-add").onclick=()=>{
-const nm=($("#bp-custom-name")?.value||"").trim();
-if(!nm)return;
-addChoice(nm,"units");
-selectedMap.set(nm.toLowerCase(),{item_name:nm,quantity:1,unit:"units",scope:wk===1?"core":"rotating"});
-$("#bp-custom-name").value="";
-listEl.innerHTML=renderPickerRows();bindPicker();
-};
-$("#bp-save-btn").onclick=async()=>{
-const core_items=[],rotating_items=[];
-selectedMap.forEach(v=>{
-const entry={item_name:v.item_name,quantity:v.quantity,unit:v.unit};
-if(v.scope==="core")core_items.push(entry);else rotating_items.push(entry);
-});
-try{
-await api("/st-josephs/rotating-bag-plans/"+wk,{method:"PUT",body:JSON.stringify({title:"Week "+wk+" General Bag",core_items,rotating_items,notes:""})});
-closeModal();toast("Saved Week "+wk+" General Bag!");apiCache.clear();render();
-}catch(err){toast(err.message)}
-};
-});
-});
-content.querySelectorAll("[data-dtab]").forEach(t=>t.onclick=()=>{
-activeTabs.distribution=t.dataset.dtab;
-content.querySelectorAll("[data-dtab]").forEach(b=>b.classList.toggle("is-active",b===t));
-content.querySelectorAll("[data-dpanel]").forEach(p=>p.hidden=p.dataset.dpanel!==t.dataset.dtab);
-});
-if($("#dist-bags-btn"))$("#dist-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
-if($("#dist-proxy-print"))$("#dist-proxy-print").onclick=()=>window.HarborlightStJosephsUI?.printNeighborProxyForm?.();
-
-const df=$("#dist-record-form");
-if(df){
-df.elements.household_name.onchange=()=>{
-const match=activeHouseholds.find(x=>x.name.toLowerCase()===df.elements.household_name.value.trim().toLowerCase());
-if(match)df.elements.household_size.value=match.household||1;
-};
-df.onsubmit=async e=>{
-e.preventDefault();
-const d=Object.fromEntries(new FormData(df));
-const stateEl=$("#dist-form-state"),btn=df.querySelector('button[type="submit"]');
-btn.disabled=true;stateEl.textContent="Saving pickup and updating bag count…";
-try{
-const existing=activeHouseholds.find(x=>String(x.name||"").trim().toLowerCase()===d.household_name.trim().toLowerCase());
-const res=await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:existing?Number(existing.id):null,household_name:d.household_name.trim(),household_size:Number(d.household_size||1),bag_quantity:Number(d.quantity||1),representative_name:String(d.rep_name||"").trim()})});
-toast("Saved! Gave "+res.bag_quantity+" General Household Bag(s) to "+res.household_name);
-apiCache.clear();
+await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({assigned_volunteer:driver,status:"assigned"})});
+toast("Volunteer assigned to delivery!");
 render();
-}catch(err){stateEl.textContent="Could not save: "+err.message;toast(err.message)}
-finally{btn.disabled=false}
-};
+}catch(err){btn.disabled=false;toast(err.message)}
+});
+content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
+const delId=btn.dataset.delStatus,next=btn.dataset.next;
+const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+btn.disabled=true;
+try{
+await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,note})});
+toast("Delivery updated!");
+render();
+}catch(err){btn.disabled=false;toast(err.message)}
+});
 }
-}
-
 if(view==="inventory"){
 const [a,donors,intel,lotsRes,needsRes]=await Promise.all([
 api("/inventory"),
@@ -1363,22 +1263,11 @@ const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="si
 
 const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
 
-const vTab=["deliveries","assign"].includes(activeTabs.volunteers)?activeTabs.volunteers:"deliveries";
-content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Deliveries</h2></div><div class="simple-row-actions"><button type="button" id="vol-assign-delivery-btn">+ Add Home Delivery</button><button type="button" class="secondary" id="add">+ Add Volunteer</button></div></div>'+
-'<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab'+(vTab==="deliveries"?" is-active":"")+'" data-vtab="deliveries">1. Home Deliveries ('+deliveries.length+')</button>'+
-'<button type="button" class="simple-tab'+(vTab==="assign"?" is-active":"")+'" data-vtab="assign">2. Volunteers &amp; Shifts ('+volunteersOnly.length+')</button>'+
-'</div>'+
-'<div data-vpanel="deliveries"'+(vTab!=="deliveries"?" hidden":"")+'>'+
-'<p class="muted" style="margin:0 0 14px">Pick a recommended driver right on any stop below, or mark stops Out for Delivery / Delivered.</p>'+
-'<div class="simple-card-list">'+delCards+'</div>'+
-'</div>'+
-'<div data-vpanel="assign"'+(vTab!=="assign"?" hidden":"")+'>'+
+content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.",'<button type="button" id="add">+ Add Volunteer</button>')+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Shifts</h2></div></div>'+
 panel("Assign a Volunteer to a Job",quickAssignHtml)+
 panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
-panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>')+
-'</div>';
+panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>');
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
 activeTabs.volunteers=t.dataset.vtab;
