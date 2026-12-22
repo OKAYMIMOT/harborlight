@@ -2389,7 +2389,7 @@ def _run_one_time_clean_slate_wipe() -> None:
 
 
 def _ensure_starter_pantry_population() -> None:
-    """Populate core pantry inventory, today's/upcoming volunteer shifts, and local donors if empty."""
+    """Populate diverse starter pantry inventory, households, volunteers, shifts, and donors if empty."""
     from datetime import datetime, timezone, timedelta
     try:
         try:
@@ -2398,9 +2398,12 @@ def _ensure_starter_pantry_population() -> None:
             orgs = [{"id": DEFAULT_ORG_ID}]
         if not orgs:
             orgs = [{"id": DEFAULT_ORG_ID}]
-        today_s = datetime.now(timezone.utc).date().isoformat()
-        tomorrow_s = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+        today_d = datetime.now(timezone.utc).date()
+        today_s = today_d.isoformat()
+        tomorrow_s = (today_d + timedelta(days=1)).isoformat()
+        day2_s = (today_d + timedelta(days=2)).isoformat()
         now_s = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
         starter_inventory = [
             ("Spaghetti", "Dry Goods", 48, "boxes", 12, "Shelf B1"),
             ("Ravioli", "Canned Goods", 42, "cans", 12, "Shelf B1"),
@@ -2416,17 +2419,48 @@ def _ensure_starter_pantry_population() -> None:
             ("Bread", "Bakery", 22, "loaves", 8, "Table 1"),
             ("Milk", "Refrigerated", 18, "gallons", 8, "Fridge 2"),
             ("Fresh Produce", "Produce", 45, "bags", 12, "Cooler 1"),
+            ("Eggs (Dozen)", "Refrigerated", 26, "cartons", 10, "Fridge 2"),
+            ("Apples & Oranges", "Produce", 34, "bags", 10, "Cooler 1"),
+            ("Canned Tuna", "Protein", 50, "cans", 15, "Shelf C1"),
+            ("Chicken Broth", "Canned Goods", 30, "cartons", 10, "Shelf B3"),
+            ("Tortillas", "Bakery", 28, "packs", 8, "Table 1"),
+            ("Baby Formula", "Baby & Care", 6, "cans", 8, "Shelf D1"),
+            ("Diapers (Size 3-4)", "Baby & Care", 14, "packs", 6, "Shelf D2"),
+            ("Cooking Oil", "Pantry Staples", 9, "bottles", 10, "Shelf A2"),
+        ]
+        starter_households = [
+            ("REQ-1001", "Maria Gonzalez", "909-555-0101", "maria.g@example.org", 4, "Standard Household Bag", "Standard", "County: San Bernardino · ZIP: 92315 · Prefers Spanish", "Ready"),
+            ("REQ-1002", "Robert Henderson", "909-555-0102", "", 2, "Senior Nutrition Box", "Standard", "County: San Bernardino · ZIP: 92314 · Low-sodium items", "Ready"),
+            ("REQ-1003", "Aisha Patel", "909-555-0103", "aisha.p@example.org", 5, "Family Produce & Staples", "High", "County: San Bernardino · ZIP: 92315 · Vegetarian family", "New"),
+            ("REQ-1004", "David & Sarah Kim", "909-555-0104", "", 3, "Standard Household Bag", "Standard", "County: San Bernardino · ZIP: 92386 · Infant in home", "In review"),
+            ("REQ-1005", "Carlos Morales", "909-555-0105", "", 6, "Large Family Bag", "High", "County: San Bernardino · ZIP: 92315 · Pickup by neighbor Elena", "Ready"),
+            ("REQ-1006", "Evelyn Brooks", "909-555-0106", "", 1, "Senior Delivery Bag", "Standard", "County: San Bernardino · ZIP: 92333 · Homebound delivery", "New"),
+            ("REQ-1007", "Marcus Washington", "909-555-0107", "marcus.w@example.org", 3, "Standard Household Bag", "Standard", "County: San Bernardino · ZIP: 92314 · Gluten-sensitive", "Fulfilled"),
+            ("REQ-1008", "Linda Nguyen", "909-555-0108", "", 4, "Standard Household Bag", "Standard", "County: San Bernardino · ZIP: 92315 · Weekly visitor", "Ready"),
+        ]
+        starter_people = [
+            ("Sandra Alvarez", "Intake Lead", "sandra@stjosephs.local", "909-555-0201", "Mon/Wed/Fri mornings", "Active", "Bilingual Spanish, Check-In"),
+            ("Tom Gallagher", "Stockroom Coordinator", "tom@stjosephs.local", "909-555-0202", "Tue/Thu/Sat", "Active", "Inventory, Heavy Lifting, Forklift"),
+            ("Grace Okafor", "Delivery Driver", "grace@stjosephs.local", "909-555-0203", "Wed/Fri afternoons", "Active", "Clean Driving Record, Senior Delivery"),
+            ("Kenji Takahashi", "Volunteer", "kenji@stjosephs.local", "909-555-0204", "Weekends", "Active", "Bag Packing, Produce Sorting"),
+            ("Patricia Miller", "Donor Liaison", "patricia@stjosephs.local", "909-555-0205", "Mon/Thu", "Active", "Store Pickups, Receipts"),
         ]
         starter_shifts = [
             ("Morning Intake & Check-In", today_s, "09:00", "12:00", "Main Desk", "Scheduled", 4),
             ("Stockroom & Bag Packing", today_s, "10:00", "13:00", "Pantry Stockroom", "Scheduled", 4),
             ("Afternoon Distribution & Delivery", today_s, "13:00", "16:00", "Loading Bay", "Scheduled", 3),
+            ("Store Pickup — Stater Bros & Vons", tomorrow_s, "08:00", "10:00", "Big Bear Blvd", "Scheduled", 2),
             ("Tomorrow Morning Restock & Intake", tomorrow_s, "09:00", "12:00", "Main Desk", "Scheduled", 4),
+            ("Senior Home Delivery Route", day2_s, "11:00", "14:00", "Big Bear Valley", "Scheduled", 3),
         ]
         starter_donors = [
             ("Stater Bros. Big Bear", "Business", "donations@staterbros.local", "909-555-0140", "In-Kind Groceries", 0.0, today_s, "Weekly grocery & produce donations"),
             ("Vons Big Bear Lake", "Business", "community@vons.local", "909-555-0141", "In-Kind Bakery & Dairy", 0.0, today_s, "Bakery, dairy, and shelf staples"),
             ("Mountain Pantry Partners", "Partner", "partners@bigbearpantry.local", "909-555-0142", "Surplus Sharing", 0.0, today_s, "Regional surplus food sharing"),
+            ("Big Bear Valley Rotary Club", "Civic Group", "rotary@bigbear.local", "909-555-0143", "Monthly Grant", 750.0, today_s, "Supports fresh produce & dairy purchases"),
+            ("Alpine Bakery & Cafe", "Business", "hello@alpinebakery.local", "909-555-0144", "Fresh Bread & Pastries", 0.0, today_s, "Day-old loaves every Tuesday & Friday"),
+            ("Dr. Hannah Reyes", "Individual", "hreyes@example.org", "909-555-0145", "Recurring Monetary", 250.0, today_s, "Monthly supporter for baby formula & diapers"),
+            ("St. Joseph's Parish Guild", "Faith Partner", "guild@stjosephs.local", "909-555-0146", "Monthly Food Drive", 400.0, today_s, "Monthly pantry staple drive"),
         ]
         with connect() as c:
             for o in orgs:
@@ -2437,6 +2471,20 @@ def _ensure_starter_pantry_population() -> None:
                         c.execute(
                             "INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",
                             (name, cat, qty, unit, reorder, loc, now_s, oid),
+                        )
+                req_cnt = c.execute("SELECT COUNT(*) AS n FROM requests WHERE org_id=?", (oid,)).fetchone()["n"]
+                if req_cnt == 0:
+                    for ref, name, phone, email, hh, need, urg, notes, status in starter_households:
+                        c.execute(
+                            "INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (ref, name, phone, email, hh, need, urg, notes, status, now_s, now_s, oid),
+                        )
+                ppl_cnt = c.execute("SELECT COUNT(*) AS n FROM people WHERE org_id=?", (oid,)).fetchone()["n"]
+                if ppl_cnt == 0:
+                    for name, role, email, phone, avail, status, skills in starter_people:
+                        c.execute(
+                            "INSERT INTO people(name,role,email,phone,availability,status,skills,org_id) VALUES(?,?,?,?,?,?,?,?)",
+                            (name, role, email, phone, avail, status, skills, oid),
                         )
                 sh_cnt = c.execute("SELECT COUNT(*) AS n FROM shifts WHERE org_id=?", (oid,)).fetchone()["n"]
                 if sh_cnt == 0:

@@ -363,26 +363,30 @@ def test_rotating_4_week_bag_plans_and_stater_bros_code_paste():
 
 
 def test_weekly_general_bag_confirm_subtracts_from_inventory():
+    import uuid
     c = _client()
-    # Add unique test items (20 and 30) to inventory so starter items do not collide
+    tag = uuid.uuid4().hex[:6]
+    sp_name = f"Test Spaghetti {tag}"
+    rc_name = f"Test Jasmine Rice {tag}"
+    # Add unique test items (20 and 30) to inventory so prior runs or starter items do not collide
     sp = c.post(
         "/api/inventory",
-        json={"name": "Test Spaghetti", "category": "Dry Goods", "quantity": 20, "unit": "boxes", "reorder_at": 5, "location": "Shelf B1"},
+        json={"name": sp_name, "category": "Dry Goods", "quantity": 20, "unit": "boxes", "reorder_at": 5, "location": "Shelf B1"},
     )
     assert sp.status_code == 200
     rc = c.post(
         "/api/inventory",
-        json={"name": "Test Jasmine Rice", "category": "Dry Goods", "quantity": 30, "unit": "bags", "reorder_at": 5, "location": "Shelf B2"},
+        json={"name": rc_name, "category": "Dry Goods", "quantity": 30, "unit": "bags", "reorder_at": 5, "location": "Shelf B2"},
     )
     assert rc.status_code == 200
 
-    # Set Week 1 bag: 2 Test Jasmine Rice (base staple) + 1 Test Spaghetti (Week 1 rotating)
+    # Set Week 1 bag: 2 Rice (base staple) + 1 Spaghetti (Week 1 rotating)
     w1 = c.put(
         "/api/st-josephs/rotating-bag-plans/1",
         json={
             "title": "Week 1 General Bag",
-            "core_items": [{"item_name": "Test Jasmine Rice", "quantity": 2, "unit": "bags"}],
-            "rotating_items": [{"item_name": "Test Spaghetti", "quantity": 1, "unit": "box"}],
+            "core_items": [{"item_name": rc_name, "quantity": 2, "unit": "bags"}],
+            "rotating_items": [{"item_name": sp_name, "quantity": 1, "unit": "box"}],
         },
         headers={"X-StJosephs-Role": "director"},
     )
@@ -399,7 +403,7 @@ def test_weekly_general_bag_confirm_subtracts_from_inventory():
     assert body["confirmed"] is True
     assert body["bag_count"] == 3
     by_name = {d["item_name"]: d for d in body["deductions"]}
-    assert by_name["Test Jasmine Rice"]["subtracted"] == 6
-    assert by_name["Test Jasmine Rice"]["remaining_in_inventory"] == 24
-    assert by_name["Test Spaghetti"]["subtracted"] == 3
-    assert by_name["Test Spaghetti"]["remaining_in_inventory"] == 17
+    assert by_name[rc_name]["subtracted"] == 6
+    assert by_name[rc_name]["remaining_in_inventory"] == 24
+    assert by_name[sp_name]["subtracted"] == 3
+    assert by_name[sp_name]["remaining_in_inventory"] == 17

@@ -31,6 +31,12 @@
     try {
       const res = await fetch(url, Object.assign({ credentials: "same-origin" }, options, { headers }));
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && !options._csrfRetried && String(data.detail || "").toLowerCase().includes("csrf") && typeof window.__hlRefreshCsrfToken === "function") {
+        const fresh = await window.__hlRefreshCsrfToken();
+        if (fresh) {
+          return assistFetch(path, Object.assign({}, options, { _csrfRetried: true, headers: Object.assign({}, options.headers || {}, { "X-CSRF-Token": fresh }) }));
+        }
+      }
       if (!res.ok) {
         throw new Error(data.detail || "Something did not go through. Please try again or tap Back.");
       }
