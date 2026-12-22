@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
 let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false;
-const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
+const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings",distribution:"inventory"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
 function todayIso(){return new Date().toISOString().slice(0,10)}
@@ -740,16 +740,12 @@ const bentoHomeHtml=
 '<div class="bento-grid">'+
 '<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">New visit</span><span class="bento-tile-sub">Check in a family or a neighbor\'s helper</span></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
 '</button>'+
 '<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
 '</button>'+
-'<a class="bento-tile bento-tile--distribution" href="#distribution" id="tile-distribution">'+
-'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">Distribution</span></span>'+
-'</a>'+
 '<a class="bento-tile bento-tile--compact bento-tile--inventory" href="#inventory" id="tile-inventory">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Inventory</span></span>'+
@@ -850,7 +846,7 @@ if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
 const listHtml=pendingList.length
 ?pendingList.slice(0,25).map(x=>statRow(x.name,"Family of <strong>"+(x.household||1)+"</strong> · "+esc(x.need||"Food request")+(x.urgency==="Urgent"?" · <strong>Urgent</strong>":""),'<button type="button" data-quick-fulfill="'+x.id+'">Mark Fulfilled</button>')).join("")
 :'<p class="muted">No pending requests right now — all caught up!</p>';
-openModal("Pending Requests ("+openRequests+")",'<div class="simple-card-list" style="margin-bottom:16px;max-height:55vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ New Visit</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+openModal("Pending Requests ("+openRequests+")",'<div class="simple-card-list" style="margin-bottom:16px;max-height:55vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Intake</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
 if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
 $("#modal-content").querySelectorAll("[data-quick-fulfill]").forEach(btn=>btn.onclick=async()=>{
 btn.disabled=true;btn.textContent="Saving…";
