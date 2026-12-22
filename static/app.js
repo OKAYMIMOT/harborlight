@@ -781,7 +781,7 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml=panel("Today's Volunteer Schedule",table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows),'<a class="btn secondary" href="#volunteers">Full schedule</a>');
 
-const moreDetailsHtml='<details class="simple-more"><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
 
 content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
