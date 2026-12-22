@@ -1009,7 +1009,7 @@ const distCards=r.slice(0,20).map(x=>'<div class="simple-row-card"><div class="s
 
 const dTab=["give","rotating"].includes(activeTabs.distribution)?activeTabs.distribution:"give";
 content.innerHTML=subpageBackBar("Hand out food bags or plan the 1–4 week rotating bag menu.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div><div class="simple-row-actions"><button type="button" id="dist-bags-btn">Prepare General Bags</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution</h2></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Pickups Today</div><div class="simple-kpi-num">'+todayDist.length+'</div></div>'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Bags Ready Now</div><div class="simple-kpi-num">'+rec.on_hand+'</div></div>'+
@@ -1214,7 +1214,7 @@ const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><bu
 const iTab=["shelves","needs"].includes(activeTabs.inventory)?activeTabs.inventory:"shelves";
 content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or view the Needs List.")+
 '<section class="subpage-shell">'+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab'+(iTab==="shelves"?" is-active":"")+'" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
 '<button type="button" class="simple-tab'+(iTab==="needs"?" is-active":"")+'" data-itab="needs">2. Needs List &amp; Expiring ('+lots.length+')</button>'+

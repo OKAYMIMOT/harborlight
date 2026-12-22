@@ -2917,6 +2917,14 @@ button, .btn {
     margin: 0 auto;
   }
 
+  body.has-scenic-bg:not(.is-home-view) main#content {
+    width: calc(100% - 36px) !important;
+    max-width: 404px !important;
+    margin: 28px auto 42px !important;
+    padding: 18px 16px 24px !important;
+    border-radius: 20px !important;
+  }
+
   #content.is-home-view {
     min-height: 100dvh;
     justify-content: center;

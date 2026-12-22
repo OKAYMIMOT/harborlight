@@ -77,7 +77,6 @@
           <button type="button" id="sj-btn-delivery" class="secondary">Assign Delivery</button>
           <button type="button" id="sj-btn-receive" class="secondary">Receive Food / Purchase</button>
           <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
-          <button type="button" id="sj-btn-holiday" class="secondary">Holiday Event</button>
           <button type="button" id="sj-btn-expense" class="secondary">Record Expense</button>
           <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
           <button type="button" id="sj-btn-ai" class="secondary">Camera / AI Capture</button>
@@ -104,7 +103,6 @@
     document.getElementById("sj-btn-delivery")?.addEventListener("click", openDeliveryForm);
     document.getElementById("sj-btn-receive")?.addEventListener("click", openReceiveFoodForm);
     document.getElementById("sj-btn-bags")?.addEventListener("click", openBagsForm);
-    document.getElementById("sj-btn-holiday")?.addEventListener("click", openHolidayForm);
     document.getElementById("sj-btn-expense")?.addEventListener("click", openExpenseForm);
     document.getElementById("sj-btn-contact")?.addEventListener("click", openContactForm);
     document.getElementById("sj-btn-ai")?.addEventListener("click", openAiDraftForm);
@@ -312,42 +310,6 @@
           }),
         });
         showToast(`Recorded ${res.prepared_qty} prepared bags (${res.package_type}) and added to Inventory!`);
-        closeModal();
-        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-  }
-
-  function openHolidayForm() {
-    openModal(
-      "Create Holiday Distribution Event",
-      `<form id="sj-hol-form" style="display:grid;gap:8px">
-        <label>Template <select name="template_type"><option value="easter">Easter</option><option value="thanksgiving">Thanksgiving</option><option value="christmas">Christmas</option></select></label>
-        <label>Event Name <input name="name" placeholder="Thanksgiving Distribution" required></label>
-        <label>Event Date <input name="event_date" type="date" required></label>
-        <label>Package Type <input name="package_type" value="Holiday Food Box" required></label>
-        <label>Planned Packages <input name="planned_packages" type="number" min="1" value="50" required></label>
-        <div style="display:flex;gap:8px"><button type="submit">Create Event</button><button type="button" class="secondary" id="sj-back">Back</button></div>
-      </form>`
-    );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
-    document.getElementById("sj-hol-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        const res = await sjFetch("/holidays", {
-          method: "POST",
-          body: JSON.stringify({
-            template_type: fd.get("template_type"),
-            name: fd.get("name"),
-            event_date: fd.get("event_date"),
-            package_type: fd.get("package_type"),
-            planned_packages: Number(fd.get("planned_packages")),
-          }),
-        });
-        showToast(`Created holiday event #${res.id}!`);
         closeModal();
         if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
       } catch (err) {
@@ -742,7 +704,6 @@
     openStJosephsHub,
     openAiDraftForm,
     openBagsForm,
-    openHolidayForm,
     openDeliveryForm,
     openExpenseForm,
     openContactForm,
