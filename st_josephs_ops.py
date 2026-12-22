@@ -2291,19 +2291,57 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 (req_id, "General Household Bags given", note_txt, actor, now_s, org_id),
             )
 
-    # 3. Also update prepared batch remaining count if available
+    # 3. Update prepared batch remaining count; if fewer pre-packed bags exist than given,
+    # automatically subtract the active General Bag's items directly from shelf inventory.
+    taken_from_batches = 0
+    inventory_deductions: List[Dict[str, Any]] = []
     try:
         with m.connect() as c:
-            batch = c.execute(
-                "SELECT id, distributed_qty, remaining_qty FROM sj_package_batches WHERE org_id=? AND remaining_qty > 0 ORDER BY id ASC LIMIT 1",
+            need_bags = int(payload.bag_quantity)
+            batches = c.execute(
+                "SELECT id, distributed_qty, remaining_qty FROM sj_package_batches WHERE org_id=? AND remaining_qty > 0 ORDER BY id ASC",
                 (org_id,),
-            ).fetchone()
-            if batch:
-                take = min(int(batch["remaining_qty"]), int(payload.bag_quantity))
+            ).fetchall()
+            for batch in batches:
+                if need_bags <= 0:
+                    break
+                take = min(int(batch["remaining_qty"]), need_bags)
                 c.execute(
                     "UPDATE sj_package_batches SET distributed_qty = distributed_qty + ?, remaining_qty = remaining_qty - ? WHERE id=?",
                     (take, take, batch["id"]),
                 )
+                taken_from_batches += take
+                need_bags -= take
+
+            if need_bags > 0:
+                _ensure_default_rotating_bag_plans(c, org_id)
+                wk_row = c.execute(
+                    "SELECT week_number FROM sj_rotating_bag_plans WHERE org_id=? AND is_active_week=1 LIMIT 1",
+                    (org_id,),
+                ).fetchone()
+                active_wk = int(wk_row["week_number"]) if wk_row else 1
+                plan_items = c.execute(
+                    "SELECT item_name, quantity, unit FROM sj_rotating_bag_items WHERE org_id=? AND week_number IN (1, ?)",
+                    (org_id, active_wk),
+                ).fetchall()
+                for pit in plan_items:
+                    sub_qty = max(1, int(round(float(pit["quantity"] or 1) * need_bags)))
+                    inv_row = c.execute(
+                        "SELECT id, name, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?) LIMIT 1",
+                        (org_id, pit["item_name"]),
+                    ).fetchone()
+                    if inv_row:
+                        cur_q = int(inv_row["quantity"] or 0)
+                        new_q = max(0, cur_q - sub_qty)
+                        c.execute(
+                            "UPDATE inventory SET quantity=?, updated_at=? WHERE id=?",
+                            (new_q, now_s, inv_row["id"]),
+                        )
+                        inventory_deductions.append({
+                            "item_name": inv_row["name"],
+                            "subtracted": cur_q - new_q,
+                            "remaining": new_q,
+                        })
     except Exception:
         pass
 
@@ -2312,6 +2350,8 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
         "request_id": req_id,
         "household_name": hh_name,
         "bag_quantity": payload.bag_quantity,
+        "taken_from_batches": taken_from_batches,
+        "inventory_deductions": inventory_deductions,
         "remaining_bags_in_stock": new_qty,
     }
 
