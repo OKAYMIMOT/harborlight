@@ -552,7 +552,7 @@ def _consume_mfa_code(user_id,org_id,secret,recovery_json,code):
         org_token=_current_org_id.set(org_id)
         try:
             with connect() as c:
-                cur=c.execute("UPDATE users SET mfa_last_counter=? WHERE id=? AND mfa_last_counter<?",
+                cur=c.execute("UPDATE users SET mfa_last_counter=? WHERE id=? AND COALESCE(mfa_last_counter,-1)<?",
                               (matched_counter,user_id,matched_counter))
                 return cur.rowcount==1
         finally:_current_org_id.reset(org_token)
@@ -917,8 +917,12 @@ def auth_register_pantry(payload:dict,request:Request):
 def _org_branding(org_id:int|None)->dict:
     oid=int(org_id) if org_id else int(DEFAULT_ORG_ID or 1)
     lookup_token=_auth_lookup.set(True)
+    org=None
     try:
-        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code,custom_domain,suspended FROM organizations WHERE id=?",(oid,))
+        try:
+            org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code,custom_domain,suspended FROM organizations WHERE id=?",(oid,))
+        except Exception:
+            org=one("SELECT id,name,slug FROM organizations WHERE id=?",(oid,))
     finally:
         _auth_lookup.reset(lookup_token)
     if not org:
