@@ -3023,7 +3023,13 @@ button, .btn {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    justify-content: flex-start;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .simple-row-actions [data-adjust] {
+    margin-left: auto;
   }
 
   .actions {

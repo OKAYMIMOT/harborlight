@@ -1702,9 +1702,8 @@ openModal("Adjust Stock — "+item.name,
 '<div style="text-align:right"><div class="muted" style="font-size:13px">After this change</div><strong id="adj-preview" style="font-size:1.35rem;color:#153c32">'+(curQty+1)+' '+esc(unit)+'</strong></div>'+
 '</div>'+
 '<form id="easy-adjust-form" class="fields">'+
-'<div class="wide" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
-'<button type="button" id="adj-mode-add" style="min-height:48px;font-size:15.5px">+ Add Stock</button>'+
-'<button type="button" id="adj-mode-remove" class="secondary" style="min-height:48px;font-size:15.5px">− Remove Stock</button>'+
+'<div class="wide" style="display:flex;justify-content:flex-end">'+
+'<button type="button" id="adj-mode-remove" class="secondary" style="min-height:44px;font-size:15px">− Remove Stock</button>'+
 '</div>'+
 '<div class="wide"><label>How many '+esc(unit)+'?</label>'+
 '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">'+
@@ -1725,15 +1724,14 @@ openModal("Adjust Stock — "+item.name,
 '<div class="wide"><p id="adj-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
 '<div class="wide actions"><button type="submit" id="adj-submit-btn" style="min-height:48px;padding:0 24px;font-size:15.5px">Save Stock Update</button><button type="button" class="secondary" id="adj-cancel-btn" style="min-height:48px">Cancel</button></div>'+
 '</form>',()=>{
-const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),addBtn=$("#adj-mode-add"),remBtn=$("#adj-mode-remove");
+const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),remBtn=$("#adj-mode-remove");
 function updatePreview(){
 const n=Math.max(1,parseInt(amtEl.value,10)||1);
 const next=mode==="add"?curQty+n:Math.max(0,curQty-n);
 prevEl.textContent=next+" "+unit;
 prevEl.style.color=mode==="add"?"#153c32":"#b91c1c";
 }
-addBtn.onclick=()=>{mode="add";addBtn.className="";remBtn.className="secondary";reasonEl.value="Restock";updatePreview()};
-remBtn.onclick=()=>{mode="remove";remBtn.className="danger";addBtn.className="secondary";reasonEl.value="Distributed";updatePreview()};
+remBtn.onclick=()=>{mode=mode==="remove"?"add":"remove";remBtn.className=mode==="remove"?"danger":"secondary";remBtn.textContent=mode==="remove"?"Removing Stock (Tap to Add)":"− Remove Stock";reasonEl.value=mode==="remove"?"Distributed":"Restock";updatePreview()};
 amtEl.oninput=updatePreview;
 $("#modal-content").querySelectorAll(".adj-quick").forEach(b=>b.onclick=()=>{amtEl.value=b.dataset.amt;updatePreview()});
 $("#adj-cancel-btn").onclick=closeModal;
