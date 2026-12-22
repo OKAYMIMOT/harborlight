@@ -747,19 +747,9 @@ button.card.card-clickable[data-stat-card="donations"]:hover {
   background: rgba(146, 64, 14, 0.98) !important;
 }
 
-/* Distinct purple-tinted Today's Volunteer Schedule pane (matching Volunteers tile) */
-section.panel.schedule-panel {
-  background: rgba(109, 40, 217, 0.92) !important;
-  border-color: rgba(255, 255, 255, 0.24) !important;
-  color: #ffffff !important;
-}
+/* Today's Volunteer Schedule pane: high-contrast deep pine heading complementing the page */
 section.panel.schedule-panel h2 {
-  color: #ffffff !important;
-}
-section.panel.schedule-panel .btn.secondary {
-  background: rgba(255, 255, 255, 0.95) !important;
-  color: #4c1d95 !important;
-  border-color: transparent !important;
+  color: var(--pine, #153c32) !important;
 }
 section.panel.schedule-panel .table-wrap {
   background: rgba(255, 255, 255, 0.96);

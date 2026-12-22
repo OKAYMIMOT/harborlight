@@ -755,8 +755,8 @@ const openBtn=item.action==="open_workflow"&&item.record_id
 return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
 });
 
-const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
-const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
+const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date);
+const shiftRows=(todayShifts.length?todayShifts:s).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
 const clickableMetric=(key,label,value,sub)=>'<button type="button" class="card card-clickable" data-stat-card="'+key+'"><div class="card-top-row"><div class="label">'+label+'</div><span class="card-chevron" aria-hidden="true">&rsaquo;</span></div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></button>';
 const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
@@ -779,7 +779,7 @@ const attentionBody=attnItems.length
 :'<div class="ui-state state-success">No active attention items right now. All monitored queues look healthy.</div>';
 const attentionAction=attn.dismissed_count?'<button type="button" class="secondary" id="show-dismissed-attn">Show dismissed ('+attn.dismissed_count+')</button>':"";
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
-const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2><a class="btn secondary" href="#volunteers">Full schedule</a></div>'+table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows)+'</section>';
+const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div>'+table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows)+'</section>';
 
 const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
 
