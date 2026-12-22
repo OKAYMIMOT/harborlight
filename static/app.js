@@ -758,7 +758,8 @@ return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><st
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date).slice(0,5);
 const shiftRows=(todayShifts.length?todayShifts:s.slice(0,5)).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
 
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+metric("Households served today",householdsToday,"Unique households")+metric("Individuals served today",individualsToday,"Total people in households")+metric("Distributions completed today",distributionsToday,"Completed food packages")+metric("Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+metric("Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
+const clickableMetric=(key,label,value,sub)=>'<button type="button" class="card card-clickable" data-stat-card="'+key+'"><div class="card-top-row"><div class="label">'+label+'</div><span class="card-chevron" aria-hidden="true">&rsaquo;</span></div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></button>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
 const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask Harborlight" style="padding:18px 22px">'+
 '<form id="home-chat-form" style="display:flex;flex-direction:column;gap:10px">'+
@@ -786,6 +787,58 @@ content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
 if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
+
+const openStatModal=(statKey)=>{
+const servedToday=(Array.isArray(r)?r:[]).filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
+const pendingList=(Array.isArray(r)?r:[]).filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled");
+const todayDonors=(Array.isArray(donors)?donors:[]).filter(d=>isSameDay(d.updated_at,today)||isSameDay(d.created_at,today)||isSameDay(d.last_gift_date,today));
+const statRow=(title,meta,actionHtml="")=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(title)+'</div><div class="simple-row-meta">'+meta+'</div></div>'+(actionHtml?'<div class="simple-row-actions">'+actionHtml+'</div>':'')+'</div>';
+const launchVisit=()=>{closeModal();if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
+const launchDonation=()=>{closeModal();if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
+
+if(statKey==="households"){
+const listHtml=servedToday.length
+?servedToday.map(x=>statRow(x.name,"Family of <strong>"+(x.household||1)+"</strong> · "+esc(x.need||"Food box"))).join("")
+:'<p class="muted">No households checked in yet today.</p>';
+openModal("Households Served Today",'<div class="card" style="margin-bottom:14px"><div class="label">Unique households today</div><div class="metric">'+householdsToday+'</div></div><div class="simple-card-list" style="margin-bottom:16px">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Check In a Family</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
+});
+}else if(statKey==="individuals"){
+const listHtml=servedToday.length
+?servedToday.map(x=>statRow(x.name,"<strong>"+(x.household||1)+"</strong> "+(Number(x.household||1)===1?"person":"people")+" in household")).join("")
+:'<p class="muted">No individuals recorded yet today.</p>';
+openModal("Individuals Served Today",'<div class="card" style="margin-bottom:14px"><div class="label">Total people served today</div><div class="metric">'+individualsToday+'</div></div><div class="simple-card-list" style="margin-bottom:16px">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Check In a Family</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
+});
+}else if(statKey==="distributions"){
+const listHtml=servedToday.length
+?servedToday.map(x=>statRow(x.name,esc(x.need||"Food package")+" · Family of "+(x.household||1))).join("")
+:'<p class="muted">No food packages completed yet today.</p>';
+openModal("Distributions Completed Today",'<div class="card" style="margin-bottom:14px"><div class="label">Completed food packages</div><div class="metric">'+distributionsToday+'</div></div><div class="simple-card-list" style="margin-bottom:16px">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Record Distribution</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
+});
+}else if(statKey==="pending"){
+const listHtml=pendingList.length
+?pendingList.slice(0,25).map(x=>statRow(x.name,"Family of <strong>"+(x.household||1)+"</strong> · "+esc(x.need||"Food request")+(x.urgency==="Urgent"?" · <strong>Urgent</strong>":""),'<button type="button" data-quick-fulfill="'+x.id+'">Mark Fulfilled</button>')).join("")
+:'<p class="muted">No pending requests right now — all caught up!</p>';
+openModal("Pending Requests ("+openRequests+")",'<div class="simple-card-list" style="margin-bottom:16px;max-height:55vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ New Visit</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
+$("#modal-content").querySelectorAll("[data-quick-fulfill]").forEach(btn=>btn.onclick=async()=>{
+btn.disabled=true;btn.textContent="Saving…";
+try{await api("/requests/"+btn.dataset.quickFulfill,{method:"PATCH",body:JSON.stringify({status:"Fulfilled"})});toast("Marked fulfilled");closeModal();render()}
+catch(err){btn.disabled=false;btn.textContent="Mark Fulfilled";toast(err.message)}
+});
+});
+}else if(statKey==="donations"){
+const listHtml=todayDonors.length
+?todayDonors.map(d=>statRow(d.name||"Donor",esc(d.kind||d.type||"Donation")+(d.total_amount?" · $"+d.total_amount:""))).join("")
+:'<p class="muted">No donations logged yet today.</p>';
+openModal("Donations Recorded Today",'<div class="card" style="margin-bottom:14px"><div class="label">Logged gifts today</div><div class="metric">'+donationsToday+'</div></div><div class="simple-card-list" style="margin-bottom:16px">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-donation">+ Record Donation</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+if($("#stat-new-donation"))$("#stat-new-donation").onclick=launchDonation;
+});
+}
+};
+content.querySelectorAll("[data-stat-card]").forEach(btn=>{btn.onclick=()=>openStatModal(btn.dataset.statCard)});
 
 const chatInput=$("#home-chat-input"),chatLog=$("#home-chat-log"),chatForm=$("#home-chat-form");
 if(chatForm&&chatInput)attachVoiceInput($("#home-chat-voice"),chatInput,$("#home-chat-voice-status"));

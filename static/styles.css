@@ -665,6 +665,39 @@ main#content {
   font-size: 13.5px;
 }
 
+button.card.card-clickable {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: block;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+button.card.card-clickable:hover,
+button.card.card-clickable:focus-visible {
+  transform: translateY(-1px);
+  border-color: var(--pine);
+  box-shadow: 0 6px 18px rgba(21, 60, 50, 0.12);
+}
+button.card.card-clickable:active {
+  transform: translateY(0);
+}
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card-chevron {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--pine);
+  opacity: 0.65;
+  line-height: 1;
+}
+
 /* ==========================================================================
    Buttons — Harborlight Pine Green, Secondary & Danger
    ========================================================================== */
