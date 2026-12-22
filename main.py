@@ -603,7 +603,7 @@ async def security_auth_audit(request:Request,call_next):
     cid=resolve_correlation_id(request.headers.get("X-Correlation-ID") or request.headers.get("X-Request-ID"))
     cid_token=correlation_id_var.set(cid)
     try:
-        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
+        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/"):
             raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
             lookup_token=_auth_lookup.set(True)
             try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -796,23 +796,84 @@ def auth_demo_login(request:Request):
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
+@app.post("/api/auth/register-pantry")
+def auth_register_pantry(payload:dict,request:Request):
+    """Self-service multi-pantry onboarding: creates a brand-new isolated organization + admin user + active session."""
+    pantry_name=str(payload.get("pantry_name","") or "").strip()
+    email=str(payload.get("email","") or "").strip().lower()
+    password=str(payload.get("password","") or "")
+    if len(pantry_name)<2 or len(pantry_name)>120:
+        raise HTTPException(400,"Pantry name must be between 2 and 120 characters.")
+    if not email or "@" not in email or len(email)>254:
+        raise HTTPException(400,"Please enter a valid admin email address.")
+    if len(password)<8 or len(password)>200:
+        raise HTTPException(400,"Password must be at least 8 characters.")
+    base_slug=re.sub(r"[^a-z0-9]+","-",pantry_name.lower()).strip("-") or "pantry"
+    slug=base_slug[:48]
+    lookup_token=_auth_lookup.set(True)
+    try:
+        existing_user=one("SELECT id FROM users WHERE lower(email)=?",(email,))
+        if existing_user:
+            raise HTTPException(409,"An account with this email already exists. Please sign in instead.")
+        suffix=2
+        while one("SELECT id FROM organizations WHERE slug=?",(slug,)):
+            slug=f"{base_slug[:42]}-{suffix}"
+            suffix+=1
+        org_id=run("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(pantry_name,slug,stamp()))
+        pw_hash=password_hash(password)
+        user_id=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,'admin',1,?)",(email,pw_hash,org_id))
+        try:
+            run("INSERT INTO organization_memberships(user_id,org_id,role,active,created_at) VALUES(?,?,'admin',1,?)",(user_id,org_id,stamp()))
+        except Exception:
+            pass
+    finally:
+        _auth_lookup.reset(lookup_token)
+    ip=request.client.host if request.client else "unknown"
+    ip_bucket=_login_bucket("ip",ip)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+    now=time.time()
+    user_agent=request.headers.get("user-agent","")
+    org_token=_current_org_id.set(org_id)
+    try:
+        run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,1)",
+            (hashlib.sha256(token.encode()).hexdigest(),user_id,now+SESSION_HOURS*3600,csrf,org_id,now,now,ip_bucket,_login_bucket("user-agent",user_agent)))
+        with connect() as c:
+            append_audit_event(c,user_id,"pantry_registered",f"Registered new food pantry '{pantry_name}' ({slug})",stamp(),org_id)
+    finally:
+        _current_org_id.reset(org_token)
+    response=JSONResponse({
+        "ok":True,"email":email,"role":"admin","csrf_token":csrf,
+        "org_id":org_id,"org_name":pantry_name,"org_slug":slug,
+        "mfa_enabled":False,"mfa_enrollment_required":False,
+    },status_code=201)
+    response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    return response
+
 @app.get("/api/auth/me")
 def auth_me(request:Request):
-    if AUTH_DISABLED:return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development"}
+    if AUTH_DISABLED:
+        org=one("SELECT id,name,slug FROM organizations WHERE id=?",(DEFAULT_ORG_ID,)) if DEFAULT_ORG_ID else None
+        return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development",
+                "org_id":org["id"] if org else DEFAULT_ORG_ID,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
-    try: u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+    try:
+        u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,s.org_id AS session_org_id,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+        active_org_id=(u["session_org_id"] or u["org_id"]) if u else None
+        org=one("SELECT id,name,slug FROM organizations WHERE id=?",(active_org_id,)) if active_org_id else None
     finally: _auth_lookup.reset(lookup_token)
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
             or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled()}
     if now-u["last_seen_at"]>300:
-        touch_ctx=_current_org_id.set(u["org_id"])
+        touch_ctx=_current_org_id.set(active_org_id)
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
     enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"])
     return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"],
+        "org_id":active_org_id,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default",
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
@@ -1234,7 +1295,7 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
 
 @app.get("/api/requests")
 def get_requests():
-    return query("SELECT * FROM requests ORDER BY created_at DESC")
+    return query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
 
 @app.post("/api/requests")
 def add_request(x:Intake,request:Request):
@@ -1481,7 +1542,7 @@ def fulfill_request(rid:int,payload:dict,request:Request):
     return one("SELECT * FROM requests WHERE id=?",(rid,))
 
 @app.get("/api/inventory")
-def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i ORDER BY i.name")
+def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i WHERE i.org_id=? ORDER BY i.name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/inventory")
 def add_item(x:Item):
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
@@ -1503,7 +1564,7 @@ def movement(iid:int,x:Movement):
 @app.get("/api/inventory/{iid}/movements")
 def movements(iid:int):return query("SELECT * FROM movements WHERE item_id=? ORDER BY id DESC",(iid,))
 @app.get("/api/people")
-def get_people():return query("SELECT * FROM people ORDER BY name")
+def get_people():return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/people")
 def add_person(x:Person):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
@@ -1554,7 +1615,7 @@ def get_shifts():
     return query("""SELECT s.*,p.name person_name,
         (SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status NOT IN ('Cancelled','No-show'))+
         CASE WHEN s.person_id IS NOT NULL THEN 1 ELSE 0 END AS assigned_count
-        FROM shifts s LEFT JOIN people p ON p.id=s.person_id ORDER BY shift_date,start_time""")
+        FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.org_id=? ORDER BY shift_date,start_time""",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/shifts")
 def add_shift(x:Shift):
     try:
@@ -1643,7 +1704,8 @@ def get_donors():
     return query("""SELECT d.*,d.amount+COALESCE(SUM(g.amount),0) AS lifetime_amount,
         COUNT(g.id) AS donation_count FROM donors d LEFT JOIN donations g
         ON g.donor_id=d.id AND g.org_id=d.org_id
-        GROUP BY d.id ORDER BY d.last_gift DESC""")
+        WHERE d.org_id=?
+        GROUP BY d.id ORDER BY d.last_gift DESC""",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/donors")
 def add_donor(payload:dict):
     keys=("name","donor_type","email","phone","contribution","amount","last_gift","notes")
@@ -2201,7 +2263,7 @@ def send_approved_message(mid:int,request:Request):
             "delivery_confirmed":False,"message":"The SMTP server accepted the message for processing. This does not confirm delivery to the recipient."}
 
 @app.get("/api/messages")
-def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m ORDER BY m.id DESC")
+def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m WHERE m.org_id=? ORDER BY m.id DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/messages/{mid}/approve")
 def approve_message(mid:int,payload:dict,request:Request):
     user=getattr(request.state,"user",None)
