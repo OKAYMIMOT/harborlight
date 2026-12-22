@@ -339,6 +339,14 @@
               <span>Upload Photo</span>
             </button>
           </div>
+          <div id="sj-exp-live-cam" style="display:none;margin-top:10px;background:#0d1a16;border-radius:14px;overflow:hidden;border:1px solid var(--border)">
+            <video id="sj-exp-video" autoplay playsinline muted style="width:100%;max-height:300px;object-fit:cover;display:none"></video>
+            <div id="sj-exp-cam-status" style="color:#e9f2ee;padding:18px;text-align:center;font-size:14.5px">Starting device camera… Allow camera access when prompted.</div>
+            <div style="display:flex;gap:10px;padding:12px;background:#132520;justify-content:center;flex-wrap:wrap">
+              <button type="button" id="sj-exp-snap-btn" style="min-height:46px;padding:0 20px">Snap Receipt Photo</button>
+              <button type="button" class="secondary" id="sj-exp-cam-cancel" style="min-height:46px">Close Camera</button>
+            </div>
+          </div>
           <input id="sj-exp-camera" type="file" accept="image/*" capture="environment" hidden>
           <input id="sj-exp-upload" type="file" accept="image/*" hidden>
         </div>
@@ -346,7 +354,7 @@
           <img id="sj-exp-preview" alt="Receipt preview">
           <div class="receipt-preview-meta">
             <strong id="sj-exp-filename">Receipt attached</strong>
-            <span id="sj-exp-ocr-status" class="muted">Saved safely in your Receipts &amp; Reports library.</span>
+            <span id="sj-exp-ocr-status" class="muted">Saved for Director reference &amp; automatically attached to Expense Reports.</span>
           </div>
           <button type="button" class="secondary" id="sj-exp-clear-photo" style="min-height:38px;padding:6px 12px;font-size:13.5px">Remove</button>
         </div>
@@ -354,11 +362,135 @@
         <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Expense</button><button type="button" class="secondary" id="sj-cancel-exp" style="min-height:50px">Cancel</button></div>
       </form>`
     );
-    document.getElementById("sj-cancel-exp")?.addEventListener("click", closeModal);
+
+    let activeStream = null;
+    const stopReceiptCamera = () => {
+      if (activeStream) {
+        activeStream.getTracks().forEach((t) => t.stop());
+        activeStream = null;
+      }
+      const videoEl = document.getElementById("sj-exp-video");
+      const liveWrap = document.getElementById("sj-exp-live-cam");
+      if (videoEl) {
+        videoEl.srcObject = null;
+        videoEl.style.display = "none";
+      }
+      if (liveWrap) liveWrap.style.display = "none";
+    };
+
+    const modalEl = document.getElementById("modal");
+    modalEl?.addEventListener("close", stopReceiptCamera, { once: true });
+    document.getElementById("sj-cancel-exp")?.addEventListener("click", () => {
+      stopReceiptCamera();
+      closeModal();
+    });
+    document.getElementById("sj-exp-cam-cancel")?.addEventListener("click", stopReceiptCamera);
+
     const camInput = document.getElementById("sj-exp-camera");
     const upInput = document.getElementById("sj-exp-upload");
-    document.getElementById("sj-btn-take-photo")?.addEventListener("click", () => camInput?.click());
-    document.getElementById("sj-btn-upload-photo")?.addEventListener("click", () => upInput?.click());
+    document.getElementById("sj-btn-upload-photo")?.addEventListener("click", () => {
+      stopReceiptCamera();
+      upInput?.click();
+    });
+
+    function attachReceiptDataUrl(dataUrl, displayName) {
+      receiptDataUrl = dataUrl;
+      const prev = document.getElementById("sj-exp-preview");
+      const wrap = document.getElementById("sj-exp-preview-wrap");
+      const fname = document.getElementById("sj-exp-filename");
+      const ocrStatus = document.getElementById("sj-exp-ocr-status");
+      if (prev) prev.src = receiptDataUrl;
+      if (fname) fname.textContent = displayName || "Receipt photo attached";
+      if (wrap) wrap.style.display = "flex";
+      if (ocrStatus) ocrStatus.textContent = "Reading receipt & preparing attachment for Director's report…";
+
+      sjFetch("/ai/receipt-ocr-upload", {
+        method: "POST",
+        body: JSON.stringify({
+          filename: displayName || "receipt.jpg",
+          mime_type: "image/jpeg",
+          image_base64: receiptDataUrl,
+        }),
+      }).then((ocr) => {
+        const form = document.getElementById("sj-exp-form");
+        if (!form) return;
+        let filled = 0;
+        if (ocr.vendor && form.vendor) { form.vendor.value = ocr.vendor; filled++; }
+        if (ocr.total != null && !Number.isNaN(Number(ocr.total)) && form.amount) {
+          form.amount.value = Number(ocr.total).toFixed(2);
+          filled++;
+        }
+        if (ocr.category && form.category) {
+          const opts = Array.from(form.category.options).map((o) => o.value);
+          if (opts.includes(ocr.category)) form.category.value = ocr.category;
+        }
+        const summary = ocr.purpose || (Array.isArray(ocr.line_items) && ocr.line_items.length
+          ? ocr.line_items.slice(0, 4).map((i) => i.name || "").filter(Boolean).join(", ")
+          : "");
+        if (summary && form.purpose) { form.purpose.value = summary; filled++; }
+        if (ocrStatus) {
+          ocrStatus.textContent = filled > 0
+            ? "Receipt read automatically — will save for Director & attach to Expense Report."
+            : "Photo snapped — enter store & total below. Will save for Director & attach to Expense Report.";
+        }
+      }).catch(() => {
+        if (ocrStatus) ocrStatus.textContent = "Photo snapped — enter store & total below. Will save for Director & attach to Expense Report.";
+      });
+    }
+
+    document.getElementById("sj-btn-take-photo")?.addEventListener("click", async () => {
+      const liveWrap = document.getElementById("sj-exp-live-cam");
+      const videoEl = document.getElementById("sj-exp-video");
+      const statusEl = document.getElementById("sj-exp-cam-status");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("Live camera unavailable in this browser — opening file picker instead.");
+        camInput?.click();
+        return;
+      }
+      if (liveWrap) liveWrap.style.display = "block";
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.textContent = "Starting device camera… Allow camera access when prompted.";
+      }
+      try {
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false,
+          });
+        } catch (_) {
+          activeStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        if (videoEl) {
+          videoEl.srcObject = activeStream;
+          await videoEl.play();
+          videoEl.style.display = "block";
+        }
+        if (statusEl) statusEl.style.display = "none";
+      } catch (err) {
+        stopReceiptCamera();
+        showToast("Camera permission denied or no camera found — use Upload Photo instead.");
+      }
+    });
+
+    document.getElementById("sj-exp-snap-btn")?.addEventListener("click", () => {
+      const videoEl = document.getElementById("sj-exp-video");
+      if (!videoEl || !videoEl.videoWidth) {
+        showToast("Camera is still starting — try again in a second.");
+        return;
+      }
+      const maxW = 1200;
+      const scale = videoEl.videoWidth > maxW ? maxW / videoEl.videoWidth : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(videoEl.videoWidth * scale);
+      canvas.height = Math.round(videoEl.videoHeight * scale);
+      canvas.getContext("2d").drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      const snappedUrl = canvas.toDataURL("image/jpeg", 0.85);
+      stopReceiptCamera();
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      attachReceiptDataUrl(snappedUrl, `receipt-camera-${stamp}.jpg`);
+      showToast("Receipt photo snapped!");
+    });
 
     function handleReceiptFile(ev) {
       const file = ev.target.files && ev.target.files[0];
@@ -373,48 +505,7 @@
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          receiptDataUrl = canvas.toDataURL("image/jpeg", 0.82);
-          const prev = document.getElementById("sj-exp-preview");
-          const wrap = document.getElementById("sj-exp-preview-wrap");
-          const fname = document.getElementById("sj-exp-filename");
-          const ocrStatus = document.getElementById("sj-exp-ocr-status");
-          if (prev) prev.src = receiptDataUrl;
-          if (fname) fname.textContent = file.name || "Receipt photo attached";
-          if (wrap) wrap.style.display = "flex";
-          if (ocrStatus) ocrStatus.textContent = "Reading receipt and filling in details…";
-
-          sjFetch("/ai/receipt-ocr-upload", {
-            method: "POST",
-            body: JSON.stringify({
-              filename: file.name || "receipt.jpg",
-              mime_type: "image/jpeg",
-              image_base64: receiptDataUrl,
-            }),
-          }).then((ocr) => {
-            const form = document.getElementById("sj-exp-form");
-            if (!form) return;
-            let filled = 0;
-            if (ocr.vendor && form.vendor) { form.vendor.value = ocr.vendor; filled++; }
-            if (ocr.total != null && !Number.isNaN(Number(ocr.total)) && form.amount) {
-              form.amount.value = Number(ocr.total).toFixed(2);
-              filled++;
-            }
-            if (ocr.category && form.category) {
-              const opts = Array.from(form.category.options).map((o) => o.value);
-              if (opts.includes(ocr.category)) form.category.value = ocr.category;
-            }
-            const summary = ocr.purpose || (Array.isArray(ocr.line_items) && ocr.line_items.length
-              ? ocr.line_items.slice(0, 4).map((i) => i.name || "").filter(Boolean).join(", ")
-              : "");
-            if (summary && form.purpose) { form.purpose.value = summary; filled++; }
-            if (ocrStatus) {
-              ocrStatus.textContent = filled > 0
-                ? "Receipt read automatically — double-check details and tap Save Expense."
-                : "Photo attached — enter the store and total below.";
-            }
-          }).catch(() => {
-            if (ocrStatus) ocrStatus.textContent = "Photo attached — enter the store and total below.";
-          });
+          attachReceiptDataUrl(canvas.toDataURL("image/jpeg", 0.82), file.name || "Receipt photo attached");
         };
         img.src = String(reader.result || "");
       };
