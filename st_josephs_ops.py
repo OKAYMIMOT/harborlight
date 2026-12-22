@@ -30,6 +30,7 @@ ROLE_ALIASES: Dict[str, str] = {
     "intake_volunteer": "intake_staff",
     "warehouse_volunteer": "inventory_staff",
     "volunteer": "distribution_volunteer",
+    "driver": "delivery_volunteer",
     "delivery_driver": "delivery_volunteer",
     "treasurer": "finance_staff",
     "finance_reporting": "finance_staff",
@@ -39,7 +40,7 @@ ROLE_ALIASES: Dict[str, str] = {
 
 ROLE_PERMISSIONS: Dict[str, set[str]] = {
     "director": {
-        "rbac:manage", "households:read", "households:write", "eligibility:read", "eligibility:write",
+        "rbac:manage", "pii:read", "households:read", "households:write", "eligibility:read", "eligibility:write",
         "visits:write", "neighbor:write", "deliveries:assign", "deliveries:view_all", "deliveries:update",
         "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
         "reports:read", "reports:export", "expenses:read", "expenses:write", "contacts:read", "contacts:write",
@@ -47,7 +48,7 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
     },
     "intake_staff": {
         "households:read", "households:write", "eligibility:read", "eligibility:write",
-        "visits:write", "neighbor:write", "deliveries:assign", "reports:read", "contacts:read", "home:read",
+        "visits:write", "neighbor:write", "reports:read", "contacts:read", "home:read",
     },
     "inventory_staff": {
         "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
@@ -61,8 +62,7 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
         "deliveries:view_assigned", "deliveries:update", "home:read",
     },
     "volunteer_coordinator": {
-        "deliveries:assign", "deliveries:view_all", "deliveries:update", "holidays:write",
-        "contacts:read", "home:read",
+        "holidays:write", "contacts:read", "home:read",
     },
     "finance_staff": {
         "expenses:read", "expenses:write", "reports:read", "reports:export",
@@ -98,15 +98,57 @@ def _actor(request: Request) -> str:
     return request.headers.get("X-Actor", "director@stjosephs.local")
 
 
+def get_user_pantry_role(email: str, core_role: str = "staff", org_id: int | None = None) -> str:
+    """Resolve the canonical St. Joseph's pantry role for a user from sj_role_assignments or core role."""
+    core_clean = str(core_role or "").strip().lower()
+    if core_clean == "admin":
+        return "director"
+    email_clean = str(email or "").strip().lower()
+    if email_clean:
+        try:
+            m = _m()
+            oid = int(org_id) if org_id is not None else int(m._current_org_id.get() or m.DEFAULT_ORG_ID)
+            with m.connect() as c:
+                row = c.execute(
+                    "SELECT role FROM sj_role_assignments WHERE org_id=? AND lower(user_email)=lower(?) ORDER BY updated_at DESC LIMIT 1",
+                    (oid, email_clean),
+                ).fetchone()
+                if row and row["role"]:
+                    r = str(row["role"]).strip().lower()
+                    return ROLE_ALIASES.get(r, r)
+        except Exception:
+            pass
+    return ROLE_ALIASES.get(core_clean, core_clean or "distribution_volunteer")
+
+
+def _driver_identities(conn, org_id: int, actor: str) -> set[str]:
+    """Return lowercase identifiers (email + matching people.name) for a delivery driver."""
+    ids = {actor.strip().lower()} if actor and actor.strip() else set()
+    if actor and actor.strip():
+        try:
+            rows = conn.execute(
+                "SELECT name, email FROM people WHERE org_id=? AND lower(email)=lower(?)",
+                (org_id, actor.strip()),
+            ).fetchall()
+            for r in rows:
+                if r["name"]:
+                    ids.add(str(r["name"]).strip().lower())
+                if r["email"]:
+                    ids.add(str(r["email"]).strip().lower())
+        except Exception:
+            pass
+    return ids
+
+
 def _resolve_role(request: Request) -> str:
-    header_role = request.headers.get("X-StJosephs-Role", "").strip().lower()
-    if header_role:
-        return ROLE_ALIASES.get(header_role, header_role)
     u = getattr(request.state, "user", None)
-    if isinstance(u, dict) and u.get("role"):
-        r = str(u["role"]).strip().lower()
-        return ROLE_ALIASES.get(r, r)
     m = _m()
+    header_role = request.headers.get("X-StJosephs-Role", "").strip().lower()
+    # Allow explicit X-StJosephs-Role header in local/test mode or for admins; non-admin users cannot escalate via header.
+    if header_role and (m.AUTH_DISABLED or not isinstance(u, dict) or str(u.get("role", "")).lower() == "admin"):
+        return ROLE_ALIASES.get(header_role, header_role)
+    if isinstance(u, dict) and u.get("role"):
+        return get_user_pantry_role(str(u.get("email", "")), str(u.get("role", "")), u.get("org_id"))
     if m.AUTH_DISABLED:
         return "director"
     return ""
@@ -994,29 +1036,34 @@ def list_deliveries(request: Request):
             if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
                 rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
             else:
-                rows = [dict(r) for r in c.execute(
-                    "SELECT * FROM sj_deliveries WHERE org_id=? AND lower(assigned_volunteer)=lower(?) ORDER BY id DESC",
-                    (org_id, actor),
-                ).fetchall()]
+                identities = _driver_identities(c, org_id, actor)
+                all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+                rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
     except Exception:
         all_mem = [r for r in _SJ_MEM["deliveries"] if r.get("org_id") == org_id]
-        rows = all_mem if "deliveries:view_all" in ROLE_PERMISSIONS[role] else [r for r in all_mem if str(r.get("assigned_volunteer", "")).lower() == actor.lower()]
+        rows = all_mem if "deliveries:view_all" in ROLE_PERMISSIONS[role] else [r for r in all_mem if str(r.get("assigned_volunteer", "")).strip().lower() == actor.strip().lower()]
     return {"deliveries": rows}
 
 
+@router.patch("/deliveries/{delivery_id}")
 @router.patch("/deliveries/{delivery_id}/status")
 def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateRequest, request: Request):
-    _require_permission(request, "deliveries:update")
+    role = _require_permission(request, "deliveries:update")
     if payload.status not in VALID_DELIVERY_STATUSES:
         raise HTTPException(422, f"Invalid delivery status '{payload.status}'.")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
+    is_admin = "deliveries:view_all" in ROLE_PERMISSIONS.get(role, set())
     m = _m()
     with m.connect() as c:
         d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
         if not d:
             raise HTTPException(404, "Delivery not found.")
+        if not is_admin:
+            identities = _driver_identities(c, org_id, actor)
+            if str(d["assigned_volunteer"] or "").strip().lower() not in identities:
+                raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
         visit_id = d["visit_id"]
         if payload.status == "delivered" and not visit_id:
             hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
@@ -1043,7 +1090,7 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
                         "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
                         (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
                     )
-        volunteer = payload.assigned_volunteer if payload.assigned_volunteer is not None else d["assigned_volunteer"]
+        volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_volunteer"])
         c.execute(
             "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
             (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),

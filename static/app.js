@@ -15,7 +15,42 @@ function applyLargeTextMode(){document.body.classList.remove("elderly-large-text
 function bindLargeTextToggles(){applyLargeTextMode()}
 function subpageBackBar(_sub="",rightActionHtml=""){return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
-let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
+let csrfToken="",currentUserRole="",currentPantryRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
+const ROLE_WORKSPACES={
+director:{views:["home","households","distribution","inventory","volunteers","reports","contacts","settings"],defaultView:"home",badge:"Admin · Full Access",canSeePii:true,label:"Director / Admin"},
+delivery_volunteer:{views:["distribution"],defaultView:"distribution",badge:"Driver · My Assigned Stops",canSeePii:false,label:"Delivery Driver"},
+inventory_staff:{views:["home","inventory"],defaultView:"inventory",badge:"Warehouse · Inventory Only",canSeePii:false,label:"Warehouse Volunteer"},
+distribution_volunteer:{views:["home","households","inventory"],defaultView:"home",badge:"Volunteer · Privacy Protected",canSeePii:false,label:"Pantry Volunteer"},
+intake_staff:{views:["home","households","inventory"],defaultView:"home",badge:"Volunteer · Privacy Protected",canSeePii:false,label:"Intake Volunteer"},
+volunteer_coordinator:{views:["home","volunteers"],defaultView:"volunteers",badge:"Coordinator · Shifts Only",canSeePii:false,label:"Volunteer Coordinator"},
+finance_staff:{views:["home","reports"],defaultView:"reports",badge:"Treasurer · Reports & Money",canSeePii:false,label:"Treasurer"},
+partner_auditor:{views:["reports"],defaultView:"reports",badge:"Board · Aggregate Reports",canSeePii:false,label:"Board / Read-Only"}
+};
+function getWorkspaceProfile(){
+if(currentUserRole==="admin")return ROLE_WORKSPACES.director;
+return ROLE_WORKSPACES[currentPantryRole]||ROLE_WORKSPACES.intake_staff;
+}
+function isViewAllowed(v){return getWorkspaceProfile().views.includes(normalizeView(v))}
+function applyRoleWorkspaceUI(){
+const prof=getWorkspaceProfile();
+const isDriver=currentPantryRole==="delivery_volunteer"&&currentUserRole!=="admin";
+document.querySelectorAll(".sidebar nav a[data-view]").forEach(el=>{
+const v=el.dataset.view;
+el.hidden=!prof.views.includes(v);
+if(v==="distribution"){
+const icon=el.querySelector(".nav-icon");
+el.innerHTML=(icon?icon.outerHTML:"")+(isDriver?" My Deliveries":" Distribution");
+}
+});
+document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});
+let badgeEl=document.getElementById("sidebar-role-badge");
+const sideBottom=document.querySelector(".sidebar-bottom");
+if(sideBottom){
+if(!badgeEl){badgeEl=document.createElement("div");badgeEl.id="sidebar-role-badge";badgeEl.className="role-privacy-badge";sideBottom.insertBefore(badgeEl,sideBottom.firstChild)}
+badgeEl.textContent=prof.badge;
+badgeEl.dataset.role=currentUserRole==="admin"?"admin":(currentPantryRole||"staff");
+}
+}
 function applyPantryBranding(orgName,orgSlug){
   currentOrgName=String(orgName||"").trim();
   currentOrgSlug=String(orgSlug||"").trim();
@@ -32,7 +67,7 @@ function clearTenantCaches(){
 window.__hlGetCsrfToken=()=>csrfToken;
 window.__hlRefreshCsrfToken=async()=>{try{const r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});const d=await r.json().catch(()=>({}));if(d&&d.authenticated&&d.csrf_token){csrfToken=d.csrf_token;return csrfToken}}catch(_){}return ""};
 window.__hlRefreshView=()=>{apiCache.clear();render();};
-function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";const demoBtn=demoLoginEnabled?'<button type="button" id="hl-demo-login" class="secondary">Preview live nonprofit demo</button>':'';e.innerHTML='<div class="auth-backdrop"><form id="hl-login-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Community operations workspace</p></div></div><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@organization.org"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label id="hl-mfa-field">Authenticator or recovery code<input name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[A-Za-z0-9-]{6,64}"></label><button type="submit">Sign in</button>'+demoBtn+'<button type="button" id="hl-forgot-password" class="secondary">Forgot password?</button><div id="hl-login-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);const demoEl=document.getElementById("hl-demo-login");if(demoEl){demoEl.onclick=async()=>{demoEl.disabled=true;try{const r=await fetch("/api/auth/demo-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:"{}"});const j=await r.json();if(!r.ok)throw Error(j.detail||"Demo sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"admin";currentMfaEnabled=!!j.mfa_enabled;document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});e.remove();installLogout(j.email||"demo");initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message;demoEl.disabled=false}}}document.getElementById("hl-forgot-password").onclick=async()=>{const email=prompt("Enter the email address associated with your Harborlight account:");if(!email)return;try{const r=await fetch("/api/auth/password-reset/request",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({email})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to request recovery.");document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-login-error").textContent=err.message}};document.getElementById("hl-login-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(j.mfa_required){const field=document.getElementById("hl-mfa-field");field.style.display="grid";field.querySelector("input").required=true;field.querySelector("input").focus();document.getElementById("hl-login-error").textContent="Enter your six-digit authenticator code or an unused recovery code.";return}if(!r.ok)throw Error(j.detail||"Sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"staff";currentMfaEnabled=!!j.mfa_enabled;document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});e.remove();installLogout(j.email||d.email);if(j.mfa_enrollment_required){await requireAdminMfaEnrollment();return}initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message}}}
+function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";const demoBtn=demoLoginEnabled?'<button type="button" id="hl-demo-login" class="secondary">Preview live nonprofit demo</button>':'';e.innerHTML='<div class="auth-backdrop"><form id="hl-login-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Community operations workspace</p></div></div><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@organization.org"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label id="hl-mfa-field">Authenticator or recovery code<input name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[A-Za-z0-9-]{6,64}"></label><button type="submit">Sign in</button>'+demoBtn+'<button type="button" id="hl-forgot-password" class="secondary">Forgot password?</button><div id="hl-login-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);const demoEl=document.getElementById("hl-demo-login");if(demoEl){demoEl.onclick=async()=>{demoEl.disabled=true;try{const r=await fetch("/api/auth/demo-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:"{}"});const j=await r.json();if(!r.ok)throw Error(j.detail||"Demo sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"admin";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||"demo");initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message;demoEl.disabled=false}}}document.getElementById("hl-forgot-password").onclick=async()=>{const email=prompt("Enter the email address associated with your Harborlight account:");if(!email)return;try{const r=await fetch("/api/auth/password-reset/request",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({email})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to request recovery.");document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-login-error").textContent=err.message}};document.getElementById("hl-login-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(j.mfa_required){const field=document.getElementById("hl-mfa-field");field.style.display="grid";field.querySelector("input").required=true;field.querySelector("input").focus();document.getElementById("hl-login-error").textContent="Enter your six-digit authenticator code or an unused recovery code.";return}if(!r.ok)throw Error(j.detail||"Sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"staff";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);if(j.mfa_enrollment_required){await requireAdminMfaEnrollment();return}initAuth()}catch(err){document.getElementById("hl-login-error").textContent=err.message}}}
 async function requireAdminMfaEnrollment(){
  const logoutAndLogin=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}catch(_){}csrfToken="";currentUserRole="";document.getElementById("hl-logout")?.remove();closeModal();showLogin();};
  openModal("Administrator MFA Enrollment",'<p class="muted">Administrator accounts must enroll in multi-factor authentication before using Harborlight.</p><form id="hl-mfa-step1" class="fields"><label class="wide">Current password<input name="password" type="password" required autocomplete="current-password"></label><div class="wide actions"><button type="submit">Continue</button><button type="button" id="hl-mfa-cancel" class="secondary">Cancel</button></div></form><div id="hl-mfa-err" class="auth-error" role="alert"></div>',()=>{
@@ -60,7 +95,7 @@ async function requireAdminMfaEnrollment(){
 }
 function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
-async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.org_name,d.org_slug);document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});if((location.hash==="#privacy"||location.hash==="#settings")&&currentUserRole!=="admin")location.hash="#home";installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
+async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.org_name,d.org_slug);applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map(),apiInflight=new Map();
 function invalidateCacheFor(path){
 const p=String(path||"");
@@ -88,6 +123,7 @@ settings:["/admin/operations/status","/requests","/admin/users"]
 function prefetchView(v){
 if(!authReady)return;
 const norm=normalizeView(v);
+if(!isViewAllowed(norm))return;
 if(norm==="settings"&&currentUserRole!=="admin")return;
 const eps=VIEW_PREFETCH_ENDPOINTS[norm]||[];
 for(const ep of eps){if(!apiCache.has(ep)&&!apiInflight.has(ep))api(ep).catch(()=>{})}
@@ -684,7 +720,9 @@ _savedOpenDrawers=[];
 }
 try{
 view=normalizeView(view);
-if(view==="settings"&&currentUserRole!=="admin"){view="home";location.hash="#home";return}
+const _prof=getWorkspaceProfile();
+if(!isViewAllowed(view)){view=_prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view;return}
+if(view==="settings"&&currentUserRole!=="admin"){view=_prof.defaultView;location.hash="#"+view;return}
 const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
 bindLargeTextToggles(document);
 const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
@@ -735,45 +773,51 @@ if(!bentoAttentionRows.length){
 bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn bento-check-stock-btn" href="#inventory">Check stock &rsaquo;</a></li>');
 }
 
+const canDist=isViewAllowed("distribution");
+const canInv=isViewAllowed("inventory");
+const canVol=isViewAllowed("volunteers");
+const canRep=isViewAllowed("reports");
+const canContacts=isViewAllowed("contacts");
+const canHH=isViewAllowed("households");
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="Saint Joseph\'s Food Pantry Home">'+
 '<div class="bento-grid">'+
-'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
+(canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
-'</button>'+
-'<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
+'</button>':'')+
+(canInv?'<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
-'</button>'+
-'<a class="bento-tile bento-tile--distribution" href="#distribution" id="tile-distribution">'+
+'</button>':'')+
+(canDist?'<a class="bento-tile bento-tile--distribution" href="#distribution" id="tile-distribution">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Distribution</span></span>'+
-'</a>'+
-'<a class="bento-tile bento-tile--compact bento-tile--inventory" href="#inventory" id="tile-inventory">'+
+'</a>':'')+
+(canInv?'<a class="bento-tile bento-tile--compact bento-tile--inventory" href="#inventory" id="tile-inventory">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Inventory</span></span>'+
-'</a>'+
-'<a class="bento-tile bento-tile--compact bento-tile--volunteers" href="#volunteers" id="tile-volunteers">'+
+'</a>':'')+
+(canVol?'<a class="bento-tile bento-tile--compact bento-tile--volunteers" href="#volunteers" id="tile-volunteers">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8a3 3 0 0 1 0 6"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Volunteers</span></span>'+
-'</a>'+
-'<a class="bento-tile bento-tile--compact bento-tile--reports" href="#reports" id="tile-reports">'+
+'</a>':'')+
+(canRep?'<a class="bento-tile bento-tile--compact bento-tile--reports" href="#reports" id="tile-reports">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="10"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Reports &amp; money</span></span>'+
-'</a>'+
-'<a class="bento-tile bento-tile--compact bento-tile--contacts" href="#contacts" id="tile-contacts">'+
+'</a>':'')+
+(canContacts?'<a class="bento-tile bento-tile--compact bento-tile--contacts" href="#contacts" id="tile-contacts">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
-'</a>'+
+'</a>':'')+
 '<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
 '<ul class="bento-attention-list">'+bentoAttentionRows.slice(0,3).join("")+'</ul>'+
 '</div>'+
-'<a class="bento-tile bento-tile--settings" href="'+(currentUserRole==="admin"?"#settings":"#households")+'" id="tile-settings">'+
+(currentUserRole==="admin"?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">'+(currentUserRole==="admin"?"Settings":"Households")+'</span></span>'+
-'</a>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Settings</span></span>'+
+'</a>':'')+
 '</div>'+
 '</section>';
 
@@ -953,26 +997,30 @@ $("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick
 
 if(view==="households"){
 const r=await api("/requests");
+const isAdmin=currentUserRole==="admin";
 const cards=r.map(x=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
-return '<div class="simple-row-card" data-req-row="'+esc((x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")).toLowerCase())+'">'+
+const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
+const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
+const adminActions=isAdmin?('<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
+return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase())+'">'+
 '<div class="simple-row-main">'+
 '<div class="simple-row-title">'+esc(x.name)+'</div>'+
-'<div class="simple-row-meta">Family of <strong>'+x.household+'</strong> · Last visit '+esc(last)+(x.phone?' · '+esc(x.phone):'')+'</div>'+
+'<div class="simple-row-meta">Family of <strong>'+x.household+'</strong> · Last visit '+esc(last)+phoneMeta+'</div>'+
 '</div>'+
 '<div class="simple-row-actions">'+
-'<button type="button" data-quick-give="'+x.id+'">Give Food</button>'+
-'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button>'+
-'<button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'+
+'<button type="button" data-quick-give="'+x.id+'">Give Food</button>'+adminActions+
 '</div>'+
 '</div>';
-}).join("")||'<div class="ui-state state-empty">No households yet. Tap <strong>+ Add Household</strong> to add a family.</div>';
+}).join("")||'<div class="ui-state state-empty">No households yet.'+(isAdmin?' Tap <strong>+ Add Household</strong> to add a family.':'')+'</div>';
 
+const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
+const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
 content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions"><button type="button" id="add">+ Add Household</button></div></div>'+
-'<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="Type a neighbor\'s name or phone number…" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
-'<div class="simple-card-list">'+cards+'</div>'+
-'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>';
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions">'+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
+privacyNotice+
+'<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
+'<div class="simple-card-list">'+cards+'</div>'+csvMore;
 bindLargeTextToggles(content);
 if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
@@ -1005,6 +1053,49 @@ closeModal();toast("Household updated!");apiCache.clear();render();
 }
 
 if(view==="distribution"){
+const isDriver=currentUserRole!=="admin"&&currentPantryRole==="delivery_volunteer";
+if(isDriver){
+const delRes=await api("/st-josephs/deliveries").catch(()=>({deliveries:[]}));
+const deliveries=Array.isArray(delRes?.deliveries)?delRes.deliveries:[];
+const activeStops=deliveries.filter(d=>d.status!=="delivered"&&d.status!=="returned").length;
+const outCount=deliveries.filter(d=>d.status==="out_for_delivery").length;
+const doneCount=deliveries.filter(d=>d.status==="delivered").length;
+const stopCards=deliveries.map((d,idx)=>{
+const addr=d.delivery_address||"No address listed";
+const mapsUrl="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(addr);
+let btns='';
+if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Start Delivery</button>';
+if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Mark Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+return '<div class="simple-row-card driver-stop-card"><div class="simple-row-main">'+
+'<div class="driver-stop-num">Stop #'+(idx+1)+'</div>'+
+'<div class="simple-row-title" style="font-size:1.15rem">'+esc(addr)+'</div>'+
+'<div class="simple-row-meta" style="margin-top:6px"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+(d.delivery_instructions?' · <strong>Notes:</strong> '+esc(d.delivery_instructions):'')+'</div>'+
+'</div><div class="simple-row-actions">'+
+pill(String(d.status||"assigned").replace(/_/g," "))+
+'<a class="btn secondary" href="'+mapsUrl+'" target="_blank" rel="noopener noreferrer">Open in Maps</a>'+
+btns+'</div></div>';
+}).join("")||'<div class="ui-state state-empty">You have no scheduled deliveries right now. Check back after the pantry admin assigns your route.</div>';
+content.innerHTML=
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">My Scheduled Deliveries</h2></div></div>'+
+'<div class="privacy-shield-banner" role="note"><strong>Driver Route View:</strong> Showing only the delivery addresses personally scheduled for you by the pantry admin.</div>'+
+'<div class="simple-kpi-strip">'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Remaining Stops</div><div class="simple-kpi-num">'+activeStops+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Out for Delivery</div><div class="simple-kpi-num">'+outCount+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Delivered</div><div class="simple-kpi-num">'+doneCount+'</div></div>'+
+'</div>'+
+'<div class="simple-card-list">'+stopCards+'</div>';
+bindLargeTextToggles(content);
+content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
+const delId=btn.dataset.delStatus,next=btn.dataset.next;
+const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+btn.disabled=true;
+try{
+await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
+toast("Delivery updated!");
+render();
+}catch(err){btn.disabled=false;toast(err.message)}
+});
+}else{
 const [delRes,pRaw,rRaw]=await Promise.all([
 api("/st-josephs/deliveries").catch(()=>({deliveries:[]})),
 api("/people").catch(()=>[]),
@@ -1079,11 +1170,12 @@ const delId=btn.dataset.delStatus,next=btn.dataset.next;
 const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
 btn.disabled=true;
 try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,note})});
+await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
 toast("Delivery updated!");
 render();
 }catch(err){btn.disabled=false;toast(err.message)}
 });
+}
 }
 if(view==="inventory"){
 const [a,donors,intel,lotsRes,needsRes]=await Promise.all([
@@ -1527,7 +1619,10 @@ const refreshUsers=async()=>{
 const users=await api("/admin/users",{noCache:true});
 const listEl=$("#teamUserList");
 if(!listEl)return;
-listEl.innerHTML=users.map(u=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(u.email)+'</div><div class="simple-row-meta">Access: <strong>'+esc(u.role)+'</strong></div></div><div class="simple-row-actions">'+pill(u.active?"Active":"Disabled")+'<button type="button" class="secondary" data-edit-user="'+u.id+'">Edit</button></div></div>').join("")||'<div class="ui-state state-empty">No accounts found.</div>';
+listEl.innerHTML=users.map(u=>{
+const roleInfo=ROLE_WORKSPACES[u.sj_role]||ROLE_WORKSPACES[u.role==="admin"?"director":"intake_staff"];
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(u.email)+'</div><div class="simple-row-meta">Access: <strong>'+esc(roleInfo?roleInfo.label:u.role)+'</strong></div></div><div class="simple-row-actions">'+pill(u.active?"Active":"Disabled")+'<button type="button" class="secondary" data-edit-user="'+u.id+'">Edit</button></div></div>';
+}).join("")||'<div class="ui-state state-empty">No accounts found.</div>';
 listEl.querySelectorAll("[data-edit-user]").forEach(btn=>btn.onclick=()=>{
 const u=users.find(x=>String(x.id)===String(btn.dataset.editUser));
 if(!u)return;
@@ -1661,7 +1756,7 @@ updatePreview();
 openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
 }
 };
-function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);if(next==="settings"&&authReady&&currentUserRole!=="admin"){location.hash="#home";return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));if(authReady)render()}
+function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);const prof=getWorkspaceProfile();if(authReady&&!isViewAllowed(next)){location.hash="#"+prof.defaultView;return}if(next==="settings"&&authReady&&currentUserRole!=="admin"){location.hash="#"+prof.defaultView;return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));if(authReady)render()}
 function initMobileMenu(){
 const menuButton=document.getElementById("mobile-menu");
 const sidebar=document.getElementById("sidebar");

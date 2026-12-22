@@ -704,7 +704,12 @@ def auth_login(payload:dict,request:Request):
     try: run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
     enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and user["role"]=="admin" and not user.get("mfa_enabled"))
-    response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        sj_role=get_user_pantry_role(user["email"],user["role"],user["org_id"])
+    except Exception:
+        sj_role="director" if user["role"]=="admin" else "intake_staff"
+    response=JSONResponse({"email":user["email"],"role":user["role"],"sj_role":sj_role,"csrf_token":csrf,
         "mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":enrollment_required})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -853,7 +858,7 @@ def auth_register_pantry(payload:dict,request:Request):
 def auth_me(request:Request):
     if AUTH_DISABLED:
         org=one("SELECT id,name,slug FROM organizations WHERE id=?",(DEFAULT_ORG_ID,)) if DEFAULT_ORG_ID else None
-        return {"authenticated":True,"email":"local-development","role":"admin","csrf_token":"local-development",
+        return {"authenticated":True,"email":"local-development","role":"admin","sj_role":"director","csrf_token":"local-development",
                 "org_id":org["id"] if org else DEFAULT_ORG_ID,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default"}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
@@ -871,7 +876,12 @@ def auth_me(request:Request):
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
     enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"])
-    return {"authenticated":True,"email":u["email"],"role":u["role"],"csrf_token":u["csrf"],
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        sj_role=get_user_pantry_role(u["email"],u["role"],active_org_id)
+    except Exception:
+        sj_role="director" if u["role"]=="admin" else "intake_staff"
+    return {"authenticated":True,"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
         "org_id":active_org_id,"org_name":org["name"] if org else "Harborlight Pantry","org_slug":org["slug"] if org else "default",
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
@@ -1066,7 +1076,16 @@ def auth_change_password(payload:dict,request:Request):
 def admin_users(request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
-    return query("SELECT id,email,role,active FROM users ORDER BY id")
+    rows=query("SELECT id,email,role,active FROM users ORDER BY id")
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        org_id=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
+        for r in rows:
+            r["sj_role"]=get_user_pantry_role(r["email"],r["role"],org_id)
+    except Exception:
+        for r in rows:
+            r["sj_role"]="director" if r["role"]=="admin" else "intake_staff"
+    return rows
 @app.post("/api/admin/users")
 def admin_create_user(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
@@ -1292,12 +1311,42 @@ def submit_public_intake(org_slug:str,payload:PublicIntake,request:Request):
         _current_org_id.reset(org_token)
     return {"reference":ref,"message":"Your request has been submitted. Keep this reference number for follow-up."}
 
+def _is_admin_user(request:Request)->bool:
+    if AUTH_DISABLED:return True
+    u=getattr(request.state,"user",None)
+    return bool(u and str(u.get("role","")).lower()=="admin")
+
+def _request_pantry_role(request:Request)->str:
+    if AUTH_DISABLED:return "director"
+    u=getattr(request.state,"user",None)
+    if not u:return ""
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        return get_user_pantry_role(str(u.get("email","")),str(u.get("role","")),u.get("org_id"))
+    except Exception:
+        return "director" if str(u.get("role","")).lower()=="admin" else "intake_staff"
+
+def _redact_request_pii(row:dict)->dict:
+    out=dict(row)
+    out["phone"]=""
+    out["email"]=""
+    out["pii_redacted"]=True
+    return out
+
 @app.get("/api/requests")
-def get_requests():
-    return query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+def get_requests(request:Request):
+    pantry_role=_request_pantry_role(request)
+    if pantry_role=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+    if not _is_admin_user(request):
+        return [_redact_request_pii(r) for r in rows]
+    return rows
 
 @app.post("/api/requests")
 def add_request(x:Intake,request:Request):
+    if _request_pantry_role(request)=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers cannot create household intake records.")
     ref="HL-"+secrets.token_hex(3).upper(); created=stamp()
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
@@ -1306,12 +1355,17 @@ def add_request(x:Intake,request:Request):
                       (ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,created,created,org_id)).fetchone()
         rid=row["id"]
         _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
-    return one("SELECT * FROM requests WHERE id=?",(rid,))
+    created_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    return created_row if _is_admin_user(request) else _redact_request_pii(created_row)
 
 @app.get("/api/requests/{rid}/workflow")
-def get_request_workflow(rid:int):
+def get_request_workflow(rid:int,request:Request):
+    if _request_pantry_role(request)=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
     request_row=one("SELECT * FROM requests WHERE id=?",(rid,))
     if not request_row:raise HTTPException(404,"Request not found.")
+    if not _is_admin_user(request):
+        request_row=_redact_request_pii(request_row)
     assessments=query("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC",(rid,))
     allocations=query("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? ORDER BY a.id DESC",(rid,))
     events=query("SELECT * FROM fulfillment_events WHERE request_id=? ORDER BY id DESC",(rid,))
@@ -2329,7 +2383,9 @@ def privacy_redact_request(rid:int,payload:dict,request:Request):
             "message":"Direct identifiers and free-text workflow notes were redacted. Confirm any applicable legal, safeguarding, or records-retention hold before using this operation."}
 
 @app.get("/api/export/requests")
-def export_requests():
+def export_requests(request:Request):
+    if not _is_admin_user(request):
+        raise HTTPException(403,"Administrator access required to export household records.")
     data=query("SELECT ref,name,household,need,urgency,status,assigned_to,created_at FROM requests ORDER BY created_at DESC")
     out=io.StringIO(); writer=csv.DictWriter(out,fieldnames=list(data[0]) if data else ["ref"]); writer.writeheader()
     for row in data:
