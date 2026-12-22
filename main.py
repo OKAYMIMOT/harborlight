@@ -711,9 +711,8 @@ def auth_login(payload:dict,request:Request):
     return response
 def _demo_preview_enabled()->bool:
     raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
-    if raw in ("1","true","yes","on"):return True
     if raw in ("0","false","no","off"):return False
-    return APP_ENV!="production"
+    return True
 
 def _seed_realistic_nonprofit_demo(org_id:int)->None:
     existing=one("SELECT COUNT(*) c FROM requests WHERE org_id=?",(org_id,))
