@@ -1350,24 +1350,32 @@ await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date
 async function loadRoster(shiftId){
 const shift=s.find(x=>String(x.id)===String(shiftId));if(!shift)return;
 const assignments=await api("/shifts/"+shiftId+"/assignments",{noCache:true});
+const activeIds=new Set(assignments.filter(a=>a.status!=="Cancelled").map(a=>Number(a.person_id)));
+const availVols=volunteersOnly.filter(v=>!activeIds.has(Number(v.id)));
+const availOpts=availVols.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' ('+esc(v.role)+')</option>').join("");
 const rows=assignments.map(a=>{
 let act='';
-if(a.status==="Assigned")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Confirmed">Confirm</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Remove</button>';
-else if(a.status==="Confirmed")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Checked in">Check In</button>';
-else if(a.status==="Checked in")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Completed">Check Out</button>';
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(a.person_name)+'</div><div class="simple-row-meta">'+pill(a.status)+(a.check_in_at?' · In: '+esc(a.check_in_at):'')+'</div></div><div class="simple-row-actions">'+act+'</div></div>';
-}).join("")||'<p class="muted">No volunteers checked in for this shift yet. Pick one below to assign.</p>';
+if(a.status==="Assigned"||a.status==="Confirmed")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Checked in">Check In</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Cancel</button>';
+else if(a.status==="Checked in")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Completed">Check Out</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Cancel</button>';
+const times=[a.check_in_at?'In: '+esc(a.check_in_at.slice(11,16)):'',a.check_out_at?'Out: '+esc(a.check_out_at.slice(11,16)):''].filter(Boolean).join(" · ");
+return '<div class="simple-row-card" data-roster-row="'+a.id+'"><div class="simple-row-main"><div class="simple-row-title">'+esc(a.person_name)+'</div><div class="simple-row-meta">'+pill(a.status)+(times?' · '+times:'')+'</div></div><div class="simple-row-actions">'+act+'</div></div>';
+}).join("")||'<p class="muted">No volunteers assigned to this shift yet. Pick one below to assign.</p>';
 openModal("Attendance — "+shift.title,
-'<p class="muted" style="margin-top:0">'+esc(shift.shift_date)+' · '+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+'</p>'+
+'<p class="muted" style="margin-top:0">'+esc(shift.shift_date)+' · '+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+' · <strong>'+activeIds.size+'/'+(shift.capacity||3)+' filled</strong></p>'+
+'<div id="roster-status-msg" class="muted" role="status" aria-live="polite" style="margin-bottom:10px"></div>'+
 '<div class="simple-card-list" style="margin-bottom:16px">'+rows+'</div>'+
-'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">Choose recommended volunteer…</option>'+recommendedVolOpts(shift.title,"id")+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit">Assign to Shift</button><button type="button" class="secondary" data-close-modal>Done</button></div></form>',()=>{
+'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">'+(availVols.length?'Choose volunteer to assign…':'All active volunteers are already on this shift')+'</option>'+availOpts+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit" id="roster-assign-btn"'+(availVols.length?'':' disabled')+'>Assign to Shift</button><button type="button" class="secondary" data-close-modal>Done</button></div></form>',()=>{
+const msgEl=$("#roster-status-msg");
 $("#roster-assign-form").onsubmit=async e=>{
 e.preventDefault();
 const fd=Object.fromEntries(new FormData(e.target));
-try{await api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(fd.person_id)})});toast("Volunteer assigned!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){toast(err.message)}
+if(!fd.person_id){if(msgEl)msgEl.textContent="Choose a volunteer first.";return}
+const btn=$("#roster-assign-btn");if(btn)btn.disabled=true;
+try{await api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(fd.person_id)})});toast("Volunteer assigned!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){if(msgEl)msgEl.textContent="Could not assign: "+err.message;toast(err.message);if(btn)btn.disabled=false}
 };
 $("#modal-content").querySelectorAll("[data-asgn-act]").forEach(btn=>btn.onclick=async()=>{
-try{await api("/shift-assignments/"+btn.dataset.asgnAct,{method:"PATCH",body:JSON.stringify({status:btn.dataset.next})});toast("Attendance updated!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){toast(err.message)}
+btn.disabled=true;
+try{await api("/shift-assignments/"+btn.dataset.asgnAct,{method:"PATCH",body:JSON.stringify({status:btn.dataset.next})});toast("Attendance updated ("+btn.dataset.next+")!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){if(msgEl)msgEl.textContent="Could not update: "+err.message;toast(err.message);btn.disabled=false}
 });
 });
 }

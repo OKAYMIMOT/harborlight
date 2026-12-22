@@ -31,7 +31,7 @@ ALLOWED_SHIFT_STATUSES = frozenset({"Scheduled", "Completed", "Cancelled"})
 ASSIGNMENT_TRANSITIONS: Dict[str, frozenset[str]] = {
     "Assigned": frozenset({"Confirmed", "Checked in", "Cancelled", "No-show"}),
     "Confirmed": frozenset({"Checked in", "Cancelled", "No-show"}),
-    "Checked in": frozenset({"Completed"}),
+    "Checked in": frozenset({"Completed", "Cancelled"}),
     "Completed": frozenset(),
     "Cancelled": frozenset(),
     "No-show": frozenset(),

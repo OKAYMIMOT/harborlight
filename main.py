@@ -1679,7 +1679,7 @@ def update_shift_assignment(assignment_id:int,payload:dict):
     assignment=one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(assignment_id,))
     if not assignment:raise HTTPException(404,"Assignment not found.")
     target=payload.get("status")
-    transitions={"Assigned":("Confirmed","Cancelled"),"Confirmed":("Checked in","No-show","Cancelled"),"Checked in":("Completed",),"Completed":(),"No-show":(),"Cancelled":()}
+    transitions={"Assigned":("Confirmed","Checked in","No-show","Cancelled"),"Confirmed":("Checked in","No-show","Cancelled"),"Checked in":("Completed","Cancelled"),"Completed":(),"No-show":(),"Cancelled":()}
     if target not in transitions.get(assignment["status"],()):
         raise HTTPException(409,"This volunteer assignment transition is not permitted.")
     note=str(payload.get("notes","")).strip()
