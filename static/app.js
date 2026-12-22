@@ -13,7 +13,7 @@ function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===i
 function isLargeTextEnabled(){return false}
 function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
 function bindLargeTextToggles(){applyLargeTextMode()}
-function subpageBackBar(){document.body.classList.remove("is-home-view");return '<div class="subpage-back-row"><a class="back-home-pill" href="#home">&larr; Back to Home</a></div>'}
+function subpageBackBar(_sub="",rightActionHtml=""){document.body.classList.remove("is-home-view");return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
 function applyPantryBranding(orgName,orgSlug){
@@ -1524,8 +1524,8 @@ return '<div class="simple-row-card"><div class="simple-row-main"><div class="si
 }).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
 const rTab=["report","money"].includes(activeTabs.reports)?activeTabs.reports:"report";
-content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div><div class="simple-row-actions"><button type="button" id="rep-money-add">+ Record Expense / Receipt</button></div></div>'+
+content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.",'<button type="button" id="rep-money-add">+ Record Expense / Receipt</button>')+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div></div>'+
 '<div class="simple-tabs" role="tablist">'+
 '<button type="button" class="simple-tab'+(rTab==="report"?" is-active":"")+'" data-rtab="report">1. Pantry Report</button>'+
 '<button type="button" class="simple-tab'+(rTab==="money"?" is-active":"")+'" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
