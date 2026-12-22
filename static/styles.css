@@ -661,6 +661,10 @@ main#content {
   margin-bottom: 4px;
 }
 
+button, a, .btn, .card-clickable, summary {
+  touch-action: manipulation;
+}
+
 .card .muted {
   font-size: 13.5px;
 }
