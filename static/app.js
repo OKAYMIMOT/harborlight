@@ -1136,30 +1136,13 @@ const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
-const iTab=["shelves","needs"].includes(activeTabs.inventory)?activeTabs.inventory:"shelves";
-content.innerHTML=subpageBackBar("Check what is on the shelves, see what expires soon, or view the Needs List.")+
+content.innerHTML=subpageBackBar("Check what is on the shelves or update quantities in 2 simple steps.")+
 '<section class="subpage-shell">'+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
-'<div class="simple-tabs" role="tablist">'+
-'<button type="button" class="simple-tab'+(iTab==="shelves"?" is-active":"")+'" data-itab="shelves">1. Food on Shelves ('+a.length+')</button>'+
-'<button type="button" class="simple-tab'+(iTab==="needs"?" is-active":"")+'" data-itab="needs">2. Needs List &amp; Expiring ('+lots.length+')</button>'+
-'</div>'+
-'<div data-ipanel="shelves"'+(iTab!=="shelves"?" hidden":"")+'>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+a.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'</div>'+
-'<div data-ipanel="needs"'+(iTab!=="needs"?" hidden":"")+'>'+
-panel("Pantry Needs List (1-Sheet Printable)",'<div class="simple-card-list">'+needCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-monthly-order-btn">Monthly Restock Order</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button><button type="button" class="secondary" id="inv-set-need-btn">+ Set Target</button></div>')+
-panel("Expiring Soon (Soonest First)",'<p class="muted" style="margin-top:0">Expired food is blocked automatically. Tap <strong>Remove / Write Off</strong> to discard expired items.</p><div class="simple-card-list">'+lotCards+'</div>','<div class="actions" style="margin-top:0"><button type="button" id="inv-receive-lot-btn">+ Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation</button></div>')+
-panel("Donors",'<div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" style="margin-top:16px"></div>','<button type="button" class="secondary" id="add-donor-btn">+ Add Donor</button>')+
-'</div>'+
 '</section>';
 bindLargeTextToggles(content);
-content.querySelectorAll("[data-itab]").forEach(t=>t.onclick=()=>{
-activeTabs.inventory=t.dataset.itab;
-content.querySelectorAll("[data-itab]").forEach(b=>b.classList.toggle("is-active",b===t));
-content.querySelectorAll("[data-ipanel]").forEach(p=>p.hidden=p.dataset.ipanel!==t.dataset.itab);
-});
 
 const lowToggleBtn=$("#filter-low-toggle");
 if(lowToggleBtn)lowToggleBtn.onclick=()=>{
