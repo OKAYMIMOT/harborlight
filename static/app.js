@@ -34,14 +34,19 @@ function isViewAllowed(v){return getWorkspaceProfile().views.includes(normalizeV
 function applyRoleWorkspaceUI(){
 const prof=getWorkspaceProfile();
 const isDriver=currentPantryRole==="delivery_volunteer"&&currentUserRole!=="admin";
+window.__hlIsDriver=isDriver;
 document.querySelectorAll(".sidebar nav a[data-view]").forEach(el=>{
 const v=el.dataset.view;
 el.hidden=!prof.views.includes(v);
-if(v==="distribution"){
+});
+if(window.HarborlightI18n?.applyNavTranslations){
+window.HarborlightI18n.applyNavTranslations(isDriver);
+}else{
+document.querySelectorAll(".sidebar nav a[data-view='distribution']").forEach(el=>{
 const icon=el.querySelector(".nav-icon");
 el.innerHTML=(icon?icon.outerHTML:"")+(isDriver?" My Deliveries":" Distribution");
-}
 });
+}
 document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=currentUserRole!=="admin"});
 let badgeEl=document.getElementById("sidebar-role-badge");
 const sideBottom=document.querySelector(".sidebar-bottom");
@@ -85,6 +90,15 @@ function applyPantryBranding(orgNameOrObj,orgSlug){
     document.documentElement.style.setProperty("--accent",currentBranding.accent_color||color);
     const metaTheme=document.querySelector('meta[name="theme-color"]');
     if(metaTheme)metaTheme.setAttribute("content",color);
+  }
+  window.HarborlightI18n?.applyLocale?.(currentBranding);
+  const sideBottom=document.querySelector(".sidebar-bottom");
+  if(sideBottom&&window.HarborlightI18n&&!document.getElementById("hl-lang-select")){
+    const row=document.createElement("div");
+    row.className="sidebar-lang-row";
+    row.innerHTML='<select id="hl-lang-select" aria-label="Language">'+window.HarborlightI18n.LANGUAGES.map(l=>'<option value="'+l.code+'"'+(window.HarborlightI18n.getLanguage()===l.code?' selected':'')+'>'+esc(l.label)+'</option>').join("")+'</select>';
+    sideBottom.insertBefore(row,sideBottom.querySelector(".workspace-tag"));
+    row.querySelector("select").onchange=ev=>{window.HarborlightI18n.setLanguage(ev.target.value,true);render()};
   }
 }
 function clearTenantCaches(){
@@ -169,7 +183,32 @@ async function loadWorkspaceSwitcher(){
     };
   }catch(_){}
 }
-async function initAuth(){const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
+async function showInviteAccept(token){
+  const existing=document.getElementById("hl-login");if(existing)existing.remove();
+  try{
+    const r=await fetch("/api/auth/invite/"+encodeURIComponent(token),{cache:"no-store"});
+    const info=await r.json();
+    if(!r.ok)throw Error(info.detail||"Invalid or expired invite link.");
+    if(info.branding)applyPantryBranding(info.branding);
+    const e=document.createElement("div");e.id="hl-login";
+    e.innerHTML='<div class="auth-backdrop"><form id="hl-invite-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.3rem;margin:0">Join '+esc(info.branding?.org_name||"Food Pantry")+'</h2><p class="auth-subtitle">'+esc(info.email)+'</p></div></div><label>Choose your password (8+ characters)<input name="password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Accept Invite &amp; Enter Workspace</button><div id="hl-invite-err" class="auth-error" role="alert"></div></form></div>';
+    document.body.appendChild(e);
+    document.getElementById("hl-invite-form").onsubmit=async ev=>{
+      ev.preventDefault();
+      const pw=new FormData(ev.target).get("password");
+      try{
+        const acc=await fetch("/api/auth/invite/accept",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,password:pw})});
+        const j=await acc.json();
+        if(!acc.ok)throw Error(j.detail||"Could not accept invite.");
+        history.replaceState(null,"","/");
+        e.remove();
+        clearTenantCaches();
+        initAuth();
+      }catch(err){document.getElementById("hl-invite-err").textContent=err.message}
+    };
+  }catch(err){showLogin();const box=document.getElementById("hl-login-error");if(box)box.textContent=err.message}
+}
+async function initAuth(){const invMatch=location.pathname.match(/^\/invite\/([^/?#]+)/i);if(invMatch){await showInviteAccept(invMatch[1]);return}const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map(),apiInflight=new Map();
 function invalidateCacheFor(path){
 const p=String(path||"");
@@ -210,7 +249,7 @@ function clearSafeDraft(key){try{sessionStorage.removeItem("hl_draft_"+key)}catc
 function updateConnectionBadge(state,label){const top=$("#connection-status"),side=$("#sidebar-connection-status");if(top){top.innerHTML="<i></i>"+esc(label);top.dataset.state=state}if(side){side.innerHTML='<span class="workspace-dot"></span>'+esc(label);side.dataset.state=state}}
 async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&navigator.onLine===false){updateConnectionBadge("offline","Offline — drafts preserved");return false}try{const r=await fetch("/api/resilience/status",{cache:"no-store",credentials:"same-origin"});if(!r.ok){updateConnectionBadge("degraded","Service degraded");return false}const d=await r.json();updateConnectionBadge(d.status||"online",d.status==="online"?"Workspace online":d.status==="degraded"?"Service degraded":"Service offline");return d.status==="online"}catch(_){updateConnectionBadge("offline","Connection lost — retrying");return false}}
 if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;for(const [k,v] of apiCache.entries()){if(Date.now()-v.ts>15000&&!v.revalidating){v.revalidating=true;api(k,{noCache:true}).catch(()=>{}).finally(()=>{v.revalidating=false})}}};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
-async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);runFetch.finally(()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)})}return runFetch}
+async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&isMutation&&window.HarborlightOffline&&/^\/(st-josephs\/deliveries\/|requests\/\d+\/quick-distribute|inventory\/\d+\/movement)/.test(path)){window.HarborlightOffline.enqueue(path,method,opts.body||"{}",idemKey);return {ok:true,queued_offline:true}}if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);runFetch.finally(()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)})}return runFetch}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
 function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
@@ -809,7 +848,7 @@ const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
 api("/requests"),api("/inventory"),api("/people"),api("/shifts"),
 api("/donors").catch(()=>[]),
 api("/reports/summary?period=today").catch(()=>null),
-api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),
+Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),new Promise(res=>setTimeout(()=>res({items:[],active_count:0,dismissed_count:0}),1500))]),
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
 applyViewShell();
@@ -1091,11 +1130,26 @@ return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase()
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
 const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
 content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions">'+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>'+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
 privacyNotice+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
 '<div class="simple-card-list">'+cards+'</div>'+csvMore;
 bindLargeTextToggles(content);
+if($("#scan-qr-card-btn"))$("#scan-qr-card-btn").onclick=()=>{
+openModal("Scan Household Pantry Card",
+'<p class="muted" style="margin-top:0">Enter or scan a privacy-safe Pantry Card code (<code>HLQ-…</code>). No phone numbers or addresses are stored on the card.</p>'+
+'<form id="qr-lookup-form" class="fields"><label class="wide">Pantry Card Code<input name="qr_token" required placeholder="e.g., HLQ-1A2B3C4D" autocomplete="off"></label><div class="wide actions"><button type="submit">Find Family</button><button type="button" class="secondary" data-close-modal>Cancel</button></div></form><div id="qr-lookup-err" class="auth-error" role="alert"></div>',()=>{
+$("#qr-lookup-form").onsubmit=async ev=>{
+ev.preventDefault();
+const tok=new FormData(ev.target).get("qr_token");
+try{
+const found=await api("/requests/by-qr/"+encodeURIComponent(String(tok).trim()));
+closeModal();
+openQuickGiveFoodModal(found);
+}catch(err){$("#qr-lookup-err").textContent=err.message}
+};
+});
+};
 if($("#add"))$("#add").onclick=openIntakeForm;
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-req-row]").forEach(el=>{el.style.display=!q||el.dataset.reqRow.includes(q)?"":"none"})};
@@ -1685,6 +1739,24 @@ panel("1. Pantry Branding & Separate UI Identity",
 '<label>Tagline / Subtitle<input name="tagline" type="text" maxlength="160" value="'+esc(currentBranding.tagline||"Simple daily food pantry care.")+'"></label>'+
 '<label>City / Service Area<input name="city_region" type="text" maxlength="120" placeholder="e.g., Austin, TX" value="'+esc(currentBranding.city_region||"")+'"></label>'+
 '<label>Workspace Theme Color<input name="primary_color" type="color" value="'+esc(currentBranding.primary_color||"#153c32")+'" style="min-height:46px;padding:4px"></label>'+
+'<label>Default Language<select name="default_language">'+
+'<option value="en"'+(currentBranding.default_language==="en"?' selected':'')+'>English</option>'+
+'<option value="es"'+(currentBranding.default_language==="es"?' selected':'')+'>Español</option>'+
+'<option value="fr"'+(currentBranding.default_language==="fr"?' selected':'')+'>Français</option>'+
+'<option value="pt"'+(currentBranding.default_language==="pt"?' selected':'')+'>Português</option>'+
+'<option value="ar"'+(currentBranding.default_language==="ar"?' selected':'')+'>العربية (RTL)</option>'+
+'<option value="zh"'+(currentBranding.default_language==="zh"?' selected':'')+'>中文</option>'+
+'</select></label>'+
+'<label>Currency<select name="currency_code">'+
+'<option value="USD"'+(currentBranding.currency_code==="USD"?' selected':'')+'>USD ($)</option>'+
+'<option value="EUR"'+(currentBranding.currency_code==="EUR"?' selected':'')+'>EUR (€)</option>'+
+'<option value="GBP"'+(currentBranding.currency_code==="GBP"?' selected':'')+'>GBP (£)</option>'+
+'<option value="CAD"'+(currentBranding.currency_code==="CAD"?' selected':'')+'>CAD (CA$)</option>'+
+'<option value="MXN"'+(currentBranding.currency_code==="MXN"?' selected':'')+'>MXN (MX$)</option>'+
+'<option value="AED"'+(currentBranding.currency_code==="AED"?' selected':'')+'>AED</option>'+
+'<option value="INR"'+(currentBranding.currency_code==="INR"?' selected':'')+'>INR (₹)</option>'+
+'</select></label>'+
+'<label>Weight Units<select name="unit_system"><option value="imperial"'+(currentBranding.unit_system!=="metric"?' selected':'')+'>Imperial (lbs / oz)</option><option value="metric"'+(currentBranding.unit_system==="metric"?' selected':'')+'>Metric (kg / g)</option></select></label>'+
 '<label>Custom Pantry Logo (optional)<input id="pantryLogoFile" type="file" accept="image/*"></label>'+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
@@ -1724,7 +1796,7 @@ const msg=$("#pantryBrandingMsg");
 const d=Object.fromEntries(new FormData(e.target));
 msg.textContent="Saving pantry branding…";
 try{
-const updated=await api("/pantry/branding",{method:"PATCH",body:JSON.stringify({org_name:d.org_name,tagline:d.tagline,city_region:d.city_region,primary_color:d.primary_color,accent_color:d.primary_color,logo_data:pendingLogoData})});
+const updated=await api("/pantry/branding",{method:"PATCH",body:JSON.stringify({org_name:d.org_name,tagline:d.tagline,city_region:d.city_region,primary_color:d.primary_color,accent_color:d.primary_color,logo_data:pendingLogoData,default_language:d.default_language,currency_code:d.currency_code,unit_system:d.unit_system})});
 applyPantryBranding(updated);
 msg.textContent="Pantry branding saved!";
 toast("Pantry branding updated!");

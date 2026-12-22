@@ -1,0 +1,17 @@
+{
+  "name": "Harborlight Food Pantry Platform",
+  "short_name": "Harborlight",
+  "description": "Universal food pantry operations workspace — works offline and online.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7f5",
+  "theme_color": "#153c32",
+  "icons": [
+    {
+      "src": "/static/favicon-mountain.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

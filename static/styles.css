@@ -3194,3 +3194,46 @@ button, .btn {
   font-size:13.5px;
   color:var(--muted,#52605b);
 }
+
+/* Worldwide RTL support & clean sidebar language selector */
+html[dir="rtl"], body.is-rtl{
+  overflow-x:hidden;
+}
+[dir="rtl"] .skip-link{
+  left:auto;
+  right:-9999px;
+}
+[dir="rtl"] .app-shell{
+  direction:rtl;
+}
+[dir="rtl"] .driver-stop-card{
+  border-left:none;
+  border-right:4px solid var(--pine,#153c32);
+}
+[dir="rtl"] .sidebar nav a{
+  text-align:right;
+}
+.sidebar-lang-row{
+  margin-bottom:8px;
+}
+.sidebar-lang-row select{
+  width:100%;
+  min-height:36px;
+  font-size:12.5px;
+  padding:4px 8px;
+  border-radius:8px;
+}
+.offline-sync-banner{
+  margin-bottom:10px;
+  padding:8px 10px;
+  border-radius:10px;
+  background:rgba(154,52,18,.12);
+  color:#7c2d12;
+  border:1px solid rgba(154,52,18,.28);
+  font-size:12.5px;
+  font-weight:700;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}

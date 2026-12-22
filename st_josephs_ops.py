@@ -73,7 +73,7 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
     },
 }
 
-ZIP_RE = re.compile(r"^\d{5}(?:-\d{4})?$")
+ZIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\s-]{1,14}$")
 
 
 def _m():
@@ -2087,6 +2087,35 @@ def confirm_camera_catalog(payload: CatalogConfirmRequest, request: Request):
         ).fetchall()
         catalog_rows = [dict(r) for r in rows]
     return {"status": "confirmed", "items_added": len(grouped), "catalog": catalog_rows}
+
+
+@router.get("/barcode/{code}")
+def lookup_barcode(code: str, request: Request):
+    """Lookup a global food barcode in local pantry inventory first, then Open Food Facts."""
+    _require_permission(request, "inventory:read")
+    clean = re.sub(r"[^0-9A-Za-z-]+", "", str(code or "").strip())
+    if len(clean) < 4 or len(clean) > 32:
+        raise HTTPException(422, "Invalid barcode.")
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        local = c.execute(
+            "SELECT id, name, category, unit, quantity FROM inventory WHERE org_id=? AND (name LIKE ? OR location LIKE ?) LIMIT 1",
+            (org_id, f"%{clean}%", f"%{clean}%"),
+        ).fetchone()
+        if local:
+            return {"found": True, "source": "local_inventory", "barcode": clean, "item_name": local["name"], "category": local["category"], "unit": local["unit"]}
+    try:
+        import httpx
+        resp = httpx.get(f"https://world.openfoodfacts.org/api/v2/product/{clean}.json", timeout=3.0)
+        if resp.status_code == 200:
+            prod = resp.json().get("product") or {}
+            pname = str(prod.get("product_name") or "").strip()
+            if pname:
+                return {"found": True, "source": "open_food_facts", "barcode": clean, "item_name": pname[:120], "category": "Food", "unit": "units"}
+    except Exception:
+        pass
+    return {"found": False, "source": "none", "barcode": clean, "item_name": "", "category": "Food", "unit": "units"}
 
 
 @router.get("/ai/catalog")

@@ -255,6 +255,11 @@ def init():
             ("primary_color","TEXT NOT NULL DEFAULT '#153c32'"),
             ("accent_color","TEXT NOT NULL DEFAULT '#2e6f5e'"),
             ("logo_data","TEXT NOT NULL DEFAULT ''"),
+            ("default_language","TEXT NOT NULL DEFAULT 'en'"),
+            ("currency_code","TEXT NOT NULL DEFAULT 'USD'"),
+            ("currency_symbol","TEXT NOT NULL DEFAULT '$'"),
+            ("unit_system","TEXT NOT NULL DEFAULT 'imperial'"),
+            ("country_code","TEXT NOT NULL DEFAULT 'US'"),
         ):
             if column not in org_columns:
                 c.execute("ALTER TABLE organizations ADD COLUMN "+column+" "+definition)
@@ -289,6 +294,16 @@ def init():
             if DATABASE_URL:
                 c.execute("ALTER TABLE "+table+" ALTER COLUMN org_id SET NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_"+table+"_org_id ON "+table+"(org_id)")
+        req_columns={item[0] for item in c.execute("SELECT * FROM requests LIMIT 0").description}
+        for column,definition in (
+            ("qr_token","TEXT NOT NULL DEFAULT ''"),
+            ("children_count","INTEGER NOT NULL DEFAULT 0"),
+            ("adults_count","INTEGER NOT NULL DEFAULT 0"),
+            ("seniors_count","INTEGER NOT NULL DEFAULT 0"),
+            ("dietary_flags","TEXT NOT NULL DEFAULT '[]'"),
+        ):
+            if column not in req_columns:
+                c.execute("ALTER TABLE requests ADD COLUMN "+column+" "+definition)
         shift_columns={item[0] for item in c.execute("SELECT * FROM shifts LIMIT 0").description}
         if "capacity" not in shift_columns:c.execute("ALTER TABLE shifts ADD COLUMN capacity INTEGER DEFAULT 1")
         if "required_skills" not in shift_columns:c.execute("ALTER TABLE shifts ADD COLUMN required_skills TEXT DEFAULT ''")
@@ -622,7 +637,7 @@ async def security_auth_audit(request:Request,call_next):
     cid=resolve_correlation_id(request.headers.get("X-Correlation-ID") or request.headers.get("X-Request-ID"))
     cid_token=correlation_id_var.set(cid)
     try:
-        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/") and not path.startswith("/api/public/pantry/") and not path.startswith("/api/public/media/"):
+        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/auth/invite/accept","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/") and not path.startswith("/api/public/pantry/") and not path.startswith("/api/public/media/") and not path.startswith("/api/auth/invite/"):
             raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
             lookup_token=_auth_lookup.set(True)
             try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -822,6 +837,10 @@ def auth_demo_login(request:Request):
 @app.post("/api/auth/register-pantry")
 def auth_register_pantry(payload:dict,request:Request):
     """Self-service multi-pantry onboarding: creates a brand-new isolated organization + admin user + active session."""
+    ip=request.client.host if request.client else "unknown"
+    reg_bucket=_login_bucket("register-ip",ip)
+    if _login_blocked(reg_bucket):
+        raise HTTPException(429,"Too many pantry registrations from this network. Please wait before trying again.")
     pantry_name=str(payload.get("pantry_name","") or "").strip()
     city_region=str(payload.get("city_region","") or "").strip()[:120]
     tagline=str(payload.get("tagline","") or "").strip()[:160] or "Simple daily food pantry care."
@@ -831,6 +850,14 @@ def auth_register_pantry(payload:dict,request:Request):
     accent_color=str(payload.get("accent_color","") or "").strip()
     if not re.fullmatch(r"#[0-9a-fA-F]{6}",accent_color):
         accent_color=primary_color
+    default_language=str(payload.get("default_language","en") or "en").strip().lower()[:10]
+    if default_language not in ("en","es","fr","pt","ar","zh"):default_language="en"
+    currency_code=str(payload.get("currency_code","USD") or "USD").strip().upper()[:6]
+    currency_map={"USD":"$","EUR":"€","GBP":"£","CAD":"CA$","AUD":"A$","MXN":"MX$","BRL":"R$","AED":"AED ","INR":"₹","JPY":"¥","CNY":"¥"}
+    currency_symbol=str(payload.get("currency_symbol","") or currency_map.get(currency_code,"$")).strip()[:6] or "$"
+    unit_system=str(payload.get("unit_system","imperial") or "imperial").strip().lower()
+    if unit_system not in ("imperial","metric"):unit_system="imperial"
+    country_code=str(payload.get("country_code","US") or "US").strip().upper()[:4]
     email=str(payload.get("email","") or "").strip().lower()
     password=str(payload.get("password","") or "")
     if len(pantry_name)<2 or len(pantry_name)>120:
@@ -851,8 +878,8 @@ def auth_register_pantry(payload:dict,request:Request):
             slug=f"{base_slug[:42]}-{suffix}"
             suffix+=1
         org_id=run(
-            "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data) VALUES(?,?,?,?,?,?,?,'')",
-            (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color),
+            "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code) VALUES(?,?,?,?,?,?,?,'',?,?,?,?,?)",
+            (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code),
         )
         pw_hash=password_hash(password)
         user_id=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,'admin',1,?)",(email,pw_hash,org_id))
@@ -878,7 +905,7 @@ def auth_register_pantry(payload:dict,request:Request):
     response=JSONResponse({
         "ok":True,"email":email,"role":"admin","sj_role":"director","csrf_token":csrf,
         "org_id":org_id,"org_name":pantry_name,"org_slug":slug,
-        "branding":{"org_id":org_id,"org_name":pantry_name,"org_slug":slug,"tagline":tagline,"city_region":city_region,"primary_color":primary_color,"accent_color":accent_color,"logo_data":""},
+        "branding":_org_branding(org_id),
         "mfa_enabled":False,"mfa_enrollment_required":False,
     },status_code=201)
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -889,11 +916,11 @@ def _org_branding(org_id:int|None)->dict:
     oid=int(org_id) if org_id else int(DEFAULT_ORG_ID or 1)
     lookup_token=_auth_lookup.set(True)
     try:
-        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data FROM organizations WHERE id=?",(oid,))
+        org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code FROM organizations WHERE id=?",(oid,))
     finally:
         _auth_lookup.reset(lookup_token)
     if not org:
-        return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":""}
+        return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":"","default_language":"en","currency_code":"USD","currency_symbol":"$","unit_system":"imperial","country_code":"US"}
     return {
         "org_id":org["id"],
         "org_name":org["name"] or "Harborlight Pantry",
@@ -903,6 +930,11 @@ def _org_branding(org_id:int|None)->dict:
         "primary_color":org.get("primary_color") or "#153c32",
         "accent_color":org.get("accent_color") or "#2e6f5e",
         "logo_data":org.get("logo_data") or "",
+        "default_language":org.get("default_language") or "en",
+        "currency_code":org.get("currency_code") or "USD",
+        "currency_symbol":org.get("currency_symbol") or "$",
+        "unit_system":org.get("unit_system") or "imperial",
+        "country_code":org.get("country_code") or "US",
     }
 
 @app.get("/api/pantry/branding")
@@ -936,11 +968,19 @@ def update_pantry_branding(payload:dict,request:Request):
             new_logo=store_tenant_media(int(oid),"branding",new_logo)
         except ValueError as err:
             raise HTTPException(400,str(err))
+    new_lang=str(payload.get("default_language",current["default_language"]) or "en").strip().lower()[:10]
+    if new_lang not in ("en","es","fr","pt","ar","zh"):new_lang=current["default_language"]
+    new_curr=str(payload.get("currency_code",current["currency_code"]) or "USD").strip().upper()[:6]
+    curr_map={"USD":"$","EUR":"€","GBP":"£","CAD":"CA$","AUD":"A$","MXN":"MX$","BRL":"R$","AED":"AED ","INR":"₹","JPY":"¥","CNY":"¥"}
+    new_sym=str(payload.get("currency_symbol",curr_map.get(new_curr,current["currency_symbol"])) or "$").strip()[:6] or "$"
+    new_units=str(payload.get("unit_system",current["unit_system"]) or "imperial").strip().lower()
+    if new_units not in ("imperial","metric"):new_units=current["unit_system"]
+    new_country=str(payload.get("country_code",current["country_code"]) or "US").strip().upper()[:4]
     lookup_token=_auth_lookup.set(True)
     try:
         run(
-            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=? WHERE id=?",
-            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,oid),
+            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=? WHERE id=?",
+            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,oid),
         )
     finally:
         _auth_lookup.reset(lookup_token)
@@ -1405,6 +1445,10 @@ def admin_audit_verify(request:Request):
 class Intake(BaseModel):
     name:str=Field(min_length=1,max_length=160); need:str=Field(min_length=1,max_length=200)
     household:int=Field(default=1,ge=1,le=30); phone:str=""; email:str=""; urgency:str="Standard"; notes:str=""
+    children_count:int=Field(default=0,ge=0,le=30)
+    adults_count:int=Field(default=0,ge=0,le=30)
+    seniors_count:int=Field(default=0,ge=0,le=30)
+    dietary_flags:list[str]=Field(default_factory=list)
 class PublicIntake(BaseModel):
     name:str=Field(min_length=2,max_length=160)
     need:str=Field(min_length=2,max_length=120)
@@ -1445,6 +1489,128 @@ def home():
 def branded_pantry_entry(org_slug:str):
     return FileResponse("static/index.html",headers={"Cache-Control":"no-store"})
 
+@app.get("/invite/{token}")
+def invite_accept_entry(token:str):
+    return FileResponse("static/index.html",headers={"Cache-Control":"no-store"})
+
+@app.post("/api/admin/invites")
+def admin_create_invite(payload:dict,request:Request):
+    u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and (not u or u["role"]!="admin"):
+        raise HTTPException(403,"Administrator access required.")
+    email=str(payload.get("email","") or "").strip().lower()
+    if "@" not in email or len(email)>254:
+        raise HTTPException(400,"Valid email required.")
+    sj_role=str(payload.get("sj_role","intake_staff") or "intake_staff").strip().lower()
+    core_role="admin" if sj_role in ("admin","director","director_admin") else "staff"
+    org_id=int((u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID)
+    raw_token=secrets.token_urlsafe(24)
+    tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
+    expires_at=time.time()+72*3600
+    now_ts=stamp()
+    from platform_core.memberships import ensure_platform_schema
+    lookup_token=_auth_lookup.set(True)
+    try:
+        with connect() as c:
+            ensure_platform_schema(c)
+            c.execute(
+                "INSERT INTO organization_invitations(org_id,email,role,token_hash,expires_at,invited_by,created_at) VALUES(?,?,?,?,?,?,?)",
+                (org_id,email,core_role,tok_hash,expires_at,(u["email"] if u else "admin"),now_ts),
+            )
+    finally:
+        _auth_lookup.reset(lookup_token)
+    try:
+        from st_josephs_ops import ensure_st_josephs_tables, ROLE_ALIASES
+        ensure_st_josephs_tables()
+        canon=ROLE_ALIASES.get(sj_role,sj_role)
+        with connect() as c:
+            c.execute(
+                """INSERT INTO sj_role_assignments(org_id,user_email,role,assigned_by,updated_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(org_id,user_email) DO UPDATE SET role=excluded.role,assigned_by=excluded.assigned_by,updated_at=excluded.updated_at""",
+                (org_id,email,canon,(u["email"] if u else "admin"),now_ts),
+            )
+    except Exception:
+        pass
+    return {"ok":True,"email":email,"role":core_role,"sj_role":sj_role,"invite_token":raw_token,"invite_path":f"/invite/{raw_token}","expires_at":expires_at}
+
+@app.get("/api/auth/invite/{token}")
+def inspect_invite(token:str):
+    tok_hash=hashlib.sha256(str(token or "").encode()).hexdigest()
+    lookup_token=_auth_lookup.set(True)
+    try:
+        from platform_core.memberships import ensure_platform_schema
+        with connect() as c:
+            ensure_platform_schema(c)
+            inv=c.execute(
+                "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
+                (tok_hash,),
+            ).fetchone()
+    finally:
+        _auth_lookup.reset(lookup_token)
+    if not inv or inv["accepted_at"] or inv["revoked_at"] or float(inv["expires_at"])<time.time():
+        raise HTTPException(404,"Invite link is invalid or has expired.")
+    b=_org_branding(inv["org_id"])
+    return {"valid":True,"email":inv["email"],"role":inv["role"],"branding":b}
+
+@app.post("/api/auth/invite/accept")
+def accept_invite(payload:dict,request:Request):
+    raw_token=str(payload.get("token","") or "").strip()
+    pw=str(payload.get("password","") or "")
+    if not PASSWORD_MIN_LENGTH<=len(pw)<=200:
+        raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
+    tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
+    now=time.time(); now_ts=stamp()
+    lookup_token=_auth_lookup.set(True)
+    try:
+        from platform_core.memberships import ensure_platform_schema
+        with connect() as c:
+            ensure_platform_schema(c)
+            inv=c.execute(
+                "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
+                (tok_hash,),
+            ).fetchone()
+            if not inv or inv["accepted_at"] or inv["revoked_at"] or float(inv["expires_at"])<now:
+                raise HTTPException(400,"Invite link is invalid or has expired.")
+            org_id=int(inv["org_id"]); email=str(inv["email"]).strip().lower(); role=inv["role"]
+            existing=c.execute("SELECT id,session_version FROM users WHERE lower(email)=?",(email,)).fetchone()
+            if existing:
+                uid=int(existing["id"]); sver=int(existing["session_version"] or 1)
+            else:
+                cur=c.execute(
+                    "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?) RETURNING id",
+                    (email,password_hash(pw),role,org_id),
+                )
+                uid=int(cur.fetchone()["id"]); sver=1
+            c.execute(
+                """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                   VALUES(?,?,?,'active','invite',?,?)
+                   ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
+                (uid,org_id,role,now_ts,now_ts),
+            )
+            c.execute("UPDATE organization_invitations SET accepted_at=? WHERE id=?",(now_ts,inv["id"]))
+    finally:
+        _auth_lookup.reset(lookup_token)
+    ip=request.client.host if request.client else "unknown"
+    ip_bucket=_login_bucket("ip",ip)
+    sess_tok=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+    org_token=_current_org_id.set(org_id)
+    try:
+        run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (hashlib.sha256(sess_tok.encode()).hexdigest(),uid,now+SESSION_HOURS*3600,csrf,org_id,now,now,ip_bucket,_login_bucket("user-agent",request.headers.get("user-agent","")),sver))
+    finally:
+        _current_org_id.reset(org_token)
+    try:
+        from st_josephs_ops import get_user_pantry_role
+        sj_role=get_user_pantry_role(email,role,org_id)
+    except Exception:
+        sj_role="director" if role=="admin" else "intake_staff"
+    b=_org_branding(org_id)
+    resp=JSONResponse({"ok":True,"email":email,"role":role,"sj_role":sj_role,"csrf_token":csrf,"org_id":org_id,"branding":b})
+    resp.set_cookie("hl_session",sess_tok,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    resp.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    return resp
+
 @app.get("/api/public/pantry/{org_slug}")
 def public_pantry_branding(org_slug:str):
     slug=str(org_slug or "").strip().lower()
@@ -1464,7 +1630,26 @@ def public_pantry_branding(org_slug:str):
         "primary_color":b["primary_color"],
         "accent_color":b["accent_color"],
         "logo_data":b["logo_data"],
+        "default_language":b["default_language"],
+        "currency_code":b["currency_code"],
+        "currency_symbol":b["currency_symbol"],
+        "unit_system":b["unit_system"],
+        "country_code":b["country_code"],
     }
+
+@app.get("/api/public/pantry/{org_slug}/manifest.json")
+def public_pantry_manifest(org_slug:str):
+    b=public_pantry_branding(org_slug)
+    return JSONResponse({
+        "name":b["org_name"],
+        "short_name":b["org_name"][:24],
+        "description":b["tagline"],
+        "start_url":f"/p/{b['org_slug']}",
+        "display":"standalone",
+        "background_color":"#f4f7f5",
+        "theme_color":b["primary_color"],
+        "icons":[{"src":b["logo_data"] or "/static/favicon-mountain.svg","sizes":"any","type":"image/svg+xml"}],
+    })
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
@@ -1633,16 +1818,53 @@ def get_requests(request:Request):
 def add_request(x:Intake,request:Request):
     if _request_pantry_role(request)=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers cannot create household intake records.")
-    ref="HL-"+secrets.token_hex(3).upper(); created=stamp()
+    ref="HL-"+secrets.token_hex(3).upper(); qr_tok="HLQ-"+secrets.token_hex(4).upper(); created=stamp()
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    diet_json=json.dumps([str(f).strip().lower() for f in (x.dietary_flags or []) if str(f).strip()])
     with connect() as c:
-        row=c.execute("INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-                      (ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,created,created,org_id)).fetchone()
+        row=c.execute(
+            "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+            (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
+        ).fetchone()
         rid=row["id"]
         _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
     created_row=one("SELECT * FROM requests WHERE id=?",(rid,))
     return created_row if _is_admin_user(request) else _redact_request_pii(created_row)
+
+@app.get("/api/requests/by-qr/{qr_token}")
+def get_request_by_qr(qr_token:str,request:Request):
+    if _request_pantry_role(request)=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    tok=str(qr_token or "").strip().upper()
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    row=one("SELECT * FROM requests WHERE org_id=? AND upper(qr_token)=?",(org_id,tok))
+    if not row:
+        raise HTTPException(404,"Pantry card not found in this workspace.")
+    return row if _is_admin_user(request) else _redact_request_pii(row)
+
+@app.get("/api/requests/{rid}/pantry-card")
+def get_household_pantry_card(rid:int,request:Request):
+    if not _is_admin_user(request):
+        raise HTTPException(403,"Administrator access required to issue household pantry cards.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    row=one("SELECT id,ref,qr_token,name,household FROM requests WHERE id=? AND org_id=?",(rid,org_id))
+    if not row:
+        raise HTTPException(404,"Household not found.")
+    tok=row.get("qr_token") or ""
+    if not tok:
+        tok="HLQ-"+secrets.token_hex(4).upper()
+        run("UPDATE requests SET qr_token=? WHERE id=? AND org_id=?",(tok,rid,org_id))
+    b=_org_branding(org_id)
+    return {
+        "id":row["id"],
+        "ref":row["ref"],
+        "qr_token":tok,
+        "household_name":row["name"],
+        "household_size":row["household"],
+        "pantry_name":b["org_name"],
+        "pii_embedded":False,
+    }
 
 @app.get("/api/requests/{rid}/workflow")
 def get_request_workflow(rid:int,request:Request):
@@ -2106,6 +2328,90 @@ def update_donation_acknowledgement(donation_id:int,payload:dict,request:Request
     run("UPDATE donations SET acknowledgement_status=?,acknowledgement_note=?,acknowledged_at=? WHERE id=?",
         (status,note,acknowledged,donation_id))
     return one("SELECT * FROM donations WHERE id=?",(donation_id,))
+@app.get("/api/reports/grant-pack")
+def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
+    """Deterministic, zero-PII regional grant compliance report scoped strictly to the active pantry."""
+    if _request_pantry_role(request)=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers do not have access to grant reports.")
+    tpl=str(template or "intl_ngo").strip().lower()
+    templates={
+        "us_tefap":{"name":"US TEFAP / Feeding America Compliance Pack","region":"United States"},
+        "ca_foodbanks":{"name":"Food Banks Canada HungerCount Pack","region":"Canada"},
+        "uk_trussell":{"name":"UK Trussell Trust Impact Pack","region":"United Kingdom"},
+        "intl_ngo":{"name":"International NGO / Humanitarian Impact Pack","region":"Global"},
+    }
+    if tpl not in templates:
+        raise HTTPException(400,"Unsupported grant template.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    b=_org_branding(org_id)
+    rows=query("SELECT household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
+    total_hh=len(rows)
+    fulfilled_hh=sum(1 for r in rows if r.get("status")=="Fulfilled")
+    total_ind=sum(int(r.get("household") or 1) for r in rows)
+    children=sum(int(r.get("children_count") or 0) for r in rows)
+    adults=sum(int(r.get("adults_count") or 0) for r in rows)
+    seniors=sum(int(r.get("seniors_count") or 0) for r in rows)
+    diet_counts={}
+    for r in rows:
+        try:
+            flags=json.loads(r.get("dietary_flags") or "[]")
+            for f in flags:
+                diet_counts[f]=diet_counts.get(f,0)+1
+        except Exception:
+            pass
+    movs=query("SELECT delta FROM movements WHERE org_id=?",(org_id,))
+    units_distributed=sum(abs(int(m["delta"])) for m in movs if int(m["delta"])<0)
+    return {
+        "template":tpl,
+        "template_name":templates[tpl]["name"],
+        "template_region":templates[tpl]["region"],
+        "pantry_name":b["org_name"],
+        "city_region":b["city_region"],
+        "currency_code":b["currency_code"],
+        "unit_system":b["unit_system"],
+        "pii_included":False,
+        "generated_at":stamp(),
+        "metrics":{
+            "unique_households":total_hh,
+            "fulfilled_households":fulfilled_hh,
+            "total_individuals":total_ind,
+            "children_served":children,
+            "adults_served":adults,
+            "seniors_served":seniors,
+            "units_distributed":units_distributed,
+            "dietary_accommodations":diet_counts,
+        },
+    }
+
+@app.get("/api/platform/overview")
+def platform_super_admin_overview(request:Request):
+    """Zero-PII platform health overview for the Harborlight platform owner across all onboarded pantries."""
+    u=getattr(request.state,"user",None)
+    allowed={e.strip().lower() for e in os.getenv("SUPER_ADMIN_EMAILS","").split(",") if e.strip()}
+    caller_email=str((u or {}).get("email","") or "").strip().lower()
+    if not AUTH_DISABLED and (not u or u["role"]!="admin" or (allowed and caller_email not in allowed)):
+        raise HTTPException(403,"Platform super-admin access required.")
+    lookup_token=_auth_lookup.set(True)
+    try:
+        orgs=query("SELECT id,name,slug,city_region,country_code,currency_code,default_language,created_at FROM organizations ORDER BY id DESC")
+        summaries=[]
+        for o in orgs:
+            uc=one("SELECT COUNT(*) AS c FROM users WHERE org_id=?",(o["id"],))["c"]
+            summaries.append({
+                "org_id":o["id"],
+                "name":o["name"],
+                "slug":o["slug"],
+                "city_region":o.get("city_region") or "",
+                "country_code":o.get("country_code") or "US",
+                "currency_code":o.get("currency_code") or "USD",
+                "default_language":o.get("default_language") or "en",
+                "user_count":int(uc),
+                "created_at":o.get("created_at") or "",
+            })
+        return {"total_pantries":len(summaries),"pii_exposed":False,"pantries":summaries}
+    finally:
+        _auth_lookup.reset(lookup_token)
+
 @app.get("/api/report")
 def report():
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
