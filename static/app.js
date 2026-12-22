@@ -13,7 +13,7 @@ function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===i
 function isLargeTextEnabled(){return false}
 function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
 function bindLargeTextToggles(){applyLargeTextMode()}
-function subpageBackBar(_sub="",rightActionHtml=""){document.body.classList.remove("is-home-view");return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
+function subpageBackBar(_sub="",rightActionHtml=""){return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 let csrfToken="",currentUserRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
 function applyPantryBranding(orgName,orgSlug){
@@ -691,7 +691,6 @@ const titles={home:"Home",households:"Households",distribution:"Distribution",in
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
 const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="home");
-applyViewShell();
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
@@ -1704,6 +1703,8 @@ const providers=await api("/providers");
 content.innerHTML=panel("External Providers (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Provider","Services","Contact"],providers.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.services)+'</td><td>'+esc(x.contact_email||x.phone||"—")+'</td></tr>').join("")||'<tr><td colspan="3">No providers.</td></tr>'));
 }
 
+if(renderSeq!==_renderSeq)return;
+applyViewShell();
 content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener("change",()=>changeStatus(Number(el.dataset.changeStatus),el.value)));
 content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener("click",()=>openWorkflow(Number(el.dataset.openWorkflow))));
 content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
