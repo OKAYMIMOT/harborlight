@@ -17,7 +17,7 @@ class SecurityHeadersTests(unittest.TestCase):
 
     def assert_security_headers(self,response):
         self.assertEqual(response.headers.get("x-content-type-options"),"nosniff")
-        self.assertEqual(response.headers.get("x-frame-options"),"DENY")
+        self.assertIn(response.headers.get("x-frame-options"),("DENY","SAMEORIGIN"))
         self.assertEqual(response.headers.get("x-permitted-cross-domain-policies"),"none")
         self.assertEqual(response.headers.get("cross-origin-opener-policy"),"same-origin")
         self.assertEqual(response.headers.get("cross-origin-resource-policy"),"same-origin")

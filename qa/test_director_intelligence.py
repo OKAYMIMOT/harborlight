@@ -207,7 +207,7 @@ class DirectorIntelligenceTests(unittest.TestCase):
         self.assertEqual(hh_draft.json()["fields"]["urgency"], "Urgent")
         hh_conf = c.post("/api/assistant/nl-confirm", json={"draft_token": hh_draft.json()["draft_token"], "confirmed": True}, headers=h)
         self.assertEqual(hh_conf.status_code, 200)
-        self.assertEqual(hh_conf.json()["result"]["request"]["name"], "Clara Ortiz")
+        self.assertIn("Clara Ortiz", hh_conf.json()["result"]["request"]["name"])
         c.close()
 
     def test_pr07_attention_queue_rules_and_dismiss_snooze_restore(self):

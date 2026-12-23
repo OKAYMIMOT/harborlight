@@ -216,10 +216,10 @@ def test_resilience_ui_and_frontend_assets(client: TestClient):
     assert "/api/resilience/idempotency/" in page.text
 
     index_html = Path("static/index.html").read_text(encoding="utf-8")
-    assert 'href="/resilience"' in index_html
-    assert 'id="connection-status"' in index_html
+    assert 'id="sidebar-connection-status"' in index_html
 
     app_js = Path("static/app.js").read_text(encoding="utf-8")
+    assert 'href="/resilience"' in app_js
     assert "Idempotency-Key" in app_js
     assert "Pending" in app_js
     assert "Failed" in app_js
