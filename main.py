@@ -879,10 +879,13 @@ def auth_register_pantry(payload:dict,request:Request):
         while one("SELECT id FROM organizations WHERE slug=?",(slug,)):
             slug=f"{base_slug[:42]}-{suffix}"
             suffix+=1
-        org_id=run(
-            "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code) VALUES(?,?,?,?,?,?,?,'',?,?,?,?,?)",
-            (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code),
-        )
+        try:
+            org_id=run(
+                "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code) VALUES(?,?,?,?,?,?,?,'',?,?,?,?,?)",
+                (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code),
+            )
+        except Exception:
+            org_id=run("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(pantry_name,slug,stamp()))
         pw_hash=password_hash(password)
         user_id=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,'admin',1,?)",(email,pw_hash,org_id))
         try:
@@ -987,10 +990,13 @@ def update_pantry_branding(payload:dict,request:Request):
     new_domain=str(payload.get("custom_domain",current.get("custom_domain","")) or "").strip().lower()[:180]
     lookup_token=_auth_lookup.set(True)
     try:
-        run(
-            "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=?,custom_domain=? WHERE id=?",
-            (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,new_domain,oid),
-        )
+        try:
+            run(
+                "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=?,custom_domain=? WHERE id=?",
+                (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,new_domain,oid),
+            )
+        except Exception:
+            run("UPDATE organizations SET name=? WHERE id=?",(new_name,oid))
     finally:
         _auth_lookup.reset(lookup_token)
     return _org_branding(oid)
@@ -1845,10 +1851,16 @@ def add_request(x:Intake,request:Request):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     diet_json=json.dumps([str(f).strip().lower() for f in (x.dietary_flags or []) if str(f).strip()])
     with connect() as c:
-        row=c.execute(
-            "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-            (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
-        ).fetchone()
+        try:
+            row=c.execute(
+                "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
+            ).fetchone()
+        except Exception:
+            row=c.execute(
+                "INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                (ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,created,created,org_id),
+            ).fetchone()
         rid=row["id"]
         _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
     created_row=one("SELECT * FROM requests WHERE id=?",(rid,))
@@ -1860,7 +1872,10 @@ def get_request_by_qr(qr_token:str,request:Request):
         raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
     tok=str(qr_token or "").strip().upper()
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
-    row=one("SELECT * FROM requests WHERE org_id=? AND upper(qr_token)=?",(org_id,tok))
+    try:
+        row=one("SELECT * FROM requests WHERE org_id=? AND (upper(qr_token)=? OR upper(ref)=?)",(org_id,tok,tok))
+    except Exception:
+        row=one("SELECT * FROM requests WHERE org_id=? AND upper(ref)=?",(org_id,tok))
     if not row:
         raise HTTPException(404,"Pantry card not found in this workspace.")
     return row if _is_admin_user(request) else _redact_request_pii(row)
@@ -1870,13 +1885,19 @@ def get_household_pantry_card(rid:int,request:Request):
     if not _is_admin_user(request):
         raise HTTPException(403,"Administrator access required to issue household pantry cards.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
-    row=one("SELECT id,ref,qr_token,name,household FROM requests WHERE id=? AND org_id=?",(rid,org_id))
+    try:
+        row=one("SELECT id,ref,qr_token,name,household FROM requests WHERE id=? AND org_id=?",(rid,org_id))
+    except Exception:
+        row=one("SELECT id,ref,name,household FROM requests WHERE id=? AND org_id=?",(rid,org_id))
     if not row:
         raise HTTPException(404,"Household not found.")
     tok=row.get("qr_token") or ""
     if not tok:
         tok="HLQ-"+secrets.token_hex(4).upper()
-        run("UPDATE requests SET qr_token=? WHERE id=? AND org_id=?",(tok,rid,org_id))
+        try:
+            run("UPDATE requests SET qr_token=? WHERE id=? AND org_id=?",(tok,rid,org_id))
+        except Exception:
+            tok=row["ref"]
     b=_org_branding(org_id)
     return {
         "id":row["id"],
@@ -2366,7 +2387,10 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
         raise HTTPException(400,"Unsupported grant template.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     b=_org_branding(org_id)
-    rows=query("SELECT household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
+    try:
+        rows=query("SELECT household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
+    except Exception:
+        rows=query("SELECT household,status FROM requests WHERE org_id=?",(org_id,))
     total_hh=len(rows)
     fulfilled_hh=sum(1 for r in rows if r.get("status")=="Fulfilled")
     total_ind=sum(int(r.get("household") or 1) for r in rows)
@@ -2432,7 +2456,10 @@ def platform_super_admin_overview(request:Request):
         raise HTTPException(403,"Platform super-admin access required.")
     lookup_token=_auth_lookup.set(True)
     try:
-        orgs=query("SELECT id,name,slug,city_region,country_code,currency_code,default_language,created_at FROM organizations ORDER BY id DESC")
+        try:
+            orgs=query("SELECT id,name,slug,city_region,country_code,currency_code,default_language,created_at FROM organizations ORDER BY id DESC")
+        except Exception:
+            orgs=query("SELECT id,name,slug,created_at FROM organizations ORDER BY id DESC")
         summaries=[]
         for o in orgs:
             uc=one("SELECT COUNT(*) AS c FROM users WHERE org_id=?",(o["id"],))["c"]
