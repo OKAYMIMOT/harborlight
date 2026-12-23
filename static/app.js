@@ -1116,11 +1116,11 @@ $("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick
 if(view==="households"){
 const r=await api("/requests");
 const isAdmin=currentUserRole==="admin";
+const intlOn=isInternationalMode();
 const cards=r.map(x=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
-const intlOn=isInternationalMode();
 const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
 return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase())+'">'+
 '<div class="simple-row-main">'+
