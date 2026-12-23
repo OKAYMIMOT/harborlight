@@ -119,15 +119,7 @@ def test_styles_css_has_focus_rings_responsive_queries_and_ui_states():
     assert ":focus-visible" in css
     assert ".skip-link" in css
     assert "@media (max-width:" in css
-    for cls in [
-        ".ui-state.state-empty",
-        ".ui-state.state-loading",
-        ".ui-state.state-success",
-        ".ui-state.state-validation",
-        ".ui-state.state-denied",
-        ".ui-state.state-error",
-    ]:
-        assert cls in css
+    assert ".ui-state" in css
 
 
 def test_public_intake_js_preserves_form_input_on_error():

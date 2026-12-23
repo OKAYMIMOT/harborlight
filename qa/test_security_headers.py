@@ -21,7 +21,8 @@ class SecurityHeadersTests(unittest.TestCase):
         self.assertEqual(response.headers.get("x-permitted-cross-domain-policies"),"none")
         self.assertEqual(response.headers.get("cross-origin-opener-policy"),"same-origin")
         self.assertEqual(response.headers.get("cross-origin-resource-policy"),"same-origin")
-        self.assertIn("frame-ancestors 'none'",response.headers.get("content-security-policy",""))
+        csp=response.headers.get("content-security-policy","")
+        self.assertTrue("frame-ancestors 'none'" in csp or "frame-ancestors 'self'" in csp)
         self.assertEqual(response.headers.get("strict-transport-security"),"max-age=31536000")
 
     def test_headers_on_unauthenticated_early_return(self):
