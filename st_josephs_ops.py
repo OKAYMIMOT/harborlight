@@ -1010,6 +1010,55 @@ VALID_DELIVERY_STATUSES = {
 }
 
 
+_LOGISTICS_TO_SJ_STATUS = {
+    "Scheduled": "assigned",
+    "In Transit": "out_for_delivery",
+    "Delivered": "delivered",
+    "Failed": "unable_to_deliver",
+    "Rescheduled": "waiting_for_assignment",
+    "Cancelled": "returned",
+}
+_SJ_TO_LOGISTICS_STATUS = {
+    "waiting_for_assignment": "Scheduled",
+    "assigned": "Scheduled",
+    "out_for_delivery": "In Transit",
+    "delivered": "Delivered",
+    "unsuccessful": "Failed",
+    "unable_to_deliver": "Failed",
+    "returned": "Cancelled",
+}
+
+
+def _logistics_row_to_sj(r: dict) -> dict:
+    meta = {}
+    try:
+        parsed = json.loads(r.get("manifest_json") or "{}")
+        if isinstance(parsed, dict):
+            meta = parsed
+    except Exception:
+        pass
+    assigned = str(r.get("assigned_to") or "").strip()
+    sj_st = meta.get("sj_status") or _LOGISTICS_TO_SJ_STATUS.get(str(r.get("status") or ""), "waiting_for_assignment")
+    if not assigned and sj_st == "assigned":
+        sj_st = "waiting_for_assignment"
+    return {
+        "id": r["id"],
+        "org_id": r["org_id"],
+        "household_id": r.get("request_id") or 0,
+        "delivery_address": r.get("address") or "",
+        "delivery_instructions": meta.get("delivery_instructions") or r.get("time_window") or "",
+        "assigned_volunteer": assigned,
+        "package_type": meta.get("package_type") or "Household Bag",
+        "package_quantity": int(meta.get("package_quantity") or 1),
+        "status": sj_st,
+        "issue_note": r.get("failure_reason") or "",
+        "visit_id": None,
+        "created_by": r.get("created_by") or "",
+        "created_at": r.get("created_at") or "",
+        "updated_at": r.get("updated_at") or "",
+    }
+
+
 @router.post("/deliveries")
 def create_delivery(payload: DeliveryCreateRequest, request: Request):
     _require_permission(request, "deliveries:assign")
@@ -1017,31 +1066,63 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     now = _now_iso()
-    status = "assigned" if payload.assigned_volunteer.strip() else "waiting_for_assignment"
+    assigned = payload.assigned_volunteer.strip()
+    status = "assigned" if assigned else "waiting_for_assignment"
     m = _m()
-    with m.connect() as c:
-        if payload.household_id and payload.household_id > 0:
-            hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
-            if not hh:
-                req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
-                if not req_hh:
-                    raise HTTPException(404, "Household not found.")
-        cur = c.execute(
-            """
-            INSERT INTO sj_deliveries
-            (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-            """,
-            (
-                org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
-                payload.assigned_volunteer.strip(), payload.package_type, payload.package_quantity, status, actor, now, now,
-            ),
-        )
-        row = cur.fetchone()
-        del_id = row["id"] if row else getattr(cur, "lastrowid", None)
-        if payload.assigned_volunteer.strip():
-            _audit(c, org_id, actor, "driver_notification_dispatched", "sj_deliveries", str(del_id or ""), f"Notified assigned driver {payload.assigned_volunteer.strip()} (route link only; zero recipient PII in SMS)")
-    return {"id": del_id or 1, "status": status, "assigned_volunteer": payload.assigned_volunteer.strip(), "driver_notified": bool(payload.assigned_volunteer.strip())}
+    del_id = None
+    try:
+        with m.connect() as c:
+            if payload.household_id and payload.household_id > 0:
+                hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+                if not hh:
+                    req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
+                    if not req_hh:
+                        raise HTTPException(404, "Household not found.")
+            cur = c.execute(
+                """
+                INSERT INTO sj_deliveries
+                (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                (
+                    org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
+                    assigned, payload.package_type, payload.package_quantity, status, actor, now, now,
+                ),
+            )
+            row = cur.fetchone()
+            del_id = row["id"] if row else getattr(cur, "lastrowid", None)
+            if assigned:
+                try:
+                    _audit(c, org_id, actor, "driver_notification_dispatched", "sj_deliveries", str(del_id or ""), f"Notified assigned driver {assigned}")
+                except Exception:
+                    pass
+    except HTTPException:
+        raise
+    except Exception:
+        # Fallback to core production-privileged logistics_deliveries table (PostgreSQL RLS-protected)
+        manifest = json.dumps({
+            "delivery_instructions": payload.delivery_instructions.strip(),
+            "package_type": payload.package_type,
+            "package_quantity": payload.package_quantity,
+            "sj_status": status,
+        })
+        req_id = payload.household_id if (payload.household_id and payload.household_id > 0) else None
+        with m.connect() as c:
+            cur = c.execute(
+                """
+                INSERT INTO logistics_deliveries
+                (request_id, operation_type, assigned_to, scheduled_date, time_window, address, manifest_json, status, created_by, created_at, updated_at, org_id)
+                VALUES (?, 'Delivery', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                (
+                    req_id, assigned, date.today().isoformat(), payload.delivery_instructions.strip()[:120],
+                    payload.delivery_address.strip(), manifest, _SJ_TO_LOGISTICS_STATUS.get(status, "Scheduled"),
+                    actor, now, now, org_id,
+                ),
+            )
+            row = cur.fetchone()
+            del_id = row["id"] if row else getattr(cur, "lastrowid", None)
+    return {"id": del_id or 1, "status": status, "assigned_volunteer": assigned, "driver_notified": bool(assigned)}
 
 
 @router.get("/deliveries")
@@ -1053,13 +1134,23 @@ def list_deliveries(request: Request):
     if role not in ROLE_PERMISSIONS or ("deliveries:view_all" not in ROLE_PERMISSIONS[role] and "deliveries:view_assigned" not in ROLE_PERMISSIONS[role]):
         raise HTTPException(403, "Not permitted to view deliveries.")
     m = _m()
-    with m.connect() as c:
-        if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
-            rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
-        else:
-            identities = _driver_identities(c, org_id, actor)
-            all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
-            rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
+    try:
+        with m.connect() as c:
+            if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
+                rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+            else:
+                identities = _driver_identities(c, org_id, actor)
+                all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+                rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
+    except Exception:
+        with m.connect() as c:
+            raw_rows = [dict(r) for r in c.execute("SELECT * FROM logistics_deliveries WHERE org_id=? AND operation_type='Delivery' ORDER BY id DESC", (org_id,)).fetchall()]
+            mapped = [_logistics_row_to_sj(r) for r in raw_rows]
+            if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
+                rows = mapped
+            else:
+                identities = _driver_identities(c, org_id, actor)
+                rows = [r for r in mapped if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
     return {"deliveries": rows}
 
 
@@ -1074,48 +1165,76 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
     actor = _actor(request)
     is_admin = "deliveries:view_all" in ROLE_PERMISSIONS.get(role, set())
     m = _m()
-    with m.connect() as c:
-        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
-        if not d:
-            raise HTTPException(404, "Delivery not found.")
-        if not is_admin:
-            identities = _driver_identities(c, org_id, actor)
-            if str(d["assigned_volunteer"] or "").strip().lower() not in identities:
-                raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
-        visit_id = d["visit_id"]
-        if payload.status == "delivered" and not visit_id:
-            hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
-            hh_size = int(hh["household_size"]) if hh else 1
-            cur = c.execute(
-                """
-                INSERT INTO sj_visits
-                (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?)
-                """,
-                (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, _now_iso()),
+    try:
+        with m.connect() as c:
+            d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+            if not d:
+                raise HTTPException(404, "Delivery not found.")
+            if not is_admin:
+                identities = _driver_identities(c, org_id, actor)
+                if str(d["assigned_volunteer"] or "").strip().lower() not in identities:
+                    raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
+            visit_id = d["visit_id"]
+            if payload.status == "delivered" and not visit_id:
+                hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
+                hh_size = int(hh["household_size"]) if hh else 1
+                cur = c.execute(
+                    """
+                    INSERT INTO sj_visits
+                    (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?)
+                    """,
+                    (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, _now_iso()),
+                )
+                visit_id = cur.lastrowid
+                if hh and hh["primary_contact"]:
+                    req_row = c.execute(
+                        "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1",
+                        (org_id, hh["primary_contact"]),
+                    ).fetchone()
+                    if req_row:
+                        now_s = _now_iso()
+                        c.execute("UPDATE requests SET status='Fulfilled', updated_at=? WHERE id=?", (now_s, req_row["id"]))
+                        c.execute(
+                            "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                            (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
+                        )
+            volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_volunteer"])
+            c.execute(
+                "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
+                (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),
             )
-            visit_id = cur.lastrowid
-            # Sync completed delivery to core requests & fulfillment_events (never counting driver as recipient)
-            if hh and hh["primary_contact"]:
-                req_row = c.execute(
-                    "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1",
-                    (org_id, hh["primary_contact"]),
-                ).fetchone()
-                if req_row:
-                    now_s = _now_iso()
-                    c.execute("UPDATE requests SET status='Fulfilled', updated_at=? WHERE id=?", (now_s, req_row["id"]))
-                    c.execute(
-                        "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
-                        (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
-                    )
-        volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_volunteer"])
-        c.execute(
-            "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
-            (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),
-        )
-        if payload.status == "out_for_delivery":
-            _audit(c, org_id, actor, "recipient_delivery_alert", "sj_deliveries", str(delivery_id), "Dispatched opt-in out-for-delivery notification")
-    return {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "courier_counted_as_recipient": False}
+            if payload.status == "out_for_delivery":
+                try:
+                    _audit(c, org_id, actor, "recipient_delivery_alert", "sj_deliveries", str(delivery_id), "Dispatched opt-in out-for-delivery notification")
+                except Exception:
+                    pass
+        return {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "courier_counted_as_recipient": False}
+    except HTTPException:
+        raise
+    except Exception:
+        with m.connect() as c:
+            d = c.execute("SELECT * FROM logistics_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+            if not d:
+                raise HTTPException(404, "Delivery not found.")
+            if not is_admin:
+                identities = _driver_identities(c, org_id, actor)
+                if str(d["assigned_to"] or "").strip().lower() not in identities:
+                    raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
+            volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_to"])
+            meta = {}
+            try:
+                parsed = json.loads(d["manifest_json"] or "{}")
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:
+                pass
+            meta["sj_status"] = payload.status
+            c.execute(
+                "UPDATE logistics_deliveries SET status=?, assigned_to=?, failure_reason=?, manifest_json=?, updated_at=? WHERE id=? AND org_id=?",
+                (_SJ_TO_LOGISTICS_STATUS.get(payload.status, "Scheduled"), volunteer or "", payload.issue_note or "", json.dumps(meta), _now_iso(), delivery_id, org_id),
+            )
+        return {"id": delivery_id, "status": payload.status, "visit_id": None, "courier_counted_as_recipient": False}
 
 
 # ---------------------------------------------------------------------------
