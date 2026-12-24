@@ -3237,3 +3237,13 @@ html[dir="rtl"], body.is-rtl{
   justify-content:space-between;
   gap:8px;
 }
+
+/* Account access and scrollable authentication on short touch viewports. */
+.workspace-account {display:flex;justify-content:flex-end;padding:8px clamp(12px,3vw,28px);}
+.workspace-account:has(button[hidden]) {display:none;}
+.workspace-account button[hidden] {display:none;}
+.workspace-account button {min-height:48px;}
+.auth-backdrop {overflow-y:auto;align-items:flex-start;overscroll-behavior:contain;}
+.auth-card {margin:auto 0;flex-shrink:0;max-width:100%;}
+.auth-link-btn {min-height:44px !important;padding:4px 8px !important;}
+@media (max-width:480px), (max-height:550px) {.auth-backdrop {padding:12px;}.auth-card {padding:20px;}}

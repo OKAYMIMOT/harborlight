@@ -52,8 +52,8 @@
     const label = window.HarborlightI18n?.t("offline_queued", "Offline — updates queued") || "Offline — updates queued";
     const syncLabel = window.HarborlightI18n?.t("sync_now", "Sync Now") || "Sync Now";
     el.innerHTML =
-      `<span>${label} (${count})</span>` +
-      `<button type="button" class="secondary" id="hl-sync-now-btn" style="min-height:28px;padding:2px 8px;font-size:11.5px">${syncLabel}</button>`;
+      `<span>${label} (${count})${readQueue().some(item => item.last_error) ? " — some updates need attention; not saved" : ""}</span>` +
+      `<button type="button" class="secondary" id="hl-sync-now-btn" style="min-height:44px;padding:8px 12px;font-size:14px">${syncLabel}</button>`;
     const btn = document.getElementById("hl-sync-now-btn");
     if (btn) btn.onclick = () => flushQueue();
   }
@@ -81,16 +81,18 @@
             },
             body: item.body,
           });
-          if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429)) {
+          if (r.ok) {
             synced++;
           } else {
-            remaining.push(item);
+            remaining.push({...item, last_error: r.status});
           }
         } catch (_) {
           remaining.push(item);
         }
       }
-      writeQueue(remaining);
+      // Preserve new operations queued while this replay was in flight.
+      const replayIds = new Set(items.map(item => item.id));
+      writeQueue([...remaining, ...readQueue().filter(item => !replayIds.has(item.id))]);
     } finally {
       _flushing = false;
     }

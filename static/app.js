@@ -4,7 +4,7 @@ let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false;
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
-function todayIso(){return new Date().toISOString().slice(0,10)}
+function todayIso(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")}
 function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
 function shortReadableDate(){const d=new Date();return d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})+" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}
 if(typeof window!=="undefined")setInterval(()=>{const el=document.getElementById("topbar-date");if(el)el.textContent=shortReadableDate()},30000);
@@ -149,7 +149,7 @@ async function requireAdminMfaEnrollment(){
   };
  });
 }
-function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
+function installLogout(email=""){const signout=$("#hl-logout");if(signout){signout.hidden=false;signout.onclick=()=>window.__hlSignOut?.()}window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;++_renderSeq;content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
 async function loadWorkspaceSwitcher(){
   try{
@@ -872,23 +872,23 @@ const receiptsCount=Number(sjP.receipts_to_confirm||0);
 const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
 
 const bentoAttentionRows=[];
-if(expiringCount>0){
+if(expiringCount>0&&isViewAllowed("inventory")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
-if(receiptsCount>0){
+if(receiptsCount>0&&isViewAllowed("reports")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">View &rsaquo;</a></li>');
 }
-if(lowStockItems.length>0){
+if(lowStockItems.length>0&&isViewAllowed("inventory")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
-if(deliveriesWaiting>0){
+if(deliveriesWaiting>0&&isViewAllowed("distribution")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
 }
-if(openRequests>0&&bentoAttentionRows.length<4){
+if(openRequests>0&&isViewAllowed("households")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
 }
 if(!bentoAttentionRows.length){
-bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn bento-check-stock-btn" href="#inventory">Check stock &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>No attention items in your workspace.</span></li>');
 }
 
 const canDist=isViewAllowed("distribution");
@@ -900,6 +900,7 @@ const canHH=isViewAllowed("households");
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
+(canHH?'<a class="bento-tile bento-tile--compact" href="#households" id="tile-households"><span class="bento-tile-title">Households</span></a>':'')+
 (canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
@@ -930,7 +931,7 @@ const bentoHomeHtml=
 '</a>':'')+
 '<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
-'<ul class="bento-attention-list">'+bentoAttentionRows.slice(0,3).join("")+'</ul>'+
+'<ul class="bento-attention-list">'+bentoAttentionRows.join("")+'</ul>'+
 '</div>'+
 (currentUserRole==="admin"?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
@@ -1255,11 +1256,13 @@ content.innerHTML=
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
 const delId=btn.dataset.delStatus,next=btn.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
 btn.disabled=true;
 try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
-toast("Delivery updated!");
+const result=await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
+toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated!");
 render();
 }catch(err){btn.disabled=false;toast(err.message)}
 });
@@ -1335,11 +1338,13 @@ render();
 });
 content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
 const delId=btn.dataset.delStatus,next=btn.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
 btn.disabled=true;
 try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
-toast("Delivery updated!");
+const result=await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
+toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated!");
 render();
 }catch(err){btn.disabled=false;toast(err.message)}
 });
@@ -1401,7 +1406,10 @@ content.innerHTML=subpageBackBar("Check what is on the shelves or update quantit
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+a.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'</section>';
+'</section>'+
+'<details class="simple-more" id="inventory-expiry"><summary>Expiration dates &amp; food lots</summary><div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation or Lot</button></div><div class="simple-card-list">'+lotCards+'</div></details>'+
+'<details class="simple-more"><summary>Pantry needs</summary><div class="actions"><button type="button" id="inv-set-need-btn">Set Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
+'<details class="simple-more"><summary>Donors &amp; donation history</summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
 bindLargeTextToggles(content);
 
 const lowToggleBtn=$("#filter-low-toggle");
@@ -1551,7 +1559,9 @@ render();
 
 content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
 const next=b.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
 try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
 });
 
@@ -1962,7 +1972,7 @@ _savedOpenDrawers.forEach(idx=>{if(allD[idx])allD[idx].open=true});
 if(sameView&&prevScrollY>0){
 requestAnimationFrame(()=>window.scrollTo(0,prevScrollY));
 }
-}catch(e){if(renderSeq!==_renderSeq)return;if(e&&/sign in/i.test(String(e.message||"")))return;content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
+}catch(e){if(renderSeq!==_renderSeq)return;if(e&&/sign in/i.test(String(e.message||"")))return;console.error("Harborlight workspace load failed",e);content.innerHTML='<section class="panel" role="alert"><h2>Could not load workspace</h2><p>Please try again or return to your workspace home.</p><div class="actions"><button type="button" id="workspace-retry">Retry</button><a class="btn secondary" href="#'+esc(getWorkspaceProfile().defaultView)+'">Back to workspace home</a></div></section>';$("#workspace-retry").onclick=()=>render()}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>{
 try{
@@ -2019,9 +2029,9 @@ const delta=mode==="add"?n:-n;
 const st=$("#adj-state"),sub=$("#adj-submit-btn");
 sub.disabled=true;st.textContent="Saving stock update…";
 try{
-await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
+const result=await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
 closeModal();
-toast((mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
+toast(result?.queued_offline?"Stock update queued — not yet saved on server.":(mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
 render();
 }catch(err){st.textContent="Could not save: "+err.message;sub.disabled=false;toast(err.message)}
 };
