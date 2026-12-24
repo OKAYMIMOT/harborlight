@@ -1,0 +1,39 @@
+name: Harborlight production release preflight (one-off)
+on:
+  push:
+    branches: [qa/production-release-preflight-20261224]
+    paths: ['.github/workflows/production-release-preflight-20261224.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check migration and backup configuration without revealing credentials
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: ${{ secrets.SCHEMA_MIGRATION_DATABASE_URL }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_AUTOMATION_ENABLED: ${{ vars.BACKUP_AUTOMATION_ENABLED }}
+          ECS_CONFIG: ${{ vars.HARBORLIGHT_ECS_CLUSTER != '' && vars.HARBORLIGHT_ECS_SERVICE != '' && vars.AWS_ROLE_TO_ASSUME != '' }}
+        run: |
+          python - <<'PY'
+          import os
+          for key in ("SCHEMA_MIGRATION_DATABASE_URL","ADMIN_EMAIL","ADMIN_PASSWORD","BACKUP_DATABASE_URL","BACKUP_ENCRYPTION_KEY"):
+              print(key+": "+("configured" if os.getenv(key) else "not configured"))
+          print("Backup automation enabled: "+str(os.getenv("BACKUP_AUTOMATION_ENABLED")=="true"))
+          print("ECS deployment configuration present: "+str(os.getenv("ECS_CONFIG")=="true"))
+          PY
+      - name: Check public production health
+        run: |
+          python - <<'PY'
+          import urllib.request,json
+          for path in ("/api/health","/api/health/ready","/api/auth/me"):
+              try:
+                  with urllib.request.urlopen("https://harborlightpantry.com"+path,timeout=20) as r:
+                      data=json.load(r)
+                      print(path,r.status,{k:data[k] for k in ("status","database","authenticated","demo_login_enabled") if k in data})
+              except Exception as e: print(path,type(e).__name__,str(e))
+          PY
