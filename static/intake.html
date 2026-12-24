@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" style="overflow-x:hidden">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,9 +11,29 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css?v=20261222d">
+  <style>
+    /* Scope the public form layout so the workspace design system cannot
+       turn native checkboxes into full-width text inputs. */
+    .public-shell { width: min(100%, 760px); margin: 0 auto; padding: 20px 16px; }
+    .public-card { min-width: 0; padding: clamp(16px, 4vw, 28px); background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
+    .public-brand > div { min-width: 0; }
+    .public-kicker { margin: 0; font-weight: 700; }
+    .public-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .public-fields[hidden] { display: none !important; }
+    .public-fields > * { min-width: 0; }
+    .public-fields .wide { grid-column: 1 / -1; }
+    .public-consent > span { display: flex; align-items: flex-start; gap: 12px; }
+    .public-consent input[type="checkbox"] { appearance: auto; width: 24px; height: 24px;
+      min-width: 24px; min-height: 24px; flex: 0 0 24px; margin: 0; padding: 0; }
+    .public-consent > span > span { min-width: 0; }
+    #public-success { display: none; margin-top: 16px; padding: 16px; background: var(--success-bg);
+      color: var(--success); border: 1px solid var(--success-border); border-radius: var(--radius-sm); }
+    @media (max-width: 600px) { .public-fields { grid-template-columns: minmax(0, 1fr); } }
+  </style>
   <script src="/static/public-intake.js?v=20261222a" defer></script>
 </head>
-<body style="overflow-x:hidden">
+<body>
   <a class="skip-link" href="#public-intake-form">Skip to intake form</a>
   <main class="public-shell">
     <section class="public-card" aria-labelledby="public-title">
@@ -47,7 +67,7 @@
         </label>
         <label class="wide"><span data-i18n="notesLabel">Tell us briefly what you need</span><textarea name="notes" id="notes" rows="5" maxlength="2000" placeholder="Do not include sensitive financial, identity, or medical information."></textarea></label>
         <p class="wide muted" data-i18n="contactHelp">Provide at least one contact method. Information is submitted securely to the organization for staff review. Please do not submit this form more than once for the same request.</p>
-        <label class="wide"><span><input type="checkbox" name="privacy_acknowledged" required> <span data-i18n="privacyAck">I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></span></label>
+        <label class="wide public-consent"><span><input type="checkbox" name="privacy_acknowledged" required> <span data-i18n="privacyAck">I have read the privacy notice above and understand that submitting a request does not guarantee assistance.</span></span></label>
         <label class="wide" aria-hidden="true" style="position:absolute;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"><span>Leave this field blank<input name="website" type="text" tabindex="-1" autocomplete="off"></span></label>
         <div class="wide"><button type="submit" data-i18n="submitBtn">Submit assistance request</button><p id="public-status" role="status" aria-live="polite" aria-atomic="true"></p></div>
       </form>
