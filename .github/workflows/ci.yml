@@ -43,8 +43,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client-16
           python -m pip install -r requirements.txt pip-audit playwright bandit pytest
-      - name: Install Chromium for browser tests
-        run: python -m playwright install --with-deps chromium
+      - name: Install Chromium and WebKit for browser tests
+        run: python -m playwright install --with-deps chromium webkit
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.9.8
@@ -106,6 +106,13 @@ jobs:
         run: python qa/operations_status_test.py
       - name: Authenticated Chromium browser E2E
         run: python qa/browser_e2e.py
+      - name: iPhone 17 Pro WebKit browser E2E
+        env:
+          HARBORLIGHT_BROWSER_ENGINE: webkit
+          HARBORLIGHT_TEST_LIVE: ${{ github.head_ref == 'qa/iphone17-webkit-readiness' && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}
+        run: |
+          HARBORLIGHT_BROWSER_PROFILE=iphone17pro-portrait python qa/browser_e2e.py
+          HARBORLIGHT_BROWSER_PROFILE=iphone17pro-landscape python qa/browser_e2e.py
       - name: PostgreSQL application runtime integration
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
