@@ -253,9 +253,37 @@ try:
         check_layout("after-orientation-change")
         assert page.locator(".skip-link").get_attribute("href") == "#content"
         assert not errors, errors
+        # Provision a fictional volunteer only in the isolated QA database.
+        csrf = page.request.get(url + "/api/auth/me").json()["csrf_token"]
+        headers = {"X-CSRF-Token": csrf}
+        volunteer_email = "browser-volunteer@test.local"
+        volunteer_password = "Browser-Volunteer-Test-2026"
+        created = page.request.post(url + "/api/admin/users", headers=headers, data={
+            "email": volunteer_email, "password": volunteer_password, "role": "staff"})
+        assert created.ok, created.status
+        assigned = page.request.post(url + "/api/st-josephs/roles", headers=headers, data={
+            "user_email": volunteer_email, "role": "distribution_volunteer"})
+        assert assigned.ok, assigned.status
         page.locator("#hl-logout").click()
         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
+        page.locator('#hl-login-form input[name="email"]').fill(volunteer_email)
+        page.locator('#hl-login-form input[name="password"]').fill(volunteer_password)
+        page.locator('#hl-login-form button[type="submit"]').click()
+        expect(page.locator("#tile-inventory")).to_be_visible(timeout=15000)
+        assert page.request.get(url+"/api/auth/me").json()["sj_role"] == "distribution_volunteer"
+        expect(page.locator("#tile-reports")).to_have_count(0)
+        assert page.request.get(url+"/api/admin/users").status == 403
+        assert page.request.get(url+"/api/st-josephs/deliveries").status == 403
+        check_layout("volunteer-home")
+        page.locator("#tile-inventory").click()
+        expect(page.locator("#inventory-expiry")).to_be_visible(timeout=15000)
+        check_layout("volunteer-inventory")
+        page.locator("#hl-logout").click()
+        expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
+        assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
+        assert not errors, errors
+        print("PASS VOLUNTEER UI AND PERMISSIONS", profile, engine, flush=True)
         browser.close()
         assert not layout_failures, layout_failures
         if live_failure and os.getenv("HARBORLIGHT_TEST_LIVE") == "1":
