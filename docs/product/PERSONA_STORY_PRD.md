@@ -1,25 +1,36 @@
-# Harborlight — Big Bear Food Pantry Persona Story PRD
+# Harborlight — Universal & St. Joseph's Food Pantry Persona Story PRD
 
-**Product:** Saint Joseph's Food Pantry (powered by Harborlight) — Simple daily operations for a community food pantry  
-**Updated:** 2026-12-20
+**Product:** Harborlight ([https://harborlightpantry.com](https://harborlightpantry.com)) — St. Joseph's Simple Mode & International Multi-Pantry Mode  
+**Repository:** https://github.com/OKAYMIMOT/harborlight  
+**Updated:** 2026-12-23
 
 ---
 
-## A Day in the Life: Elena (Director) & Sam (Volunteer)
+## A Day in the Life Across Harborlight's Real-World Users
 
-### 8:30 AM — Opening the Pantry (Home — Color-Coded Bento Dashboard)
-Elena opens **Saint Joseph's Food Pantry** on the pantry tablet. There is no confusing side panel — just a clean single header (`Saint Joseph's Food Pantry`, today's date, `Aa Larger Text`, `Sign out`) and distinctly color-coded tiles: **New visit** (green), **Receive donation** (amber), **Distribution** (blue), **Inventory** (teal), **Volunteers** (purple), **Reports & money** (burgundy), **Contacts** (indigo), **Settings** (slate), and **Needs your attention** with `Look ›` links for expiring items and receipts to confirm.
+### 1. Morning Opening & Receipt Capture — Margaret (Pantry Director, St. Joseph's Simple Mode)
+Margaret opens **Saint Joseph's Food Pantry** on her tablet in clean **St. Joseph's Simple Mode**, framed by the hourly Big Bear mountain background and frosted-glass bento tiles.
+- **Zero-Friction Startup:** Even if the tablet sat idle overnight or a deployment just rolled out, Harborlight silently refreshes her session CSRF token and swaps views atomically with zero error flashes or disappearing panes.
+- **Truthful Daily Oversight:** Her Home screen opens directly with **Today's Activity** (color-coded clickable KPI cards), **Today's Volunteer Schedule**, and an amber `!` alert badge on **Needs your attention** pointing straight to low Baby Formula, Cooking Oil, expiring lots, and pending receipts.
+- **Live Camera Receipt OCR:** Back from a morning grocery run, Margaret taps **Reports & Money → + Record Expense / Receipt → Take Photo**. The live device camera opens inline; she snaps the paper receipt, Gemini Vision OCR auto-fills Store/Vendor, Amount, Category, and Items Bought, and after her 1-tap confirmation, the receipt image is saved in tenant-isolated storage and embedded directly in her downloadable **Expenses CSV** and printable **PDF Receipts Report**.
 
-### 9:00 AM — Scanning Donations, Preparing Bags & Adjusting Stock (Inventory & Donations)
-A local market drops off canned beans and soup. Elena clicks **Scan with Camera** — the live webcam viewfinder opens immediately, snaps a photo, counts the items, reads visible **Best-By / Sell-By / Use-By** dates (flagging Infant/Use-By expirations as blocked while noting shelf-stable Best-By guidance), and posts confirmed items straight into **Inventory**.
-- Volunteers click **Prepare Bags** to log 20 **Standard Household Bags** in 2 clicks (automatically added to Inventory for distribution).
-- Updating stock takes 2 taps with **Adjust Stock** (`+ Add` / `− Remove` toggle, `1 / 5 / 10 / 25` quick buttons, live total preview, pre-selected Reason).
-- Existing Excel/Google Sheets binders migrate in 3 steps via **Import CSV** with automatic column mapping and duplicate warnings.
+### 2. Stockroom Receiving & Bag Packing — David (Floor & Stockroom Volunteer)
+A local grocer drops off canned goods and staples.
+- **Live Camera & Barcode Scanning:** David uses **Scan with Camera** (or the global Open Food Facts **Barcode Scanner**) on his phone to count items and check printed **Best-By / Sell-By / Use-By / Infant** dates. Expired or Infant Use-By lots are strictly blocked on the server (`HTTP 409`) so unsafe food can never be handed out.
+- **2-Tap Stock Updates & 4-Week Rotating Bags:** Updating shelf counts takes 2 taps in **Adjust Stock** (`+ / −`, live preview, right-aligned on mobile). Under the **1–4 Week Rotating Bag Plan**, Week 1's shared base staples carry into Weeks 2–4 alongside weekly rotating specials so neighbors receive both consistency and variety.
 
-### 10:30 AM — Serving Households, General Bags & Recommended Volunteer Drivers
-Sam taps the green **New visit** tile to check in a returning Big Bear (`San Bernardino` / `92315`) family:
-1. Finds the family immediately under **Returning neighbor?**, taps **`1 Bag` / `2 Bags` / `3 Bags`**, and clicks **Save & Give Bags** — no individual inventory items cluttering intake, and bag counts update automatically.
-2. For a homebound senior, Elena opens **Volunteers → 1. Home Deliveries**, picks **`★ Recommended — Marcus Chen (Delivery Driver)`** right from the dropdown on the stop, and assigns him in 2 clicks. In **2. Assign Jobs & Shifts**, she assigns recommended volunteers to **Food Distribution**, **Inventory Recording**, and **Inventory Expiration Check**, and taps **Attendance** to check volunteers in/out in a clean popup.
+### 3. Busy Distribution Check-In — David & Returning Neighbors (Privacy-First)
+Thirty neighbors arrive at the front table.
+- David taps **Intake** (green tile), locates returning neighbor Maria Gonzalez in seconds (or scans her zero-PII opaque **QR Pantry Card** `HLQ-…`), selects `2 Bags`, and taps **Save & Give Bags**.
+- **Privacy by Default:** David never sees Maria's phone number, home address, income, or eligibility status—those fields are redacted at the backend for non-admin roles.
+- **Zero Inventory Drift & Safety Net:** Handing out General Bags automatically subtracts every item in the active bag from shelf inventory, and a **10-second Undo** bar catches any accidental tap. For a neighbor picking up for a homebound senior, Harborlight records the verified authorized proxy without counting the proxy as a food recipient.
 
-### 3:30 PM — End-of-Day Closeout, Receipt Photos & Partner Reports
-Elena snaps a photo of a grocery receipt right inside **Reports & Money → Record Expense & Receipt Photo** (stored and viewable anytime via **View Photo**), checks **Contacts**, and prints a clean **Pantry Report** for partner reporting.
+### 4. Mountain & Rural Home Deliveries — Hannah (Volunteer Delivery Driver, Offline-Capable)
+Margaret assigns two homebound senior deliveries to Hannah under **Distribution (Home Deliveries)**.
+- **Role-Tailored, Privacy-Scoped Phone View:** Hannah signs in on her phone and lands straight on **My Deliveries**, showing **only** her two assigned stops—never admin dashboards, finances, or any other family's contact info.
+- **Offline Dead-Zone Resilience:** Driving into a Big Bear mountain dead zone, Hannah taps one-tap Maps directions and marks a stop **Out for delivery** and **Delivered** offline. Harborlight's installable PWA queues the idempotent updates in IndexedDB and syncs them automatically the moment cell signal returns—updating household history without counting Hannah as a recipient.
+
+### 5. Worldwide Pantry Operations — Amina (International Pantry Coordinator, London)
+Across the world, Amina taps **Register your pantry** on the clean Harborlight sign-in screen.
+- **10-Second Isolated Launch:** She creates **London Hope Pantry** with its own branded `/p/london-hope-pantry` URL, custom logo/colors, **GBP (`£`)**, metric units (`kg`), UK postal codes (`SW1A 1AA`), and **English / Arabic (full RTL)** support—completely isolated via `org_id` and PostgreSQL Row-Level Security from St. Joseph's data.
+- **Self-Serve Team Onboarding & Zero-PII Grant Packs:** Amina sends one-time `/invite/{token}` links to her volunteers, tracks optional dietary flags (`halal`, `vegetarian`, `infant_formula`), and at month-end exports a reconciled, zero-PII **UK Trussell Trust Grant Pack**—while Margaret in Big Bear clicks **Settings → St. Joseph's Simple Mode** to keep her local pantry completely uncluttered.

@@ -11,6 +11,18 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-23 - OKF Summary, Comprehensive Problem Audit & PRD Persona / Story Update
+
+* **Accomplished**:
+  * **Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md`** to align with the full live platform state through commit `9aa88a7` (covering all 6 personas/demographics, all 7 world/sector problem statements, and honest governance/certification boundaries).
+  * **Consolidated 2026-12-21 & 2026-12-22 Production Milestones into OKF Knowledge**:
+    * **Elder-Friendly 2-Tab & Mobile-First UX**: 2-tab simplified workspaces, atomic 0ms view swaps (eliminating pre-auth flashes and disappearing glass panes), silent CSRF auto-refresh, persistent tabs/drawers/scroll, 10-second Undo, hover/touch prefetch, hourly Big Bear scenic frosted-glass UI, and dedicated Home Deliveries under Distribution.
+    * **Inventory, Bags, Shifts & Live Camera OCR**: 1–4 week rotating bag plans with automatic General Bag shelf deduction, fixed volunteer shift check-in/out/cancellation transitions, and live `getUserMedia` receipt photo capture with Gemini Vision OCR + downloadable CSV/PDF Receipts & Expenses Library.
+    * **Admin-Only PII Privacy & Driver-Scoped Routes**: Backend RBAC PII redaction (`phone`/`email`) on `/api/requests` for non-admins, admin-only exports/scheduling, and dedicated driver-scoped `My Deliveries` view (`tests/test_role_privacy_access.py`).
+    * **Universal Multi-Pantry & 6-Pillar International Platform (`PR-INTL-01`..`PR-INTL-06`)**: Strict `org_id` + PostgreSQL RLS isolation across core and all 17 `sj_*` tables, self-service pantry registration, branded `/p/{slug}` login URLs, tenant-scoped S3/disk media, multi-pantry workspace switcher, 6-language i18n + Arabic RTL, currencies, metric/imperial, international postal codes, installable offline-first PWA (`manifest.json`, `sw.js`, IndexedDB sync), Open Food Facts barcode scanner, zero-PII opaque Household QR Pantry Cards, `/invite/{token}` team invites, dietary/demographic flags, zero-PII regional grant packs (`us_tefap`, `ca_foodbanks`, `uk_trussell`, `intl_ngo`), Super-Admin zero-PII overview, and one-click **St. Joseph's Simple Mode ↔ International Mode** toggle.
+  * **Synced OKF Summary & `start` Persona/Problem Statements/Story** to the `Harborlight` NotebookLM notebook.
+* **Current State**: Live on `https://harborlightpantry.com` (AWS ECS Fargate + RDS PostgreSQL 16); `353/353` API regression tests + exhaustive Playwright desktop/mobile audits green; real beneficiary PII cutover remains honestly gated on nonprofit leadership/legal sign-off (`docs/st-josephs/decisions-needed.md`), independent security audit, live SMTP/SMS certification, and external partner template certification.
+
 ## 2026-12-20 - Saint Joseph's Food Pantry Final Roadmap (ST-00..ST-13), Senior-Friendly Bento UI & Live Postgres Hardening
 
 * **Accomplished**:
