@@ -55,11 +55,12 @@ rid=request.json()["id"]
 before=client.get(f"/api/ai/resource-matches/{rid}",headers=headers)
 assert before.status_code==200,before.text
 matches=before.json()["matches"]
-assert matches and matches[0]["id"]==item_id,matches
-assert matches[0]["available"]==10,matches
-assert matches[0]["score"]>0
-assert matches[0]["rationale"]
-assert client.get("/api/inventory",headers=headers).json()[0]["quantity"]==10,"Matching must not mutate stock."
+assert matches and all(a["score"]>=b["score"] for a,b in zip(matches,matches[1:])),matches
+matched=next(row for row in matches if row["id"]==item_id)
+assert matched["available"]==10,matches
+assert matched["score"]>0
+assert matched["rationale"]
+assert next(row for row in client.get("/api/inventory",headers=headers).json() if row["id"]==item_id)["quantity"]==10,"Matching must not mutate stock."
 
 review=client.patch(f"/api/requests/{rid}",headers=headers,json={"status":"In review"})
 assert review.status_code==200,review.text
@@ -70,8 +71,8 @@ assert reservation.status_code==200,reservation.text
 
 after=client.get(f"/api/ai/resource-matches/{rid}",headers=headers)
 assert after.status_code==200
-assert after.json()["matches"][0]["available"]==6,after.json()
-inventory=client.get("/api/inventory",headers=headers).json()[0]
+assert next(row for row in after.json()["matches"] if row["id"]==item_id)["available"]==6,after.json()
+inventory=next(row for row in client.get("/api/inventory",headers=headers).json() if row["id"]==item_id)
 assert inventory["quantity"]==10 and inventory["reserved_quantity"]==4 and inventory["available_quantity"]==6,inventory
 
 referral=client.post("/api/requests",headers=headers,json={

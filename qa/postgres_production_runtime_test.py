@@ -38,6 +38,8 @@ disable=client.post("/api/auth/mfa/disable",headers=headers,json={})
 assert disable.status_code==403,disable.text
 listing=client.get("/api/requests")
 assert listing.status_code==200,listing.text
+assert client.post("/api/auth/demo-login").status_code == 404
+assert not client.get("/api/auth/me").json().get("demo_login_enabled")
 assert main.PASSWORD_MIN_LENGTH>=8
 short_staff=client.post("/api/admin/users",headers=headers,json={
     "email":"short-password@example.invalid","password":"A"*(main.PASSWORD_MIN_LENGTH-1),"role":"staff",

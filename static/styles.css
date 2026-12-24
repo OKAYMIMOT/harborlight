@@ -3237,3 +3237,35 @@ html[dir="rtl"], body.is-rtl{
   justify-content:space-between;
   gap:8px;
 }
+
+/* Account access and scrollable authentication on short touch viewports. */
+.workspace-account {display:flex;justify-content:flex-end;padding:8px clamp(12px,3vw,28px);}
+.workspace-account:has(button[hidden]) {display:none;}
+.workspace-account button[hidden] {display:none;}
+.workspace-account button {min-height:48px;}
+.auth-backdrop {overflow-y:auto;align-items:flex-start;overscroll-behavior:contain;}
+.auth-card {margin:auto 0;flex-shrink:0;max-width:100%;}
+.auth-link-btn {min-height:44px !important;padding:4px 8px !important;}
+@media (max-width:480px), (max-height:550px) {.auth-backdrop {padding:12px;}.auth-card {padding:20px;}}
+
+/* Mobile QA: make primary controls comfortably tappable. */
+@media (pointer: coarse), (max-width: 820px) {
+  #content button:not([hidden]), #content .btn:not([hidden]),
+  #content .back-home-pill, #content .bento-look-btn, #content summary,
+  #content input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  #content select, #content textarea, #modal button:not([hidden]),
+  #modal input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  #modal select, #modal textarea, .workspace-account button,
+  .auth-card button, .auth-card input, .auth-card select {
+    min-height:48px !important; box-sizing:border-box;
+  }
+  #content button:not([hidden]), #modal button:not([hidden]), .auth-card button {min-width:48px;}
+  #content summary, #content .back-home-pill, #content .bento-look-btn {display:inline-flex;align-items:center;}
+  #content .simple-row-actions {gap:8px;}
+  #content input, #content select, #content textarea, #modal input, #modal select, #modal textarea, .auth-card input, .auth-card select {font-size:16px;}
+  #content input[type="checkbox"], #content input[type="radio"], #modal input[type="checkbox"], #modal input[type="radio"] {min-width:24px;min-height:24px;}
+}
+@media (max-height: 550px) {
+  .auth-backdrop {display:block;overflow-y:auto;overscroll-behavior:contain;padding:12px max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left));}
+  .auth-card {margin:0 auto;max-width:min(100%,460px);}
+}

@@ -1,119 +1,103 @@
-/* Harborlight Offline Mutation Queue (IndexedDB with localStorage fallback + Idempotency Replay) */
+/* Scoped offline replay: never replay another user's or pantry's local queue. */
 (function () {
   "use strict";
-
-  const STORAGE_KEY = "hl_offline_queue_v1";
-
-  function readQueue() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr : [];
-    } catch (_) {
-      return [];
-    }
+  const PREFIX = "hl_offline_queue_v2_";
+  const LEGACY = "hl_offline_queue_v1";
+  let scope = null;
+  let flushing = false;
+  function scopeFor(identity) {
+    if (!identity?.authenticated || identity.mfa_enrollment_required ||
+        identity.user_id == null || identity.org_id == null) return null;
+    const user = String(identity.user_id), org = String(identity.org_id);
+    return /^\d+$/.test(user) && /^\d+$/.test(org) ? PREFIX + org + "_" + user : null;
   }
-
-  function writeQueue(items) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    } catch (_) {}
-    renderBanner(items.length);
+  function read(key = scope) {
+    if (!key) return [];
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const items = JSON.parse(raw);
+    if (!Array.isArray(items)) throw Error("Offline queue needs review.");
+    return items;
   }
-
+  function safeRead(key = scope) {try{return read(key)}catch(_){return []}}
+  function write(key, items) {
+    if (!key) throw Error("Sign in to save offline updates.");
+    localStorage.setItem(key, JSON.stringify(items));
+    if (scope === key) renderBanner();
+  }
+  function setScope(identity) {scope = scopeFor(identity);renderBanner()}
   function enqueue(path, method, body, idempotencyKey) {
-    const items = readQueue();
-    items.push({
-      id: idempotencyKey || ("off-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8)),
-      path,
-      method,
-      body,
-      queued_at: new Date().toISOString(),
-    });
-    writeQueue(items);
+    if (!scope) throw Error("Offline update was not saved. Sign in and retry.");
+    if (!idempotencyKey) throw Error("Offline update requires a unique operation ID.");
+    const items = read();
+    if (!items.some(item=>item.id===idempotencyKey)) items.push({id:idempotencyKey,path,method,body,queued_at:new Date().toISOString()});
+    try {write(scope,items)} catch (_) {throw Error("Offline storage unavailable — update was not saved. Retry when connected.")}
     return items.length;
   }
-
-  function renderBanner(count) {
+  function renderBanner() {
     const host = document.querySelector(".main-column") || document.body;
     let el = document.getElementById("hl-offline-banner");
-    if (!count) {
-      if (el) el.remove();
-      return;
-    }
+    const items = safeRead(), legacy = scope ? safeRead(LEGACY).length : 0;
+    if (!scope || (!items.length && !legacy)) {if(el)el.remove();return}
     if (!host) return;
     if (!el) {
       el = document.createElement("div");
       el.id = "hl-offline-banner";
       el.className = "offline-sync-banner";
       el.style.cssText = "margin:10px 16px 0;max-width:720px;align-self:center;width:calc(100% - 32px)";
-      host.insertBefore(el, host.firstChild);
+      host.insertBefore(el,host.firstChild);
     }
-    const label = window.HarborlightI18n?.t("offline_queued", "Offline — updates queued") || "Offline — updates queued";
-    const syncLabel = window.HarborlightI18n?.t("sync_now", "Sync Now") || "Sync Now";
-    el.innerHTML =
-      `<span>${label} (${count})</span>` +
-      `<button type="button" class="secondary" id="hl-sync-now-btn" style="min-height:28px;padding:2px 8px;font-size:11.5px">${syncLabel}</button>`;
-    const btn = document.getElementById("hl-sync-now-btn");
-    if (btn) btn.onclick = () => flushQueue();
+    el.replaceChildren();
+    const label = document.createElement("span");
+    label.setAttribute("role","status");
+    label.textContent = items.length + " offline updates awaiting confirmation" +
+      (items.some(i=>i.last_error) ? " — sync needs attention." : ".") +
+      (legacy ? " Older unassigned updates are retained for manual review, not replayed." : "");
+    el.appendChild(label);
+    if(items.length){
+      const btn=document.createElement("button");
+      btn.type="button";btn.className="secondary";btn.id="hl-sync-now-btn";
+      btn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px";btn.textContent="Sync Now";
+      btn.onclick=()=>flushQueue();el.appendChild(btn);
+    }
   }
-
-  let _flushing = false;
   async function flushQueue() {
-    if (_flushing) return 0;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
-    const items = readQueue();
+    if (flushing || !scope || navigator.onLine === false) return 0;
+    const key=scope;
+    let items;
+    try {items=read(key)}catch(_){return 0}
     if (!items.length) return 0;
-    _flushing = true;
-    const remaining = [];
-    let synced = 0;
+    flushing=true;
+    let synced=0;
     try {
-      for (const item of items) {
-        try {
-          const csrf = window.__hlGetCsrfToken ? window.__hlGetCsrfToken() : "";
-          const r = await fetch("/api" + item.path, {
-            method: item.method,
-            credentials: "same-origin",
-            headers: {
-              "Content-Type": "application/json",
-              ...(csrf ? { "X-CSRF-Token": csrf } : {}),
-              "Idempotency-Key": item.id,
-            },
-            body: item.body,
-          });
-          if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429)) {
-            synced++;
-          } else {
-            remaining.push(item);
+      const session=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});
+      if(!session.ok)return 0;
+      const identity=await session.json();
+      if(scopeFor(identity)!==key||scope!==key||!identity.csrf_token)return 0;
+      for(const item of items){
+        if(scope!==key)break;
+        let status;
+        try{
+          const r=await fetch("/api"+item.path,{method:item.method,credentials:"same-origin",
+            headers:{"Content-Type":"application/json","X-CSRF-Token":identity.csrf_token,"Idempotency-Key":item.id},
+            body:item.body});
+          status=r.status;
+          if(r.ok){
+            // Re-read to retain any operations queued during this request.
+            write(key,read(key).filter(x=>x.id!==item.id));synced++;continue;
           }
-        } catch (_) {
-          remaining.push(item);
-        }
+        }catch(_){status="network_or_storage"}
+        // Preserve the failed entry and all later operations in order.
+        try{write(key,read(key).map(x=>x.id===item.id?{...x,last_error:status}:x))}catch(_){}
+        break;
       }
-      writeQueue(remaining);
-    } finally {
-      _flushing = false;
-    }
-    if (synced > 0 && typeof window.__hlRefreshView === "function") {
-      window.__hlRefreshView();
-    }
+    }catch(_){}finally{flushing=false;if(scope===key)renderBanner()}
+    if(synced&&scope===key)window.__hlRefreshView?.();
     return synced;
   }
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", () => { flushQueue(); });
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/static/sw.js").catch(() => {});
-        renderBanner(readQueue().length);
-      });
-    }
-  }
-
-  window.HarborlightOffline = {
-    enqueue,
-    flushQueue,
-    count: () => readQueue().length,
-    clear: () => writeQueue([]),
-  };
+  window.addEventListener("online",()=>flushQueue());
+  if("serviceWorker" in navigator)window.addEventListener("load",()=>{
+    navigator.serviceWorker.register("/static/sw.js").catch(()=>{});renderBanner();
+  });
+  window.HarborlightOffline={setScope,enqueue,flushQueue,count:()=>safeRead().length};
 })();
