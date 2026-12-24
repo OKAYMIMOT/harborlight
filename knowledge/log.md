@@ -22,10 +22,12 @@ generated:
       * `Galaxy S25 Ultra` Playwright Chromium + `axe-core`: **PASSED** (`51661259229`, retest `51667889359` — `0` page errors, `0` 5xx, `0` horizontal overflows, **`0` `<44px` touch targets**, **`0` `axe-core` violations in landscape**).
       * **Native Apple Xcode Simulator + Mobile Safari + Appium XCUITest**: **PASSED 22/22 checks + 26 native Safari screenshots** on both `iPhone 17 Pro` (iOS 26.5, `51663552234`) and `iPhone 17 Pro Max` (iOS 26.5, `51661263326`).
       * **Native Android SDK Emulator + Chrome + Appium UiAutomator2**: Verified booting Android 15 (`emulator-5554`) + native Chrome + Appium (`51663556478`, `51667897190`), capturing real Android screenshots; soft-keyboard login tap still under follow-up.
-  * **Fixed Real iPhone 17 Pro UI Bugs & Audit Findings (`961eb44`, deployed live via `CD - Build & Push to ECR` `51667886088`)**:
-    * Fixed `Households` tile floating as an orphan half-width box above `Intake` on mobile by moving `#tile-households` after `#tile-contacts` with a proper icon and full-width `order: 8` styling above `Settings` (`order: 9`) and `Needs your attention` (`order: 10`).
-    * Eliminated the blue focus circle around the popup `X` close button and blue line above modals on iOS Safari by adding `tabindex="-1" autofocus` on `#modal-content` and styling modal focus cleanly while preserving keyboard accessibility.
-    * Fixed `axe-core` WCAG AA contrast on `#tile-receive-donation` (`#9a3412`), `individuals` (`#115e59`), and `donations` (`#9a3412`) stat cards, added `tabindex="0"` to all `.table-wrap` containers, bumped `.skip-link` to `min-height: 44px`, and bumped service worker cache to `harborlight-shell-v20261224e`.
+  * **Fixed Real iPhone 17 Pro UI Bugs & Audit Findings (`961eb44` → `efad3f8`, deployed live)**:
+    * Fixed `Households` tile floating above `Intake` on mobile and refined it in `efad3f8` to a compact 1-column tile below `Reports & money` / `Contacts` paired cleanly beside `Settings` right above `Needs your attention` (never full-width).
+    * Eliminated the blue focus circle around the popup `X` close button and blue line above modals on iOS Safari by adding `tabindex="-1" autofocus` on `#modal-content` and clean focus styling while preserving keyboard accessibility.
+    * Fixed `axe-core` WCAG AA contrast on `#tile-receive-donation` (`#9a3412`), `individuals` (`#115e59`), and `donations` (`#9a3412`) stat cards, added `tabindex="0"` to all `.table-wrap` containers, bumped `.skip-link` to `min-height: 44px`, and bumped service worker cache to `harborlight-shell-v20261224f`.
+    * **Native Apple Xcode Simulator Retest (`51667892984`)**: **100% GREEN** — both `iPhone 17 Pro` (13m 19s) and `iPhone 17 Pro Max` (15m 44s) + final report PASSED on iOS 26.5 Mobile Safari + Appium XCUITest.
+    * **QA Cadence Rule**: Mobile/Playwright/native simulator audits are strictly on-demand only when explicitly requested by the user.
   * **Process & Technology Safeguards Form (v1.1, Dec 23, 2026) — Saved Gap Analysis (NO code/PPT edits yet; ready for next session)**:
     1. **Application & Environments**: Missing visible Pilot Build/Commit/Config stamp in UI; `St. Joseph's Simple Mode` toggle is browser `localStorage` rather than org-locked on server.
     2. **Records & Reconciliation**: `give-bags`, `POST /st-josephs/expenses`, and delivery status updates need uniform `idempotency_key` deduplication; missing UI for traceable corrections/voids on completed records; missing unified End-of-Day Closeout reconciliation screen.
@@ -33,7 +35,7 @@ generated:
     4. **AI & Expense Controls**: Missing explicit *"Authorized Admin approves expense changes"* edit/approval workflow and missing visible *"External AI Vendor Approval"* status/toggle in Settings.
     5. **Pilot Data Boundary**: Missing visible *"PILOT MODE — Fictional Households & Receipts Only"* banner/guardrail in the app UI.
   * **Updated `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, and synced all docs & logs to the `Harborlight` NotebookLM notebook.**
-* **Current State**: Live on `https://harborlightpantry.com` at commit `961eb44` (`Harborlight CI` `51667886118` & `CD - Build & Push to ECR` `51667886088` green). Native iOS Xcode Simulator retest (`51667892984`) completing in GitHub Actions. Ready in next session to decide which Process & Technology Form (v1.1) strategy gaps to align in the PPT vs. implement in code.
+* **Current State**: Live on `https://harborlightpantry.com` at commit `efad3f8` (`Harborlight CI` & `CD - Build & Push to ECR` green; native iOS Xcode Simulator run `51667892984` 100% PASSED on both `iPhone 17 Pro` and `iPhone 17 Pro Max`). Ready in next session to review the saved Process & Technology Form (v1.1) gap list and decide what to edit in the PPT vs. codebase.
 
 ## 2026-12-23 - OKF Summary, Comprehensive Problem Audit & PRD Persona / Story Update
 
