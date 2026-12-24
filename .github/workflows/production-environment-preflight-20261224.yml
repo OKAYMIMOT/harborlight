@@ -72,6 +72,28 @@ jobs:
                   if backup:
                       print("Backup role has expected login attributes:", tuple(backup)==(True,False,True,False,False,False,False))
           except psycopg.Error as e:
+              msg=str(e).lower()
+              if "password authentication failed" in msg:
+                  category="password authentication failed"
+              elif "could not translate host name" in msg or "name or service not known" in msg or "nodename nor servname" in msg:
+                  category="host name could not be resolved"
+              elif "timeout" in msg or "timed out" in msg:
+                  category="network connection timed out"
+              elif "connection refused" in msg:
+                  category="connection refused"
+              elif "invalid" in msg and ("uri" in msg or "connection" in msg):
+                  category="invalid connection string"
+              elif "no pg_hba.conf entry" in msg:
+                  category="database connection policy rejected the request"
+              elif "ssl" in msg or "certificate" in msg:
+                  category="SSL/TLS connection problem"
+              elif "database" in msg and "does not exist" in msg:
+                  category="database does not exist"
+              elif "network is unreachable" in msg:
+                  category="network unreachable"
+              else:
+                  category="other connection or query error"
+              print("Database failure category:", category)
               print("Database connectivity/query failed; no credentials or server details printed.")
               print("SQLSTATE:", e.sqlstate or "not supplied (connection failure)")
               sys.exit(1)
