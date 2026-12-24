@@ -33,6 +33,7 @@ os.environ["DATABASE_URL"]=DATABASE_URL
 os.environ["APP_ENV"]="development"
 os.environ["AUTH_DISABLED"]="false"
 os.environ["SEED_DEMO_DATA"]="false"
+os.environ["HARBORLIGHT_SCHEMA_MIGRATION"]="1"
 if str(os.getenv("ADMIN_EMAIL","")).strip().lower()!=ADMIN_EMAIL:
     os.environ["ADMIN_EMAIL"]=ADMIN_EMAIL
 repo_root=str(__import__("pathlib").Path(__file__).resolve().parents[1])
