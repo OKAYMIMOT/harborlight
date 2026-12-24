@@ -857,7 +857,7 @@ Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismis
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
 applyViewShell();
-setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries","/st-josephs/expenses","/st-josephs/contacts","/reports/summary?period=month","/admin/operations/status","/admin/users","/assist/intake/suggest","/assist/donations/suggest"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},200);
+// Each view loads its own resources; avoid speculative privileged requests.
 const today=todayIso();
 const m=summary?.metrics||{};
 const sjP=sjHome?.priorities||{};
@@ -1517,7 +1517,7 @@ const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-m
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.",'<button type="button" id="add">+ Add Volunteer</button>')+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Shifts</h2></div></div>'+
 panel("Assign a Volunteer to a Job",quickAssignHtml)+
-panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
+panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>')+
 panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>');
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
@@ -1605,7 +1605,7 @@ render();
 
 const openAddVol=()=>{if(window.HarborlightSmart?.openSmartAddVolunteerFlow){window.HarborlightSmart.openSmartAddVolunteerFlow()}else{openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}))}};
 if($("#add"))$("#add").onclick=openAddVol;
-if($("#add-vol-dir"))$("#add-vol-dir").onclick=openAddVol;
+// One Add Volunteer action in the page header.
 if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
 if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
 '<label class="wide">Pantry Job<select name="title" required><option value="Food Distribution">Food Distribution</option><option value="Home Deliveries">Home Deliveries</option><option value="Inventory Recording">Inventory Recording</option><option value="Inventory Expiration Check">Inventory Expiration Check</option><option value="Bag Packing Station">Bag Packing Station</option></select></label>'+

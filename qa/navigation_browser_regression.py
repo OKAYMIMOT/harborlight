@@ -58,6 +58,10 @@ def main():
                         opts = dict(p.devices[device])
                         opts.pop("default_browser_type", None)
                     context = browser.new_context(**opts)
+                    axe = os.environ.get("HL_AXE_SCRIPT")
+                    if axe:
+                        # Inject the local audit library without weakening server CSP.
+                        context.add_init_script(path=axe)
                     context.tracing.start(screenshots=True, snapshots=True, sources=True)
                     page = context.new_page()
                     errors = []
@@ -66,7 +70,7 @@ def main():
                     accessibility = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.on("response", lambda r: failed_requests.append({"url": r.url.split("?")[0], "status": r.status}) if "/api/" in r.url and r.status >= 500 else None)
-                    axe = os.environ.get("HL_AXE_SCRIPT")
+                    audit_errors = []
                     def capture(name):
                         page.screenshot(path=str(OUT / (name + "-viewport.png")))
                         page.screenshot(path=str(OUT / (name + "-full.png")), full_page=True)
@@ -75,10 +79,16 @@ def main():
                           smallTargets: [...document.querySelectorAll('button,a,input,select,textarea,summary')].filter(e=>{let r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.checkVisibility?.()!==false&&(r.width<44||r.height<44)}).map(e=>({label:(e.innerText||e.getAttribute('aria-label')||e.name||e.tagName).trim().slice(0,80),width:Math.round(e.getBoundingClientRect().width),height:Math.round(e.getBoundingClientRect().height)})).slice(0,100)})""")
                         measurements.append({"screen":name, **m, "horizontal_overflow":m["scrollWidth"]>m["width"]+1})
                         if axe:
-                            page.add_script_tag(path=axe)
-                            findings = page.evaluate("async () => (await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id,impact:v.impact,description:v.description,targets:v.nodes.map(n=>n.target)}))")
-                            accessibility.append({"screen":name,"violations":findings})
+                            try:
+                                if not page.evaluate("typeof window.axe !== 'undefined'"):
+                                    page.evaluate(Path(axe).read_text())
+                                findings = page.evaluate("async () => (await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id,impact:v.impact,description:v.description,targets:v.nodes.map(n=>n.target)}))")
+                                accessibility.append({"screen":name,"violations":findings})
+                            except Exception as exc:
+                                audit_errors.append({"screen":name,"error":str(exc)})
+                                accessibility.append({"screen":name,"status":"not_completed"})
                     status = "failed"
+                    failure = None
                     try:
                         page.goto(url, wait_until="domcontentloaded")
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
@@ -138,12 +148,22 @@ def main():
                         assert not errors, errors
                         assert not failed_requests, failed_requests
                         assert not any(m["horizontal_overflow"] for m in measurements), measurements
+                        assert not audit_errors, audit_errors
                         status = "passed"
+                    except Exception as exc:
+                        failure = str(exc)
+                        raise
                     finally:
                         try:
                             capture("final")
+                        except Exception as exc:
+                            audit_errors.append({"screen":"final","error":str(exc)})
                         finally:
-                            (OUT / "result.json").write_text(json.dumps({"profile":profile,"orientation":orientation,"mode":"browser_emulation","engine":engine,"browser_version":browser.version,"commit":os.environ.get("GITHUB_SHA","local"),"status":status,"page_errors":errors,"server_errors":failed_requests,"measurements":measurements,"accessibility":accessibility},indent=2))
+                            if audit_errors:
+                                status = "failed"
+                            report = {"profile":profile,"orientation":orientation,"mode":"browser_emulation","engine":engine,"browser_version":browser.version,"commit":os.environ.get("GITHUB_SHA","local"),"status":status,"failure":failure,"page_errors":errors,"server_errors":failed_requests,"measurements":measurements,"accessibility":accessibility,"audit_errors":audit_errors}
+                            (OUT / "result.json").write_text(json.dumps(report,indent=2))
+                            print(json.dumps({"status":status,"failure":failure,"server_errors":failed_requests,"audit_errors":audit_errors,"accessibility_violations":sum(len(x.get("violations",[])) for x in accessibility)},indent=2),flush=True)
                             context.tracing.stop(path=str(OUT / "trace.zip"))
                             browser.close()
             finally:

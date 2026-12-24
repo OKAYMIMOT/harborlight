@@ -78,8 +78,8 @@ def run(args):
                 udid,version,actual=device
                 report.update(device=actual,os_version=version,udid=udid)
                 subprocess.run(["xcrun","simctl","boot",udid],check=False)
-                subprocess.run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=180)
-                caps={"platformName":"iOS","browserName":"Safari","appium:automationName":"XCUITest","appium:udid":udid,"appium:deviceName":actual,"appium:platformVersion":version,"appium:showXcodeLog":True,"appium:newCommandTimeout":120}
+                subprocess.run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=360)
+                caps={"platformName":"iOS","browserName":"Safari","appium:automationName":"XCUITest","appium:udid":udid,"appium:deviceName":actual,"appium:platformVersion":version,"appium:showXcodeLog":True,"appium:isHeadless":True,"appium:simulatorStartupTimeout":360000,"appium:wdaLaunchTimeout":180000,"appium:wdaConnectionTimeout":180000,"appium:noReset":True,"appium:newCommandTimeout":120}
                 origin="http://127.0.0.1:8767"
                 driver_name="xcuitest"
             else:
@@ -166,7 +166,7 @@ def run(args):
                 report["status"]="needs_model_verification"  # Device code must be reconciled with the requested retail model.
             return int(report["status"]!="passed")
         except Exception as exc:
-            report.update(status="failed",reason=repr(exc))
+            report.update(status="failed",reason=str(exc) or repr(exc),failure_type=type(exc).__name__,stage="browser_session" if driver is None else "application_checks")
             if driver:
                 try:driver.save_screenshot(str(out/"failure.png"))
                 except Exception:pass
