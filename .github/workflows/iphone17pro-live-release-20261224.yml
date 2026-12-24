@@ -1,0 +1,41 @@
+name: Verify deployed iPhone 17 Pro release (one-off)
+on:
+  push:
+    branches: [qa/iphone17pro-live-release-20261224]
+    paths: ['.github/workflows/iphone17pro-live-release-20261224.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: pip install playwright && python -m playwright install --with-deps webkit
+      - run: python qa/production_iphone17pro_audit.py browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-iphone17pro-webkit
+          path: test-artifacts/production-iphone17pro/
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - run: pip install Appium-Python-Client && npm install -g appium && appium driver install xcuitest
+      - run: python qa/production_iphone17pro_audit.py native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-iphone17pro-native-safari
+          path: test-artifacts/production-iphone17pro/
