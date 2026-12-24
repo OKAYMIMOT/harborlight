@@ -1,23 +1,24 @@
-# Mobile browser QA — on demand, free first
+# Harborlight Mobile QA — free, on demand only
 
-## Trigger policy
-Run the focused mobile browser workflow only on explicit request using GitHub Actions > Harborlight focused browser regression > Run workflow (the workflow must first exist on the default branch). Do not schedule it or invoke it on pushes or pull requests. Ordinary CI and release safety checks remain unchanged.
+## Run
+GitHub Actions > Harborlight on-demand mobile audit > Run workflow. Select all, Apple or Samsung; optional model substring. The workflow must exist on main before GitHub enables manual dispatch. The browser suite runs each named profile in portrait and landscape, against a disposable local deployment. It uploads viewport/full-page images, traces, logs, layout/touch measurements, axe accessibility findings and a coverage report. Use `python qa/run_mobile_audit.py --list` locally to see inventory. Install requirements, Playwright and Chromium/WebKit first; optionally set HL_AXE_SCRIPT to local axe.min.js. The focused browser regression is also manual only. Existing ordinary CI stays enabled.
 
-## Current implementation
-The existing workflow executes the full local application with fictional data, browser interactions, screenshots and Playwright traces on two representative emulated profiles. iPhone 11 uses WebKit and Galaxy S9+ uses Chromium; the latter is a legacy baseline, not a claim of Galaxy S20+ coverage. The focused workflow run 51543666927 succeeded before this trigger-only change. Full CI is separately failing and production deployment is blocked.
+GitHub Actions > Harborlight on-demand native mobile audit > Run workflow: uses Xcode simctl and Appium XCUITest for actual Mobile Safari in available iOS simulator types, and Android SDK / Appium UiAutomator2 for actual Chrome in generic Android virtual devices with selected profile dimensions. Missing iOS types/runtimes, failed provisioning and incomplete runs are explicitly reported. It does not install every historical iOS version or simulate One UI. The two full audit workflows require no cloud test subscription. Standard GitHub-hosted runners are free for public repositories; review pricing if changing repository visibility or runner sizes.
 
-## Free-first expansion plan (not implemented or certified)
-- Use standard GitHub-hosted runners while the repository is public (standard runner usage is free for public repositories). Review billing if visibility or runner type changes.
-- Use Xcode's iOS/iPadOS Simulator and actual simulated Mobile Safari on macOS runners for available device types and OS runtimes; automate with Appium XCUITest when feasible. Discover and record installed devices/runtimes using simctl rather than claim absent devices were tested. Record actual simulator identity, OS, browser and screenshot.
-- Use Android Studio/Android SDK emulator with Appium or Chrome automation for OS-level keyboard, orientation and browser behavior. Custom Galaxy viewport profiles are approximations, not Samsung firmware or physical devices.
-- Use Samsung Remote Test Lab for actual available Galaxy devices, Chrome and Samsung Internet where available. A free Samsung developer account, reservation quotas and device availability apply. Do not assume unattended access or every historical model.
-- Use Playwright full-application WebKit/Chromium profiles for remaining layout/interaction coverage. Custom profiles must use sourced viewport, pixel ratio and touch settings; record engine and version, and distinguish browser emulation from OS simulation.
-- Target iPhone 11 onward and Galaxy S20 onward (Samsung did not release S11), including relevant mini/Plus/Pro/Max/Ultra/FE variants, and iPad and Galaxy Tab profiles. Maintain a versioned model inventory. Mark unavailable or not tested explicitly. Test portrait and landscape, keyboard/form behavior, navigation, errors, offline replay and backend persistence. Never use actual pantry records or production admin credentials.
-- Evidence: commit, test date, device model, OS/browser version, execution mode (physical / OS simulator / browser emulation), viewport, screenshots, trace and assertions. Do not claim physical-device certification from an emulator. No paid services or subscriptions authorized.
+## Physical Samsung test lab
+Use https://developer.samsung.com/remote-test-lab with a free Samsung developer account. Reserve available physical devices. Samsung official skins (https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html) are cosmetic and do not include One UI; do not report a skinned emulator as physical hardware. Where the lab permits adb connectivity, run the native script locally using the lab's documented connection procedure and an isolated development server:
+`python qa/native_mobile_audit.py --mode samsung_physical --model "Galaxy S26 Ultra" --udid DEVICE_SERIAL`.
+Install Appium, UiAutomator2 and Appium-Python-Client before running. It verifies Samsung manufacturer and non-emulator status and records the actual device model; compare that model to the requested one manually before counting coverage. If lab networking/adb or browser automation is unavailable, perform manual testing in the lab with fictional accounts on a dedicated staging instance, save native screenshots, and mark it manual. Never send production credentials or real pantry records to the device lab. Lab reservations and available devices require account access and are not automated here.
 
-References:
-- https://developer.apple.com/documentation/safari-developer-tools/installing-xcode-and-simulators
+## Scope and gaps
+The versioned inventory covers iPhone 11 onward, relevant SE/mini/Plus/Pro/Max/e/Air/Duo display modes, Galaxy S20–S26 standard/Plus/Ultra/FE/Edge, and representative iPads and Galaxy Tab models. Samsung skipped S11. CSS profile values are reference estimates; display scaling, browser chrome, hardware, OS, accessibility settings, fold state and keyboard behavior vary. Some model rows are provisional/approximate and cannot be certified without native measurements. Current registry is not a promise of every tablet SKU or historic OS. Update on new releases using vendor specifications.
+The browser suite checks public login/registration navigation, intake and donation modal navigation, inventory and donor controls, households, distribution, volunteers, reports, contacts, settings and sign-out. It captures page errors, 5xx API failures, horizontal overflow, small controls and axe violations. Native suite checks similar core navigation and captures actual browser UI/keyboard snapshots. Neither suite yet covers every mutation, every permission role, camera/QR permissions, offline network failures, all browser versions, manual older-user acceptance or performance under load. An audit must label these untested, not passed. The original fulfillment and offline regression tests remain separate. No paid accounts provisioned.
+
+Sources:
+- https://support.apple.com/en-us/108044
 - https://developer.apple.com/documentation/safari-developer-tools/adding-additional-simulators
+- https://developer.samsung.com/galaxy-emulator-skin/guide.html
 - https://developer.samsung.com/remote-test-lab
 - https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 - https://playwright.dev/docs/emulation
+- https://appium.github.io/appium-xcuitest-driver/latest/guides/capability-sets/

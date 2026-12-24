@@ -9,10 +9,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--family", choices=["all","apple","samsung"], default="all")
     p.add_argument("--model", default="")
+    p.add_argument("--exact", action="store_true")
     p.add_argument("--output", default="test-artifacts/mobile")
     p.add_argument("--list", action="store_true")
     args = p.parse_args()
-    chosen = [d for d in INVENTORY if (args.family=="all" or d["family"]==args.family) and args.model.casefold() in d["model"].casefold()]
+    chosen = [d for d in INVENTORY if (args.family=="all" or d["family"]==args.family) and (args.model.casefold()==d["model"].casefold() if args.exact else args.model.casefold() in d["model"].casefold())]
     if not chosen:
         p.error("No matching device")
     if args.list:
