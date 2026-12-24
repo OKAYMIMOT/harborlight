@@ -1,0 +1,82 @@
+name: iPhone 17 Pro release candidate verification (one-off)
+on:
+  push:
+    branches: [qa/iphone17pro-release-candidate-20261224]
+    paths: ['.github/workflows/iphone17pro-release-candidate-20261224.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps webkit
+      - run: npm install --no-save --package-lock=false axe-core
+      - name: Audit current PR application, both orientations
+        env:
+          HL_AXE_SCRIPT: ${{ github.workspace }}/node_modules/axe-core/axe.min.js
+        run: python qa/run_mobile_audit.py --exact --model "iPhone 17 Pro" --family apple
+      - name: Print local evidence summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,pathlib
+          for f in pathlib.Path("test-artifacts/mobile").rglob("result.json"):
+              r=json.loads(f.read_text())
+              print(json.dumps({k:r.get(k) for k in ("orientation","status","failure","server_errors","audit_errors")},indent=2))
+              print("screens:",[x["screen"] for x in r.get("measurements",[])])
+              print("accessibility:",[(x["screen"],[(v["id"],v["impact"]) for v in x.get("violations",[])]) for x in r.get("accessibility",[])])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone17pro-webkit-evidence
+          path: test-artifacts/
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Identify available Xcode device types and runtimes
+        run: |
+          xcodebuild -version
+          xcrun simctl list -j > simulator-inventory.json
+          python - <<'PY'
+          import json
+          d=json.load(open("simulator-inventory.json"))
+          print("iPhone 17 Pro device types:",[x["name"] for x in d["devicetypes"] if x["name"]=="iPhone 17 Pro"])
+          print("Available iOS runtimes:",[r["version"] for r in d["runtimes"] if r.get("isAvailable") and "iOS" in r["identifier"]])
+          PY
+      - run: python -m pip install -r requirements.txt Appium-Python-Client
+      - run: npm install -g appium && appium driver install xcuitest
+      - name: Audit native Safari in exact iPhone 17 Pro simulator
+        run: python qa/native_mobile_audit.py --model "iPhone 17 Pro" --mode ios_simulator
+      - name: Native startup diagnostics
+        if: failure()
+        run: |
+          if [ -f test-artifacts/native/appium.log ]; then tail -n 100 test-artifacts/native/appium.log; fi
+      - name: Show native result
+        if: always()
+        run: |
+          if [ -f test-artifacts/native/result.json ]; then cat test-artifacts/native/result.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone17pro-native-safari-evidence
+          path: |
+            test-artifacts/native/
+            simulator-inventory.json
