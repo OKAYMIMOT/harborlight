@@ -751,6 +751,10 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
 def _demo_preview_enabled()->bool:
+    # The existing demo endpoint selects the first active administrator. Never
+    # expose that behavior in a live multi-tenant production service.
+    if APP_ENV=="production":
+        return False
     raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
     if raw in ("0","false","no","off"):return False
     return True
@@ -3287,7 +3291,8 @@ def _ensure_starter_pantry_population() -> None:
         pass
 
 
-if not os.getenv("PYTEST_CURRENT_TEST"):
+# Production and schema-owner migrations must never wipe or seed tenant records.
+if APP_ENV != "production" and not os.getenv("HARBORLIGHT_SCHEMA_MIGRATION") and not os.getenv("PYTEST_CURRENT_TEST"):
     _run_one_time_clean_slate_wipe()
     _ensure_starter_pantry_population()
 

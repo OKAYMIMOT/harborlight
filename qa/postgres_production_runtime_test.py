@@ -38,6 +38,16 @@ disable=client.post("/api/auth/mfa/disable",headers=headers,json={})
 assert disable.status_code==403,disable.text
 listing=client.get("/api/requests")
 assert listing.status_code==200,listing.text
+# The original mobile test used SQLite; exercise live-dashboard routes under
+# the actual non-owner PostgreSQL identity and production security settings.
+assert client.post("/api/auth/demo-login").status_code == 404
+for route in ("/api/st-josephs/home","/api/st-josephs/rotating-bag-plans",
+              "/api/st-josephs/needs","/api/st-josephs/inventory/lots",
+              "/api/st-josephs/package-batches","/api/st-josephs/contacts",
+              "/api/st-josephs/expenses","/api/st-josephs/expenses/summary",
+              "/api/assist/intake/suggest","/api/attention-queue"):
+    response = client.get(route)
+    assert response.status_code == 200, (route,response.status_code,response.text[:500])
 assert main.PASSWORD_MIN_LENGTH>=8
 short_staff=client.post("/api/admin/users",headers=headers,json={
     "email":"short-password@example.invalid","password":"A"*(main.PASSWORD_MIN_LENGTH-1),"role":"staff",
