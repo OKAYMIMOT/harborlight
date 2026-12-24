@@ -1,0 +1,76 @@
+name: Production operational schema migration (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type MIGRATE-HARBORLIGHT to authorize a verified-backup-first migration'
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: harborlight-production-migration
+  cancel-in-progress: false
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'MIGRATE-HARBORLIGHT'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify configuration without exposing credentials
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: ${{ secrets.SCHEMA_MIGRATION_DATABASE_URL }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          keys=("SCHEMA_MIGRATION_DATABASE_URL","ADMIN_EMAIL","ADMIN_PASSWORD","BACKUP_DATABASE_URL","BACKUP_ENCRYPTION_KEY","AWS_BACKUP_ROLE_ARN","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN")
+          missing=[k for k in keys if not os.getenv(k)]
+          if missing: raise SystemExit("Missing protected production configuration: "+", ".join(missing))
+          a=urlsplit(os.environ["SCHEMA_MIGRATION_DATABASE_URL"]); b=urlsplit(os.environ["BACKUP_DATABASE_URL"])
+          if a.scheme not in ("postgres","postgresql") or b.scheme not in ("postgres","postgresql"):
+              raise SystemExit("Both connections must be PostgreSQL")
+          if (a.hostname,a.port or 5432,a.path)!=(b.hostname,b.port or 5432,b.path) or a.username==b.username:
+              raise SystemExit("Backup and migration must address the same database through distinct roles")
+          print("Migration configuration present; no credentials printed.")
+          PY
+      - name: Install backup and migration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          pip install -r requirements.txt
+      - name: Configure existing dedicated AWS backup role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+      - name: Create encrypted backup and verify S3 read-back
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+          S3_BACKUP_PREFIX: ${{ vars.S3_BACKUP_PREFIX || 'harborlight/database' }}
+        run: python scripts/s3_backup.py
+      - name: Migrate schema and apply restricted runtime grants only after backup success
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: ${{ secrets.SCHEMA_MIGRATION_DATABASE_URL }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          HARBORLIGHT_RUNTIME_DB_ROLE: ${{ vars.HARBORLIGHT_RUNTIME_DB_ROLE || 'harborlight_runtime' }}
+          HARBORLIGHT_MIGRATION_BACKUP_VERIFIED: 'true'
+        run: python scripts/repair_operational_schema.py
