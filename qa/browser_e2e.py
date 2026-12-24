@@ -19,9 +19,14 @@ PROFILES = {
 }
 profile = os.environ.get("HARBORLIGHT_BROWSER_PROFILE")
 if not profile:
+    failures = []
     for selected in PROFILES:
         child_env = dict(os.environ, HARBORLIGHT_BROWSER_PROFILE=selected)
-        subprocess.run([sys.executable, __file__], cwd=ROOT, env=child_env, check=True)
+        run = subprocess.run([sys.executable, __file__], cwd=ROOT, env=child_env)
+        if run.returncode:
+            failures.append(selected)
+    if failures:
+        raise SystemExit("Failed browser profiles: " + ", ".join(failures))
     sys.exit(0)
 assert profile in PROFILES, profile
 is_mobile = profile.startswith("iphone17pro")
@@ -68,7 +73,7 @@ try:
             options.update(device_scale_factor=3, is_mobile=True, has_touch=True,
                 user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1")
         page = browser.new_page(**options)
-        def check_layout(label):
+        def check_layout(label, page=page):
             metrics = page.evaluate("""() => ({
                 inner: window.innerWidth, client: document.documentElement.clientWidth,
                 root: document.documentElement.scrollWidth, body: document.body.scrollWidth,
@@ -80,6 +85,37 @@ try:
                 assert max(metrics["root"],metrics["body"]) <= metrics["client"] + 2, (profile,label,metrics)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
+
+        # One-off live public smoke in the QA branch; normal CI stays offline from production.
+        # This never signs in, submits intake, creates a tenant or sends recovery email.
+        live_failure = None
+        live_opt_in = (os.getenv("HARBORLIGHT_TEST_LIVE") == "1"
+                       or os.getenv("GITHUB_HEAD_REF") == "qa/iphone17-pro-readiness-20261224")
+        if is_mobile and live_opt_in:
+            live_page = browser.new_page(**options)
+            live_errors = []
+            live_page.on("pageerror", lambda e: live_errors.append(str(e)))
+            try:
+                response = live_page.goto("https://harborlightpantry.com/", wait_until="domcontentloaded", timeout=30000)
+                assert response and response.status == 200, "Live sign-in unavailable"
+                expect(live_page.locator("#hl-login-form")).to_be_visible(timeout=15000)
+                check_layout("LIVE-sign-in", live_page)
+                live_page.locator("#hl-switch-register").click()
+                expect(live_page.locator("#hl-register-form")).to_be_visible()
+                check_layout("LIVE-registration", live_page)
+                live_page.locator("#hl-switch-signin").click()
+                expect(live_page.locator("#hl-login-form")).to_be_visible()
+                response = live_page.goto("https://harborlightpantry.com/intake/harborlight-default", wait_until="domcontentloaded", timeout=30000)
+                assert response and response.status == 200, "Live public intake unavailable"
+                expect(live_page.get_by_role("heading", name="Request assistance")).to_be_visible(timeout=15000)
+                check_layout("LIVE-public-intake", live_page)
+                assert not live_errors, live_errors
+                print("PASS LIVE PUBLIC SMOKE", profile, flush=True)
+            except Exception as exc:
+                live_failure = exc
+                print("FAIL LIVE PUBLIC SMOKE", profile, type(exc).__name__, str(exc)[:500], flush=True)
+            finally:
+                live_page.close()
 
         # Check public sign-in and registration without creating an extra tenant.
         page.goto(url, wait_until="networkidle")
@@ -203,6 +239,8 @@ try:
         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
         browser.close()
+        if live_failure:
+            raise RuntimeError("Live public mobile smoke failed") from live_failure
 
     print("PASS",profile,"current director UI, public intake, household search, stock and donor persistence, report and assistant workflows, narrow viewport navigation, and logout")
 finally:
