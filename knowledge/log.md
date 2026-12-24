@@ -11,6 +11,30 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-24 - OKF Summary: Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
+
+* **Accomplished**:
+  * **Synced & Verified Full Harborlight Mobile & Native QA Infrastructure (`a5d8a5b` → `961eb44`)**:
+    * Fast-forwarded local repo to `origin/main` bringing in `.github/workflows/mobile-audit.yml` (85 Apple/Samsung device profiles in `qa/mobile_devices.json`, Playwright WebKit/Chromium portrait + landscape, `axe-core` WCAG AA, screenshots, traces, backend donor/inventory persistence) and `.github/workflows/native-mobile-audit.yml` (Apple Xcode Simulator + Native Mobile Safari + Appium XCUITest on `macos-latest`, Android SDK Emulator + Native Chrome + Appium UiAutomator2 on `ubuntu-latest`, and `samsung_physical` mode for Samsung Remote Test Lab).
+    * Fixed two real native workflow bugs (`4c3d624`, `ffb908c`): added `$ANDROID_SDK_ROOT/cmdline-tools/latest/bin`, `emulator`, and `platform-tools` to `PATH` + aligned `ANDROID_AVD_HOME` so Android 15 emulator boots cleanly; raised `appium:webviewConnectTimeout` to `60000` / `20` retries so iOS 26.5 Safari Web Inspector connects reliably on cold boot.
+    * **Verified Live on GitHub Actions**:
+      * `iPhone 17 Pro` & `iPhone 17 Pro Max` Playwright WebKit + `axe-core`: **PASSED** (`51661255158`, retest `51667885503` — `0` page errors, `0` 5xx, `0` horizontal overflows, **`0` `<44px` touch targets**, **`0` `axe-core` violations in landscape**).
+      * `Galaxy S25 Ultra` Playwright Chromium + `axe-core`: **PASSED** (`51661259229`, retest `51667889359` — `0` page errors, `0` 5xx, `0` horizontal overflows, **`0` `<44px` touch targets**, **`0` `axe-core` violations in landscape**).
+      * **Native Apple Xcode Simulator + Mobile Safari + Appium XCUITest**: **PASSED 22/22 checks + 26 native Safari screenshots** on both `iPhone 17 Pro` (iOS 26.5, `51663552234`) and `iPhone 17 Pro Max` (iOS 26.5, `51661263326`).
+      * **Native Android SDK Emulator + Chrome + Appium UiAutomator2**: Verified booting Android 15 (`emulator-5554`) + native Chrome + Appium (`51663556478`, `51667897190`), capturing real Android screenshots; soft-keyboard login tap still under follow-up.
+  * **Fixed Real iPhone 17 Pro UI Bugs & Audit Findings (`961eb44`, deployed live via `CD - Build & Push to ECR` `51667886088`)**:
+    * Fixed `Households` tile floating as an orphan half-width box above `Intake` on mobile by moving `#tile-households` after `#tile-contacts` with a proper icon and full-width `order: 8` styling above `Settings` (`order: 9`) and `Needs your attention` (`order: 10`).
+    * Eliminated the blue focus circle around the popup `X` close button and blue line above modals on iOS Safari by adding `tabindex="-1" autofocus` on `#modal-content` and styling modal focus cleanly while preserving keyboard accessibility.
+    * Fixed `axe-core` WCAG AA contrast on `#tile-receive-donation` (`#9a3412`), `individuals` (`#115e59`), and `donations` (`#9a3412`) stat cards, added `tabindex="0"` to all `.table-wrap` containers, bumped `.skip-link` to `min-height: 44px`, and bumped service worker cache to `harborlight-shell-v20261224e`.
+  * **Process & Technology Safeguards Form (v1.1, Dec 23, 2026) — Saved Gap Analysis (NO code/PPT edits yet; ready for next session)**:
+    1. **Application & Environments**: Missing visible Pilot Build/Commit/Config stamp in UI; `St. Joseph's Simple Mode` toggle is browser `localStorage` rather than org-locked on server.
+    2. **Records & Reconciliation**: `give-bags`, `POST /st-josephs/expenses`, and delivery status updates need uniform `idempotency_key` deduplication; missing UI for traceable corrections/voids on completed records; missing unified End-of-Day Closeout reconciliation screen.
+    3. **Access, Recovery & Offline**: Form specifies a 2-tier **Admin / Volunteer** model (Director delegates Admin via dashboard + Admins grant delivery privileges as an add-on to selected volunteers), whereas the website currently exposes a 6–8 role dropdown where `delivery_volunteer` is an exclusive role rather than an add-on privilege.
+    4. **AI & Expense Controls**: Missing explicit *"Authorized Admin approves expense changes"* edit/approval workflow and missing visible *"External AI Vendor Approval"* status/toggle in Settings.
+    5. **Pilot Data Boundary**: Missing visible *"PILOT MODE — Fictional Households & Receipts Only"* banner/guardrail in the app UI.
+  * **Updated `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, and synced all docs & logs to the `Harborlight` NotebookLM notebook.**
+* **Current State**: Live on `https://harborlightpantry.com` at commit `961eb44` (`Harborlight CI` `51667886118` & `CD - Build & Push to ECR` `51667886088` green). Native iOS Xcode Simulator retest (`51667892984`) completing in GitHub Actions. Ready in next session to decide which Process & Technology Form (v1.1) strategy gaps to align in the PPT vs. implement in code.
+
 ## 2026-12-23 - OKF Summary, Comprehensive Problem Audit & PRD Persona / Story Update
 
 * **Accomplished**:

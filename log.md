@@ -1,5 +1,12 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-24 — Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
+- Synced local repo to `origin/main` (`a5d8a5b`) including `.github/workflows/mobile-audit.yml` (85 profiles, Playwright + `axe-core` + screenshots/traces/persistence) and `.github/workflows/native-mobile-audit.yml` (Apple Xcode Simulator + Native Mobile Safari + Appium XCUITest, Android SDK Emulator + Native Chrome + Appium UiAutomator2).
+- Fixed Android SDK `PATH` / `ANDROID_AVD_HOME` in `.github/workflows/native-mobile-audit.yml` (`4c3d624`, `ffb908c`) and raised iOS Safari `webviewConnectTimeout` to `60000` in `qa/native_mobile_audit.py` (`ffb908c`).
+- Verified **22/22 native Mobile Safari checks + 26 screenshots** on both `iPhone 17 Pro` (`51663552234`) and `iPhone 17 Pro Max` (`51661263326`) on iOS 26.5 Xcode Simulator, plus Playwright + `axe-core` passes on `iPhone 17 Pro`, `iPhone 17 Pro Max`, and `Galaxy S25 Ultra`.
+- Fixed iPhone 17 Pro UI bugs & audit findings (`961eb44`, deployed live via `CD - Build & Push to ECR` `51667886088`): moved `#tile-households` below `#tile-contacts` (`order: 8`, full-width on mobile so `Intake` sits cleanly at top), eliminated blue popup `X` focus circle / top line on iOS Safari (`#modal-content` `tabindex="-1" autofocus`), darkened Receive Donation & stat cards for WCAG AA contrast, added `tabindex="0"` to `.table-wrap`, bumped `.skip-link` to `44px`, and bumped `sw.js` cache to `harborlight-shell-v20261224e`. Retest (`51667885503`, `51667889359`) verified `0` `<44px` touch targets and `0` landscape `axe-core` violations.
+- Documented Process & Technology Safeguards Form (v1.1, Dec 23, 2026) gap analysis vs. live website (pilot build stamp, org-locked Simple Mode, uniform idempotency on `give-bags`/expenses/deliveries, traceable corrections/voids, unified closeout screen, 2-tier Admin/Volunteer + delivery privilege toggle vs. 6–8 role dropdown, Admin approval for expense changes, external AI vendor approval indicator, and visible Pilot Fictional-Data banner) without editing PPT or code yet; saved to `knowledge/log.md` and NotebookLM.
+
 ## 2026-12-18 — PR-00: Repository Audit & Baseline Verification
 - Audited `main.py`, `static/index.html`, `static/app.js`, `static/styles.css`, `router_registry.py`, `scripts/grant_runtime_permissions.py`, `.github/workflows/`, and `qa/`.
 - Published [docs/IMPLEMENTATION_GAP_AUDIT.md](docs/IMPLEMENTATION_GAP_AUDIT.md) classifying PR-00 through PR-13 against existing functionality.

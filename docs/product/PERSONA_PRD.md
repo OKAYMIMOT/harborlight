@@ -2,7 +2,7 @@
 
 **Product:** Harborlight ([https://harborlightpantry.com](https://harborlightpantry.com)) — Privacy-First Community & International Food Pantry Operating System (defaulting to **St. Joseph's Food Pantry Simple Mode** in Big Bear, CA, with one-click **International Multi-Pantry Mode**)  
 **Repository:** https://github.com/OKAYMIMOT/harborlight  
-**Updated:** 2026-12-23
+**Updated:** 2026-12-24
 
 ---
 
@@ -75,11 +75,11 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
 
 ---
 
-## 4. Current State vs. Release Gates (Honest Boundaries — 2026-12-23)
+## 4. Current State vs. Release Gates (Honest Boundaries — 2026-12-24)
 
-- **Successfully Solved & Live (`https://harborlightpantry.com`):** Full end-to-end pantry operations, 1–4 week rotating bags with auto shelf deduction, backend food-safety blocks, 8-role RBAC + admin-only PII + driver-scoped `My Deliveries`, live camera food/barcode scanning + Gemini Vision receipt OCR & Receipts Library, Director Intelligence & grounded local AI assistant (`AI_MODE=local`), silent CSRF auto-refresh + atomic 0ms view swaps, universal multi-pantry isolation with `/p/{slug}` branding, 6-language/RTL localization, offline-first PWA sync, zero-PII QR cards & regional grant packs, and exhaustive desktop/mobile Playwright verification (`353/353` CI API regression tests passing).
-- **Still Partial / Pending Organizational Governance Sign-Off:**
-  - Formal St. Joseph's / nonprofit leadership sign-off, legal/privacy review, and confirmation of open policy items in `docs/st-josephs/decisions-needed.md` before using Harborlight as a sole system of record for real beneficiary PII.
-  - Independent third-party penetration test and off-host immutable audit replication/alerting.
-  - Live production certification of external SMTP/SMS providers (defaults to `simulated` when credentials are unset) and external LLM vendor approval (`AI_MODE=local` remains default).
-  - External partner report validation (`partner_certified: false` until verified by receiving food banks) and live on-site usability walkthrough with St. Joseph's staff.
+- **Successfully Solved & Live (`https://harborlightpantry.com`, commit `961eb44`):** Full end-to-end pantry operations, 1–4 week rotating bags with auto shelf deduction, backend food-safety blocks, 8-role RBAC + admin-only PII + driver-scoped `My Deliveries`, live camera food/barcode scanning + Gemini Vision receipt OCR & Receipts Library, Director Intelligence & grounded local AI assistant (`AI_MODE=local`), silent CSRF auto-refresh + atomic 0ms view swaps, universal multi-pantry isolation with `/p/{slug}` branding, 6-language/RTL localization, offline-first PWA sync, zero-PII QR cards & regional grant packs, **iPhone 17 Pro / Pro Max native Apple Xcode Simulator (iOS 26.5 Mobile Safari + Appium XCUITest, 22/22 checks)**, and **Playwright + `axe-core` multi-device verification** (`0` `<44px` touch targets, `0` horizontal overflows, `0` page/5xx errors, `353/353` CI API regression tests passing).
+- **Still Partial / Pending Strategy Decision (Process & Technology Safeguards Form v1.1 Alignment) & Governance Sign-Off:**
+  - **Pilot Strategy Decisions Pending:** Visible Pilot Build/Config stamp & org-locked Simple Mode; uniform `idempotency_key` deduplication on `give-bags`/expenses/deliveries + traceable correction/void UI + unified closeout screen; aligning 6–8 role dropdown vs. 2-tier Admin/Volunteer + add-on Delivery privilege toggle; explicit Admin approval for expense changes & external AI vendor approval indicator; visible *"Pilot Mode — Fictional Data Only"* banner.
+  - **Android Native Emulator & Physical Samsung:** Android 15 emulator + Chrome + Appium verified booting; soft-keyboard login tap & Samsung Remote Test Lab physical-device verification pending.
+  - **Organizational Governance:** Formal St. Joseph's / nonprofit leadership sign-off, legal/privacy review, and confirmation of open policy items in `docs/st-josephs/decisions-needed.md` before using Harborlight as a sole system of record for real beneficiary PII.
+  - Independent third-party penetration test, off-host immutable audit replication/alerting, live SMTP/SMS certification, external LLM vendor approval (`AI_MODE=local` remains default), external partner report validation (`partner_certified: false`), and live on-site usability walkthrough with St. Joseph's staff.
