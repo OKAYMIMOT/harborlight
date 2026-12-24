@@ -1,9 +1,10 @@
-"""Local Chromium end-to-end test of the authenticated Harborlight Director-First workflow.
-Run in CI after installing Playwright and Chromium. Uses fictional records and a temp DB.
-Covers: public intake, login, Home daily briefing & attention queue, Global Search,
-Universal Action Launcher, Grounded AI Assistant, NL Action preview + confirm,
-Knowledge Center, Households, Distribution, Inventory & Stock Intelligence,
-Volunteers, Reports (Today/Week/Month + Weekly Brief), Accessibility checks, and Sign-out.
+"""Desktop Chromium integration for the current director UI, with fictional data.
+
+Public intake, login, household search, distribution and inventory navigation,
+stock adjustment and donor persistence, reports and assistant workflows, narrow
+viewport navigation and sign-out. The retired global-search/launcher controls
+are not asserted as visible; assistant functionality is tested via Reports.
+Dedicated mobile audits remain manual-only.
 """
 import os, sys, tempfile, subprocess, time, urllib.request, shutil
 from pathlib import Path
@@ -64,89 +65,93 @@ try:
         # 2. Staff sign-in -> Director Home Screen
         page.goto(url, wait_until="networkidle")
         page.locator("#hl-login-form").wait_for(timeout=10000)
-        page.locator('input[name="email"]').fill("browser-admin@test.local")
-        page.locator('input[name="password"]').fill("Browser-Test-Password-2026")
+        page.locator('#hl-login-form input[name="email"]').fill("browser-admin@test.local")
+        page.locator('#hl-login-form input[name="password"]').fill("Browser-Test-Password-2026")
         page.locator('#hl-login-form button[type="submit"]').click()
-        expect(page.locator("#page-title")).to_have_text("Home", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Welcome to Big Bear Food Pantry", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Today's Data-Grounded Briefing", timeout=10000)
+        expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
 
-        # 3. PR-03 Global Search (keyboard-accessible)
-        search = page.locator("#global-search-input")
-        search.fill("Fictional Browser")
-        expect(page.locator("#global-search-results")).to_be_visible(timeout=10000)
-        expect(page.locator("#global-search-results")).to_contain_text("Fictional Browser Applicant")
-        search.press("Escape")
+        # Actual dashboard controls and check-in/donation dialogs
+        for selector in ("#tile-new-visit", "#tile-receive-donation"):
+            page.locator(selector).click()
+            expect(page.locator("#modal")).to_be_visible()
+            page.locator("#modal .close").click()
+        page.locator("#tile-households").click()
+        expect(page.locator("#reqSearch")).to_be_visible(timeout=15000)
+        page.locator("#reqSearch").fill("Fictional Browser Applicant")
+        expect(page.locator("[data-req-row]").filter(has_text="Fictional Browser Applicant")).to_be_visible()
+        page.get_by_role("link", name="Back to Home").click()
 
-        # 4. PR-04 Universal Action Launcher ("What would you like to do?")
-        page.locator("#universal-launcher-btn").click()
-        expect(page.locator("#modal-title")).to_have_text("What would you like to do?", timeout=10000)
-        page.locator("#ln-ask-ai").click()
+        page.locator("#tile-distribution").click()
+        expect(page.locator("main").get_by_role("heading", name="Distribution", exact=False).first).to_be_visible(timeout=15000)
+        page.get_by_role("link", name="Back to Home").click()
 
-        # 5. PR-05 Grounded AI Assistant + PR-08 Voice button presence
-        expect(page.locator("#staffAssistantForm")).to_be_visible(timeout=10000)
+        page.locator("#tile-inventory").click()
+        expect(page.locator("#inventory-expiry")).to_be_visible(timeout=15000)
+        expect(page.get_by_text("Could not load workspace")).to_have_count(0)
+        page.locator("#inventory-expiry summary").click()
+        expect(page.locator("#inv-receive-lot-btn")).to_be_visible()
+
+        # Stock update must persist in the actual API, not just a toast.
+        inventory = page.request.get(url + "/api/inventory").json()
+        assert inventory, "Fictional fixture inventory is empty"
+        item = inventory[0]
+        page.locator(f'[data-adjust="{item["id"]}"]').click()
+        expect(page.locator("#easy-adjust-form")).to_be_visible()
+        page.locator("#adj-amount").fill("2")
+        page.locator("#adj-submit-btn").click()
+        expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+        updated = next(r for r in page.request.get(url+"/api/inventory").json() if r["id"]==item["id"])
+        assert updated["quantity"] == item["quantity"] + 2, updated
+        page.get_by_text("Donors & donation history", exact=True).click()
+        page.locator("#add-donor-btn").click()
+        page.locator("#entry input[name=name]").fill("Fictional Browser Donor")
+        page.locator("#entry input[name=donor_type]").fill("Food donor")
+        page.locator("#entry input[name=contribution]").fill("Fictional QA")
+        page.locator("#entry button[type=submit]").click()
+        expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+        donors=page.request.get(url+"/api/donors").json()
+        assert any(d["name"]=="Fictional Browser Donor" for d in donors),donors
+        page.get_by_role("link", name="Back to Home").click()
+
+        page.locator("#tile-volunteers").click()
+        expect(page.locator("main").get_by_role("heading", name="Volunteers", exact=False).first).to_be_visible(timeout=15000)
+        page.get_by_role("link", name="Back to Home").click()
+
+        page.locator("#tile-reports").click()
+        expect(page.locator("[data-period=month]")).to_be_visible(timeout=15000)
+        page.locator("[data-period=month]").click()
+        expect(page.locator("#report-period-label")).to_contain_text("Month", ignore_case=True, timeout=15000)
+        page.get_by_text("More: Custom Dates, Weekly Brief & Metric Definitions",exact=True).click()
+        page.locator("#weeklyBriefButton").click()
+        expect(page.locator("#weeklyBriefText .state-success")).to_be_visible(timeout=15000)
+        page.locator("#open-assistant-from-reports").click()
+        expect(page.locator("#staffAssistantForm")).to_be_visible(timeout=15000)
         expect(page.locator("#ask-voice-btn")).to_be_visible()
         page.locator("#staffQuestion").fill("What inventory items are low in stock?")
         page.locator('#staffAssistantForm button[type="submit"]').click()
-        expect(page.locator("#staffAnswer")).to_contain_text("Peanut butter", timeout=10000)
-
-        # 6. PR-06 Natural-Language Actions (Preview -> Confirm)
+        expect(page.locator("#staffAnswer .state-success")).to_be_visible(timeout=15000)
         page.locator('[data-atab="nl"]').click()
         page.locator("#nlInstruction").fill("Received 10 bags of rice from Community Drive")
         page.locator('#nlDraftForm button[type="submit"]').click()
-        expect(page.locator("#nlPreviewArea")).to_contain_text("Draft Preview", timeout=10000)
+        expect(page.locator("#nlPreviewArea")).to_contain_text("Draft Preview", timeout=15000)
         page.locator("#nl-confirm-btn").click()
-        expect(page.locator("#nlPreviewArea")).to_contain_text("Confirmed and saved", timeout=10000)
-
-        # 7. PR-10 Knowledge Center
+        expect(page.locator("#nlPreviewArea")).to_contain_text("Confirmed and saved", timeout=15000)
         page.locator('[data-atab="knowledge"]').click()
-        expect(page.locator("#kbListArea")).to_contain_text("Household Intake", timeout=10000)
+        expect(page.locator("#kbListArea")).to_contain_text("Household Intake", timeout=15000)
         page.locator("#modal .close").click()
 
-        # 8. Primary Navigation Views (Households, Distribution, Inventory & Donations, Volunteers, Reports)
-        page.locator('[data-view="households"]').click()
-        expect(page.locator("#page-title")).to_have_text("Households", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Fictional Browser Applicant", timeout=10000)
-
-        page.locator('[data-view="distribution"]').click()
-        expect(page.locator("#page-title")).to_have_text("Distribution", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Record a Food Distribution", timeout=10000)
-
-        page.locator('[data-view="inventory"]').click()
-        expect(page.locator("#page-title")).to_have_text("Inventory & Donations", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Food Inventory & Stock Intelligence", timeout=10000)
-
-        page.locator('[data-view="volunteers"]').click()
-        expect(page.locator("#page-title")).to_have_text("Volunteers", timeout=10000)
-        expect(page.locator("main")).to_contain_text("Shift Schedule", timeout=10000)
-
-        page.locator('[data-view="reports"]').click()
-        expect(page.locator("#page-title")).to_have_text("Reports", timeout=10000)
-        page.locator('[data-period="month"]').click()
-        expect(page.locator("#report-period-label")).to_contain_text("This Month", timeout=10000)
-        page.locator("#weeklyBriefButton").click()
-        expect(page.locator("#weeklyBriefText")).to_contain_text("Weekly operations snapshot", timeout=10000)
-
-        # 9. Accessibility & 200% zoom reflow check (640px viewport simulates 200% zoom on 1280px)
+        # Ordinary desktop CI retains a narrow viewport sanity check only.
         page.set_viewport_size({"width": 640, "height": 720})
-        page.locator("#mobile-menu").click()
-        page.locator('[data-view="home"]').click()
-        expect(page.locator("#page-title")).to_have_text("Home", timeout=10000)
-        skip_href = page.locator(".skip-link").get_attribute("href")
-        assert skip_href == "#content", f"Expected skip link to #content, got {skip_href}"
-
+        page.get_by_role("link", name="Back to Home").click()
+        expect(page.locator("#tile-new-visit")).to_be_visible(timeout=15000)
+        assert page.locator(".skip-link").get_attribute("href") == "#content"
         assert not errors, errors
-
-        # 10. Sign out
         page.locator("#hl-logout").click()
-        page.locator("#hl-login-form").wait_for(timeout=5000)
+        expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
+        assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
         browser.close()
 
-    print(
-        "PASS Chromium browser: public intake, login, Home briefing, Global Search, "
-        "Action Launcher, Grounded AI Assistant, NL Draft Preview/Confirm, Knowledge Center, "
-        "all 6 Director views, 200% zoom reflow, and sign-out."
-    )
+    print("PASS current director UI, public intake, household search, stock and donor persistence, report and assistant workflows, narrow viewport navigation, and logout")
 finally:
     proc.terminate()
     try:

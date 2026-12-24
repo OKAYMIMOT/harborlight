@@ -105,8 +105,23 @@ def main():
                         page.get_by_text("Donors & donation history", exact=True).click()
                         page.locator("#add-donor-btn").click()
                         expect(page.locator("#modal-title")).to_have_text("Add Donor")
-                        page.locator("#modal .close").click()
+                        page.locator("#entry input[name=name]").fill("Fictional Mobile Donor")
+                        page.locator("#entry input[name=donor_type]").fill("Food donor")
+                        page.locator("#entry input[name=contribution]").fill("Fictional mobile QA")
+                        capture("donor-form")
+                        page.locator("#entry button[type=submit]").click()
+                        expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+                        assert any(d["name"]=="Fictional Mobile Donor" for d in page.request.get(url+"/api/donors").json())
                         capture("inventory")
+                        item = page.request.get(url+"/api/inventory").json()[0]
+                        page.locator(f'[data-adjust="{item["id"]}"]').click()
+                        expect(page.locator("#easy-adjust-form")).to_be_visible()
+                        page.locator("#adj-amount").fill("2")
+                        capture("stock-adjustment")
+                        page.locator("#adj-submit-btn").click()
+                        expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+                        updated = next(d for d in page.request.get(url+"/api/inventory").json() if d["id"]==item["id"])
+                        assert updated["quantity"]==item["quantity"]+2,updated
                         page.get_by_role("link", name="Back to Home").click()
                         page.locator("#tile-households").click()
                         expect(page.locator("#reqSearch")).to_be_visible(timeout=20000)
@@ -119,6 +134,7 @@ def main():
                             page.get_by_role("link", name="Back to Home").click()
                         page.locator("#hl-logout").click()
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
+                        assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
                         assert not errors, errors
                         assert not failed_requests, failed_requests
                         assert not any(m["horizontal_overflow"] for m in measurements), measurements

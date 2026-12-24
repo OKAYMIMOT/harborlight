@@ -28,7 +28,10 @@ def cmd(*args):
 
 def get_ios_device(model):
     data = json.loads(cmd("xcrun", "simctl", "list", "-j"))
-    name = re.sub(r" \((closed|open)\)$", "", model)
+    if model.endswith((" (closed)", " (open)")):
+        # Fold state must be explicitly controlled and measured before certification.
+        return None
+    name = model
     # Match exact phone names, avoid treating iPhone 11 Pro as iPhone 11.
     # Tablet generation names vary by Xcode: unmatched names remain unavailable.
     key = lambda n: re.sub(r"[^a-z0-9]", "", n.lower().replace("generation","gen"))
@@ -64,7 +67,6 @@ def run(args):
     out.mkdir(parents=True,exist_ok=True)
     report = {"model":args.model,"mode":args.mode,"commit":os.getenv("GITHUB_SHA","local"),"status":"not_completed","checks":[],"measurements":[]}
     driver=server=appium=None
-    created_udid=None
     old_size=old_density=None
     with tempfile.TemporaryDirectory(prefix="hl-native-") as td, (out/"server.log").open("w") as server_log, (out/"appium.log").open("w") as appium_log:
         try:
@@ -160,6 +162,8 @@ def run(args):
                 el("#hl-login-form")
                 passed("signout",orientation)
             report["status"]="failed" if any(c["status"]=="failed" for c in report["checks"]) else "passed"
+            if args.mode=="samsung_physical" and report["status"]=="passed":
+                report["status"]="needs_model_verification"  # Device code must be reconciled with the requested retail model.
             return int(report["status"]!="passed")
         except Exception as exc:
             report.update(status="failed",reason=repr(exc))
