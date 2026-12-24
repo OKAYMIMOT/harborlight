@@ -17,18 +17,27 @@ jobs:
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-          AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
-          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
-          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+          AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN || secrets.BACKUP_ROLE_ARN }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET || secrets.BACKUP_BUCKET_NAME }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN || secrets.BACKUP_KMS_KEY_ARN }}
           QA_EMAIL: ${{ secrets.HARBORLIGHT_QA_EMAIL }}
           QA_PASSWORD: ${{ secrets.HARBORLIGHT_QA_PASSWORD }}
           QA_ORG_SLUG: ${{ vars.HARBORLIGHT_QA_ORG_SLUG }}
         run: |
           python - <<'PY'
           import os
+          from urllib.parse import urlsplit
           keys=("SCHEMA_MIGRATION_DATABASE_URL","ADMIN_EMAIL","ADMIN_PASSWORD","BACKUP_DATABASE_URL","BACKUP_ENCRYPTION_KEY","AWS_BACKUP_ROLE_ARN","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN","QA_EMAIL","QA_PASSWORD","QA_ORG_SLUG")
           for k in keys:
               print(k+": "+("configured" if os.getenv(k) else "not configured"))
+          if all(os.getenv(k) for k in ("SCHEMA_MIGRATION_DATABASE_URL","BACKUP_DATABASE_URL")):
+              try:
+                  a,b=(urlsplit(os.environ[k]) for k in ("SCHEMA_MIGRATION_DATABASE_URL","BACKUP_DATABASE_URL"))
+                  good=a.scheme in ("postgres","postgresql") and b.scheme in ("postgres","postgresql") and bool(a.username and b.username and a.hostname and b.hostname) and (a.hostname,a.port or 5432,a.path)==(b.hostname,b.port or 5432,b.path) and a.username!=b.username
+              except ValueError:
+                  good=False
+              print("Database URL role separation: "+("passes format check" if good else "invalid or same role/target mismatch"))
+              if not good: raise SystemExit("Database connection strings need correction.")
           if not all(os.getenv(k) for k in keys[:8]):
               raise SystemExit("Migration is blocked by missing protected configuration.")
           PY
