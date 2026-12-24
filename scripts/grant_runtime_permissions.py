@@ -21,6 +21,7 @@ if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}",RUNTIME_ROLE):
 
 TABLE_PRIVILEGES={
     "organizations":("SELECT",),
+    "idempotency_records":("SELECT","INSERT","UPDATE"),
     "login_rate_limits":("SELECT","INSERT","UPDATE","DELETE"),
     "public_intake_rate_limits":("SELECT","INSERT","UPDATE"),
     "requests":("SELECT","INSERT","UPDATE"),

@@ -45,6 +45,8 @@ if repo_root not in sys.path:
 import main  # noqa: E402
 from smart_workflows import ensure_smart_workflow_tables
 ensure_smart_workflow_tables()
+from connectivity_resilience import ensure_idempotency_table
+ensure_idempotency_table()
 
 with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
     role_name=db.execute("SELECT current_user AS role").fetchone()["role"]
