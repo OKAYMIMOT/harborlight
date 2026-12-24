@@ -255,7 +255,7 @@ async function api(path,opts={}){const epoch=authEpoch;const method=(opts.method
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
 function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
-function table(headers,rows){return '<div class="table-wrap"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
+function table(headers,rows){return '<div class="table-wrap" tabindex="0"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
 function panel(title,body,action=""){return '<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'}
 function metric(label,value,sub=""){return '<div class="card"><div class="label">'+label+'</div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></div>'}
 function openForm(title,fields,submit){const draftKey="form_"+title.toLowerCase().replace(/[^a-z0-9]+/g,"_");$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2><form id="entry" class="fields">'+fields+'<div class="wide"><p id="form-action-state" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save record</button></div></form>';$("#modal").showModal();const form=$("#entry"),stateEl=$("#form-action-state"),btn=form.querySelector('button[type="submit"]');const savedDraft=loadSafeDraft(draftKey);if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}stateEl.textContent="Restored unsent draft from this session."}form.oninput=()=>saveSafeDraft(draftKey,Object.fromEntries(new FormData(form)));form.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));btn.disabled=true;stateEl.textContent="Pending — waiting for server confirmation...";try{await submit(d);clearSafeDraft(draftKey);stateEl.textContent="Saved — confirmed by server.";$("#modal").close();toast("Saved");render()}catch(err){saveSafeDraft(draftKey,d);stateEl.textContent="Failed — unsent draft preserved. "+err.message;toast(err.message)}finally{btn.disabled=false}}}
@@ -900,7 +900,6 @@ const canHH=isViewAllowed("households");
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
-(canHH?'<a class="bento-tile bento-tile--compact" href="#households" id="tile-households"><span class="bento-tile-title">Households</span></a>':'')+
 (canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
@@ -928,6 +927,10 @@ const bentoHomeHtml=
 (canContacts?'<a class="bento-tile bento-tile--compact bento-tile--contacts" href="#contacts" id="tile-contacts">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
+'</a>':'')+
+(canHH?'<a class="bento-tile bento-tile--compact bento-tile--households" href="#households" id="tile-households">'+
+'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Households</span></span>'+
 '</a>':'')+
 '<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+

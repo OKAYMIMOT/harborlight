@@ -864,9 +864,9 @@
       <h2 id="modal-title" style="margin-top:0">Smart Suggestions &amp; Quality (Director Controls)</h2>
       <p class="muted">Every rule is explainable, offline-capable, and can be switched off or put in shadow mode without a deploy.</p>
       <h3 style="margin:14px 0 6px">Suggestion Rules (Shown / Accepted / Dismissed)</h3>
-      <div class="table-wrap"><table><thead><tr><th>Rule</th><th>Accept %</th><th>Stats</th><th>Control</th></tr></thead><tbody>${ruleRows}</tbody></table></div>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Rule</th><th>Accept %</th><th>Stats</th><th>Control</th></tr></thead><tbody>${ruleRows}</tbody></table></div>
       <h3 style="margin:16px 0 6px">Tap Budget Progress</h3>
-      <div class="table-wrap"><table><thead><tr><th>Task</th><th>Target</th><th>Measured Median</th></tr></thead><tbody>${flowRows}</tbody></table></div>
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Task</th><th>Target</th><th>Measured Median</th></tr></thead><tbody>${flowRows}</tbody></table></div>
       <div class="actions" style="margin-top:14px">
         <button type="button" class="secondary" id="sm-rebuild-btn">Rebuild Patterns from Records</button>
         <button type="button" data-close-modal>Close</button>

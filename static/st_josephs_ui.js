@@ -715,7 +715,7 @@
         <div id="sj-ai-review"></div>
         <div>
           <h3 style="margin:6px 0">Recently Scanned Items</h3>
-          <div class="table-wrap sj-table-wrap">
+          <div class="table-wrap sj-table-wrap" tabindex="0">
             <table>
               <thead><tr><th>Item</th><th>Total Qty</th><th>Scans</th></tr></thead>
               <tbody id="sj-catalog-body">${catalogRows}</tbody>

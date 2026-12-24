@@ -116,7 +116,10 @@ def run(args):
             report["capabilities"]={k:v for k,v in driver.capabilities.items() if k in ("browserName","browserVersion","platformName","platformVersion","deviceName","deviceModel","deviceScreenSize","appium:platformVersion")}
             wait=WebDriverWait(driver,25)
             def el(css):return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR,css)))
-            def tap(css):wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR,css))).click()
+            def tap(css):
+                elem=wait.until(EC.presence_of_element_located((By.CSS_SELECTOR,css)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',inline:'nearest'});",elem)
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR,css))).click()
             def capture(name,orientation):
                 # Appium capture plus actual browser viewport measurements.
                 driver.save_screenshot(str(out/(orientation+"-"+name+".png")))
@@ -136,6 +139,9 @@ def run(args):
                 capture("keyboard-email",orientation)
                 el("#hl-login-form input[name=password]").send_keys(env["ADMIN_PASSWORD"])
                 capture("keyboard-password",orientation)
+                if args.mode!="ios_simulator":
+                    try:driver.hide_keyboard()
+                    except Exception:pass
                 tap("#hl-login-form button[type=submit]")
                 el("#tile-new-visit")
                 capture("home",orientation)

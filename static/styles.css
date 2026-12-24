@@ -90,6 +90,9 @@ a:hover {
   left: -9999px;
   top: 8px;
   z-index: 2000;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   background: var(--pine);
   color: #fff;
   padding: 10px 16px;
@@ -715,40 +718,40 @@ button.card.card-clickable[data-stat-card] .card-chevron {
   color: #ffffff !important;
 }
 button.card.card-clickable[data-stat-card] .muted {
-  opacity: 0.9;
+  opacity: 1;
 }
 button.card.card-clickable[data-stat-card] .card-chevron {
-  opacity: 0.9;
+  opacity: 0.95;
 }
 button.card.card-clickable[data-stat-card="households"] {
-  background: rgba(27, 77, 62, 0.94) !important;
+  background: rgba(27, 77, 62, 0.96) !important;
 }
 button.card.card-clickable[data-stat-card="households"]:hover {
   background: rgba(19, 58, 46, 0.98) !important;
 }
 button.card.card-clickable[data-stat-card="individuals"] {
-  background: rgba(15, 118, 110, 0.94) !important;
+  background: rgba(17, 94, 89, 0.96) !important;
 }
 button.card.card-clickable[data-stat-card="individuals"]:hover {
-  background: rgba(17, 94, 89, 0.98) !important;
+  background: rgba(19, 78, 74, 0.98) !important;
 }
 button.card.card-clickable[data-stat-card="distributions"] {
-  background: rgba(29, 78, 216, 0.94) !important;
+  background: rgba(29, 78, 216, 0.96) !important;
 }
 button.card.card-clickable[data-stat-card="distributions"]:hover {
   background: rgba(30, 64, 175, 0.98) !important;
 }
 button.card.card-clickable[data-stat-card="pending"] {
-  background: rgba(157, 23, 77, 0.94) !important;
+  background: rgba(157, 23, 77, 0.96) !important;
 }
 button.card.card-clickable[data-stat-card="pending"]:hover {
   background: rgba(131, 24, 67, 0.98) !important;
 }
 button.card.card-clickable[data-stat-card="donations"] {
-  background: rgba(180, 83, 9, 0.94) !important;
+  background: rgba(154, 52, 18, 0.96) !important;
 }
 button.card.card-clickable[data-stat-card="donations"]:hover {
-  background: rgba(146, 64, 14, 0.98) !important;
+  background: rgba(124, 45, 18, 0.98) !important;
 }
 
 /* Today's Volunteer Schedule pane: high-contrast deep pine heading complementing the page */
@@ -1227,6 +1230,20 @@ dialog#modal button.close svg {
   display: block;
 }
 
+dialog#modal:focus,
+dialog#modal #modal-content:focus {
+  outline: none;
+}
+
+dialog#modal button.close:focus {
+  outline: none;
+}
+
+dialog#modal button.close:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+
 dialog#modal button.close:hover {
   background: var(--surface-hover);
   border-color: var(--pine);
@@ -1532,11 +1549,11 @@ body.elderly-large-text textarea {
 }
 
 .bento-tile--donation {
-  background: #b45309;
+  background: #9a3412;
 }
 
 .bento-tile--donation:hover {
-  background: #92400e;
+  background: #7c2d12;
 }
 
 .bento-tile--distribution {
@@ -1577,6 +1594,14 @@ body.elderly-large-text textarea {
 
 .bento-tile--contacts:hover {
   background: #312e81;
+}
+
+.bento-tile--households {
+  background: #1e4d40;
+}
+
+.bento-tile--households:hover {
+  background: #153c32;
 }
 
 .bento-tile--compact {
@@ -2024,9 +2049,19 @@ body.elderly-large-text textarea {
     gap: 8px;
   }
   .bento-tile--hero,
+  .bento-tile--households,
   .bento-tile--settings,
   .bento-attention {
     grid-column: span 2 !important;
+  }
+  .bento-tile--households {
+    order: 8 !important;
+    min-height: 56px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    padding: 12px 16px !important;
   }
   .bento-tile--settings {
     order: 9 !important;
@@ -3025,6 +3060,12 @@ button, .btn {
 
   .bento-tile--hero {
     min-height: 88px;
+  }
+
+  .bento-tile--households {
+    grid-column: span 2 !important;
+    min-height: 56px !important;
+    order: 8 !important;
   }
 
   .bento-tile--settings {
