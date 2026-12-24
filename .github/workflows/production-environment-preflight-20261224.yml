@@ -41,3 +41,38 @@ jobs:
           if not all(os.getenv(k) for k in keys[:8]):
               raise SystemExit("Migration is blocked by missing protected configuration.")
           PY
+
+  database-role-check:
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Install PostgreSQL client library
+        run: python -m pip install 'psycopg[binary]>=3.2,<4'
+      - name: Check existing database roles without modifying or printing credentials
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: ${{ secrets.SCHEMA_MIGRATION_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          import psycopg
+          url=os.getenv("SCHEMA_MIGRATION_DATABASE_URL", "")
+          if not url:
+              sys.exit("Schema owner credential is absent.")
+          try:
+              with psycopg.connect(url, connect_timeout=8, sslmode="require", options="-c default_transaction_read_only=on -c statement_timeout=5000") as db:
+                  role=db.execute("SELECT rolsuper,rolbypassrls,rolcreaterole FROM pg_roles WHERE rolname=current_user").fetchone()
+                  print("Database connectivity: passed")
+                  print("Schema credential non-superuser and NOBYPASSRLS:", not role[0] and not role[1])
+                  print("Schema credential has CREATEROLE:", role[2])
+                  own=db.execute("SELECT count(*) FILTER (WHERE pg_get_userbyid(c.relowner)=current_user), count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','S')").fetchone()
+                  print("Current role owns all application tables/sequences:", own[0]==own[1] and own[1]>0)
+                  backup=db.execute("SELECT rolcanlogin,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,rolinherit FROM pg_roles WHERE rolname='harborlight_backup'").fetchone()
+                  print("Dedicated harborlight_backup role exists:", bool(backup))
+                  if backup:
+                      print("Backup role has expected login attributes:", tuple(backup)==(True,False,True,False,False,False,False))
+          except psycopg.Error as e:
+              print("Database connectivity/query failed; no credentials or server details printed.")
+              print("SQLSTATE:", e.sqlstate or "not supplied (connection failure)")
+              sys.exit(1)
+          PY
