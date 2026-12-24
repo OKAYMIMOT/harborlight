@@ -79,7 +79,7 @@ def run(args):
                 report.update(device=actual,os_version=version,udid=udid)
                 subprocess.run(["xcrun","simctl","boot",udid],check=False)
                 subprocess.run(["xcrun","simctl","bootstatus",udid,"-b"],check=True,timeout=360)
-                caps={"platformName":"iOS","browserName":"Safari","appium:automationName":"XCUITest","appium:udid":udid,"appium:deviceName":actual,"appium:platformVersion":version,"appium:showXcodeLog":True,"appium:isHeadless":True,"appium:simulatorStartupTimeout":360000,"appium:wdaLaunchTimeout":180000,"appium:wdaConnectionTimeout":180000,"appium:noReset":True,"appium:newCommandTimeout":120}
+                caps={"platformName":"iOS","browserName":"Safari","appium:automationName":"XCUITest","appium:udid":udid,"appium:deviceName":actual,"appium:platformVersion":version,"appium:showXcodeLog":True,"appium:isHeadless":True,"appium:simulatorStartupTimeout":360000,"appium:wdaLaunchTimeout":180000,"appium:wdaConnectionTimeout":180000,"appium:webviewConnectTimeout":60000,"appium:webviewConnectRetries":20,"appium:noReset":True,"appium:newCommandTimeout":120}
                 origin="http://127.0.0.1:8767"
                 driver_name="xcuitest"
             else:
