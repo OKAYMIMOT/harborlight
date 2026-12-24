@@ -1,0 +1,34 @@
+name: Protected production configuration check (one-off)
+on:
+  push:
+    branches: [qa/production-environment-preflight-20261224]
+    paths: ['.github/workflows/production-environment-preflight-20261224.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check availability only, never print secret values
+        env:
+          SCHEMA_MIGRATION_DATABASE_URL: ${{ secrets.SCHEMA_MIGRATION_DATABASE_URL }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_BACKUP_ROLE_ARN: ${{ secrets.AWS_BACKUP_ROLE_ARN }}
+          S3_BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET }}
+          S3_BACKUP_KMS_KEY_ARN: ${{ vars.S3_BACKUP_KMS_KEY_ARN }}
+          QA_EMAIL: ${{ secrets.HARBORLIGHT_QA_EMAIL }}
+          QA_PASSWORD: ${{ secrets.HARBORLIGHT_QA_PASSWORD }}
+          QA_ORG_SLUG: ${{ vars.HARBORLIGHT_QA_ORG_SLUG }}
+        run: |
+          python - <<'PY'
+          import os
+          keys=("SCHEMA_MIGRATION_DATABASE_URL","ADMIN_EMAIL","ADMIN_PASSWORD","BACKUP_DATABASE_URL","BACKUP_ENCRYPTION_KEY","AWS_BACKUP_ROLE_ARN","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN","QA_EMAIL","QA_PASSWORD","QA_ORG_SLUG")
+          for k in keys:
+              print(k+": "+("configured" if os.getenv(k) else "not configured"))
+          if not all(os.getenv(k) for k in keys[:8]):
+              raise SystemExit("Migration is blocked by missing protected configuration.")
+          PY
