@@ -2049,28 +2049,26 @@ body.elderly-large-text textarea {
     gap: 8px;
   }
   .bento-tile--hero,
-  .bento-tile--households,
-  .bento-tile--settings,
   .bento-attention {
     grid-column: span 2 !important;
   }
   .bento-tile--households {
     order: 8 !important;
-    min-height: 56px !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    justify-content: flex-start !important;
-    gap: 12px !important;
-    padding: 12px 16px !important;
-  }
-  .bento-tile--settings {
-    order: 9 !important;
-    min-height: 58px !important;
+    min-height: 64px !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: flex-start !important;
     gap: 10px !important;
-    padding: 12px 16px !important;
+    padding: 12px 14px !important;
+  }
+  .bento-tile--settings {
+    order: 9 !important;
+    min-height: 64px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 10px !important;
+    padding: 12px 14px !important;
   }
   .bento-attention {
     order: 10 !important;
@@ -3063,14 +3061,12 @@ button, .btn {
   }
 
   .bento-tile--households {
-    grid-column: span 2 !important;
-    min-height: 56px !important;
+    min-height: 58px !important;
     order: 8 !important;
   }
 
   .bento-tile--settings {
-    grid-column: span 2 !important;
-    min-height: 56px !important;
+    min-height: 58px !important;
     order: 9 !important;
   }
 
