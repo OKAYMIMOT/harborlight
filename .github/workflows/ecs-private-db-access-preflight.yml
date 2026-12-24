@@ -29,3 +29,35 @@ jobs:
             echo "Existing ECS cluster or service variable missing"; exit 1
           fi
           aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].{status:status,runningCount:runningCount,taskDefinition:taskDefinition,network:networkConfiguration.awsvpcConfiguration}' --output json
+
+  rds-read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Use existing deployment OIDC role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+          aws-region: us-west-2
+      - name: Check RDS metadata without accessing database contents
+        run: |
+          aws rds describe-db-instances --db-instance-identifier envior-prod-pg --query 'DBInstances[0].{engine:Engine,status:DBInstanceStatus,public:PubliclyAccessible,retentionDays:BackupRetentionPeriod,encrypted:StorageEncrypted,latestRestore:LatestRestorableTime}' --output json
+          aws rds describe-db-snapshots --db-instance-identifier envior-prod-pg --query 'DBSnapshots[].{status:Status,type:SnapshotType,created:SnapshotCreateTime,encrypted:Encrypted}' --output json
+  s3-read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      BACKUP_BUCKET: ${{ vars.S3_BACKUP_BUCKET || secrets.BACKUP_BUCKET_NAME }}
+    steps:
+      - name: Use existing backup OIDC role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ secrets.AWS_BACKUP_ROLE_ARN || secrets.BACKUP_ROLE_ARN }}
+          aws-region: us-west-2
+      - name: Verify bucket versioning and count objects only
+        run: |
+          set -euo pipefail
+          aws s3api get-bucket-versioning --bucket "$BACKUP_BUCKET" --query 'Status' --output text
+          aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix 'harborlight/database/' --max-items 10 --query '{count:length(Contents || `[]`),latest: max_by(Contents || `[]`, &LastModified).LastModified}' --output json
