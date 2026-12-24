@@ -47,7 +47,7 @@ assert assigned.status_code==200 and assigned.json()["assigned_to"]=="Fictional 
 reservation=client.post(f"/api/requests/{rid}/allocations",headers=headers,json={"item_id":item_id,"quantity":4})
 assert reservation.status_code==200,reservation.text
 allocation_id=reservation.json()["id"]
-inventory=client.get("/api/inventory").json()[0]
+inventory=next(row for row in client.get("/api/inventory").json() if row["id"]==item_id)
 assert inventory["quantity"]==10 and inventory["reserved_quantity"]==4 and inventory["available_quantity"]==6,inventory
 oversubscribe=client.post(f"/api/requests/{rid}/allocations",headers=headers,json={"item_id":item_id,"quantity":7})
 assert oversubscribe.status_code==409,oversubscribe.text
@@ -62,13 +62,13 @@ extra=client.post(f"/api/requests/{rid2}/allocations",headers=headers,json={"ite
 assert extra.status_code==200,extra.text
 cancel=client.delete(f"/api/requests/{rid2}/allocations/{extra.json()['id']}",headers=headers)
 assert cancel.status_code==200,cancel.text
-assert client.get("/api/inventory").json()[0]["available_quantity"]==6
+assert next(row for row in client.get("/api/inventory").json() if row["id"]==item_id)["available_quantity"]==6
 complete=client.post(f"/api/requests/{rid}/fulfill",headers=headers,json={"note":"Four food boxes handed to the fictional household."})
 assert complete.status_code==200,complete.text
 assert complete.json()["status"]=="Fulfilled"
 assert client.post(f"/api/requests/{rid}/fulfill",headers=headers,json={"note":"Duplicate completion attempt."}).status_code==409
 assert client.patch(f"/api/requests/{rid}",headers=headers,json={"status":"Cancelled"}).status_code==409
-after=client.get("/api/inventory").json()[0]
+after=next(row for row in client.get("/api/inventory").json() if row["id"]==item_id)
 assert after["quantity"]==6 and after["reserved_quantity"]==0 and after["available_quantity"]==6,after
 movements=client.get(f"/api/inventory/{item_id}/movements").json()
 assert any(x["delta"]==-4 and x["reason"]=="Request fulfillment" for x in movements),movements
@@ -93,10 +93,10 @@ client.post(f"/api/requests/{cancelled_id}/assessment",headers=headers,json={"re
 client.post(f"/api/requests/{cancelled_id}/assign",headers=headers,json={"person_id":person.json()["id"]})
 held=client.post(f"/api/requests/{cancelled_id}/allocations",headers=headers,json={"item_id":item_id,"quantity":2})
 assert held.status_code==200
-before=client.get("/api/inventory").json()[0]["quantity"]
+before=next(row for row in client.get("/api/inventory").json() if row["id"]==item_id)["quantity"]
 closed=client.patch(f"/api/requests/{cancelled_id}",headers=headers,json={"status":"Cancelled"})
 assert closed.status_code==200 and closed.json()["status"]=="Cancelled"
-after_cancel=client.get("/api/inventory").json()[0]
+after_cancel=next(row for row in client.get("/api/inventory").json() if row["id"]==item_id)
 assert after_cancel["quantity"]==before and after_cancel["reserved_quantity"]==0
 assert client.get(f"/api/requests/{cancelled_id}/workflow").json()["allocations"][0]["status"]=="Cancelled"
 print("PASS intake, review, assessment, assignment, reservation, stock protection, fulfillment, service-only completion, cancellation release, and event timeline")

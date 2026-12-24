@@ -33,6 +33,7 @@ os.environ["DATABASE_URL"]=DATABASE_URL
 os.environ["APP_ENV"]="development"
 os.environ["AUTH_DISABLED"]="false"
 os.environ["SEED_DEMO_DATA"]="false"
+os.environ["HARBORLIGHT_SCHEMA_MIGRATION"]="1"
 if str(os.getenv("ADMIN_EMAIL","")).strip().lower()!=ADMIN_EMAIL:
     os.environ["ADMIN_EMAIL"]=ADMIN_EMAIL
 repo_root=str(__import__("pathlib").Path(__file__).resolve().parents[1])
@@ -42,6 +43,8 @@ if repo_root not in sys.path:
 # Import performs the versioned schema bootstrap, legacy audit-chain backfill,
 # and append-only audit-trigger installation. It never prints the supplied password.
 import main  # noqa: E402
+from smart_workflows import ensure_smart_workflow_tables
+ensure_smart_workflow_tables()
 
 with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
     role_name=db.execute("SELECT current_user AS role").fetchone()["role"]

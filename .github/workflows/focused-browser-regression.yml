@@ -1,0 +1,38 @@
+name: Harborlight focused browser regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: webkit
+            device: iPhone 11
+          - engine: chromium
+            device: Galaxy S9+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "22"
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - run: node --check static/app.js && node --check static/offline_sync.js && node qa/offline_replay_regression.cjs
+      - run: python qa/fulfillment_workflow_test.py
+      - run: python qa/navigation_browser_regression.py
+        env:
+          HL_BROWSER_ENGINE: ${{ matrix.engine }}
+          HL_BROWSER_DEVICE: ${{ matrix.device }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: harborlight-${{ matrix.engine }}-evidence
+          path: test-artifacts/

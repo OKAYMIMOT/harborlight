@@ -185,9 +185,33 @@ _SJ_MEM: dict[str, list[dict[str, Any]]] = {
 }
 
 
+SJ_TENANT_TABLES = (
+    "sj_audit_log",
+    "sj_role_assignments",
+    "sj_households",
+    "sj_visits",
+    "sj_eligibility_reviews",
+    "sj_neighbor_authorizations",
+    "sj_deliveries",
+    "sj_inventory_lots",
+    "sj_inventory_ledger",
+    "sj_package_templates",
+    "sj_package_batches",
+    "sj_pantry_needs",
+    "sj_holiday_events",
+    "sj_expenses",
+    "sj_contacts",
+    "sj_partner_exports",
+    "sj_camera_catalog",
+    "sj_rotating_bag_plans",
+)
+
 def ensure_st_josephs_tables() -> None:
     """Create canonical St. Joseph's Food Pantry tables safely (SQLite + PostgreSQL idempotent)."""
     m = _m()
+    if m.APP_ENV == "production":
+        # Schema ownership belongs to the migration role, not the HTTP runtime.
+        return
     ddl = """
             CREATE TABLE IF NOT EXISTS sj_audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -446,57 +470,28 @@ def ensure_st_josephs_tables() -> None:
             """
     if getattr(m, "DATABASE_URL", ""):
         ddl = ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
-    try:
-        with m.connect() as c:
-            if getattr(m, "DATABASE_URL", "") and hasattr(c, "raw"):
-                for stmt in ddl.split(";"):
-                    if stmt.strip():
-                        try:
-                            c.raw.execute(stmt)
-                        except Exception:
-                            pass
-            else:
-                c.executescript(ddl)
-            try:
-                cols = {col[0] for col in c.execute("SELECT * FROM sj_expenses LIMIT 0").description}
-                if "receipt_image_data" not in cols:
-                    c.execute("ALTER TABLE sj_expenses ADD COLUMN receipt_image_data TEXT DEFAULT ''")
-            except Exception:
-                pass
-            for idx_sql in (
-                "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
-                "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",
-                "CREATE INDEX IF NOT EXISTS idx_sj_expenses_org_date ON sj_expenses(org_id, purchase_date)",
-                "CREATE INDEX IF NOT EXISTS idx_sj_visits_org_date ON sj_visits(org_id, visit_date)",
-                "CREATE INDEX IF NOT EXISTS idx_sj_households_org_contact ON sj_households(org_id, primary_contact)",
-            ):
-                try:
-                    c.execute(idx_sql)
-                except Exception:
-                    pass
-            if getattr(m, "DATABASE_URL", ""):
-                sj_rls_tables = (
-                    "sj_audit_log", "sj_role_assignments", "sj_households", "sj_visits",
-                    "sj_eligibility", "sj_neighbor_authorizations", "sj_deliveries",
-                    "sj_inventory_lots", "sj_package_templates", "sj_package_batches",
-                    "sj_needs", "sj_holidays", "sj_expenses", "sj_contacts",
-                    "sj_ai_drafts", "sj_camera_catalog", "sj_rotating_bag_plans",
-                )
-                for tbl in sj_rls_tables:
-                    try:
-                        c.raw.execute(f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY")
-                        c.raw.execute(f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY")
-                        pol = f"tenant_scope_{tbl}"
-                        c.raw.execute(f"DROP POLICY IF EXISTS {pol} ON {tbl}")
-                        c.raw.execute(
-                            f"CREATE POLICY {pol} ON {tbl} "
-                            f"USING (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT) "
-                            f"WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)"
-                        )
-                    except Exception:
-                        pass
-    except Exception:
-        pass
+    with m.connect() as c:
+        c.executescript(ddl)
+        cols = {col[0] for col in c.execute("SELECT * FROM sj_expenses LIMIT 0").description}
+        if "receipt_image_data" not in cols:
+            c.execute("ALTER TABLE sj_expenses ADD COLUMN receipt_image_data TEXT DEFAULT ''")
+        for statement in (
+            "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",
+            "CREATE INDEX IF NOT EXISTS idx_sj_expenses_org_date ON sj_expenses(org_id, purchase_date)",
+            "CREATE INDEX IF NOT EXISTS idx_sj_visits_org_date ON sj_visits(org_id, visit_date)",
+            "CREATE INDEX IF NOT EXISTS idx_sj_households_org_contact ON sj_households(org_id, primary_contact)",
+        ):
+            c.execute(statement)
+        if m.DATABASE_URL:
+            from psycopg import sql
+            for table in SJ_TENANT_TABLES:
+                ident = sql.Identifier(table)
+                policy = sql.Identifier("tenant_scope_" + table)
+                c.raw.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(ident))
+                c.raw.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(ident))
+                c.raw.execute(sql.SQL("DROP POLICY IF EXISTS {} ON {}").format(policy, ident))
+                c.raw.execute(sql.SQL("CREATE POLICY {} ON {} USING (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT) WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)").format(policy,ident))
 
 
 # ---------------------------------------------------------------------------
@@ -1461,7 +1456,7 @@ def create_package_template(payload: PackageTemplateRequest, request: Request):
     m = _m()
     with m.connect() as c:
         c.execute(
-            "INSERT OR IGNORE INTO sj_package_templates (org_id, name, description, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO sj_package_templates (org_id, name, description, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
             (org_id, payload.name.strip(), payload.description.strip(), _now_iso()),
         )
     return {"name": payload.name.strip(), "description": payload.description.strip()}

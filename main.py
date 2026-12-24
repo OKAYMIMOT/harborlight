@@ -751,6 +751,10 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
 def _demo_preview_enabled()->bool:
+    # The existing demo endpoint selects the first active administrator. Never
+    # expose that behavior in a live multi-tenant production service.
+    if APP_ENV=="production":
+        return False
     raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
     if raw in ("0","false","no","off"):return False
     return True
@@ -1032,12 +1036,12 @@ def get_public_branding_media(media_key:str):
 def auth_me(request:Request):
     if AUTH_DISABLED:
         b=_org_branding(DEFAULT_ORG_ID)
-        return {"authenticated":True,"email":"local-development","role":"admin","sj_role":"director","csrf_token":"local-development",
+        return {"authenticated":True,"user_id":0,"email":"local-development","role":"admin","sj_role":"director","csrf_token":"local-development",
                 "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
     try:
-        u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,s.org_id AS session_org_id,u.session_version AS current_session_version,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
+        u=one("SELECT s.csrf,s.expires,s.last_seen_at,s.session_version,s.org_id AS session_org_id,u.session_version AS current_session_version,u.id AS user_id,u.email,u.role,u.active,u.org_id,u.mfa_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(h,)) if h else None
         active_org_id=(u["session_org_id"] or u["org_id"]) if u else None
     finally: _auth_lookup.reset(lookup_token)
     now=time.time()
@@ -1055,7 +1059,7 @@ def auth_me(request:Request):
     except Exception:
         sj_role="director" if u["role"]=="admin" else "intake_staff"
     b=_org_branding(active_org_id)
-    return {"authenticated":True,"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
+    return {"authenticated":True,"user_id":u["user_id"],"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
         "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
@@ -3287,7 +3291,8 @@ def _ensure_starter_pantry_population() -> None:
         pass
 
 
-if not os.getenv("PYTEST_CURRENT_TEST"):
+# Production and schema-owner migrations must never wipe or seed tenant records.
+if APP_ENV != "production" and not os.getenv("HARBORLIGHT_SCHEMA_MIGRATION") and not os.getenv("PYTEST_CURRENT_TEST"):
     _run_one_time_clean_slate_wipe()
     _ensure_starter_pantry_population()
 

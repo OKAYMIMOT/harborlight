@@ -210,7 +210,13 @@ def main() -> None:
         result = migrate_sqlite_to_postgres(source, url, manifest_path=manifest)
         assert result["total_rows"] == sum(result["tables"].values()), result
         assert manifest.is_file()
-        assert counts(url) == {table: (0 if table in OPTIONAL_TABLES else 1) for table in TABLES}
+        # Verify actual source row counts rather than assuming one fixture per table.
+        with sqlite3.connect(source) as source_db:
+            present = {r[0] for r in source_db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            expected = {table: source_db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] if table in present else 0 for table in TABLES}
+        assert dry_run["tables"] == expected, (dry_run["tables"], expected)
+        assert result["tables"] == expected, (result["tables"], expected)
+        assert counts(url) == expected, (counts(url), expected)
         with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as db:
             db.execute("SELECT set_config('app.current_org_id','1',true)")
             assert db.execute("SELECT name FROM requests WHERE id=42").fetchone()["name"] == "Migration Test Household"
@@ -223,7 +229,9 @@ def main() -> None:
             raise AssertionError("A second migration into a non-empty target must be refused.")
         except ValueError as exc:
             assert "not empty" in str(exc)
-        assert sum(counts(url).values()) == sum(0 if table in OPTIONAL_TABLES else 1 for table in TABLES) + 1
+        expected_after_insert = dict(expected)
+        expected_after_insert["donors"] += 1
+        assert counts(url) == expected_after_insert, (counts(url), expected_after_insert)
         verify_backup_restore(url, temp)
 
     print("PASS PostgreSQL migration/recovery: dry-run, source integrity, atomic rollback, all-table copy, relationships, sequence reset, non-empty target protection, encrypted pg_dump/pg_restore round-trip")

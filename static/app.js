@@ -1,10 +1,10 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
-let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false;
+let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false,authEpoch=0;
 const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
 const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
 function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
-function todayIso(){return new Date().toISOString().slice(0,10)}
+function todayIso(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")}
 function todayReadable(){return new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})}
 function shortReadableDate(){const d=new Date();return d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})+" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}
 if(typeof window!=="undefined")setInterval(()=>{const el=document.getElementById("topbar-date");if(el)el.textContent=shortReadableDate()},30000);
@@ -104,8 +104,8 @@ function applyPantryBranding(orgNameOrObj,orgSlug){
   }
 }
 function clearTenantCaches(){
-  apiCache.clear();
-  try{localStorage.removeItem("hl_assist_cache_v1");}catch(_){}
+  authEpoch++;apiCache.clear();apiInflight.clear();window.HarborlightOffline?.setScope(null);
+  try{localStorage.removeItem("hl_assist_cache_v1");for(let i=sessionStorage.length-1;i>=0;i--){const k=sessionStorage.key(i);if(k?.startsWith("hl_draft_"))sessionStorage.removeItem(k)}}catch(_){}
 }
 window.__hlGetCsrfToken=()=>csrfToken;
 window.__hlRefreshCsrfToken=async()=>{try{const r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});const d=await r.json().catch(()=>({}));if(d&&d.authenticated&&d.csrf_token){csrfToken=d.csrf_token;return csrfToken}}catch(_){}return ""};
@@ -125,7 +125,7 @@ async function loadPreLoginPantryBranding(){
 }
 function showLogin(){if(document.getElementById("hl-login"))return;const e=document.createElement("div");e.id="hl-login";const brandTitle=preLoginBranding?.org_name||"Harborlight";const brandSub=preLoginBranding?.tagline||(preLoginBranding?.city_region||"Universal food pantry platform");const brandMarkHtml=preLoginBranding?.logo_data?'<img src="'+preLoginBranding.logo_data+'" alt="" style="width:42px;height:42px;border-radius:10px;object-fit:cover">':'<span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>';const demoBtn=demoLoginEnabled?'<button type="button" id="hl-demo-login" class="secondary">Preview live nonprofit demo</button>':'';e.innerHTML='<div class="auth-backdrop"><div class="auth-card"><div class="auth-header">'+brandMarkHtml+'<div><h2 class="brand-title" style="font-size:1.35rem;margin:0">'+esc(brandTitle)+'</h2><p class="auth-subtitle">'+esc(brandSub)+'</p></div></div><form id="hl-login-form" style="display:grid;gap:14px"><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@yourpantry.org"></label><label><span style="display:flex;justify-content:space-between;align-items:center"><span>Password</span><button type="button" id="hl-forgot-password" class="auth-link-btn">Forgot password?</button></span><input name="password" type="password" required autocomplete="current-password"></label><label id="hl-mfa-field" style="display:none">Authenticator or recovery code<input name="totp_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[A-Za-z0-9 -]{6,64}"></label><button type="submit" style="margin-top:4px">Sign in</button>'+demoBtn+'<div class="auth-footer-switch">New food pantry? <button type="button" id="hl-switch-register" class="auth-link-btn">Register your pantry</button></div></form><form id="hl-register-form" style="display:none;gap:12px"><label>Food Pantry Name<input name="pantry_name" type="text" required minlength="2" maxlength="120" placeholder="e.g., Valley Hope Food Pantry"></label><label>City / Service Area (optional)<input name="city_region" type="text" maxlength="120" placeholder="e.g., Riverside, CA"></label><label>Theme Color<select name="primary_color"><option value="#153c32">Forest Pine</option><option value="#1b4965">Ocean Navy</option><option value="#9a3412">Warm Terracotta</option><option value="#5b21b6">Plum Berry</option><option value="#1e293b">Mountain Slate</option><option value="#3f6212">Harvest Olive</option></select></label><label>Admin Email<input name="email" type="email" required autocomplete="username" placeholder="director@yourpantry.org"></label><label>Admin Password (8+ chars)<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><button type="submit" style="margin-top:4px">Create Pantry Workspace</button><div class="auth-footer-switch">Already have an account? <button type="button" id="hl-switch-signin" class="auth-link-btn">Back to sign in</button></div></form><div id="hl-login-error" class="auth-error" role="alert"></div></div></div>';document.body.appendChild(e);const signInForm=document.getElementById("hl-login-form"),regForm=document.getElementById("hl-register-form"),errBox=document.getElementById("hl-login-error");document.getElementById("hl-switch-register").onclick=()=>{signInForm.style.display="none";regForm.style.display="grid";errBox.textContent=""};document.getElementById("hl-switch-signin").onclick=()=>{signInForm.style.display="grid";regForm.style.display="none";errBox.textContent=""};regForm.onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));errBox.textContent="";try{const r=await fetch("/api/auth/register-pantry",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(!r.ok)throw Error(j.detail||"Could not register pantry.");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole="admin";currentPantryRole="director";currentMfaEnabled=false;if(j.branding)applyPantryBranding(j.branding);applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);initAuth()}catch(err){errBox.textContent=err.message}};const demoEl=document.getElementById("hl-demo-login");if(demoEl){demoEl.onclick=async()=>{demoEl.disabled=true;try{const r=await fetch("/api/auth/demo-login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:"{}"});const j=await r.json();if(!r.ok)throw Error(j.detail||"Demo sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"admin";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||"demo");initAuth()}catch(err){errBox.textContent=err.message;demoEl.disabled=false}}}document.getElementById("hl-forgot-password").onclick=async()=>{const email=prompt("Enter the email address associated with your Harborlight account:");if(!email)return;try{const r=await fetch("/api/auth/password-reset/request",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({email})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to request recovery.");errBox.textContent=j.message}catch(err){errBox.textContent=err.message}};signInForm.onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(d)});const j=await r.json();if(j.mfa_required){const field=document.getElementById("hl-mfa-field");field.style.display="grid";field.querySelector("input").required=true;field.querySelector("input").focus();errBox.textContent="Enter your six-digit authenticator code or an unused recovery code.";return}if(!r.ok)throw Error(j.detail||"Sign in failed");clearTenantCaches();csrfToken=j.csrf_token;currentUserRole=j.role||"staff";currentPantryRole=j.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!j.mfa_enabled;applyRoleWorkspaceUI();e.remove();installLogout(j.email||d.email);if(j.mfa_enrollment_required){await requireAdminMfaEnrollment();return}initAuth()}catch(err){errBox.textContent=err.message}}}
 async function requireAdminMfaEnrollment(){
- const logoutAndLogin=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}catch(_){}csrfToken="";currentUserRole="";document.getElementById("hl-logout")?.remove();closeModal();showLogin();};
+ const logoutAndLogin=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}catch(_){}csrfToken="";currentUserRole="";if($("#hl-logout"))$("#hl-logout").hidden=true;authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();closeModal();showLogin();};
  openModal("Administrator MFA Enrollment",'<p class="muted">Administrator accounts must enroll in multi-factor authentication before using Harborlight.</p><form id="hl-mfa-step1" class="fields"><label class="wide">Current password<input name="password" type="password" required autocomplete="current-password"></label><div class="wide actions"><button type="submit">Continue</button><button type="button" id="hl-mfa-cancel" class="secondary">Cancel</button></div></form><div id="hl-mfa-err" class="auth-error" role="alert"></div>',()=>{
   $("#hl-mfa-cancel").onclick=logoutAndLogin;
   $("#hl-mfa-step1").onsubmit=async ev=>{
@@ -141,7 +141,7 @@ async function requireAdminMfaEnrollment(){
       try{
        const result=await api("/auth/mfa/confirm",{method:"POST",body:JSON.stringify({totp_code})});
        currentMfaEnabled=true;
-       openModal("Save Recovery Codes",'<p class="muted">Administrator MFA is enabled. Save these one-time recovery codes securely; they are shown only once:</p><pre style="user-select:all;padding:8px;background:#f4f4f6;border-radius:6px;overflow:auto">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" id="hl-mfa-done">Continue to Harborlight</button></div>',()=>{$("#hl-mfa-done").onclick=()=>{closeModal();render();};});
+       openModal("Save Recovery Codes",'<p class="muted">Administrator MFA is enabled. Save these one-time recovery codes securely; they are shown only once:</p><pre style="user-select:all;padding:8px;background:#f4f4f6;border-radius:6px;overflow:auto">'+esc(result.recovery_codes.join("\n"))+'</pre><div class="actions"><button type="button" id="hl-mfa-done">Continue to Harborlight</button></div>',()=>{$("#hl-mfa-done").onclick=()=>{closeModal();initAuth();};});
       }catch(err){$("#hl-mfa-err2").textContent=err.message;}
      };
     });
@@ -149,7 +149,7 @@ async function requireAdminMfaEnrollment(){
   };
  });
 }
-function installLogout(email=""){window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}finally{authReady=false;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}}
+function installLogout(email=""){const signout=$("#hl-logout");if(signout){signout.hidden=false;signout.onclick=()=>window.__hlSignOut?.()}window.HarborlightBackgrounds?.setUser?.(email||"default");window.__hlSignOut=async()=>{try{await api("/auth/logout",{method:"POST",body:"{}"})}catch(err){toast("Could not confirm sign out. Reconnect and try again.");return}authReady=false;++_renderSeq;content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;clearTenantCaches();csrfToken="";currentUserRole="";currentOrgName="";currentOrgSlug="";window.HarborlightBackgrounds?.setUser?.("default");document.querySelectorAll("[data-admin-only]").forEach(el=>{el.hidden=true});showLogin()}}
 function showPasswordReset(token){const existing=document.getElementById("hl-login");if(existing)existing.remove();const e=document.createElement("div");e.id="hl-login";e.innerHTML='<div class="auth-backdrop"><form id="hl-reset-form" class="auth-card"><div class="auth-header"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><div><h2 class="brand-title" style="font-size:1.35rem;margin:0">Harborlight</h2><p class="auth-subtitle">Reset your password (8+ characters)</p></div></div><label>New password<input name="new_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><label>Confirm new password<input name="confirm_password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><button type="submit">Update password</button><div id="hl-reset-error" class="auth-error" role="alert"></div></form></div>';document.body.appendChild(e);document.getElementById("hl-reset-form").onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));if(d.new_password!==d.confirm_password){document.getElementById("hl-reset-error").textContent="The passwords do not match.";return}try{const r=await fetch("/api/auth/password-reset/confirm",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({token,new_password:d.new_password})});const j=await r.json();if(!r.ok)throw Error(j.detail||"Unable to reset password.");history.replaceState(null,"",location.pathname);e.remove();showLogin();document.getElementById("hl-login-error").textContent=j.message}catch(err){document.getElementById("hl-reset-error").textContent=err.message}}}
 async function loadWorkspaceSwitcher(){
   try{
@@ -180,7 +180,7 @@ async function loadWorkspaceSwitcher(){
         view=prof.defaultView;
         location.hash="#"+view;
         toast("Switched to "+(sw.branding?.org_name||"workspace"));
-        render();
+        await initAuth();
       }catch(err){toast(err.message);sel.disabled=false}
     };
   }catch(_){}
@@ -210,7 +210,7 @@ async function showInviteAccept(token){
     };
   }catch(err){showLogin();const box=document.getElementById("hl-login-error");if(box)box.textContent=err.message}
 }
-async function initAuth(){const invMatch=location.pathname.match(/^\/invite\/([^/?#]+)/i);if(invMatch){await showInviteAccept(invMatch[1]);return}const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
+async function initAuth(){const invMatch=location.pathname.match(/^\/invite\/([^/?#]+)/i);if(invMatch){await showInviteAccept(invMatch[1]);return}const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin"});const d=await r.json();demoLoginEnabled=!!d.demo_login_enabled;if(!d.authenticated){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;window.HarborlightOffline?.setScope(d);loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map(),apiInflight=new Map();
 function invalidateCacheFor(path){
 const p=String(path||"");
@@ -251,7 +251,7 @@ function clearSafeDraft(key){try{sessionStorage.removeItem("hl_draft_"+key)}catc
 function updateConnectionBadge(state,label){const top=$("#connection-status"),side=$("#sidebar-connection-status");if(top){top.innerHTML="<i></i>"+esc(label);top.dataset.state=state}if(side){side.innerHTML='<span class="workspace-dot"></span>'+esc(label);side.dataset.state=state}}
 async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&navigator.onLine===false){updateConnectionBadge("offline","Offline — drafts preserved");return false}try{const r=await fetch("/api/resilience/status",{cache:"no-store",credentials:"same-origin"});if(!r.ok){updateConnectionBadge("degraded","Service degraded");return false}const d=await r.json();updateConnectionBadge(d.status||"online",d.status==="online"?"Workspace online":d.status==="degraded"?"Service degraded":"Service offline");return d.status==="online"}catch(_){updateConnectionBadge("offline","Connection lost — retrying");return false}}
 if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;for(const [k,v] of apiCache.entries()){if(Date.now()-v.ts>15000&&!v.revalidating){v.revalidating=true;api(k,{noCache:true}).catch(()=>{}).finally(()=>{v.revalidating=false})}}};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
-async function api(path,opts={}){const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(r.status===401){showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&isMutation&&window.HarborlightOffline&&/^\/(st-josephs\/deliveries\/|requests\/\d+\/quick-distribute|inventory\/\d+\/movement)/.test(path)){window.HarborlightOffline.enqueue(path,method,opts.body||"{}",idemKey);return {ok:true,queued_offline:true}}if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);runFetch.finally(()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)})}return runFetch}
+async function api(path,opts={}){const epoch=authEpoch;const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(r.status===401){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,idempotencyKey:idemKey,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;if(epoch!==authEpoch)throw err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&isMutation&&window.HarborlightOffline&&/^\/(st-josephs\/deliveries\/|requests\/\d+\/quick-distribute|inventory\/\d+\/movement)/.test(path)){window.HarborlightOffline.enqueue(path,method,opts.body||"{}",idemKey);return {ok:true,queued_offline:true}}if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);const cleanup=()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)};runFetch.then(cleanup,cleanup)}return runFetch}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
 function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
@@ -857,7 +857,7 @@ Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismis
 api("/st-josephs/home").catch(()=>({priorities:{}}))
 ]);
 applyViewShell();
-setTimeout(()=>{["/st-josephs/rotating-bag-plans","/st-josephs/package-batches","/st-josephs/inventory/lots","/st-josephs/needs","/st-josephs/deliveries","/st-josephs/expenses","/st-josephs/contacts","/reports/summary?period=month","/admin/operations/status","/admin/users","/assist/intake/suggest","/assist/donations/suggest"].forEach(ep=>{if(!apiCache.has(ep))api(ep).catch(()=>{})})},200);
+// Each view loads its own resources; avoid speculative privileged requests.
 const today=todayIso();
 const m=summary?.metrics||{};
 const sjP=sjHome?.priorities||{};
@@ -872,23 +872,23 @@ const receiptsCount=Number(sjP.receipts_to_confirm||0);
 const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
 
 const bentoAttentionRows=[];
-if(expiringCount>0){
+if(expiringCount>0&&isViewAllowed("inventory")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
-if(receiptsCount>0){
+if(receiptsCount>0&&isViewAllowed("reports")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">View &rsaquo;</a></li>');
 }
-if(lowStockItems.length>0){
+if(lowStockItems.length>0&&isViewAllowed("inventory")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
 }
-if(deliveriesWaiting>0){
+if(deliveriesWaiting>0&&isViewAllowed("distribution")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
 }
-if(openRequests>0&&bentoAttentionRows.length<4){
+if(openRequests>0&&isViewAllowed("households")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
 }
 if(!bentoAttentionRows.length){
-bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>All caught up — no expiring items or receipts waiting right now.</span><a class="bento-look-btn bento-check-stock-btn" href="#inventory">Check stock &rsaquo;</a></li>');
+bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>No attention items in your workspace.</span></li>');
 }
 
 const canDist=isViewAllowed("distribution");
@@ -900,6 +900,7 @@ const canHH=isViewAllowed("households");
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
+(canHH?'<a class="bento-tile bento-tile--compact" href="#households" id="tile-households"><span class="bento-tile-title">Households</span></a>':'')+
 (canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
@@ -930,7 +931,7 @@ const bentoHomeHtml=
 '</a>':'')+
 '<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
-'<ul class="bento-attention-list">'+bentoAttentionRows.slice(0,3).join("")+'</ul>'+
+'<ul class="bento-attention-list">'+bentoAttentionRows.join("")+'</ul>'+
 '</div>'+
 (currentUserRole==="admin"?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
@@ -974,7 +975,7 @@ const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head
 
 const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
 
-content.innerHTML=bentoHomeHtml+moreDetailsHtml;
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
 if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
@@ -1135,7 +1136,7 @@ return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase()
 
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
 const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
-content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
 privacyNotice+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
@@ -1243,7 +1244,7 @@ pill(String(d.status||"assigned").replace(/_/g," "))+
 '<a class="btn secondary" href="'+mapsUrl+'" target="_blank" rel="noopener noreferrer">Open in Maps</a>'+
 btns+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">You have no scheduled deliveries right now. Check back after the pantry admin assigns your route.</div>';
-content.innerHTML=
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">My Scheduled Deliveries</h2></div></div>'+
 '<div class="privacy-shield-banner" role="note"><strong>Driver Route View:</strong> Showing only the delivery addresses personally scheduled for you by the pantry admin.</div>'+
 '<div class="simple-kpi-strip">'+
@@ -1255,11 +1256,13 @@ content.innerHTML=
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
 const delId=btn.dataset.delStatus,next=btn.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
 btn.disabled=true;
 try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
-toast("Delivery updated!");
+const result=await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
+toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated!");
 render();
 }catch(err){btn.disabled=false;toast(err.message)}
 });
@@ -1310,7 +1313,7 @@ return '<div class="simple-row-card"><div class="simple-row-main">'+
 '</div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add a household stop.</div>';
 
-content.innerHTML=subpageBackBar("Home deliveries for households and assigned delivery volunteers.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Home deliveries for households and assigned delivery volunteers.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution — Home Deliveries</h2></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Waiting for Driver</div><div class="simple-kpi-num">'+waitingCount+'</div></div>'+
@@ -1335,11 +1338,13 @@ render();
 });
 content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
 const delId=btn.dataset.delStatus,next=btn.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
 btn.disabled=true;
 try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
-toast("Delivery updated!");
+const result=await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});
+toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated!");
 render();
 }catch(err){btn.disabled=false;toast(err.message)}
 });
@@ -1396,12 +1401,15 @@ const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
-content.innerHTML=subpageBackBar("Check what is on the shelves or update quantities in 2 simple steps.")+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Check what is on the shelves or update quantities in 2 simple steps.")+
 '<section class="subpage-shell">'+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+a.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
-'</section>';
+'</section>'+
+'<details class="simple-more" id="inventory-expiry"><summary>Expiration dates &amp; food lots</summary><div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation or Lot</button></div><div class="simple-card-list">'+lotCards+'</div></details>'+
+'<details class="simple-more"><summary>Pantry needs</summary><div class="actions"><button type="button" id="inv-set-need-btn">Set Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
+'<details class="simple-more"><summary>Donors &amp; donation history</summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
 bindLargeTextToggles(content);
 
 const lowToggleBtn=$("#filter-low-toggle");
@@ -1506,10 +1514,10 @@ const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="si
 
 const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
 
-content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.",'<button type="button" id="add">+ Add Volunteer</button>')+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.",'<button type="button" id="add">+ Add Volunteer</button>')+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Shifts</h2></div></div>'+
 panel("Assign a Volunteer to a Job",quickAssignHtml)+
-panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>','<button type="button" id="add-vol-dir">+ Add Volunteer</button>')+
+panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>')+
 panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>');
 bindLargeTextToggles(content);
 content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
@@ -1551,8 +1559,10 @@ render();
 
 content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
 const next=b.dataset.next;
-const note=next==="unable_to_deliver"?(prompt("Short note on why delivery could not be completed:")||"Unable to deliver"):"";
-try{await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast("Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
+const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
+if(note===null)return;
+if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
+try{const result=await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
 });
 
 content.querySelectorAll("[data-edit-vol]").forEach(b=>b.onclick=()=>{
@@ -1595,7 +1605,7 @@ render();
 
 const openAddVol=()=>{if(window.HarborlightSmart?.openSmartAddVolunteerFlow){window.HarborlightSmart.openSmartAddVolunteerFlow()}else{openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}))}};
 if($("#add"))$("#add").onclick=openAddVol;
-if($("#add-vol-dir"))$("#add-vol-dir").onclick=openAddVol;
+// One Add Volunteer action in the page header.
 if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
 if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
 '<label class="wide">Pantry Job<select name="title" required><option value="Food Distribution">Food Distribution</option><option value="Home Deliveries">Home Deliveries</option><option value="Inventory Recording">Inventory Recording</option><option value="Inventory Expiration Check">Inventory Expiration Check</option><option value="Bag Packing Station">Bag Packing Station</option></select></label>'+
@@ -1660,9 +1670,9 @@ return '<div class="simple-row-card"><div class="simple-row-main"><div class="si
 }).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
 const rTab=["report","money"].includes(activeTabs.reports)?activeTabs.reports:"report";
-content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.",'<button type="button" id="rep-money-add">+ Record Expense / Receipt</button>')+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Print pantry totals for partner reports, or log receipts and spending.",'<button type="button" id="rep-money-add">+ Record Expense / Receipt</button>')+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Reports &amp; Money</h2></div></div>'+
-'<div class="simple-tabs" role="tablist">'+
+'<div class="simple-tabs" role="group" aria-label="Report sections">'+
 '<button type="button" class="simple-tab'+(rTab==="report"?" is-active":"")+'" data-rtab="report">1. Pantry Report</button>'+
 '<button type="button" class="simple-tab'+(rTab==="money"?" is-active":"")+'" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
 '</div>'+
@@ -1763,7 +1773,7 @@ if(view==="contacts"){
 const res=await api("/st-josephs/contacts",{noCache:true}).catch(()=>({contacts:[]}));
 const contacts=res?.contacts||[];
 const cards=contacts.map(c=>'<div class="simple-row-card" data-contact-row="'+esc((c.organization_name+" "+c.contact_name+" "+(c.category||"")+" "+(c.email||"")+" "+(c.phone||"")).toLowerCase())+'"><div class="simple-row-main"><div class="simple-row-title">'+esc(c.organization_name)+'</div><div class="simple-row-meta">'+esc(c.contact_name)+(c.role?' · '+esc(c.role):'')+(c.phone?' · <a href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a>':'')+(c.email?' · <a href="mailto:'+esc(c.email)+'">'+esc(c.email)+'</a>':'')+'</div></div><div class="simple-row-actions">'+pill(c.category||"partner")+'</div></div>').join("")||'<div class="ui-state state-empty">No contacts yet. Tap <strong>+ Add Contact</strong> to save a donor, church, or partner.</div>';
-content.innerHTML=subpageBackBar("One simple phone book for every donor, partner agency, vendor, and church.")+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("One simple phone book for every donor, partner agency, vendor, and church.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Contacts ('+contacts.length+')</h2></div><div class="simple-row-actions"><button type="button" id="contacts-add-btn">+ Add Contact</button></div></div>'+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="contactSearch" class="search-input-lg" type="search" placeholder="Search by organization, person, phone, or email…" aria-label="Search contacts" style="min-height:52px;font-size:17px"></div>'+
 '<div class="simple-card-list">'+cards+'</div>'+
@@ -1806,7 +1816,7 @@ const intlBrandingFields=intlMode?(
 '<label>Weight Units<select name="unit_system"><option value="imperial"'+(currentBranding.unit_system!=="metric"?' selected':'')+'>Imperial (lbs / oz)</option><option value="metric"'+(currentBranding.unit_system==="metric"?' selected':'')+'>Metric (kg / g)</option></select></label>'+
 '<label>Custom Domain (optional)<input name="custom_domain" type="text" placeholder="e.g., app.yourpantry.org" value="'+esc(currentBranding.custom_domain||"")+'"></label>'
 ):'';
-content.innerHTML=subpageBackBar("Manage your pantry, team accounts, and security.")+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Manage your pantry, team accounts, and security.")+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
 modeToggleHtml+
 (intlMode?panel("1. Pantry Branding & International Settings",
@@ -1820,7 +1830,7 @@ intlBrandingFields+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
 '</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>'):'')+
-panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role" aria-label="Pantry role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role" aria-label="Pantry role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel((intlMode?"3. ":"2. ")+"Account Security (MFA)",securityBody)+
 (intlMode?'<details class="simple-more" id="platform-overview-drawer"><summary><span>Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span>Open &rsaquo;</span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>':'')+
 '<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
@@ -1882,7 +1892,7 @@ if(!u)return;
 openModal("Edit Team Account — "+u.email,
 '<form id="edit-user-form" class="fields">'+
 '<label class="wide">Email<input name="email" type="email" value="'+esc(u.email)+'" required></label>'+
-'<label>Pantry Role<select name="sj_role">'+
+'<label>Pantry Role<select name="sj_role" aria-label="Pantry role">'+
 '<option value="director_admin"'+(u.role==="admin"?' selected':'')+'>Director / Admin (Full Access)</option>'+
 '<option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option>'+
 '<option value="intake_staff"'+(u.role!=="admin"?' selected':'')+'>Intake Volunteer (Check-in &amp; Visits)</option>'+
@@ -1942,11 +1952,11 @@ content.querySelectorAll("[data-privacy-redact]").forEach(button=>button.onclick
 
 if(view==="messages"){
 const m=await api("/messages");
-content.innerHTML=panel("Communications (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Type","Recipient","Subject","Status","Created"],m.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.recipient)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at)+'</td></tr>').join("")||'<tr><td colspan="5">No messages.</td></tr>'));
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=panel("Communications (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Type","Recipient","Subject","Status","Created"],m.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.recipient)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.created_at)+'</td></tr>').join("")||'<tr><td colspan="5">No messages.</td></tr>'));
 }
 if(view==="providers"){
 const providers=await api("/providers");
-content.innerHTML=panel("External Providers (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Provider","Services","Contact"],providers.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.services)+'</td><td>'+esc(x.contact_email||x.phone||"—")+'</td></tr>').join("")||'<tr><td colspan="3">No providers.</td></tr>'));
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=panel("External Providers (Deferred Module)",'<p class="muted">This module is hidden from primary daily navigation to keep the pantry workspace simple.</p>'+table(["Provider","Services","Contact"],providers.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.services)+'</td><td>'+esc(x.contact_email||x.phone||"—")+'</td></tr>').join("")||'<tr><td colspan="3">No providers.</td></tr>'));
 }
 
 if(renderSeq!==_renderSeq)return;
@@ -1962,7 +1972,7 @@ _savedOpenDrawers.forEach(idx=>{if(allD[idx])allD[idx].open=true});
 if(sameView&&prevScrollY>0){
 requestAnimationFrame(()=>window.scrollTo(0,prevScrollY));
 }
-}catch(e){if(renderSeq!==_renderSeq)return;if(e&&/sign in/i.test(String(e.message||"")))return;content.innerHTML='<section class="panel"><h2>Could not load workspace</h2><p>'+esc(e.message)+'</p></section>'}}
+}catch(e){if(renderSeq!==_renderSeq)return;if(e&&/sign in/i.test(String(e.message||"")))return;console.error("Harborlight workspace load failed",e);if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML='<section class="panel" role="alert"><h2>Could not load workspace</h2><p>Please try again or return to your workspace home.</p><div class="actions"><button type="button" id="workspace-retry">Retry</button><a class="btn secondary" href="#'+esc(getWorkspaceProfile().defaultView)+'">Back to workspace home</a></div></section>';$("#workspace-retry").onclick=()=>render()}}
 window.changeStatus=async(id,status)=>{try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify({status})});toast("Status updated")}catch(e){toast(e.message)}};
 window.adjust=async id=>{
 try{
@@ -1987,7 +1997,7 @@ openModal("Adjust Stock — "+item.name,
 '<button type="button" class="secondary adj-quick" data-amt="5" style="min-height:44px;min-width:56px">5</button>'+
 '<button type="button" class="secondary adj-quick" data-amt="10" style="min-height:44px;min-width:56px">10</button>'+
 '<button type="button" class="secondary adj-quick" data-amt="25" style="min-height:44px;min-width:56px">25</button>'+
-'<input id="adj-amount" name="amount" type="number" min="1" max="100000" value="1" required style="max-width:130px;min-height:44px;font-size:16px;font-weight:700;text-align:center">'+
+'<input id="adj-amount" name="amount" aria-label="Quantity to adjust" type="number" min="1" max="100000" value="1" required style="max-width:130px;min-height:44px;font-size:16px;font-weight:700;text-align:center">'+
 '</div></div>'+
 '<label class="wide">Reason<select id="adj-reason" name="reason" required>'+
 '<option value="Restock">Restock / Delivery received</option>'+
@@ -2019,9 +2029,9 @@ const delta=mode==="add"?n:-n;
 const st=$("#adj-state"),sub=$("#adj-submit-btn");
 sub.disabled=true;st.textContent="Saving stock update…";
 try{
-await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
+const result=await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
 closeModal();
-toast((mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
+toast(result?.queued_offline?"Stock update queued — not yet saved on server.":(mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
 render();
 }catch(err){st.textContent="Could not save: "+err.message;sub.disabled=false;toast(err.message)}
 };

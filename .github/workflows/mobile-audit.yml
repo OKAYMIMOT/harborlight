@@ -1,0 +1,103 @@
+name: Harborlight on-demand mobile audit
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Device family
+        type: choice
+        options: [all, apple, samsung]
+        default: all
+      model:
+        description: Optional model-name substring (blank = every matching profile)
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      profiles: ${{ steps.matrix.outputs.profiles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: matrix
+        env:
+          FAMILY: ${{ inputs.family }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json,os
+          rows=json.load(open("qa/mobile_devices.json"))["devices"]
+          rows=[d for d in rows if (os.environ["FAMILY"]=="all" or d["family"]==os.environ["FAMILY"]) and os.environ["MODEL"].casefold() in d["model"].casefold()]
+          if not rows: raise SystemExit("No matching profiles")
+          print("profiles="+json.dumps(rows,separators=(",",":")))
+          PY
+  browser:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        profile: ${{ fromJSON(needs.plan.outputs.profiles) }}
+    name: ${{ matrix.profile.model }} (browser emulation)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps "${{ matrix.profile.engine }}"
+      - run: npm install --no-save --package-lock=false axe-core
+      - env:
+          PROFILE: ${{ matrix.profile.model }}
+          HL_AXE_SCRIPT: ${{ github.workspace }}/node_modules/axe-core/axe.min.js
+        run: python qa/run_mobile_audit.py --exact --model "$PROFILE" --family "${{ matrix.profile.family }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-${{ strategy.job-index }}
+          path: test-artifacts/mobile/
+          if-no-files-found: warn
+  report:
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mobile-*
+          path: mobile-results
+      - env:
+          PROFILES: ${{ needs.plan.outputs.profiles }}
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          expected=json.loads(os.environ["PROFILES"])
+          found={}
+          for path in pathlib.Path("mobile-results").rglob("result.json"):
+              d=json.loads(path.read_text());found[(d["profile"]["model"],d["orientation"])]=d
+          lines=["# Harborlight browser-emulation audit","", "| Model | Portrait | Landscape | Profile confidence |","|---|---|---|---|"]
+          missing=[]
+          for d in expected:
+              states=[]
+              for o in ("portrait","landscape"):
+                  row=found.get((d["model"],o))
+                  state=row["status"] if row else "not_completed"
+                  states.append(state)
+                  if state!="passed":missing.append(d["model"]+" "+o)
+              lines.append("| "+d["model"]+" | "+" | ".join(states)+" | "+d["certainty"]+" |")
+          lines+=["","Browser emulation is not a physical-device certification. See per-device screenshots, traces and accessibility JSON."]
+          pathlib.Path("mobile-report.md").write_text("\n".join(lines)+"\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("\n".join(lines))
+          if missing: raise SystemExit("Failed or missing: "+", ".join(missing))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-audit-report
+          path: mobile-report.md

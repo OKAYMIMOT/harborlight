@@ -254,10 +254,26 @@ DEFAULT_RULES: List[Dict[str, Any]] = [
 # Database Setup (SQLite + PostgreSQL idempotent)
 # ---------------------------------------------------------------------------
 
+SMART_TENANT_TABLES = (
+    "assist_rule_config",
+    "assist_suggestion",
+    "assist_event",
+    "household_pattern",
+    "donor_pattern",
+    "item_usage_rate",
+    "item_alias",
+    "storage_location",
+    "vendor_category_map",
+    "flow_telemetry",
+    "smart_undo_log",
+)
+
 def ensure_smart_workflow_tables() -> None:
     """Create Smart Workflows tables safely on SQLite or PostgreSQL."""
     ensure_st_josephs_tables()
     m = _m()
+    if m.APP_ENV == "production":
+        return
     ddl = """
     CREATE TABLE IF NOT EXISTS assist_rule_config (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -405,19 +421,17 @@ def ensure_smart_workflow_tables() -> None:
     """
     if getattr(m, "DATABASE_URL", ""):
         ddl = ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
-    try:
-        with m.connect() as c:
-            if getattr(m, "DATABASE_URL", "") and hasattr(c, "raw"):
-                for stmt in ddl.split(";"):
-                    if stmt.strip():
-                        try:
-                            c.raw.execute(stmt)
-                        except Exception:
-                            pass
-            else:
-                c.executescript(ddl)
-    except Exception:
-        pass
+    with m.connect() as c:
+        c.executescript(ddl)
+        if m.DATABASE_URL:
+            from psycopg import sql
+            for table in SMART_TENANT_TABLES:
+                ident=sql.Identifier(table)
+                policy=sql.Identifier("tenant_scope_"+table)
+                c.raw.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(ident))
+                c.raw.execute(sql.SQL("ALTER TABLE {} FORCE ROW LEVEL SECURITY").format(ident))
+                c.raw.execute(sql.SQL("DROP POLICY IF EXISTS {} ON {}").format(policy,ident))
+                c.raw.execute(sql.SQL("CREATE POLICY {} ON {} USING (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT) WITH CHECK (org_id = NULLIF(current_setting('app.current_org_id', true), '')::BIGINT)").format(policy,ident))
 
 
 def _seed_default_rules(conn, org_id: int) -> None:
