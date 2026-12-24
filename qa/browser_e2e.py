@@ -1,4 +1,4 @@
-"""Desktop Chromium integration for the current director UI, with fictional data.
+"""Desktop Chromium and mobile WebKit integration for the current director UI, with fictional data.
 
 Public intake, login, household search, distribution and inventory navigation,
 stock adjustment and donor persistence, reports and assistant workflows, narrow
@@ -67,7 +67,10 @@ try:
         raise RuntimeError("Harborlight server did not become ready.")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        engine = os.getenv("HARBORLIGHT_BROWSER_ENGINE", "chromium")
+        assert engine in ("chromium", "webkit"), engine
+        browser = getattr(p, engine).launch(headless=True)
+        print("BROWSER_ENGINE", engine, profile, flush=True)
         options = {"viewport": {"width": width, "height": height}}
         if is_mobile:
             options.update(device_scale_factor=3, is_mobile=True, has_touch=True,
