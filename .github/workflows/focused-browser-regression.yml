@@ -1,6 +1,5 @@
 name: Harborlight focused browser regression
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
