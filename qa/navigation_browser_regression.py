@@ -1,6 +1,6 @@
 """Focused browser regressions against the real local app; fictional data only."""
 import os
-import shutil
+import json
 import subprocess
 import sys
 import tempfile
@@ -42,26 +42,61 @@ def main():
                     browser = getattr(p, engine).launch()
                     # Representative emulations, not physical-device certification.
                     device = os.environ.get("HL_BROWSER_DEVICE", "iPhone 11" if engine == "webkit" else "Galaxy S9+")
-                    opts = dict(p.devices[device])
-                    opts.pop("default_browser_type", None)
+                    profile_json = os.environ.get("HL_BROWSER_PROFILE")
+                    orientation = os.environ.get("HL_BROWSER_ORIENTATION", "portrait")
+                    if profile_json:
+                        profile = json.loads(profile_json)
+                        w, h = profile["width"], profile["height"]
+                        if orientation == "landscape":
+                            w, h = h, w
+                        opts = {"viewport": {"width": w, "height": h},
+                                "screen": {"width": w, "height": h},
+                                "device_scale_factor": profile["dpr"], "is_mobile": True, "has_touch": True}
+                        # Current engine UA, not a fabricated historical OS/browser version.
+                    else:
+                        profile = {"model": device, "certainty": "Playwright preset"}
+                        opts = dict(p.devices[device])
+                        opts.pop("default_browser_type", None)
                     context = browser.new_context(**opts)
                     context.tracing.start(screenshots=True, snapshots=True, sources=True)
                     page = context.new_page()
                     errors = []
+                    failed_requests = []
+                    measurements = []
+                    accessibility = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.on("response", lambda r: failed_requests.append({"url": r.url.split("?")[0], "status": r.status}) if "/api/" in r.url and r.status >= 500 else None)
+                    axe = os.environ.get("HL_AXE_SCRIPT")
+                    def capture(name):
+                        page.screenshot(path=str(OUT / (name + "-viewport.png")))
+                        page.screenshot(path=str(OUT / (name + "-full.png")), full_page=True)
+                        m = page.evaluate("""() => ({width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+                          scrollWidth: document.documentElement.scrollWidth,
+                          smallTargets: [...document.querySelectorAll('button,a,input,select,textarea,summary')].filter(e=>{let r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.checkVisibility?.()!==false&&(r.width<44||r.height<44)}).map(e=>({label:(e.innerText||e.getAttribute('aria-label')||e.name||e.tagName).trim().slice(0,80),width:Math.round(e.getBoundingClientRect().width),height:Math.round(e.getBoundingClientRect().height)})).slice(0,100)})""")
+                        measurements.append({"screen":name, **m, "horizontal_overflow":m["scrollWidth"]>m["width"]+1})
+                        if axe:
+                            page.add_script_tag(path=axe)
+                            findings = page.evaluate("async () => (await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id,impact:v.impact,description:v.description,targets:v.nodes.map(n=>n.target)}))")
+                            accessibility.append({"screen":name,"violations":findings})
+                    status = "failed"
                     try:
                         page.goto(url, wait_until="domcontentloaded")
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
                         page.locator("#hl-switch-register").click()
                         expect(page.locator("#hl-register-form")).to_be_visible()
                         page.locator("#hl-switch-signin").scroll_into_view_if_needed()
-                        page.screenshot(path=str(OUT / "registration.png"), full_page=True)
+                        capture("registration")
                         page.locator("#hl-switch-signin").click()
                         page.locator("#hl-login-form input[name=email]").fill(env["ADMIN_EMAIL"])
                         page.locator("#hl-login-form input[name=password]").fill(env["ADMIN_PASSWORD"])
                         page.locator("#hl-login-form button[type=submit]").click()
                         expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
-                        page.screenshot(path=str(OUT / "home.png"), full_page=True)
+                        capture("home")
+                        for selector, label in [("#tile-new-visit","intake"),("#tile-receive-donation","receive-donation")]:
+                            page.locator(selector).click()
+                            expect(page.locator("#modal")).to_be_visible()
+                            capture(label)
+                            page.locator("#modal .close").click()
                         page.locator("#tile-inventory").click()
                         expect(page.get_by_role("heading", name="Inventory & Donations", exact=False)).to_be_visible(timeout=20000)
                         expect(page.get_by_text("Could not load workspace")).to_have_count(0)
@@ -71,7 +106,7 @@ def main():
                         page.locator("#add-donor-btn").click()
                         expect(page.locator("#modal-title")).to_have_text("Add Donor")
                         page.locator("#modal .close").click()
-                        page.screenshot(path=str(OUT / "inventory.png"), full_page=True)
+                        capture("inventory")
                         page.get_by_role("link", name="Back to Home").click()
                         page.locator("#tile-households").click()
                         expect(page.locator("#reqSearch")).to_be_visible(timeout=20000)
@@ -80,15 +115,21 @@ def main():
                             page.locator("#tile-" + tile).click()
                             expect(page.locator("main").get_by_role("heading", name=heading, exact=False).first).to_be_visible(timeout=20000)
                             expect(page.get_by_text("Could not load workspace")).to_have_count(0)
-                            page.screenshot(path=str(OUT / (tile + ".png")), full_page=True)
+                            capture(tile)
                             page.get_by_role("link", name="Back to Home").click()
                         page.locator("#hl-logout").click()
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
                         assert not errors, errors
+                        assert not failed_requests, failed_requests
+                        assert not any(m["horizontal_overflow"] for m in measurements), measurements
+                        status = "passed"
                     finally:
-                        page.screenshot(path=str(OUT / "final.png"), full_page=True)
-                        context.tracing.stop(path=str(OUT / "trace.zip"))
-                        browser.close()
+                        try:
+                            capture("final")
+                        finally:
+                            (OUT / "result.json").write_text(json.dumps({"profile":profile,"orientation":orientation,"mode":"browser_emulation","engine":engine,"browser_version":browser.version,"commit":os.environ.get("GITHUB_SHA","local"),"status":status,"page_errors":errors,"server_errors":failed_requests,"measurements":measurements,"accessibility":accessibility},indent=2))
+                            context.tracing.stop(path=str(OUT / "trace.zip"))
+                            browser.close()
             finally:
                 proc.terminate()
                 try:

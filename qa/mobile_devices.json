@@ -1,0 +1,856 @@
+{
+  "as_of": "2026-12-24",
+  "note": "CSS screen profiles only; Android display scaling and browser chrome vary. Approximate/provisional rows require native verification; never physical certification. Scope includes representative tablet variants, not every tablet generation.",
+  "devices": [
+    {
+      "model": "iPhone 11",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 414,
+      "height": 896,
+      "dpr": 2,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 11 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 375,
+      "height": 812,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 11 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 414,
+      "height": 896,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 12 mini",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 375,
+      "height": 812,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 13 mini",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 375,
+      "height": 812,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 12",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 12 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 13",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 13 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 14",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 16e",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 17e",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 390,
+      "height": 844,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 12 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 428,
+      "height": 926,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 13 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 428,
+      "height": 926,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 14 Plus",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 428,
+      "height": 926,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 14 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 393,
+      "height": 852,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 15",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 393,
+      "height": 852,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 15 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 393,
+      "height": 852,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 16",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 393,
+      "height": 852,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 14 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 430,
+      "height": 932,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 15 Plus",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 430,
+      "height": 932,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 15 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 430,
+      "height": 932,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 16 Plus",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 430,
+      "height": 932,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 16 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 402,
+      "height": 874,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 17",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 402,
+      "height": 874,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 17 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 402,
+      "height": 874,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 18 Pro",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 402,
+      "height": 874,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 16 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 440,
+      "height": 956,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 17 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 440,
+      "height": 956,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone 18 Pro Max",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 440,
+      "height": 956,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone Air",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 420,
+      "height": 912,
+      "dpr": 3,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone SE (2nd generation)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 375,
+      "height": 667,
+      "dpr": 2,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone SE (3rd generation)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 375,
+      "height": 667,
+      "dpr": 2,
+      "source": "https://ihatebugs.dev/screen-sizes/iphone",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPhone Duo (closed)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 382,
+      "height": 678,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "provisional"
+    },
+    {
+      "model": "iPhone Duo (open)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 669,
+      "height": 934,
+      "dpr": 3,
+      "source": "https://viewport.al/guides/iphone-viewport-sizes",
+      "certainty": "provisional"
+    },
+    {
+      "model": "iPad 9th generation",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 810,
+      "height": 1080,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad 10th generation",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 820,
+      "height": 1180,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad (A16)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 820,
+      "height": 1180,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad mini (6th generation)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 744,
+      "height": 1133,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad mini (A17 Pro)",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 744,
+      "height": 1133,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad Air 11-inch",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 820,
+      "height": 1180,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad Air 13-inch",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 1024,
+      "height": 1366,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad Pro 11-inch",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 834,
+      "height": 1210,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "iPad Pro 13-inch",
+      "family": "apple",
+      "engine": "webkit",
+      "width": 1032,
+      "height": 1376,
+      "dpr": 2,
+      "source": "https://getbreakpoints.com/devices",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S20",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 800,
+      "dpr": 3,
+      "source": "https://www.webmobilefirst.com/en/devices/samsung-galaxy-s20/",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S21",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 800,
+      "dpr": 3,
+      "source": "https://www.webmobilefirst.com/en/devices/samsung-galaxy-s20/",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S21+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 800,
+      "dpr": 3,
+      "source": "https://www.webmobilefirst.com/en/devices/samsung-galaxy-s20/",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S20+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 854,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S20 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 854,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S21 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 854,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S20 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 854,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S21 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 854,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S22",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 780,
+      "dpr": 3,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S23",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 780,
+      "dpr": 3,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S24",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 780,
+      "dpr": 3,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S25",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 780,
+      "dpr": 3,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S26",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 360,
+      "height": 780,
+      "dpr": 3,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S22+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S23+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S23 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S22 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 824,
+      "dpr": 2.8125,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy S23 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 824,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S24+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S24 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S24 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S25+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S25 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S25 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S25 Edge",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S26+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy S26 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 384,
+      "height": 832,
+      "dpr": 2.8125,
+      "source": "https://doesitfit.lol/devices/samsung-galaxy",
+      "certainty": "reference"
+    },
+    {
+      "model": "Galaxy Tab S7",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S8",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S9",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S11",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S7+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 876,
+      "height": 1400,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S8+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 876,
+      "height": 1400,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S9+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 876,
+      "height": 1400,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S10+",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 876,
+      "height": 1400,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S8 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 924,
+      "height": 1480,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S9 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 924,
+      "height": 1480,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S10 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 924,
+      "height": 1480,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S11 Ultra",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 924,
+      "height": 1480,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S9 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    },
+    {
+      "model": "Galaxy Tab S10 FE",
+      "family": "samsung",
+      "engine": "chromium",
+      "width": 800,
+      "height": 1280,
+      "dpr": 2,
+      "source": "https://developer.samsung.com/galaxy-emulator-skin/galaxy-s.html",
+      "certainty": "approximate"
+    }
+  ]
+}
