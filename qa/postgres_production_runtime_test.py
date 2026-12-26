@@ -265,6 +265,120 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
         (main.DEFAULT_ORG_ID, valid_staff.json()["id"]),
     ).fetchone() == ("staff", "active")
 
+# Deep-dive St. Joseph's & platform workflow coverage under restricted PostgreSQL + forced RLS:
+# 1. Inventory lot receiving (exercises RETURNING id + sj_inventory_ledger FK)
+lot_resp = client.post("/api/st-josephs/inventory/receive", headers=headers, json={
+    "source_type": "donation", "donor_or_vendor": "Fictional Mountain Market",
+    "item_name": "Canned Black Beans", "category": "Food", "quantity": 24, "unit": "cans",
+    "best_by_date": "2027-06-30", "inspection_status": "approved",
+})
+assert lot_resp.status_code == 200 and lot_resp.json().get("lot_id"), lot_resp.text
+
+# 2. General Household Bags + Rotating Bag Plans
+bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json={
+    "household_name": "Fictional Bag Family", "household_size": 3, "bag_count": 1, "notes": "PG QA bag test",
+})
+assert bags_resp.status_code == 200, bags_resp.text
+assert client.get("/api/st-josephs/rotating-bag-plans").status_code == 200
+
+# 3. Household, Eligibility Review, Neighbor Authorization & Neighbor Proxy Pickup (all RETURNING id)
+sj_hh = client.post("/api/st-josephs/households", headers=headers, json={
+    "primary_contact": "Fictional Eligibility Neighbor", "household_size": 4,
+    "county": "San Bernardino", "zip_code": "92315", "phone": "555-0102",
+})
+assert sj_hh.status_code == 200 and sj_hh.json().get("id"), sj_hh.text
+sj_hh_id = sj_hh.json()["id"]
+elig = client.post("/api/st-josephs/eligibility", headers=headers, json={
+    "household_id": sj_hh_id, "status": "approved", "notes": "Fictional PG review",
+})
+assert elig.status_code == 200 and elig.json().get("id"), elig.text
+nauth = client.post("/api/st-josephs/neighbor-authorizations", headers=headers, json={
+    "household_id": sj_hh_id, "representative_name": "Fictional Proxy Neighbor",
+    "authorization_details": "Signed fictional proxy", "expires_on": "2027-12-31",
+})
+assert nauth.status_code == 200 and nauth.json().get("id"), nauth.text
+npickup = client.post("/api/st-josephs/neighbor-pickups", headers=headers, json={
+    "authorization_id": nauth.json()["id"], "package_type": "standard_bag", "package_quantity": 1,
+})
+assert npickup.status_code == 200 and npickup.json().get("visit_id"), npickup.text
+assert npickup.json().get("representative_counted_as_recipient") is False
+
+# 4. Expenses, CSV Export, Contacts, Partner Export & Volunteer RBAC Denial
+exp = client.post("/api/st-josephs/expenses", headers=headers, json={
+    "vendor_name": "Fictional Produce Co", "category": "Food Purchase",
+    "amount": 42.50, "payment_method": "Card", "notes": "PG QA expense",
+})
+assert exp.status_code == 200 and exp.json().get("id"), exp.text
+exp_csv = client.get("/api/st-josephs/expenses/export.csv")
+assert exp_csv.status_code == 200 and "Fictional Produce Co" in exp_csv.text
+contact = client.post("/api/st-josephs/contacts", headers=headers, json={
+    "organization_name": "Fictional Rotary Club", "contact_name": "Alex Donor",
+    "category": "donor", "email": "rotary@example.invalid",
+})
+assert contact.status_code == 200 and contact.json().get("id"), contact.text
+partner_exp = client.post("/api/st-josephs/reports/partner-export", headers=headers, json={
+    "partner_name": "Feeding America Test", "period_start": "2026-12-01", "period_end": "2026-12-31",
+})
+assert partner_exp.status_code == 200 and partner_exp.json().get("export_id") and partner_exp.json().get("partner_certified") is False, partner_exp.text
+
+# 5. Home Deliveries + Driver-Scoped RBAC (delivery_volunteer sees only assigned stops, 403 on requests & expenses)
+driver_email = "pg-driver@example.invalid"
+driver_pw = "Driver-PG-Password-2026!"
+assert client.post("/api/admin/users", headers=headers, json={"email": driver_email, "password": driver_pw, "role": "staff"}).status_code == 200
+assert client.post("/api/st-josephs/roles", headers=headers, json={"user_email": driver_email, "role": "delivery_volunteer"}).status_code == 200
+deliv = client.post("/api/st-josephs/deliveries", headers=headers, json={
+    "household_id": sj_hh_id, "delivery_address": "123 Fictional Pine Way",
+    "assigned_volunteer": driver_email, "package_type": "standard_bag", "package_quantity": 1,
+})
+assert deliv.status_code == 200 and deliv.json().get("id"), deliv.text
+deliv_id = deliv.json()["id"]
+driver_client = TestClient(main.app, base_url="https://harborlight.test")
+d_login = driver_client.post("/api/auth/login", json={"email": driver_email, "password": driver_pw})
+assert d_login.status_code == 200
+d_headers = {"X-CSRF-Token": d_login.json()["csrf_token"]}
+assert driver_client.get("/api/requests").status_code == 403
+assert driver_client.get("/api/st-josephs/expenses").status_code == 403
+driver_stops = driver_client.get("/api/st-josephs/deliveries")
+assert driver_stops.status_code == 200 and any(s["id"] == deliv_id for s in driver_stops.json()), driver_stops.text
+assert driver_client.patch(f"/api/st-josephs/deliveries/{deliv_id}/status", headers=d_headers, json={"status": "out_for_delivery"}).status_code == 200
+assert driver_client.patch(f"/api/st-josephs/deliveries/{deliv_id}/status", headers=d_headers, json={"status": "delivered"}).status_code == 200
+
+# 6. Volunteer Shifts (create, assign, check-in, check-out)
+shift_vol = client.post("/api/people", headers=headers, json={"name": "Fictional Shift Helper", "role": "Volunteer", "email": "shift-helper@example.invalid"})
+assert shift_vol.status_code == 200
+shift = client.post("/api/shifts", headers=headers, json={
+    "title": "Fictional Morning Pantry", "shift_date": "2026-12-27", "start_time": "09:00", "end_time": "12:00", "location": "Main Hall", "capacity": 4,
+})
+assert shift.status_code == 200, shift.text
+assign = client.post(f"/api/shifts/{shift.json()['id']}/assignments", headers=headers, json={"person_id": shift_vol.json()["id"]})
+assert assign.status_code == 200, assign.text
+aid = assign.json()["id"]
+assert client.patch(f"/api/shift-assignments/{aid}", headers=headers, json={"status": "Checked in"}).status_code == 200
+assert client.patch(f"/api/shift-assignments/{aid}", headers=headers, json={"status": "Completed"}).status_code == 200
+
+# 7. CSV Spreadsheet Importer (preview + commit)
+csv_data = "Name,Category,Quantity,Unit\nFictional Imported Pasta,Food,15,boxes\n"
+imp_prev = client.post("/api/import/preview", headers=headers, json={"target": "inventory", "csv_text": csv_data})
+assert imp_prev.status_code == 200 and imp_prev.json()["valid_count"] == 1, imp_prev.text
+imp_comm = client.post("/api/import/commit", headers=headers, json={"target": "inventory", "csv_text": csv_data})
+assert imp_comm.status_code == 200 and imp_comm.json()["imported"] == 1, imp_comm.text
+
+# 8. QR Pantry Card & Non-Admin Volunteer PII Redaction
+qr_hh = client.post("/api/requests", headers=headers, json={
+    "name": "Fictional QR Family", "phone": "555-0199", "email": "qr-family@example.invalid", "need": "Food box", "household": 2,
+})
+assert qr_hh.status_code == 200
+card = client.get(f"/api/requests/{qr_hh.json()['id']}/pantry-card")
+assert card.status_code == 200 and card.json().get("qr_token"), card.text
+lookup = client.get(f"/api/requests/by-qr/{card.json()['qr_token']}")
+assert lookup.status_code == 200 and lookup.json()["id"] == qr_hh.json()["id"]
+staff_reqs = staff_client.get("/api/requests")
+assert staff_reqs.status_code == 200
+qr_for_staff = next(r for r in staff_reqs.json() if r["id"] == qr_hh.json()["id"])
+assert qr_for_staff.get("phone") != "555-0199" and qr_for_staff.get("email") != "qr-family@example.invalid"
+assert staff_client.get("/api/admin/users").status_code == 403
+assert staff_client.get("/api/export/requests").status_code == 403
+
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     role=db.execute("SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolinherit FROM pg_roles WHERE rolname=current_user").fetchone()
     assert role==(False,False,False,False,False),role

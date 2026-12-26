@@ -572,7 +572,7 @@ def _store_suggestion(
         """
         INSERT INTO assist_suggestion
         (org_id, suggestion_key, rule_id, task, title, proposed_action_json, reason, confidence, source, status, expires_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
         """,
         (
             org_id,
@@ -589,7 +589,8 @@ def _store_suggestion(
             now.isoformat(),
         ),
     )
-    sid = cur.lastrowid
+    row_sid = cur.fetchone()
+    sid = row_sid["id"] if row_sid else getattr(cur, "lastrowid", None)
     _log_assist_event(
         conn,
         org_id,

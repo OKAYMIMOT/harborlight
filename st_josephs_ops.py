@@ -828,7 +828,7 @@ def create_visit(payload: VisitCreateRequest, request: Request):
             """
             INSERT INTO sj_visits
             (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, holiday_event_id, status, recorded_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?) RETURNING id
             """,
             (
                 org_id,
@@ -843,7 +843,8 @@ def create_visit(payload: VisitCreateRequest, request: Request):
                 _now_iso(),
             ),
         )
-        visit_id = cur.lastrowid
+        row = cur.fetchone()
+        visit_id = row["id"] if row else getattr(cur, "lastrowid", None)
     return {
         "id": visit_id,
         "household_id": payload.household_id,
@@ -901,19 +902,21 @@ def record_eligibility(payload: EligibilityReviewRequest, request: Request):
             """
             INSERT INTO sj_eligibility_reviews
             (org_id, household_id, status, income_details, document_ref, reviewer, review_date, renewal_date, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
             """,
             (
                 org_id, payload.household_id, payload.status, payload.income_details,
                 payload.document_ref, actor, today, payload.renewal_date, payload.notes, _now_iso(),
             ),
         )
+        row = cur.fetchone()
+        elig_id = row["id"] if row else getattr(cur, "lastrowid", None)
         c.execute(
             "UPDATE sj_households SET eligibility_status=?, updated_at=? WHERE id=? AND org_id=?",
             (payload.status, _now_iso(), payload.household_id, org_id),
         )
         _audit(c, org_id, actor, "eligibility_review", "household", payload.household_id, f"status={payload.status}")
-    return {"id": cur.lastrowid, "household_id": payload.household_id, "status": payload.status, "reviewer": actor, "review_date": today}
+    return {"id": elig_id, "household_id": payload.household_id, "status": payload.status, "reviewer": actor, "review_date": today}
 
 
 @router.get("/eligibility/{household_id}")
@@ -949,11 +952,13 @@ def create_neighbor_auth(payload: NeighborAuthRequest, request: Request):
             """
             INSERT INTO sj_neighbor_authorizations
             (org_id, household_id, representative_name, authorization_details, expires_on, verified_by, active, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?) RETURNING id
             """,
             (org_id, payload.household_id, payload.representative_name.strip(), payload.authorization_details, payload.expires_on, actor, _now_iso()),
         )
-    return {"id": cur.lastrowid, "household_id": payload.household_id, "representative_name": payload.representative_name.strip()}
+        row = cur.fetchone()
+        auth_id = row["id"] if row else getattr(cur, "lastrowid", None)
+    return {"id": auth_id, "household_id": payload.household_id, "representative_name": payload.representative_name.strip()}
 
 
 @router.post("/neighbor-pickups")
@@ -980,15 +985,17 @@ def record_neighbor_pickup(payload: NeighborPickupRequest, request: Request):
             """
             INSERT INTO sj_visits
             (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, representative_name, status, recorded_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'neighbor_pickup', ?, 'completed', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 'neighbor_pickup', ?, 'completed', ?, ?) RETURNING id
             """,
             (
                 org_id, auth["household_id"], vdate, int(hh["household_size"]),
                 payload.package_type, payload.package_quantity, auth["representative_name"], actor, _now_iso(),
             ),
         )
+        row = cur.fetchone()
+        pickup_visit_id = row["id"] if row else getattr(cur, "lastrowid", None)
     return {
-        "visit_id": cur.lastrowid,
+        "visit_id": pickup_visit_id,
         "household_id": auth["household_id"],
         "representative_name": auth["representative_name"],
         "individuals_served": int(hh["household_size"]),
@@ -1177,11 +1184,12 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
                     """
                     INSERT INTO sj_visits
                     (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?) RETURNING id
                     """,
                     (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, _now_iso()),
                 )
-                visit_id = cur.lastrowid
+                row_v = cur.fetchone()
+                visit_id = row_v["id"] if row_v else getattr(cur, "lastrowid", None)
                 if hh and hh["primary_contact"]:
                     req_row = c.execute(
                         "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1",
@@ -1260,7 +1268,7 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
             INSERT INTO sj_inventory_lots
             (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity, unit, lot_number,
              storage_location, best_by_date, sell_by_date, use_by_date, received_date, inspection_status, idempotency_key, recorded_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
             """,
             (
                 org_id, payload.source_type, payload.donor_or_vendor.strip(), payload.item_name.strip(), payload.category,
@@ -1269,7 +1277,8 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
                 payload.inspection_status, payload.idempotency_key, actor, _now_iso(),
             ),
         )
-        lot_id = cur.lastrowid
+        row_lot = cur.fetchone()
+        lot_id = row_lot["id"] if row_lot else getattr(cur, "lastrowid", None)
         c.execute(
             "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (org_id, lot_id, payload.quantity, f"receive_{payload.source_type}", payload.storage_location, actor, _now_iso()),
@@ -1731,12 +1740,14 @@ def create_partner_export(payload: PartnerExportRequest, request: Request):
             """
             INSERT INTO sj_partner_exports
             (org_id, partner_name, period_start, period_end, payload_json, missing_fields_json, partner_certified, exported_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id
             """,
             (org_id, payload.partner_name, payload.period_start, payload.period_end, json.dumps(summary), json.dumps(missing), actor, _now_iso()),
         )
+        row_exp = cur.fetchone()
+        export_id = row_exp["id"] if row_exp else getattr(cur, "lastrowid", None)
     return {
-        "export_id": cur.lastrowid,
+        "export_id": export_id,
         "partner_name": payload.partner_name,
         "partner_certified": False,
         "missing_fields": missing,
