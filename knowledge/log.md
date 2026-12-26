@@ -11,6 +11,25 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-26 - OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, In-VPC Migration & S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
+
+* **Accomplished**:
+  * **Completed & Merged PR #92 (`58a960a`) & PR #96 (`384e156`) + Deep-Dive PostgreSQL Fixes (`58c5b31` → `e0e6b91`)**:
+    * Hardened `idempotency_records` (owner initialization, forced tenant RLS, `SELECT/INSERT/UPDATE` runtime grants, atomic movement + replay commit) and atomic RLS-safe pantry registration/branding (`public.hl_create_pantry`, `public.hl_update_pantry_branding` `SECURITY DEFINER` functions).
+    * Eliminated production `DELETE` `InsufficientPrivilege` 500s by replacing raw `DELETE` in `DELETE /api/requests/{rid}` and `DELETE /api/people/{person_id}` with traceable soft-archive (`status='Archived'`) and soft-deactivate (`status='Inactive'`) flows + audit logging; unified `admin_create_user` and `record_donation` into atomic transactions and removed PostgreSQL runtime DDL calls.
+    * Fixed 8 real PostgreSQL `cur.lastrowid` bugs (`RETURNING id`) in `st_josephs_ops.py` and `smart_workflows.py`; published `docs/production/SCHEMA_GRANT_AUDIT_PR92.md` and `qa/production_qa_manifest.json`.
+    * Extended `qa/navigation_browser_regression.py` and `qa/postgres_production_runtime_test.py` in `.github/workflows/ci.yml` to verify full `APP_ENV=production` + TOTP MFA + `harborlight_runtime` browser & 8-workflow E2E coverage (`51996807339` **SUCCESS**, `CD - Build & Push to ECR` `51996807408` **SUCCESS**).
+  * **Executed Production Operator Gate in AWS Private VPC (`envior-prod`, `us-west-2`)**:
+    * Verified encrypted S3 backup (`cdfe281e9df2404690f9b9ea89ad70bd`, exit code `0`, `harborlight/database/harborlight-20261226T184938553464Z-eb3baf45.enc`).
+    * Verified isolated S3 encrypted backup restore drill (`c646c7ccfd024f80b6fde905ab1b48a1`, exit code `0`, `RESTORE_DRILL_SUCCESS public_relations=129 rls_relations=58 isolated_unix_socket=true`).
+    * Applied in-VPC owner schema, forced-RLS, and least-privilege runtime grants (`03db659696864cd99cdd7c4f6904312f`, exit code `0`); live `/api/health/ready` flipped to `HTTP 200 {"status":"ready"}`.
+  * **Verified Live Production & iPhone 17 Pro (`e0e6b91`)**:
+    * **46/46 live production workflow checks PASSED** on `https://harborlightpantry.com` in an isolated fictional pantry; **`0` HTTP 500 errors** in CloudWatch post-migration.
+    * **iPhone 17 Pro & Pro Max Playwright WebKit + `axe-core` (`51998139947`)**: **PASSED** (`0` page errors, `0` HTTP 5xx, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations).
+    * **iPhone 17 Pro Native iOS Xcode Simulator (`51998142494`)**: **PASSED** across every screen on Mobile Safari.
+  * **Updated `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, `log.md`, and synced to the `Harborlight` NotebookLM notebook.**
+* **Current State**: Technically complete and live at `https://harborlightpantry.com` (`e0e6b91`). Only 3 real-world / organizational sign-offs remain before entering real beneficiary PII: pantry policy confirmation (`docs/st-josephs/decisions-needed.md`), nonprofit privacy/risk sign-off (`docs/PRIVACY_DATA_MAP.md`, `docs/THREAT_MODEL.md`), and a 10-minute in-person staff walkthrough on real phones.
+
 ## 2026-12-24 - OKF Summary: Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
 
 * **Accomplished**:

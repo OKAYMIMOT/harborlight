@@ -1,5 +1,22 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-26 — OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, Least-Privilege PostgreSQL Migration, Live S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
+- **Completed & Merged PR #92 (`58a960a`) & PR #96 (`384e156`) + Deep-Dive PostgreSQL Fixes (`58c5b31` → `e0e6b91`)**:
+  - Fixed `idempotency_records` owner initialization, forced tenant RLS, and least-privilege runtime grants (`SELECT, INSERT, UPDATE`), committing keyed inventory movements and replay records atomically under tenant RLS (`connectivity_resilience.py`, `runtime_privileges.py`, `scripts/initialize_schema.py`, `scripts/grant_runtime_permissions.py`).
+  - Implemented atomic RLS-safe pantry provisioning & branding via narrow `SECURITY DEFINER` SQL functions (`public.hl_create_pantry`, `public.hl_update_pantry_branding`) with full session/MFA/membership verification and mobile donation tile legibility polish (`static/styles.css`).
+  - Replaced raw `DELETE` statements in `DELETE /api/requests/{rid}` and `DELETE /api/people/{person_id}` (`main.py`) with traceable soft-archive (`status='Archived'`) and soft-deactivate (`status='Inactive'`) flows with audit logging; unified `admin_create_user` (`users` + `organization_memberships`) and `record_donation` into atomic transactions and removed PostgreSQL runtime DDL calls.
+  - Published [docs/production/SCHEMA_GRANT_AUDIT_PR92.md](docs/production/SCHEMA_GRANT_AUDIT_PR92.md) classifying all 24+ non-manifest legacy/prototype tables so unused tables are not blindly granted.
+  - Fixed 8 real PostgreSQL `cur.lastrowid` bugs (added `RETURNING id`) across `st_josephs_ops.py` (inventory lot receiving, visits, eligibility, neighbor authorizations/pickups, delivery visits, partner exports) and `smart_workflows.py` (`assist_suggestion`).
+  - Extended `qa/navigation_browser_regression.py` (`HL_USE_POSTGRES_DATABASE_URL=1`) and `qa/postgres_production_runtime_test.py` + `qa/production_qa_manifest.json` to run full `APP_ENV=production` + TOTP MFA + `harborlight_runtime` browser & 8-workflow E2E verification in `.github/workflows/ci.yml` (`51996807339` **SUCCESS**; `CD - Build & Push to ECR` `51996807408` **SUCCESS**).
+- **Production Operator Gate Executed Live in AWS Private VPC (`us-west-2`, `envior-prod`)**:
+  - Ran verified encrypted S3 backup (`harborlight-verified-backup:2`, task `cdfe281e9df2404690f9b9ea89ad70bd`, exit code `0`, `harborlight/database/harborlight-20261226T184938553464Z-eb3baf45.enc`).
+  - Ran isolated S3 encrypted backup restore drill (task `c646c7ccfd024f80b6fde905ab1b48a1`, exit code `0`, `RESTORE_DRILL_SUCCESS public_relations=129 rls_relations=58 isolated_unix_socket=true`).
+  - Ran in-VPC owner schema, forced-RLS, and least-privilege runtime grants migration (`harborlight-db-init:5`, task `03db659696864cd99cdd7c4f6904312f`, exit code `0`); live `/api/health/ready` flipped to `HTTP 200 {"status":"ready"}` and ECS promoted `PRIMARY` (`1/1 Running`).
+- **Live Production & iPhone 17 Pro Verification (`e0e6b91`)**:
+  - **46/46 live production workflow checks PASSED** on `https://harborlightpantry.com` in an isolated fictional tenant (`Fictional Live QA Pantry ec833a98`); **`0` HTTP 500 errors** in AWS CloudWatch (`/ecs/envior-prod/control-plane`, `harborlight/`, `>= 2026-12-26T18:52:30Z`).
+  - **iPhone 17 Pro & iPhone 17 Pro Max Playwright WebKit + `axe-core` (`51998139947`)**: **PASSED** (`0` page errors, `0` HTTP 5xx, `0` horizontal overflow, `0` `<44px` touch targets, `0` WCAG AA violations).
+  - **iPhone 17 Pro Native iOS Xcode Simulator (`51998142494`)**: **PASSED** across every screen on real Mobile Safari.
+
 ## 2026-12-24 — Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
 - Synced local repo to `origin/main` (`a5d8a5b`) including `.github/workflows/mobile-audit.yml` (85 profiles, Playwright + `axe-core` + screenshots/traces/persistence) and `.github/workflows/native-mobile-audit.yml` (Apple Xcode Simulator + Native Mobile Safari + Appium XCUITest, Android SDK Emulator + Native Chrome + Appium UiAutomator2).
 - Fixed Android SDK `PATH` / `ANDROID_AVD_HOME` in `.github/workflows/native-mobile-audit.yml` (`4c3d624`, `ffb908c`) and raised iOS Safari `webviewConnectTimeout` to `60000` in `qa/native_mobile_audit.py` (`ffb908c`).

@@ -2,7 +2,7 @@
 
 **Product:** Harborlight ([https://harborlightpantry.com](https://harborlightpantry.com)) — St. Joseph's Simple Mode & International Multi-Pantry Mode  
 **Repository:** https://github.com/OKAYMIMOT/harborlight  
-**Updated:** 2026-12-24
+**Updated:** 2026-12-26
 
 ---
 
@@ -10,7 +10,7 @@
 
 ### 1. Morning Opening & Receipt Capture — Margaret (Pantry Director, St. Joseph's Simple Mode)
 Margaret opens **Saint Joseph's Food Pantry** on her tablet in clean **St. Joseph's Simple Mode**, framed by the hourly Big Bear mountain background and frosted-glass bento tiles.
-- **Zero-Friction Startup & Verified Mobile Ergonomics:** Verified end-to-end on real **iPhone 17 Pro / Pro Max (iOS 26.5 Mobile Safari)** and **Galaxy S25 Ultra** viewports (`0` horizontal overflow, `>=44px` touch targets, `Intake` cleanly anchored at the top of Home, and crisp popup modals with no distracting focus rings). Even if the tablet or phone sat idle overnight or a deployment just rolled out, Harborlight silently refreshes her session CSRF token and swaps views atomically with zero error flashes or disappearing panes.
+- **Zero-Friction Startup & Verified Mobile Ergonomics:** Verified end-to-end on real **iPhone 17 Pro (iOS 26.5 Mobile Safari & Playwright WebKit, commit `e0e6b91`)** and **Galaxy S25 Ultra** viewports (`0` horizontal overflow, `>=44px` touch targets, `0` WCAG AA violations, `0` HTTP 500s, `Intake` cleanly anchored at the top of Home, and crisp popup modals with no distracting focus rings). Even if the tablet or phone sat idle overnight or a deployment just rolled out, Harborlight silently refreshes her session CSRF token, enforces idempotent stock updates so retries never double-count, and uses traceable soft-archive/deactivate flows so records are never silently destroyed.
 - **Truthful Daily Oversight:** Her Home screen opens directly with **Today's Activity** (color-coded clickable KPI cards), **Today's Volunteer Schedule**, and an amber `!` alert badge on **Needs your attention** pointing straight to low Baby Formula, Cooking Oil, expiring lots, and pending receipts.
 - **Live Camera Receipt OCR:** Back from a morning grocery run, Margaret taps **Reports & Money → + Record Expense / Receipt → Take Photo**. The live device camera opens inline; she snaps the paper receipt, Gemini Vision OCR auto-fills Store/Vendor, Amount, Category, and Items Bought, and after her 1-tap confirmation, the receipt image is saved in tenant-isolated storage and embedded directly in her downloadable **Expenses CSV** and printable **PDF Receipts Report**.
 
@@ -32,5 +32,5 @@ Margaret assigns two homebound senior deliveries to Hannah under **Distribution 
 
 ### 5. Worldwide Pantry Operations — Amina (International Pantry Coordinator, London)
 Across the world, Amina taps **Register your pantry** on the clean Harborlight sign-in screen.
-- **10-Second Isolated Launch:** She creates **London Hope Pantry** with its own branded `/p/london-hope-pantry` URL, custom logo/colors, **GBP (`£`)**, metric units (`kg`), UK postal codes (`SW1A 1AA`), and **English / Arabic (full RTL)** support—completely isolated via `org_id` and PostgreSQL Row-Level Security from St. Joseph's data.
+- **10-Second Atomic Isolated Launch:** She creates **London Hope Pantry** in one atomic, forced-RLS-safe transaction (provisioning her pantry, administrator account, membership, TOTP MFA gate, and audit event together) with its own branded `/p/london-hope-pantry` URL, custom logo/colors, **GBP (`£`)**, metric units (`kg`), UK postal codes (`SW1A 1AA`), and **English / Arabic (full RTL)** support—completely isolated via `org_id` and PostgreSQL Row-Level Security from St. Joseph's data.
 - **Self-Serve Team Onboarding & Zero-PII Grant Packs:** Amina sends one-time `/invite/{token}` links to her volunteers, tracks optional dietary flags (`halal`, `vegetarian`, `infant_formula`), and at month-end exports a reconciled, zero-PII **UK Trussell Trust Grant Pack**—while Margaret in Big Bear clicks **Settings → St. Joseph's Simple Mode** to keep her local pantry completely uncluttered.
