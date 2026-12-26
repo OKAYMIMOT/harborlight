@@ -1,6 +1,8 @@
 """PR 1.29 (PR D2) — Connectivity resilience and safe recovery tests."""
 from __future__ import annotations
 
+import hashlib
+import httpx
 import os
 import secrets
 import sys
@@ -181,7 +183,9 @@ def test_idempotency_key_conflict_pending_and_failed_recovery(client: TestClient
     # Simulate an in-progress (pending) record and verify 409 Retry-After + status lookup
     pending_key = f"pending-key-{secrets.token_hex(6)}"
     org_id = str(app_main.DEFAULT_ORG_ID or "default")
-    cr._begin_idempotent(org_id, "POST", "/api/requests", pending_key, "fakehash")
+    body = httpx.Request("POST", "https://example.test", json=p1).content
+    digest = hashlib.sha256(b"\x00" + body).hexdigest()
+    cr._begin_idempotent(org_id, "POST", "/api/requests", pending_key, "local:development:" + digest)
     st_pending = client.get(f"/api/resilience/idempotency/{pending_key}").json()
     assert st_pending["action_state"] == "pending"
     assert st_pending["confirmed"] is False

@@ -192,85 +192,59 @@ def _resolve_org_id(request: Request) -> str:
     return str(m.DEFAULT_ORG_ID or "default")
 
 
-def _begin_idempotent(
-    org_id: str,
-    method: str,
-    path: str,
-    key: str,
-    request_hash: str,
-) -> tuple[str, dict[str, Any] | None]:
-    ensure_idempotency_table()
-    m = _get_main()
+def prepare_runtime_store() -> None:
+    # Only the controlled owner migration initializes production tables.
+    if _get_main().APP_ENV != "production":
+        ensure_idempotency_table()
+
+
+def request_scope(request: Request) -> str:
+    user = getattr(request.state, "user", None) or {}
+    return f"{user.get('uid', 'local')}:{user.get('role', 'development')}:"
+
+
+def reserve_request(c, org_id, method, path, key, request_hash):
     now = _utc_now_iso()
-    expires = _utc_expires_iso()
-    with m.connect() as c:
-        row = c.execute(
-            """
-            SELECT * FROM idempotency_records
-            WHERE org_id = ? AND method = ? AND path = ? AND idempotency_key = ?
-            """,
-            (org_id, method, path, key),
-        ).fetchone()
-        if row:
-            rec = dict(row)
-            if rec["action_state"] == "saved":
-                if rec["request_hash"] != request_hash:
-                    return ("conflict_payload", rec)
-                return ("replay", rec)
-            if rec["action_state"] == "pending":
-                if rec["request_hash"] != request_hash:
-                    return ("conflict_payload", rec)
-                return ("in_progress", rec)
-            # Previous attempt failed (e.g. 5xx / transient error) -> allow safe retry
-            c.execute(
-                """
-                UPDATE idempotency_records
-                SET request_hash = ?, action_state = 'pending', status_code = NULL,
-                    response_body = NULL, response_content_type = NULL,
-                    updated_at = ?, expires_at = ?
-                WHERE org_id = ? AND method = ? AND path = ? AND idempotency_key = ?
-                """,
-                (request_hash, now, expires, org_id, method, path, key),
-            )
-            return ("proceed", None)
-
-        c.execute(
-            """
-            INSERT INTO idempotency_records(
-                org_id, method, path, idempotency_key, request_hash,
-                action_state, status_code, response_body, response_content_type,
-                created_at, updated_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, ?, ?, ?)
-            """,
-            (org_id, method, path, key, request_hash, now, now, expires),
-        )
-        return ("proceed", None)
+    identity = (org_id, method, path, key)
+    # Discard expired response data, retaining a tombstone against late retries.
+    c.execute("""UPDATE idempotency_records SET response_body=NULL
+                 WHERE org_id=? AND expires_at<=? AND response_body IS NOT NULL""", (org_id, now))
+    inserted = c.execute("""
+        INSERT INTO idempotency_records(org_id,method,path,idempotency_key,request_hash,
+            action_state,created_at,updated_at,expires_at)
+        VALUES(?,?,?,?,?,'pending',?,?,?) ON CONFLICT DO NOTHING
+    """, (*identity, request_hash, now, now, _utc_expires_iso()))
+    if inserted.rowcount == 1:
+        return "proceed", None
+    row = dict(c.execute("""
+        SELECT * FROM idempotency_records WHERE org_id=? AND method=? AND path=? AND idempotency_key=?
+    """ + (" FOR UPDATE" if _get_main().DATABASE_URL else ""), identity).fetchone())
+    if row["request_hash"] != request_hash or row["expires_at"] <= now:
+        return "conflict_payload", None
+    if row["action_state"] == "saved":
+        return "replay", row
+    if row["action_state"] == "failed":
+        c.execute("""UPDATE idempotency_records SET action_state='pending',updated_at=?
+                     WHERE org_id=? AND method=? AND path=? AND idempotency_key=?""", (now, *identity))
+        return "proceed", None
+    return "in_progress", None
 
 
-def _finish_idempotent(
-    org_id: str,
-    method: str,
-    path: str,
-    key: str,
-    status_code: int,
-    response_body: str,
-    content_type: str,
-) -> str:
-    m = _get_main()
-    now = _utc_now_iso()
-    # 5xx and auth errors (401/403) remain retryable; other 2xx/4xx are final server outcomes.
-    action_state = "failed" if (status_code >= 500 or status_code in (401, 403)) else "saved"
-    with m.connect() as c:
-        c.execute(
-            """
-            UPDATE idempotency_records
-            SET action_state = ?, status_code = ?, response_body = ?,
-                response_content_type = ?, updated_at = ?
-            WHERE org_id = ? AND method = ? AND path = ? AND idempotency_key = ?
-            """,
-            (action_state, status_code, response_body, content_type, now, org_id, method, path, key),
-        )
-    return action_state
+def _begin_idempotent(org_id, method, path, key, request_hash):
+    prepare_runtime_store()
+    with _get_main().connect() as c:
+        return reserve_request(c, org_id, method, path, key, request_hash)
+
+
+def save_result(c, org_id, method, path, key, status_code, response_body, content_type):
+    # A 5xx may follow a committed side effect. Keep the reservation for reconciliation.
+    state = "pending" if status_code >= 500 else "failed" if status_code in (401, 403) else "saved"
+    c.execute("""UPDATE idempotency_records SET action_state=?,status_code=?,response_body=?,
+                 response_content_type=?,updated_at=?
+                 WHERE org_id=? AND method=? AND path=? AND idempotency_key=?""",
+              (state, status_code, response_body if state == "saved" else None, content_type,
+               _utc_now_iso(), org_id, method, path, key))
+    return state
 
 
 def _mark_failed_idempotent(org_id: str, method: str, path: str, key: str) -> None:
@@ -334,15 +308,51 @@ async def connectivity_resilience_middleware(request: Request, call_next: Callab
             headers={"X-Action-State": "failed"},
         )
 
+    if path.startswith("/api/auth/") or (not getattr(request.state, "user", None) and not _get_main().AUTH_DISABLED):
+        return await call_next(request)
     org_id = _resolve_org_id(request)
-    request_hash = hashlib.sha256(body_bytes).hexdigest()
+    request_hash = request_scope(request) + hashlib.sha256(request.url.query.encode() + b"\x00" + body_bytes).hexdigest()
+    retry = (org_id, method, path, key, request_hash)
+    if method == "POST" and re.fullmatch(r"/api/inventory/[0-9]+/movement", path):
+        prepare_runtime_store()
+        request.state.movement_retry = retry
+        return await call_next(request)
 
-    outcome, existing = _begin_idempotent(org_id, method, path, key, request_hash)
+    outcome, existing = _begin_idempotent(*retry)
+    if outcome != "proceed":
+        return replay_response(outcome, existing, key)
+    response = await call_next(request)
+    chunks = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
+    content_type = response.headers.get("content-type", "application/json").split(";")[0].strip()
+    is_gzip = response.headers.get("content-encoding", "").lower() == "gzip"
+    decoded_bytes = gzip.decompress(raw_body) if (is_gzip and raw_body) else raw_body
+    with _get_main().connect() as c:
+        action_state = save_result(c, *retry[:4], response.status_code,
+                                   decoded_bytes.decode("utf-8", errors="replace"), content_type)
+
+    new_headers = dict(response.headers)
+    new_headers.pop("content-length", None)
+    new_headers["X-Idempotency-Key"] = key
+    new_headers["X-Idempotency-Replayed"] = "false"
+    new_headers["X-Action-State"] = action_state
+
+    return Response(
+        content=raw_body,
+        status_code=response.status_code,
+        headers=new_headers,
+        media_type=response.media_type,
+    )
+
+
+def replay_response(outcome, existing, key):
     if outcome == "conflict_payload":
         return JSONResponse(
             status_code=409,
             content={
-                "detail": "Idempotency-Key was already used with a different request payload.",
+                "detail": "Idempotency-Key is unavailable for this request. Review the original action before retrying.",
                 "action_state": "failed",
                 "idempotency_key": key,
             },
@@ -374,43 +384,6 @@ async def connectivity_resilience_middleware(request: Request, call_next: Callab
             },
         )
 
-    try:
-        response = await call_next(request)
-    except Exception:
-        _mark_failed_idempotent(org_id, method, path, key)
-        raise
-
-    chunks = []
-    async for chunk in response.body_iterator:
-        chunks.append(chunk)
-    raw_body = b"".join(chunks)
-    content_type = response.headers.get("content-type", "application/json").split(";")[0].strip()
-    is_gzip = response.headers.get("content-encoding", "").lower() == "gzip"
-    decoded_bytes = gzip.decompress(raw_body) if (is_gzip and raw_body) else raw_body
-    action_state = _finish_idempotent(
-        org_id,
-        method,
-        path,
-        key,
-        response.status_code,
-        decoded_bytes.decode("utf-8", errors="replace"),
-        content_type,
-    )
-
-    new_headers = dict(response.headers)
-    new_headers.pop("content-length", None)
-    new_headers["X-Idempotency-Key"] = key
-    new_headers["X-Idempotency-Replayed"] = "false"
-    new_headers["X-Action-State"] = action_state
-
-    return Response(
-        content=raw_body,
-        status_code=response.status_code,
-        headers=new_headers,
-        media_type=response.media_type,
-    )
-
-
 @router.get("/status")
 def get_connectivity_status():
     """Return live connection/service status for the workspace status indicator."""
@@ -423,13 +396,15 @@ def get_connectivity_status():
             row = c.execute("SELECT 1 AS ok").fetchone()
             db_connected = bool(row and row["ok"] == 1)
     except Exception as exc:
-        db_error = str(exc)
+        db_error = type(exc).__name__
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
 
     idempotency_ready = False
     if db_connected:
         try:
-            ensure_idempotency_table()
+            prepare_runtime_store()
+            with m.connect() as c:
+                c.execute("SELECT 1 FROM idempotency_records LIMIT 0")
             idempotency_ready = True
         except Exception:
             idempotency_ready = False
@@ -481,19 +456,20 @@ def get_idempotency_status(key: str, request: Request):
     """Inspect server-side state (saved, pending, failed, not_found) for an Idempotency-Key."""
     if not IDEMPOTENCY_KEY_RE.fullmatch(key):
         raise HTTPException(400, "Invalid Idempotency-Key format.")
-    ensure_idempotency_table()
+    prepare_runtime_store()
     m = _get_main()
     org_id = _resolve_org_id(request)
+    scope = request_scope(request)
     with m.connect() as c:
         row = c.execute(
             """
             SELECT method, path, action_state, status_code, created_at, updated_at
             FROM idempotency_records
-            WHERE org_id = ? AND idempotency_key = ?
+            WHERE org_id = ? AND idempotency_key = ? AND substr(request_hash, 1, ?) = ? AND expires_at > ?
             ORDER BY updated_at DESC
             LIMIT 1
             """,
-            (org_id, key),
+            (org_id, key, len(scope), scope, _utc_now_iso()),
         ).fetchone()
     if not row:
         return {

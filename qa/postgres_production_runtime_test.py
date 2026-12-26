@@ -1,6 +1,9 @@
 """Smoke-test Harborlight with a restricted non-owner PostgreSQL runtime role."""
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
 from pathlib import Path
 
 import psycopg
@@ -48,6 +51,57 @@ for route in ("/api/st-josephs/home","/api/st-josephs/rotating-bag-plans",
               "/api/assist/intake/suggest","/api/attention-queue"):
     response = client.get(route)
     assert response.status_code == 200, (route,response.status_code,response.text[:500])
+# Persisted movement and replay record must commit or roll back together.
+item = client.post("/api/inventory", headers=headers, json={
+    "name": "Fictional QA Beans", "category": "Food", "quantity": 10, "unit": "cans",
+})
+assert item.status_code == 200
+iid = item.json()["id"]
+movement_path = f"/api/inventory/{iid}/movement"
+retry_key = str(uuid4())
+keyed_headers = {**headers, "Idempotency-Key": retry_key}
+delta = {"delta": 2, "reason": "Fictional QA receipt"}
+
+def submit_movement():
+    return client.post(movement_path, headers=keyed_headers, json=delta)
+
+def verify_stock(quantity, adjustments):
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+        db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(main.DEFAULT_ORG_ID),))
+        assert db.execute("SELECT quantity FROM inventory WHERE id=%s", (iid,)).fetchone() == (quantity,)
+        ledger = db.execute("SELECT delta FROM movements WHERE item_id=%s ORDER BY id", (iid,)).fetchall()
+        assert ledger == [(10,)] + [(2,)] * adjustments
+
+verify_stock(10, 0)
+# A simulated failure after the stock write must leave the operation retryable.
+with patch("connectivity_resilience.save_result", side_effect=RuntimeError("fixture rollback")):
+    try:
+        submit_movement()
+    except RuntimeError as error:
+        assert str(error) == "fixture rollback"
+    else:
+        raise AssertionError("Fixture did not interrupt the transaction")
+verify_stock(10, 0)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    responses = list(pool.map(lambda _: submit_movement(), range(2)))
+assert [r.status_code for r in responses] == [200, 200]
+assert sorted(r.headers["X-Idempotency-Replayed"] for r in responses) == ["false", "true"]
+assert responses[0].json() == responses[1].json()
+assert responses[0].json()["quantity"] == 12
+verify_stock(12, 1)
+replayed = submit_movement()
+assert replayed.status_code == 200 and replayed.headers["X-Idempotency-Replayed"] == "true"
+assert client.post(movement_path, headers=keyed_headers, json={**delta, "delta": 3}).status_code == 409
+assert client.post(movement_path, headers={"Idempotency-Key": retry_key}, json=delta).status_code == 403
+anonymous = TestClient(main.app, base_url="https://harborlight.test")
+assert anonymous.post(movement_path, headers=keyed_headers, json=delta).status_code == 401
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(main.DEFAULT_ORG_ID),))
+    assert db.execute("SELECT action_state FROM idempotency_records WHERE idempotency_key=%s", (retry_key,)).fetchall() == [("saved",)]
+    db.execute("SELECT set_config('app.current_org_id', '-1', true)")
+    assert db.execute("SELECT 1 FROM idempotency_records WHERE idempotency_key=%s", (retry_key,)).fetchone() is None
+    assert db.execute("SELECT 1 FROM inventory WHERE id=%s", (iid,)).fetchone() is None
+verify_stock(12, 1)
 assert main.PASSWORD_MIN_LENGTH>=8
 short_staff=client.post("/api/admin/users",headers=headers,json={
     "email":"short-password@example.invalid","password":"A"*(main.PASSWORD_MIN_LENGTH-1),"role":"staff",
@@ -57,6 +111,15 @@ valid_staff=client.post("/api/admin/users",headers=headers,json={
     "email":"valid-password@example.invalid","password":"A"*max(16,main.PASSWORD_MIN_LENGTH),"role":"staff",
 })
 assert valid_staff.status_code==200,valid_staff.text
+staff_client = TestClient(main.app, base_url="https://harborlight.test")
+staff_login = staff_client.post("/api/auth/login", json={
+    "email": "valid-password@example.invalid", "password": "A" * max(16, main.PASSWORD_MIN_LENGTH),
+})
+assert staff_login.status_code == 200
+staff_headers = {"X-CSRF-Token": staff_login.json()["csrf_token"], "Idempotency-Key": retry_key}
+assert staff_client.get(f"/api/resilience/idempotency/{retry_key}").json()["action_state"] == "not_found"
+assert staff_client.post(movement_path, headers=staff_headers, json=delta).status_code == 409
+verify_stock(12, 1)
 short_change=client.post("/api/auth/change-password",headers=headers,json={
     "current_password":os.environ["ADMIN_PASSWORD"],"new_password":"A"*(main.PASSWORD_MIN_LENGTH-1),
 })

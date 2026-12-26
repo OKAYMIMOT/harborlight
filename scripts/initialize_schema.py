@@ -45,8 +45,18 @@ if repo_root not in sys.path:
 import main  # noqa: E402
 from smart_workflows import ensure_smart_workflow_tables
 ensure_smart_workflow_tables()
+from connectivity_resilience import ensure_idempotency_table
+ensure_idempotency_table()
 
 with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
+    db.execute("ALTER TABLE idempotency_records ENABLE ROW LEVEL SECURITY")
+    db.execute("ALTER TABLE idempotency_records FORCE ROW LEVEL SECURITY")
+    db.execute("DROP POLICY IF EXISTS idempotency_tenant ON idempotency_records")
+    db.execute("""CREATE POLICY idempotency_tenant ON idempotency_records
+                  USING (org_id = nullif(current_setting('app.current_org_id', true), ''))
+                  WITH CHECK (org_id = nullif(current_setting('app.current_org_id', true), ''))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS idempotency_response_expiry
+                  ON idempotency_records(org_id,expires_at) WHERE response_body IS NOT NULL""")
     role_name=db.execute("SELECT current_user AS role").fetchone()["role"]
     tables=("requests","inventory","movements","people","shifts","volunteer_shift_assignments",
             "donors","donations","messages","users","sessions","audit_log","password_reset_tokens",

@@ -331,14 +331,42 @@ def check_database_health() -> dict[str, Any]:
         }
 
 
+def runtime_permissions_ready(c) -> bool:
+    from runtime_privileges import TABLE_PRIVILEGES
+
+    rows = c.execute("""
+        SELECT t.relname, t.relowner = r.oid AS owned, t.relrowsecurity, t.relforcerowsecurity,
+               has_table_privilege(t.oid, 'SELECT') AS can_select,
+               has_table_privilege(t.oid, 'INSERT') AS can_insert,
+               has_table_privilege(t.oid, 'UPDATE') AS can_update,
+               has_table_privilege(t.oid, 'DELETE') AS can_delete
+          FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+          JOIN pg_roles r ON r.rolname=current_user
+         WHERE n.nspname=current_schema() AND t.relkind='r' AND NOT r.rolsuper AND NOT r.rolbypassrls
+    """).fetchall()
+    tables = {row["relname"]: row for row in rows}
+    for table, required in TABLE_PRIVILEGES.items():
+        row = tables.get(table)
+        if not row or row["owned"]:
+            return False
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            if row["can_" + privilege.lower()] != (privilege in required):
+                return False
+    replay = tables["idempotency_records"]
+    return replay["relrowsecurity"] and replay["relforcerowsecurity"]
+
+
 def check_migration_health() -> dict[str, Any]:
     """Verify that required core database tables exist (schema migration health)."""
     import main as m
 
     engine = "PostgreSQL" if m.DATABASE_URL else "SQLite"
     try:
+        permissions_ok = True
         with m.connect() as c:
             if m.DATABASE_URL:
+                if m.APP_ENV == "production":
+                    permissions_ok = runtime_permissions_ready(c)
                 rows = c.execute(
                     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
                 ).fetchall()
@@ -350,7 +378,7 @@ def check_migration_health() -> dict[str, Any]:
                 present = {r["name"] for r in rows}
         missing = sorted(t for t in REQUIRED_CORE_TABLES if t not in present)
         return {
-            "status": "ok" if not missing else "unhealthy",
+            "status": "ok" if not missing and permissions_ok else "unhealthy",
             "engine": engine,
             "required_tables_count": len(REQUIRED_CORE_TABLES),
             "present_tables_count": len(REQUIRED_CORE_TABLES) - len(missing),

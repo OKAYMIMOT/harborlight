@@ -626,6 +626,11 @@ def _apply_security_headers(response,path):
         response.headers["Cache-Control"]="public, max-age=3600"
     return response
 
+from connectivity_resilience import connectivity_resilience_middleware
+
+# Register first so the authentication and audit middleware wraps every replay.
+app.middleware("http")(connectivity_resilience_middleware)
+
 @app.middleware("http")
 async def security_auth_audit(request:Request,call_next):
     from production_observability import (
@@ -1692,6 +1697,8 @@ def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else 
 def readiness():
     from production_observability import get_readiness_status
     ready, payload = get_readiness_status()
+    if APP_ENV == "production":
+        return JSONResponse(status_code=200 if ready else 503, content={"status": payload["status"]})
     if not ready:
         return JSONResponse(status_code=503, content={"detail": "Application is not ready.", **payload})
     return payload
@@ -2158,7 +2165,10 @@ def add_item(x:Item):
     if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at,org_id) VALUES(?,?,?,?,?)",(iid,x.quantity,"Opening balance",stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.post("/api/inventory/{iid}/movement")
-def movement(iid:int,x:Movement):
+def post_movement(iid:int,x:Movement,request:Request):
+    return movement(iid, x, getattr(request.state, "movement_retry", None))
+
+def movement(iid:int,x:Movement,retry=None):
     if x.delta==0:raise HTTPException(400,"Stock movement must be non-zero.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
@@ -2166,11 +2176,21 @@ def movement(iid:int,x:Movement):
         lock_sql="SELECT quantity FROM inventory WHERE id=? AND org_id=?"+(" FOR UPDATE" if DATABASE_URL else "")
         item=c.execute(lock_sql,(iid,org_id)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
+        if retry:
+            from connectivity_resilience import reserve_request, replay_response, save_result
+            outcome, record = reserve_request(c, *retry)
+            if outcome != "proceed":
+                return replay_response(outcome, record, retry[3])
         reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND org_id=? AND status='Reserved'",(iid,org_id)).fetchone()["total"]
         if item["quantity"]+x.delta<reserved:raise HTTPException(409,"Movement would consume stock already reserved for an open request.")
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=? AND org_id=?",(x.delta,stamp(),iid,org_id))
-        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),org_id)); c.commit()
-    return one("SELECT * FROM inventory WHERE id=? AND org_id=?",(iid,org_id))
+        c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),org_id))
+        updated = dict(c.execute("SELECT * FROM inventory WHERE id=? AND org_id=?", (iid, org_id)).fetchone())
+        if retry:
+            response = JSONResponse(updated, headers={"X-Idempotency-Key": retry[3], "X-Idempotency-Replayed": "false", "X-Action-State": "saved"})
+            save_result(c, *retry[:4], 200, response.body.decode(), "application/json")
+            return response
+        return updated
 @app.get("/api/inventory/{iid}/movements")
 def movements(iid:int):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
