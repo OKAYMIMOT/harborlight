@@ -339,7 +339,9 @@ d_headers = {"X-CSRF-Token": d_login.json()["csrf_token"]}
 assert driver_client.get("/api/requests").status_code == 403
 assert driver_client.get("/api/st-josephs/expenses").status_code == 403
 driver_stops = driver_client.get("/api/st-josephs/deliveries")
-assert driver_stops.status_code == 200 and any(s["id"] == deliv_id for s in driver_stops.json()), driver_stops.text
+driver_stops_payload = driver_stops.json()
+driver_stops_list = driver_stops_payload.get("deliveries", []) if isinstance(driver_stops_payload, dict) else driver_stops_payload
+assert driver_stops.status_code == 200 and any(s["id"] == deliv_id for s in driver_stops_list), driver_stops.text
 assert driver_client.patch(f"/api/st-josephs/deliveries/{deliv_id}/status", headers=d_headers, json={"status": "out_for_delivery"}).status_code == 200
 assert driver_client.patch(f"/api/st-josephs/deliveries/{deliv_id}/status", headers=d_headers, json={"status": "delivered"}).status_code == 200
 
