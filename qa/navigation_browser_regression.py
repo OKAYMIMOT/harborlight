@@ -15,13 +15,22 @@ OUT = Path(os.environ.get("HL_BROWSER_ARTIFACTS", str(ROOT / "test-artifacts")))
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    use_postgres = os.environ.get("HL_USE_POSTGRES_DATABASE_URL") == "1" and str(os.environ.get("DATABASE_URL", "")).startswith(("postgresql://", "postgres://"))
     with tempfile.TemporaryDirectory(prefix="hl-navigation-") as td:
         env = os.environ.copy()
-        env.pop("DATABASE_URL", None)
-        env.update(DATABASE_PATH=str(Path(td) / "qa.db"), APP_ENV="development",
-                   AUTH_DISABLED="false", COOKIE_SECURE="false", MFA_REQUIRED_FOR_ADMINS="false",
-                   ADMIN_EMAIL="navigation-admin@test.local",
-                   ADMIN_PASSWORD="Navigation-Test-Password-2026", SEED_DEMO_DATA="true")
+        if use_postgres:
+            env.pop("DATABASE_PATH", None)
+            env.setdefault("APP_ENV", "development")
+            env.setdefault("AUTH_DISABLED", "false")
+            env.setdefault("COOKIE_SECURE", "false")
+            env.setdefault("MFA_REQUIRED_FOR_ADMINS", "false")
+            env.setdefault("SEED_DEMO_DATA", "false")
+        else:
+            env.pop("DATABASE_URL", None)
+            env.update(DATABASE_PATH=str(Path(td) / "qa.db"), APP_ENV="development",
+                       AUTH_DISABLED="false", COOKIE_SECURE="false", MFA_REQUIRED_FOR_ADMINS="false",
+                       ADMIN_EMAIL="navigation-admin@test.local",
+                       ADMIN_PASSWORD="Navigation-Test-Password-2026", SEED_DEMO_DATA="true")
         with (OUT / "server.log").open("w") as log:
             proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8766"],
                                     cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -101,6 +110,16 @@ def main():
                         page.locator("#hl-login-form input[name=password]").fill(env["ADMIN_PASSWORD"])
                         page.locator("#hl-login-form button[type=submit]").click()
                         expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
+                        if use_postgres:
+                            # Ensure at least one fictional inventory item exists in non-seeded PostgreSQL mode.
+                            csrf = page.request.get(url + "/api/auth/me").json().get("csrf_token", "")
+                            if not page.request.get(url + "/api/inventory").json():
+                                created_item = page.request.post(
+                                    url + "/api/inventory",
+                                    headers={"X-CSRF-Token": csrf},
+                                    data={"name": "Fictional PG Browser Oats", "category": "Food", "quantity": 10, "unit": "boxes"},
+                                )
+                                assert created_item.ok, created_item.status
                         capture("home")
                         for selector, label in [("#tile-new-visit","intake"),("#tile-receive-donation","receive-donation")]:
                             page.locator(selector).click()
@@ -161,7 +180,7 @@ def main():
                         finally:
                             if audit_errors:
                                 status = "failed"
-                            report = {"profile":profile,"orientation":orientation,"mode":"browser_emulation","engine":engine,"browser_version":browser.version,"commit":os.environ.get("GITHUB_SHA","local"),"status":status,"failure":failure,"page_errors":errors,"server_errors":failed_requests,"measurements":measurements,"accessibility":accessibility,"audit_errors":audit_errors}
+                            report = {"profile":profile,"orientation":orientation,"mode":"postgres_restricted_browser" if use_postgres else "browser_emulation","database_backend":"PostgreSQL" if use_postgres else "SQLite","engine":engine,"browser_version":browser.version,"commit":os.environ.get("GITHUB_SHA","local"),"status":status,"failure":failure,"page_errors":errors,"server_errors":failed_requests,"measurements":measurements,"accessibility":accessibility,"audit_errors":audit_errors}
                             (OUT / "result.json").write_text(json.dumps(report,indent=2))
                             print(json.dumps({"status":status,"failure":failure,"server_errors":failed_requests,"audit_errors":audit_errors,"accessibility_violations":sum(len(x.get("violations",[])) for x in accessibility)},indent=2),flush=True)
                             context.tracing.stop(path=str(OUT / "trace.zip"))

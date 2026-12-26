@@ -230,7 +230,40 @@ created=client.post("/api/requests",headers=headers,json={
     "name":"Restricted Runtime QA Household","need":"Food assistance","household":2,
 })
 assert created.status_code==200,created.text
-assert any(row["id"]==created.json()["id"] for row in client.get("/api/requests").json())
+created_rid=created.json()["id"]
+assert any(row["id"]==created_rid for row in client.get("/api/requests").json())
+
+# Traceable soft-archive / void flows must succeed under least-privilege runtime (no table DELETE grants).
+archived_req=client.delete(f"/api/requests/{created_rid}",headers=headers)
+assert archived_req.status_code==200 and archived_req.json().get("archived") is True,archived_req.text
+assert not any(row["id"]==created_rid for row in client.get("/api/requests").json())
+assert any(row["id"]==created_rid and row["status"]=="Archived" for row in client.get("/api/requests?include_archived=true").json())
+
+created_vol=client.post("/api/people",headers=headers,json={
+    "name":"Restricted Runtime QA Volunteer","role":"Distribution","email":"qa-vol@example.invalid",
+})
+assert created_vol.status_code==200,created_vol.text
+vol_id=created_vol.json()["id"]
+assert any(row["id"]==vol_id for row in client.get("/api/people").json())
+deactivated_vol=client.delete(f"/api/people/{vol_id}",headers=headers)
+assert deactivated_vol.status_code==200 and deactivated_vol.json().get("archived") is True,deactivated_vol.text
+assert not any(row["id"]==vol_id for row in client.get("/api/people").json())
+assert any(row["id"]==vol_id and row["status"]=="Inactive" for row in client.get("/api/people?include_inactive=true").json())
+
+# Atomic donor + donation write and admin user membership creation/sync under restricted runtime.
+qa_donor=client.post("/api/donors",headers=headers,json={"name":"Fictional PG Donor","donor_type":"Food donor"})
+assert qa_donor.status_code==200,qa_donor.text
+qa_donation=client.post(f"/api/donors/{qa_donor.json()['id']}/donations",headers=headers,json={
+    "donation_type":"Monetary","amount":50.0,"currency":"USD","payment_method":"Card","received_at":"2026-12-26",
+})
+assert qa_donation.status_code==200,qa_donation.text
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(main.DEFAULT_ORG_ID),))
+    assert db.execute("SELECT last_gift FROM donors WHERE id=%s", (qa_donor.json()["id"],)).fetchone() == ("2026-12-26",)
+    assert db.execute(
+        "SELECT role,status FROM organization_memberships WHERE org_id=%s AND user_id=%s",
+        (main.DEFAULT_ORG_ID, valid_staff.json()["id"]),
+    ).fetchone() == ("staff", "active")
 
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     role=db.execute("SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolinherit FROM pg_roles WHERE rolname=current_user").fetchone()

@@ -1379,7 +1379,8 @@ def admin_create_user(payload:dict,request:Request):
             from platform_core.memberships import ensure_platform_schema
             now_ts=stamp()
             with connect() as c:
-                ensure_platform_schema(c)
+                if not DATABASE_URL:
+                    ensure_platform_schema(c)
                 c.execute(
                     """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
                        VALUES(?,?,?,'active',?,?,?)
@@ -1389,21 +1390,25 @@ def admin_create_user(payload:dict,request:Request):
             return {"id":existing["id"],"email":existing["email"],"role":role,"active":existing["active"],"linked_existing_user":True}
     finally:
         _auth_lookup.reset(lookup_token)
-    try:uid=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",(email,password_hash(pw),role,org_id))
-    except DB_INTEGRITY_ERRORS:raise HTTPException(409,"Account already exists.")
+    from platform_core.memberships import ensure_platform_schema
+    now_ts=stamp()
     try:
-        from platform_core.memberships import ensure_platform_schema
-        now_ts=stamp()
         with connect() as c:
-            ensure_platform_schema(c)
+            if not DATABASE_URL:
+                ensure_platform_schema(c)
+            row=c.execute(
+                "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?) RETURNING id",
+                (email,password_hash(pw),role,org_id),
+            ).fetchone()
+            uid=int(row["id"])
             c.execute(
                 """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
                    VALUES(?,?,?,'active',?,?,?)
                    ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
-                (int(uid),int(org_id),role,(u["email"] if u else "admin"),now_ts,now_ts),
+                (uid,int(org_id),role,(u["email"] if u else "admin"),now_ts,now_ts),
             )
-    except Exception:
-        pass
+    except DB_INTEGRITY_ERRORS:
+        raise HTTPException(409,"Account already exists.")
     return one("SELECT id,email,role,active FROM users WHERE id=?",(uid,))
 @app.patch("/api/admin/users/{uid}")
 def admin_update_user(uid:int,payload:dict,request:Request):
@@ -1434,6 +1439,10 @@ def admin_update_user(uid:int,payload:dict,request:Request):
             raise HTTPException(409,"Another account already uses that email.")
         if not new_active:
             c.execute("DELETE FROM sessions WHERE user_id=?",(uid,))
+        c.execute(
+            "UPDATE organization_memberships SET role=?,status=?,updated_at=? WHERE user_id=? AND org_id=?",
+            (new_role,"active" if new_active else "inactive",stamp(),uid,org_id),
+        )
         c.commit()
     return one("SELECT id,email,role,active FROM users WHERE id=? AND org_id=?",(uid,org_id))
 
@@ -1849,11 +1858,14 @@ def _redact_request_pii(row:dict)->dict:
     return out
 
 @app.get("/api/requests")
-def get_requests(request:Request):
+def get_requests(request:Request,include_archived:bool=False):
     pantry_role=_request_pantry_role(request)
     if pantry_role=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
-    rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+    if include_archived:
+        rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+    else:
+        rows=query("SELECT * FROM requests WHERE org_id=? AND COALESCE(status,'')!='Archived' ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
     if not _is_admin_user(request):
         return [_redact_request_pii(r) for r in rows]
     return rows
@@ -1867,16 +1879,10 @@ def add_request(x:Intake,request:Request):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     diet_json=json.dumps([str(f).strip().lower() for f in (x.dietary_flags or []) if str(f).strip()])
     with connect() as c:
-        try:
-            row=c.execute(
-                "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-                (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
-            ).fetchone()
-        except Exception:
-            row=c.execute(
-                "INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-                (ref,x.name,x.phone,x.email,x.household,x.need,x.urgency,x.notes,created,created,org_id),
-            ).fetchone()
+        row=c.execute(
+            "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+            (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
+        ).fetchone()
         rid=row["id"]
         _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
     created_row=one("SELECT * FROM requests WHERE id=?",(rid,))
@@ -1926,12 +1932,13 @@ def get_household_pantry_card(rid:int,request:Request):
     }
 
 @app.get("/api/requests/{rid}/workflow")
-def get_request_workflow(rid:int,request:Request):
+def get_request_workflow(rid:int,request:Request,include_archived:bool=False):
     if _request_pantry_role(request)=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     request_row=one("SELECT * FROM requests WHERE id=? AND org_id=?",(rid,org_id))
-    if not request_row:raise HTTPException(404,"Request not found.")
+    if not request_row or (not include_archived and request_row.get("status")=="Archived"):
+        raise HTTPException(404,"Request not found.")
     if not _is_admin_user(request):
         request_row=_redact_request_pii(request_row)
     assessments=query("SELECT * FROM request_assessments WHERE request_id=? AND org_id=? ORDER BY id DESC",(rid,org_id))
@@ -2077,25 +2084,24 @@ def cancel_request_allocation(rid:int,allocation_id:int,request:Request):
 def delete_request(rid:int,request:Request):
     user=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not user or user.get("role") not in ("admin","staff")):
-        raise HTTPException(403,"Staff or administrator access required to delete a household record.")
+        raise HTTPException(403,"Staff or administrator access required to archive a household record.")
     actor=(user or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    now=stamp()
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
-        row=c.execute("SELECT id,ref,name FROM requests WHERE id=?",(rid,)).fetchone()
-        if not row:raise HTTPException(404,"Household record not found.")
-        ref_rows=c.execute("SELECT id FROM referrals WHERE request_id=?",(rid,)).fetchall()
+        row=c.execute("SELECT id,ref,name,status FROM requests WHERE id=? AND org_id=?",(rid,org_id)).fetchone()
+        if not row or row["status"]=="Archived":raise HTTPException(404,"Household record not found.")
+        ref_rows=c.execute("SELECT id FROM referrals WHERE request_id=? AND org_id=?",(rid,org_id)).fetchall()
         for rr in ref_rows:
-            c.execute("DELETE FROM provider_followup_tasks WHERE referral_id=?",(rr["id"],))
-            c.execute("DELETE FROM provider_communication_logs WHERE referral_id=?",(rr["id"],))
-        c.execute("DELETE FROM referrals WHERE request_id=?",(rid,))
-        c.execute("DELETE FROM fulfillment_allocations WHERE request_id=?",(rid,))
-        c.execute("DELETE FROM fulfillment_events WHERE request_id=?",(rid,))
-        c.execute("DELETE FROM request_assessments WHERE request_id=?",(rid,))
-        c.execute("UPDATE logistics_deliveries SET request_id=NULL WHERE request_id=?",(rid,))
-        c.execute("DELETE FROM requests WHERE id=?",(rid,))
-        append_audit_event(c,(user or {}).get("id"),"request.deleted",f"Deleted household record {row['ref']} ({row['name']}).",stamp(),org_id)
-    return {"ok":True,"deleted_id":rid}
+            c.execute("UPDATE provider_followup_tasks SET status='Cancelled',updated_at=? WHERE referral_id=? AND org_id=? AND status NOT IN ('Completed','Cancelled')",(now,rr["id"],org_id))
+        c.execute("UPDATE referrals SET status='Cancelled',updated_at=? WHERE request_id=? AND org_id=? AND status NOT IN ('Completed','Cancelled')",(now,rid,org_id))
+        c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND org_id=? AND status='Reserved'",(rid,org_id))
+        c.execute("UPDATE logistics_deliveries SET request_id=NULL WHERE request_id=? AND org_id=?",(rid,org_id))
+        c.execute("UPDATE requests SET status='Archived',updated_at=? WHERE id=? AND org_id=?",(now,rid,org_id))
+        _record_fulfillment_event(c,rid,"Record archived",f"Household record {row['ref']} archived via traceable void flow.",actor,org_id)
+        append_audit_event(c,(user or {}).get("id"),"request.archived",f"Archived household record {row['ref']} ({row['name']}).",now,org_id)
+    return {"ok":True,"deleted_id":rid,"archived":True}
 
 @app.post("/api/requests/{rid}/quick-distribute")
 def quick_distribute_to_household(rid:int,payload:dict,request:Request):
@@ -2201,7 +2207,10 @@ def movements(iid:int):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     return query("SELECT * FROM movements WHERE item_id=? AND org_id=? ORDER BY id DESC",(iid,org_id))
 @app.get("/api/people")
-def get_people():return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
+def get_people(include_inactive:bool=False):
+    if include_inactive:
+        return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
+    return query("SELECT * FROM people WHERE org_id=? AND COALESCE(status,'Active')!='Inactive' ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/people")
 def add_person(x:Person):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
@@ -2239,14 +2248,16 @@ def delete_person(person_id:int,request:Request):
     if not AUTH_DISABLED and (not user or user.get("role")!="admin"):
         raise HTTPException(403,"Administrator access required to remove a volunteer.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    now=stamp()
     with connect() as c:
-        existing=c.execute("SELECT id,name FROM people WHERE id=? AND org_id=?",(person_id,org_id)).fetchone()
-        if not existing:
+        existing=c.execute("SELECT id,name,status FROM people WHERE id=? AND org_id=?",(person_id,org_id)).fetchone()
+        if not existing or existing["status"]=="Inactive":
             raise HTTPException(404,"Volunteer not found.")
-        c.execute("DELETE FROM volunteer_shift_assignments WHERE person_id=?",(person_id,))
-        c.execute("UPDATE shifts SET person_id=NULL WHERE person_id=?",(person_id,))
-        c.execute("DELETE FROM people WHERE id=? AND org_id=?",(person_id,org_id))
-    return {"deleted":True,"id":person_id,"name":existing["name"]}
+        c.execute("UPDATE volunteer_shift_assignments SET status='Cancelled',updated_at=? WHERE person_id=? AND org_id=? AND status NOT IN ('Cancelled','Completed')",(now,person_id,org_id))
+        c.execute("UPDATE shifts SET person_id=NULL WHERE person_id=? AND org_id=?",(person_id,org_id))
+        c.execute("UPDATE people SET status='Inactive' WHERE id=? AND org_id=?",(person_id,org_id))
+        append_audit_event(c,(user or {}).get("id"),"person.deactivated",f"Deactivated volunteer {existing['name']} (id={person_id}).",now,org_id)
+    return {"deleted":True,"archived":True,"id":person_id,"name":existing["name"]}
 @app.get("/api/shifts")
 def get_shifts():
     return query("""SELECT s.*,p.name person_name,
@@ -2380,12 +2391,14 @@ def record_donation(donor_id:int,payload:Donation,request:Request):
     receipt="DON-"+secrets.token_hex(4).upper()
     created=stamp()
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
-    did=run("""INSERT INTO donations(donor_id,receipt_ref,donation_type,amount,currency,payment_method,received_at,
-        restricted_purpose,in_kind_description,acknowledgement_status,notes,created_by,created_at,org_id)
-        VALUES(?,?,?,?,?,?,?,?,?,'Pending',?,?,?,?)""",
-        (donor_id,receipt,kind,payload.amount,currency,method,received,payload.restricted_purpose.strip(),
-         payload.in_kind_description.strip(),payload.notes.strip(),actor,created,org_id))
-    run("UPDATE donors SET last_gift=? WHERE id=?",(received,donor_id))
+    with connect() as c:
+        row=c.execute("""INSERT INTO donations(donor_id,receipt_ref,donation_type,amount,currency,payment_method,received_at,
+            restricted_purpose,in_kind_description,acknowledgement_status,notes,created_by,created_at,org_id)
+            VALUES(?,?,?,?,?,?,?,?,?,'Pending',?,?,?,?) RETURNING id""",
+            (donor_id,receipt,kind,payload.amount,currency,method,received,payload.restricted_purpose.strip(),
+             payload.in_kind_description.strip(),payload.notes.strip(),actor,created,org_id)).fetchone()
+        did=int(row["id"])
+        c.execute("UPDATE donors SET last_gift=? WHERE id=? AND org_id=?",(received,donor_id,org_id))
     return one("SELECT * FROM donations WHERE id=?",(did,))
 
 @app.patch("/api/donations/{donation_id}/acknowledgement")
