@@ -272,7 +272,7 @@ lot_resp = client.post("/api/st-josephs/inventory/receive", headers=headers, jso
     "item_name": "Canned Black Beans", "category": "Food", "quantity": 24, "unit": "cans",
     "best_by_date": "2027-06-30", "inspection_status": "accepted",
 })
-assert lot_resp.status_code == 200 and lot_resp.json().get("lot_id"), lot_resp.text
+assert lot_resp.status_code == 200 and lot_resp.json().get("id"), lot_resp.text
 
 # 2. General Household Bags + Rotating Bag Plans
 bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json={
@@ -359,7 +359,7 @@ assert client.patch(f"/api/shift-assignments/{aid}", headers=headers, json={"sta
 # 7. CSV Spreadsheet Importer (preview + commit)
 csv_data = "Name,Category,Quantity,Unit\nFictional Imported Pasta,Food,15,boxes\n"
 imp_prev = client.post("/api/import/preview", headers=headers, json={"target": "inventory", "csv_text": csv_data})
-assert imp_prev.status_code == 200 and imp_prev.json()["valid_count"] == 1, imp_prev.text
+assert imp_prev.status_code == 200 and imp_prev.json()["ready_count"] == 1, imp_prev.text
 imp_comm = client.post("/api/import/commit", headers=headers, json={"target": "inventory", "csv_text": csv_data})
 assert imp_comm.status_code == 200 and imp_comm.json()["imported"] == 1, imp_comm.text
 
