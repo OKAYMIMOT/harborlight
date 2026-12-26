@@ -2094,7 +2094,7 @@ def delete_request(rid:int,request:Request):
         if not row or row["status"]=="Archived":raise HTTPException(404,"Household record not found.")
         ref_rows=c.execute("SELECT id FROM referrals WHERE request_id=? AND org_id=?",(rid,org_id)).fetchall()
         for rr in ref_rows:
-            c.execute("UPDATE provider_followup_tasks SET status='Cancelled',updated_at=? WHERE referral_id=? AND org_id=? AND status NOT IN ('Completed','Cancelled')",(now,rr["id"],org_id))
+            c.execute("UPDATE provider_followup_tasks SET status='Cancelled' WHERE referral_id=? AND org_id=? AND status NOT IN ('Completed','Cancelled')",(rr["id"],org_id))
         c.execute("UPDATE referrals SET status='Cancelled',updated_at=? WHERE request_id=? AND org_id=? AND status NOT IN ('Completed','Cancelled')",(now,rid,org_id))
         c.execute("UPDATE fulfillment_allocations SET status='Cancelled' WHERE request_id=? AND org_id=? AND status='Reserved'",(rid,org_id))
         c.execute("UPDATE logistics_deliveries SET request_id=NULL WHERE request_id=? AND org_id=?",(rid,org_id))
@@ -2253,7 +2253,7 @@ def delete_person(person_id:int,request:Request):
         existing=c.execute("SELECT id,name,status FROM people WHERE id=? AND org_id=?",(person_id,org_id)).fetchone()
         if not existing or existing["status"]=="Inactive":
             raise HTTPException(404,"Volunteer not found.")
-        c.execute("UPDATE volunteer_shift_assignments SET status='Cancelled',updated_at=? WHERE person_id=? AND org_id=? AND status NOT IN ('Cancelled','Completed')",(now,person_id,org_id))
+        c.execute("UPDATE volunteer_shift_assignments SET status='Cancelled' WHERE person_id=? AND org_id=? AND status NOT IN ('Cancelled','Completed')",(person_id,org_id))
         c.execute("UPDATE shifts SET person_id=NULL WHERE person_id=? AND org_id=?",(person_id,org_id))
         c.execute("UPDATE people SET status='Inactive' WHERE id=? AND org_id=?",(person_id,org_id))
         append_audit_event(c,(user or {}).get("id"),"person.deactivated",f"Deactivated volunteer {existing['name']} (id={person_id}).",now,org_id)
