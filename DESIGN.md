@@ -31,16 +31,16 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 ## 3. Typography & Spacing
 - **Font Family:** `'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif`
 - **Scale:** `24px` page title, `19px` panel headings, `16px` body, `15.5px` inputs & buttons, `14px` form labels.
-- **Radii:** `16px` panels & cards, `18px` modals, `12px` buttons & inputs, `999px` status pills.
-- **Spacing:** `24px` panel padding, `22px` vertical rhythm between panels, `20px` form grid gaps.
+- **Radii:** `10px–12px` architectural panels, cards & tiles, `14px` modals, `8px` buttons & inputs, `999px` status badges only.
+- **Spacing:** `20px–24px` panel padding, `18px` vertical rhythm between panels, `16px` form grid gaps.
+- **Anti-Bubble / Civic Professionalism:** No neon rainbow bento tiles or muddy translucent glassmorphism. Home uses one Deep Pine (`#153C32`) primary hero tile (**Households & Intake**) anchored above crisp white architectural cards (`#FFFFFF`, `1.5px` `#CFDCD5` border, `3px` muted top accent bar, tinted `8px` icon badge, and dark `#11221D` ink).
 
 ## 4. Core Views & Ergonomic Flows (ST-00..ST-13 & Elderly-Friendly Bento Redesign)
 1. **Home (`#home`)**: Clean bento-grid dashboard keeping Harborlight's `'Plus Jakarta Sans'` typography and Calm Daylight forest-green palette:
    - Header with Harborlight lighthouse emblem, `St. Joseph's, Big Bear`, live date, `Signed in: Director/Volunteer`, and a 1-tap **`Aa Larger Text`** comfort toggle (`19px` base / `52px` buttons).
    - Dynamic greeting (`Good morning` / `Good afternoon` / `Good evening` + `What would you like to do today?`).
-   - 9-tile high-contrast bento grid: 2-column hero **`New visit`** (`Check in a family or a neighbor's helper`), **`Receive donation`**, **`Distribution`**, **`Inventory`**, **`Volunteers`**, **`Reports & money`**, **`Contacts`**, a 3-column **`Needs your attention`** card with right-aligned **`Look ›`** links (expiring items, receipts to confirm, low stock, unassigned deliveries), and **`Settings`**.
-   - Below the bento grid: plain-English **Ask or Tell Harborlight** assistant, Today's Activity KPIs, Needs Attention, Today's Volunteer Schedule, and Pilot Data controls.
-2. **Households (`#households`)**: Clear `← Back to Home` bar, **"Returning neighbor?"** instant search by name or phone (with last visit & usual household size), 1-tap **Give Food** (with Neighbor Proxy checkbox), California county dropdown (`San Bernardino` default) + required ZIP, **Details & History**, and **Delete**.
+   - Unified action grid: Deep Pine hero **`Households & Intake`** (`Check in a neighbor, give food bags, or add a new household`), followed by crisp architectural white cards for **`Receive donation`**, **`Distribution`**, **`Inventory`**, **`Volunteers`**, **`Reports & money`**, **`Contacts`**, **`Needs your attention`**, and **`Settings`** (no duplicate `Households` tile).
+2. **Households & Intake (`#households`)**: Unified single screen with `← Back to Home` bar, instant search by name or phone, **`+ Add New Neighbor`** (2-step intake + bag count), and 1-tap **`Check In / Give Bags`**, **Edit**, and **Details** on every household card.
 3. **Distribution (`#distribution`)**: `← Back to Home` bar, quick pickup/proxy recording, **Bag Station** daily reconcile (`Built / Given / On Hand`), and **Holiday Campaigns** (`Easter`, `Thanksgiving`, `Christmas`) live counts.
 4. **Inventory & Donations (`#inventory`)**: `← Back to Home` bar, stock table with 1-tap **Adjust** modal, **Expiration Lots** (soonest-expiring first, expired blocked from reservation + 1-click **Write Off** with reason), **Trace Donation** (bidirectional donor ↔ lot trace), **Needs List** (1-sheet donor-safe printable), **Scan with Camera**, and **Receive Donation**.
 5. **Volunteers (`#volunteers`)**: `← Back to Home` bar, **Home Deliveries (Driver Stops)** with 1-tap `Out for Delivery` / `Delivered` / `Couldn't Deliver` (zero income info), Volunteer Directory, and Shift Schedule.

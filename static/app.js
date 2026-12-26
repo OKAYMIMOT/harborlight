@@ -843,7 +843,7 @@ if(!isViewAllowed(view)){view=_prof.defaultView;if(location.hash!=="#"+view)loca
 if(view==="settings"&&currentUserRole!=="admin"){view=_prof.defaultView;location.hash="#"+view;return}
 const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
 bindLargeTextToggles(document);
-const titles={home:"Home",households:"Households",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
+const titles={home:"Home",households:"Households & Intake",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
 $("#page-title").textContent=titles[view]||"Home";
 document.querySelectorAll("[data-view]").forEach(x=>{const active=x.dataset.view===view;x.classList.toggle("active",active);if(active)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
 const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="home");
@@ -900,10 +900,10 @@ const canHH=isViewAllowed("households");
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
-(canHH?'<button type="button" class="bento-tile bento-tile--hero" id="tile-new-visit">'+
+(canHH?'<a class="bento-tile bento-tile--hero" href="#households" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">Intake</span><span class="bento-tile-sub">Check in a returning or new household, or a neighbor\'s helper</span></span>'+
-'</button>':'')+
+'<span class="bento-tile-text"><span class="bento-tile-title">Households &amp; Intake</span><span class="bento-tile-sub">Check in a neighbor, give food bags, or add a new household</span></span>'+
+'</a>':'')+
 (canInv?'<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Receive donation</span></span>'+
@@ -927,10 +927,6 @@ const bentoHomeHtml=
 (canContacts?'<a class="bento-tile bento-tile--compact bento-tile--contacts" href="#contacts" id="tile-contacts">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
-'</a>':'')+
-(canHH?'<a class="bento-tile bento-tile--compact bento-tile--households" href="#households" id="tile-households">'+
-'<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">Households</span></span>'+
 '</a>':'')+
 '<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
@@ -980,7 +976,6 @@ const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
-if($("#tile-new-visit"))$("#tile-new-visit").onclick=()=>{if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
 
 const openStatModal=(statKey)=>{
@@ -1118,32 +1113,49 @@ $("#modal-content").querySelectorAll("[data-restore-attn]").forEach(b=>b.onclick
 }
 
 if(view==="households"){
-const r=await api("/requests");
+const r=await api("/requests",{noCache:true});
 const isAdmin=currentUserRole==="admin";
 const intlOn=isInternationalMode();
-const cards=r.map(x=>{
+const waitingList=r.filter(x=>!x.checked_in_today);
+const checkedInList=r.filter(x=>Boolean(x.checked_in_today));
+
+const renderHouseholdCard=(x,isDone)=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
+const bagsToday=Math.max(1,Number(x.bags_given_today||1));
+const bagWord=bagsToday===1?"bag":"bags";
+const doneBadge=isDone?'<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#e6f4ec;color:#065f46;border:1px solid #9ad3b5;font-size:13px;font-weight:700">&#10003; Checked in &middot; '+bagsToday+' '+bagWord+'</span>':'';
 const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
-return '<div class="simple-row-card" data-req-row="'+esc(searchKey.toLowerCase())+'">'+
+const giveBtn=isDone?'<button type="button" class="secondary" data-quick-give="'+x.id+'">+ Give More Bags</button>':'<button type="button" data-quick-give="'+x.id+'">Check In / Give Bags</button>';
+return '<div class="simple-row-card'+(isDone?' is-checked-in':'')+'" data-req-row="'+esc(searchKey.toLowerCase())+'"'+(isDone?' style="background:#f6faf8;border-color:#c6dfd1;opacity:0.94"':'')+'>'+
 '<div class="simple-row-main">'+
-'<div class="simple-row-title">'+esc(x.name)+'</div>'+
-'<div class="simple-row-meta">Family of <strong>'+x.household+'</strong> · Last visit '+esc(last)+phoneMeta+'</div>'+
+'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="simple-row-title">'+esc(x.name)+'</div>'+doneBadge+'</div>'+
+'<div class="simple-row-meta">Family of <strong>'+x.household+'</strong>'+(isDone?' · Received <strong>'+bagsToday+' household '+bagWord+'</strong> today':' · Last visit '+esc(last))+phoneMeta+'</div>'+
 '</div>'+
 '<div class="simple-row-actions">'+
-'<button type="button" data-quick-give="'+x.id+'">Give Food</button>'+adminActions+
+giveBtn+adminActions+
 '</div>'+
 '</div>';
-}).join("")||'<div class="ui-state state-empty">No households yet.'+(isAdmin?' Tap <strong>+ Add Household</strong> to add a family.':'')+'</div>';
+};
+
+const waitingCards=waitingList.map(x=>renderHouseholdCard(x,false)).join("")||(checkedInList.length?'<div class="ui-state state-success">All households on the list have been checked in today!</div>':'<div class="ui-state state-empty">No households yet. Tap <strong>+ Add New Neighbor</strong> to add and check in a family.</div>');
+const checkedInSection=checkedInList.length
+?'<div id="hh-checked-in-section" style="margin-top:24px;padding-top:18px;border-top:2px dashed #c2d4cb">'+
+'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;flex-wrap:wrap">'+
+'<h3 style="margin:0;font-size:17px;color:#065f46">&#10003; Checked In Today ('+checkedInList.length+')</h3>'+
+'<span class="muted" style="font-size:13.5px">Already served today — moved to the bottom automatically</span>'+
+'</div>'+
+'<div class="simple-card-list">'+checkedInList.map(x=>renderHouseholdCard(x,true)).join("")+'</div>'+
+'</div>':'';
 
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
 const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Find a returning family and tap Give Food — no need to enter them twice.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households ('+r.length+')</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+(isAdmin?'<button type="button" id="add">+ Add Household</button>':'')+'</div></div>'+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Unserved neighbors appear at the top. Checked-in households move to the bottom with bag counts.")+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake ('+waitingList.length+' waiting'+(checkedInList.length?' · '+checkedInList.length+' served':'')+')</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
 privacyNotice+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
-'<div class="simple-card-list">'+cards+'</div>'+csvMore;
+'<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection+csvMore;
 bindLargeTextToggles(content);
 if($("#scan-qr-card-btn"))$("#scan-qr-card-btn").onclick=()=>{
 openModal("Scan Household Pantry Card",
@@ -1194,7 +1206,7 @@ $("#print-qr-card-btn").onclick=()=>window.print();
 });
 }catch(err){toast(err.message)}
 });
-if($("#add"))$("#add").onclick=openIntakeForm;
+if($("#add"))$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartNewNeighborFlow){window.HarborlightSmart.openSmartNewNeighborFlow()}else{openIntakeForm()}};
 if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-req-row]").forEach(el=>{el.style.display=!q||el.dataset.reqRow.includes(q)?"":"none"})};
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
@@ -1285,59 +1297,132 @@ const am=/driver|deliver/i.test(String(a.role||"")+" "+String(a.skills||""))?0:1
 const bm=/driver|deliver/i.test(String(b.role||"")+" "+String(b.skills||""))?0:1;
 return am-bm||String(a.name||"").localeCompare(String(b.name||""));
 });
-const driverOptsHtml='<option value="">Choose a delivery volunteer…</option>'+sortedDrivers.map(v=>{
+const driverStopCounts=new Map();
+deliveries.forEach(d=>{
+if(d.assigned_volunteer&&d.status!=="waiting_for_assignment"){
+driverStopCounts.set(d.assigned_volunteer,(driverStopCounts.get(d.assigned_volunteer)||0)+1);
+}
+});
+const driverNameFor=val=>{
+const v=volunteersOnly.find(x=>(x.email&&x.email===val)||x.name===val);
+return v?v.name:(val||"Unassigned");
+};
+const driverOptsHtml='<option value="">Choose a delivery driver…</option>'+sortedDrivers.map(v=>{
 const isRec=/driver|deliver/i.test(String(v.role||"")+" "+String(v.skills||""));
 const val=v.email||v.name;
-return '<option value="'+esc(val)+'">'+(isRec?'★ ':'')+esc(v.name)+(v.phone?' ('+esc(v.phone)+')':'')+'</option>';
+const cnt=driverStopCounts.get(val)||0;
+return '<option value="'+esc(val)+'">'+(isRec?'★ ':'')+esc(v.name)+(cnt?' ('+cnt+' stops)':'')+'</option>';
 }).join("");
-const waitingCount=deliveries.filter(d=>!d.assigned_volunteer||d.status==="waiting_for_assignment").length;
+const topQuickDrivers=sortedDrivers.slice(0,3);
+const waitingList=deliveries.filter(d=>!d.assigned_volunteer||d.status==="waiting_for_assignment");
+const waitingCount=waitingList.length;
 const outCount=deliveries.filter(d=>d.status==="out_for_delivery").length;
 const doneCount=deliveries.filter(d=>d.status==="delivered").length;
 
-const delCards=deliveries.map(d=>{
+const activeDriverFilter=activeTabs.distFilter||"all";
+const filterPillsHtml='<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px">'+
+'<button type="button" class="'+(activeDriverFilter==="all"?'':'secondary')+'" data-dist-filter="all" style="min-height:40px;padding:6px 14px">All ('+deliveries.length+')</button>'+
+'<button type="button" class="'+(activeDriverFilter==="unassigned"?'':'secondary')+'" data-dist-filter="unassigned" style="min-height:40px;padding:6px 14px">Unassigned ('+waitingCount+')</button>'+
+Array.from(driverStopCounts.entries()).map(([val,cnt])=>'<button type="button" class="'+(activeDriverFilter===val?'':'secondary')+'" data-dist-filter="'+esc(val)+'" style="min-height:40px;padding:6px 14px">'+esc(driverNameFor(val))+' ('+cnt+')</button>').join("")+
+'</div>';
+
+const quickAssignBar=waitingCount>0&&sortedDrivers.length>0
+?'<section class="panel" style="padding:14px 16px;margin-bottom:16px;background:#f4f8f6;border:1.5px solid #b9cfc4">'+
+'<div style="font-weight:700;margin-bottom:8px;color:#123529">Quick Batch Assign ('+waitingCount+' waiting for driver)</div>'+
+'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+'<select id="dist-batch-driver" style="flex:1;min-width:190px;min-height:44px">'+driverOptsHtml+'</select>'+
+'<button type="button" id="dist-assign-all-btn" style="min-height:44px">Assign All Unassigned ('+waitingCount+')</button>'+
+'<button type="button" class="secondary" id="dist-assign-selected-btn" style="min-height:44px">Assign Selected</button>'+
+'</div>'+
+'</section>':'';
+
+const visibleDeliveries=deliveries.filter(d=>{
+if(activeDriverFilter==="all")return true;
+if(activeDriverFilter==="unassigned")return !d.assigned_volunteer||d.status==="waiting_for_assignment";
+return d.assigned_volunteer===activeDriverFilter&&d.status!=="waiting_for_assignment";
+});
+
+const delCards=visibleDeliveries.map(d=>{
 const hh=reqById.get(Number(d.household_id||d.request_id||0))||null;
 const recipientName=d.household_name||d.recipient_name||(hh?hh.name:"")||"Household Delivery";
 const phone=d.phone||d.recipient_phone||(hh?hh.phone:"")||"";
 const phoneHtml=phone?'<a href="tel:'+esc(phone)+'" style="font-weight:700;color:var(--pine)">'+esc(phone)+'</a>':'<span class="muted">No phone on file</span>';
 const volObj=volunteersOnly.find(v=>v.email===d.assigned_volunteer||v.name===d.assigned_volunteer);
 const driverLabel=volObj?(volObj.name+(volObj.phone?' · '+volObj.phone:'')):(d.assigned_volunteer||"Not assigned yet");
+const isUnassigned=!d.assigned_volunteer||d.status==="waiting_for_assignment";
 let btns='';
-if(!d.assigned_volunteer||d.status==="waiting_for_assignment"){
-btns='<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:46px;max-width:260px">'+driverOptsHtml+'</select><button type="button" data-assign-driver-btn="'+d.id+'">Assign Volunteer</button>';
+if(isUnassigned){
+const chips=topQuickDrivers.map(v=>{
+const val=v.email||v.name;
+const firstName=String(v.name||"Driver").split(" ")[0];
+return '<button type="button" data-quick-assign-del="'+d.id+'" data-quick-driver="'+esc(val)+'" style="min-height:42px;padding:6px 14px">Assign '+esc(firstName)+'</button>';
+}).join("");
+const moreDrop=sortedDrivers.length>3?'<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:42px;max-width:190px">'+driverOptsHtml+'</select>':'';
+btns=chips+moreDrop;
 }else{
 if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
 if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+if(d.status!=="delivered")btns+=' <button type="button" class="secondary" data-change-driver-del="'+d.id+'">Change Driver</button>';
 }
+const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
 return '<div class="simple-row-card"><div class="simple-row-main">'+
-'<div class="simple-row-title">'+esc(recipientName)+'</div>'+
+'<div style="display:flex;align-items:center">'+selectBox+'<div class="simple-row-title">'+esc(recipientName)+'</div></div>'+
 '<div class="simple-row-meta" style="margin-top:4px"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+'</div>'+
 '<div class="simple-row-meta"><strong>Phone:</strong> '+phoneHtml+'</div>'+
 '<div class="simple-row-meta"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+' · <strong>Driver:</strong> '+esc(driverLabel)+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div>'+
 '</div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add a household stop.</div>';
+}).join("")||'<div class="ui-state state-empty">No deliveries match this filter.</div>';
 
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Home deliveries for households and assigned delivery volunteers.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("1-tap driver assignment and route tracking for home deliveries.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution — Home Deliveries</h2></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Waiting for Driver</div><div class="simple-kpi-num">'+waitingCount+'</div></div>'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Out for Delivery</div><div class="simple-kpi-num">'+outCount+'</div></div>'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Delivered</div><div class="simple-kpi-num">'+doneCount+'</div></div>'+
 '</div>'+
-'<p class="muted" style="margin:0 0 14px">Every home delivery stop shows the household name, address, phone number, and assigned delivery volunteer.</p>'+
+filterPillsHtml+
+quickAssignBar+
 '<div class="simple-card-list">'+delCards+'</div>';
 bindLargeTextToggles(content);
 if($("#dist-add-delivery-btn"))$("#dist-add-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
-content.querySelectorAll("[data-assign-driver-btn]").forEach(btn=>btn.onclick=async()=>{
-const delId=btn.dataset.assignDriverBtn;
-const sel=content.querySelector('[data-del-driver-for="'+delId+'"]');
-const driver=sel?sel.value:"";
-if(!driver){toast("Choose a delivery volunteer first.");return}
-btn.disabled=true;
-try{
-await api("/st-josephs/deliveries/"+delId,{method:"PATCH",body:JSON.stringify({assigned_volunteer:driver,status:"assigned"})});
-toast("Volunteer assigned to delivery!");
+content.querySelectorAll("[data-dist-filter]").forEach(btn=>btn.onclick=()=>{
+activeTabs.distFilter=btn.dataset.distFilter;
 render();
-}catch(err){btn.disabled=false;toast(err.message)}
+});
+const assignBatch=async(ids,driver)=>{
+if(!driver){toast("Choose a delivery driver first.");return}
+if(!ids.length){toast("No stops selected to assign.");return}
+try{
+await Promise.all(ids.map(id=>api("/st-josephs/deliveries/"+id,{method:"PATCH",body:JSON.stringify({assigned_volunteer:driver,status:"assigned"})})));
+toast("Assigned "+ids.length+" stop"+(ids.length===1?"":"s")+" to "+driverNameFor(driver)+"!");
+render();
+}catch(err){toast(err.message)}
+};
+if($("#dist-assign-all-btn"))$("#dist-assign-all-btn").onclick=()=>assignBatch(waitingList.map(x=>x.id),$("#dist-batch-driver")?.value||"");
+if($("#dist-assign-selected-btn"))$("#dist-assign-selected-btn").onclick=()=>{
+const ids=Array.from(content.querySelectorAll(".dist-select-cb:checked")).map(cb=>cb.value);
+assignBatch(ids,$("#dist-batch-driver")?.value||"");
+};
+content.querySelectorAll("[data-quick-assign-del]").forEach(btn=>btn.onclick=async()=>{
+btn.disabled=true;
+await assignBatch([btn.dataset.quickAssignDel],btn.dataset.quickDriver);
+});
+content.querySelectorAll(".del-driver-select").forEach(sel=>sel.onchange=async()=>{
+if(!sel.value)return;
+await assignBatch([sel.dataset.delDriverFor],sel.value);
+});
+content.querySelectorAll("[data-change-driver-del]").forEach(btn=>btn.onclick=()=>{
+const delId=btn.dataset.changeDriverDel;
+openModal("Change Delivery Driver",
+'<form id="change-driver-form" class="fields"><label class="wide">Select New Driver<select name="driver" required>'+driverOptsHtml+'</select></label><div class="wide actions"><button type="submit">Update Driver</button><button type="button" class="secondary" data-close-modal>Cancel</button></div></form>',()=>{
+$("#change-driver-form").onsubmit=async ev=>{
+ev.preventDefault();
+const drv=new FormData(ev.target).get("driver");
+if(!drv)return;
+closeModal();
+await assignBatch([delId],String(drv));
+};
+});
 });
 content.querySelectorAll("[data-del-status]").forEach(btn=>btn.onclick=async()=>{
 const delId=btn.dataset.delStatus,next=btn.dataset.next;

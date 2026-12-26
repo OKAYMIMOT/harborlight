@@ -845,6 +845,19 @@ def create_visit(payload: VisitCreateRequest, request: Request):
         )
         row = cur.fetchone()
         visit_id = row["id"] if row else getattr(cur, "lastrowid", None)
+
+        # Deduct prepared bag batch or active weekly bag recipe items from shelf inventory
+        bag_qty = max(0, int(payload.package_quantity or 0))
+        taken_from_batches = 0
+        inventory_deductions: List[Dict[str, Any]] = []
+        if bag_qty > 0:
+            taken_from_batches, inventory_deductions = _deduct_bags_on_distribution(
+                c,
+                org_id,
+                bag_qty,
+                f"Checked in {hh['head_of_household'] if 'head_of_household' in hh.keys() else 'neighbor'} ({bag_qty} {payload.package_type})",
+                _now_iso(),
+            )
     return {
         "id": visit_id,
         "household_id": payload.household_id,
@@ -853,6 +866,8 @@ def create_visit(payload: VisitCreateRequest, request: Request):
         "package_type": payload.package_type,
         "package_quantity": payload.package_quantity,
         "service_method": payload.service_method,
+        "taken_from_batches": taken_from_batches,
+        "inventory_deductions": inventory_deductions,
     }
 
 
@@ -2364,6 +2379,159 @@ class GiveGeneralBagsRequest(BaseModel):
     note: str = ""
 
 
+def _get_effective_weekly_bag_items(c, org_id: int, week_number: Optional[int] = None) -> tuple[int, List[Dict[str, Any]]]:
+    """Return (week_number, items) for the requested or current active week (Weeks 2-4 inherit Week 1 core staples)."""
+    iso_week = date.today().isocalendar()[1]
+    target_wk = int(week_number) if week_number in (1, 2, 3, 4) else (((iso_week - 1) % 4) + 1)
+    rows_by_week: Dict[int, Dict[str, List[Dict[str, Any]]]] = {}
+    for r in c.execute(
+        "SELECT week_number, items_json FROM sj_rotating_bag_plans WHERE org_id = ? ORDER BY week_number ASC",
+        (org_id,),
+    ).fetchall():
+        try:
+            parsed = json.loads(r["items_json"] or "[]")
+        except Exception:
+            parsed = []
+        if isinstance(parsed, dict):
+            core_items = _clean_bag_items(parsed.get("core_items", []))
+            rotating_items = _clean_bag_items(parsed.get("rotating_items", []))
+        else:
+            core_items = _clean_bag_items(parsed)
+            rotating_items = []
+        rows_by_week[int(r["week_number"])] = {
+            "core_items": core_items,
+            "rotating_items": rotating_items,
+        }
+    week1_core = rows_by_week.get(1, {}).get("core_items", [])
+    if target_wk in rows_by_week:
+        rec = rows_by_week[target_wk]
+        effective_core = rec["core_items"] if rec["core_items"] else (week1_core if target_wk > 1 else [])
+        items = list(effective_core) + list(rec["rotating_items"])
+    else:
+        effective_core = week1_core if target_wk > 1 else []
+        default_rot = list(DEFAULT_WEEKLY_ROTATING_ITEMS.get(target_wk, []))
+        items = list(effective_core) + default_rot
+    return target_wk, items
+
+
+def _deduct_bag_items_from_inventory(
+    c,
+    org_id: int,
+    bag_items: List[Dict[str, Any]],
+    bag_count: int,
+    note_text: str,
+    now_s: str,
+) -> List[Dict[str, Any]]:
+    """Deduct each specific item * bag_count from `inventory`, record `movements`, and deduct FEFO from `sj_inventory_lots`."""
+    deductions: List[Dict[str, Any]] = []
+    if bag_count <= 0:
+        return deductions
+    for it in bag_items:
+        nm = str(it.get("item_name") or "").strip()
+        per_bag = max(1, int(round(float(it.get("quantity") or 1))))
+        needed = per_bag * bag_count
+        if not nm:
+            continue
+        inv_row = c.execute(
+            "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) = lower(?) LIMIT 1",
+            (org_id, nm),
+        ).fetchone()
+        if not inv_row:
+            inv_row = c.execute(
+                "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) LIKE lower(?) ORDER BY quantity DESC LIMIT 1",
+                (org_id, f"%{nm}%"),
+            ).fetchone()
+
+        subtracted = 0
+        remaining = None
+        matched_inventory = False
+        if inv_row:
+            matched_inventory = True
+            cur_qty = int(round(float(inv_row["quantity"] or 0)))
+            subtracted = min(cur_qty, needed)
+            remaining = max(0, cur_qty - subtracted)
+            c.execute(
+                "UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?",
+                (remaining, now_s, inv_row["id"]),
+            )
+            if subtracted > 0:
+                c.execute(
+                    "INSERT INTO movements(item_id, delta, reason, note, created_at, org_id) VALUES(?, ?, ?, ?, ?, ?)",
+                    (inv_row["id"], -subtracted, "Distributed", note_text, now_s, org_id),
+                )
+
+        rem_to_take = float(needed)
+        lots = c.execute(
+            """
+            SELECT id, available_quantity FROM sj_inventory_lots
+            WHERE org_id = ? AND available_quantity > 0 AND lower(item_name) LIKE lower(?)
+            ORDER BY CASE WHEN use_by_date != '' THEN use_by_date WHEN best_by_date != '' THEN best_by_date ELSE '9999-12-31' END ASC
+            """,
+            (org_id, f"%{nm}%"),
+        ).fetchall()
+        for lot in lots:
+            if rem_to_take <= 0:
+                break
+            avail = float(lot["available_quantity"] or 0)
+            take = min(avail, rem_to_take)
+            c.execute(
+                "UPDATE sj_inventory_lots SET available_quantity = ? WHERE id = ?",
+                (max(0.0, avail - take), lot["id"]),
+            )
+            rem_to_take -= take
+
+        deductions.append({
+            "item_name": inv_row["name"] if inv_row else nm,
+            "per_bag": per_bag,
+            "total_needed": needed,
+            "subtracted": subtracted,
+            "remaining": remaining,
+            "remaining_in_inventory": remaining,
+            "matched_inventory": matched_inventory,
+        })
+    return deductions
+
+
+def _deduct_bags_on_distribution(
+    c,
+    org_id: int,
+    bag_quantity: int,
+    note_text: str,
+    now_s: str,
+) -> tuple[int, List[Dict[str, Any]]]:
+    """Take from pre-packed batches first; for any remaining bags, deduct this week's specific bag items from shelf inventory."""
+    taken_from_batches = 0
+    need_bags = max(0, int(bag_quantity))
+    batches = c.execute(
+        "SELECT id, distributed_qty, remaining_qty FROM sj_package_batches WHERE org_id=? AND remaining_qty > 0 ORDER BY id ASC",
+        (org_id,),
+    ).fetchall()
+    for batch in batches:
+        if need_bags <= 0:
+            break
+        take = min(int(batch["remaining_qty"]), need_bags)
+        c.execute(
+            "UPDATE sj_package_batches SET distributed_qty = distributed_qty + ?, remaining_qty = remaining_qty - ? WHERE id=?",
+            (take, take, batch["id"]),
+        )
+        taken_from_batches += take
+        need_bags -= take
+
+    inventory_deductions: List[Dict[str, Any]] = []
+    if need_bags > 0:
+        active_wk, bag_items = _get_effective_weekly_bag_items(c, org_id)
+        inventory_deductions = _deduct_bag_items_from_inventory(
+            c,
+            org_id,
+            bag_items,
+            need_bags,
+            f"{note_text} (Week {active_wk} General Bag)",
+            now_s,
+        )
+    return taken_from_batches, inventory_deductions
+
+
+@router.post("/give-general-bags")
 @router.post("/give-bags")
 def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Request):
     """Simple 1-step intake/distribution: give a quantity of Standard Household Bags and update all counts."""
@@ -2434,58 +2602,17 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             )
 
     # 3. Update prepared batch remaining count; if fewer pre-packed bags exist than given,
-    # automatically subtract the active General Bag's items directly from shelf inventory.
+    # automatically subtract the active General Bag's specific items directly from shelf inventory.
     taken_from_batches = 0
     inventory_deductions: List[Dict[str, Any]] = []
-    try:
-        with m.connect() as c:
-            need_bags = int(payload.bag_quantity)
-            batches = c.execute(
-                "SELECT id, distributed_qty, remaining_qty FROM sj_package_batches WHERE org_id=? AND remaining_qty > 0 ORDER BY id ASC",
-                (org_id,),
-            ).fetchall()
-            for batch in batches:
-                if need_bags <= 0:
-                    break
-                take = min(int(batch["remaining_qty"]), need_bags)
-                c.execute(
-                    "UPDATE sj_package_batches SET distributed_qty = distributed_qty + ?, remaining_qty = remaining_qty - ? WHERE id=?",
-                    (take, take, batch["id"]),
-                )
-                taken_from_batches += take
-                need_bags -= take
-
-            if need_bags > 0:
-                _ensure_default_rotating_bag_plans(c, org_id)
-                wk_row = c.execute(
-                    "SELECT week_number FROM sj_rotating_bag_plans WHERE org_id=? AND is_active_week=1 LIMIT 1",
-                    (org_id,),
-                ).fetchone()
-                active_wk = int(wk_row["week_number"]) if wk_row else 1
-                plan_items = c.execute(
-                    "SELECT item_name, quantity, unit FROM sj_rotating_bag_items WHERE org_id=? AND week_number IN (1, ?)",
-                    (org_id, active_wk),
-                ).fetchall()
-                for pit in plan_items:
-                    sub_qty = max(1, int(round(float(pit["quantity"] or 1) * need_bags)))
-                    inv_row = c.execute(
-                        "SELECT id, name, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?) LIMIT 1",
-                        (org_id, pit["item_name"]),
-                    ).fetchone()
-                    if inv_row:
-                        cur_q = int(inv_row["quantity"] or 0)
-                        new_q = max(0, cur_q - sub_qty)
-                        c.execute(
-                            "UPDATE inventory SET quantity=?, updated_at=? WHERE id=?",
-                            (new_q, now_s, inv_row["id"]),
-                        )
-                        inventory_deductions.append({
-                            "item_name": inv_row["name"],
-                            "subtracted": cur_q - new_q,
-                            "remaining": new_q,
-                        })
-    except Exception:
-        pass
+    with m.connect() as c:
+        taken_from_batches, inventory_deductions = _deduct_bags_on_distribution(
+            c,
+            org_id,
+            int(payload.bag_quantity),
+            f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name}",
+            now_s,
+        )
 
     return {
         "ok": True,
@@ -2664,73 +2791,14 @@ def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, 
 
     m = _m()
     with m.connect() as c:
-        for it in bag_items:
-            nm = str(it.get("item_name") or "").strip()
-            per_bag = max(1, int(it.get("quantity") or 1))
-            needed = per_bag * bag_count
-            if not nm:
-                continue
-
-            # 1. Subtract from core `inventory` table (case-insensitive exact or partial match)
-            inv_row = c.execute(
-                "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) = lower(?) LIMIT 1",
-                (org_id, nm),
-            ).fetchone()
-            if not inv_row:
-                inv_row = c.execute(
-                    "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) LIKE lower(?) ORDER BY quantity DESC LIMIT 1",
-                    (org_id, f"%{nm}%"),
-                ).fetchone()
-
-            subtracted = 0
-            remaining = None
-            matched_inventory = False
-            if inv_row:
-                matched_inventory = True
-                cur_qty = float(inv_row["quantity"] or 0)
-                subtracted = min(cur_qty, float(needed))
-                remaining = max(0.0, cur_qty - subtracted)
-                c.execute(
-                    "UPDATE inventory SET quantity = CASE WHEN quantity >= ? THEN quantity - ? ELSE 0 END, updated_at = ? WHERE id = ?",
-                    (subtracted, subtracted, now, inv_row["id"]),
-                )
-                try:
-                    c.execute(
-                        "INSERT INTO movements(item_id, delta, reason, actor, created_at, org_id) VALUES(?, ?, ?, ?, ?, ?)",
-                        (inv_row["id"], -subtracted, f"Completed {bag_count} Week {week_number} General Bag(s)", actor, now, org_id),
-                    )
-                except Exception:
-                    pass
-
-            # 2. Also subtract FEFO from `sj_inventory_lots` if matching lots exist
-            rem_to_take = float(needed)
-            lots = c.execute(
-                """
-                SELECT id, available_quantity FROM sj_inventory_lots
-                WHERE org_id = ? AND available_quantity > 0 AND lower(item_name) LIKE lower(?)
-                ORDER BY CASE WHEN use_by_date != '' THEN use_by_date WHEN best_by_date != '' THEN best_by_date ELSE '9999-12-31' END ASC
-                """,
-                (org_id, f"%{nm}%"),
-            ).fetchall()
-            for lot in lots:
-                if rem_to_take <= 0:
-                    break
-                avail = float(lot["available_quantity"] or 0)
-                take = min(avail, rem_to_take)
-                c.execute(
-                    "UPDATE sj_inventory_lots SET available_quantity = ? WHERE id = ?",
-                    (max(0.0, avail - take), lot["id"]),
-                )
-                rem_to_take -= take
-
-            deductions.append({
-                "item_name": nm,
-                "per_bag": per_bag,
-                "total_needed": needed,
-                "subtracted": subtracted,
-                "remaining_in_inventory": remaining,
-                "matched_inventory": matched_inventory,
-            })
+        deductions = _deduct_bag_items_from_inventory(
+            c,
+            org_id,
+            bag_items,
+            bag_count,
+            f"Packed {bag_count} Week {week_number} General Bag(s)",
+            now,
+        )
 
         # 3. Record the completed General Bags batch so "Bags Ready Now" increments
         c.execute(
@@ -2741,6 +2809,22 @@ def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, 
             """,
             (org_id, f"Week {week_number} General Bag", bag_count, bag_count, today_str, actor, now),
         )
+        # Keep Standard Household Bag count in inventory table in sync
+        bag_item = c.execute(
+            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)='standard household bag' ORDER BY id ASC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+        if bag_item:
+            c.execute(
+                "UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
+                (bag_count, now, bag_item["id"]),
+            )
+        else:
+            c.execute(
+                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                ("Standard Household Bag", "Prepared Bags", bag_count, "bags", 10, "Distribution Area", now, org_id),
+            )
         _audit(
             c,
             org_id,

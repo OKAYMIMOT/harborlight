@@ -1862,13 +1862,59 @@ def get_requests(request:Request,include_archived:bool=False):
     pantry_role=_request_pantry_role(request)
     if pantry_role=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
     if include_archived:
-        rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+        rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(org_id,))
     else:
-        rows=query("SELECT * FROM requests WHERE org_id=? AND COALESCE(status,'')!='Archived' ORDER BY created_at DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
-    if not _is_admin_user(request):
-        return [_redact_request_pii(r) for r in rows]
-    return rows
+        rows=query("SELECT * FROM requests WHERE org_id=? AND COALESCE(status,'')!='Archived' ORDER BY created_at DESC",(org_id,))
+    today_prefix=datetime.now(timezone.utc).date().isoformat()
+    local_today=date.today().isoformat()
+    today_prefixes={today_prefix,local_today}
+    bags_by_req:Dict[int,int]={}
+    bags_by_name:Dict[str,int]={}
+    try:
+        ev_rows=query(
+            "SELECT request_id, event_type, note, created_at FROM fulfillment_events WHERE org_id=? AND (created_at LIKE ? OR created_at LIKE ?)",
+            (org_id,f"{local_today}%",f"{today_prefix}%"),
+        )
+        for ev in ev_rows:
+            et=str(ev.get("event_type") or "").lower()
+            if "bag" in et or "distribut" in et or "fulfilled" in et:
+                rid=int(ev.get("request_id") or 0)
+                m_qty=re.search(r"gave\s+(\d+)\s+",str(ev.get("note") or ""),re.IGNORECASE)
+                qty=int(m_qty.group(1)) if m_qty else 1
+                bags_by_req[rid]=bags_by_req.get(rid,0)+qty
+    except Exception:
+        pass
+    try:
+        v_rows=query(
+            """SELECT lower(h.primary_contact) AS cname, SUM(COALESCE(v.package_quantity,1)) AS qty
+               FROM sj_visits v JOIN sj_households h ON h.id=v.household_id
+               WHERE v.org_id=? AND v.visit_date IN (?,?) GROUP BY lower(h.primary_contact)""",
+            (org_id,local_today,today_prefix),
+        )
+        for vr in v_rows:
+            cname=str(vr.get("cname") or "").strip()
+            if cname:
+                bags_by_name[cname]=int(vr.get("qty") or 0)
+    except Exception:
+        pass
+    enriched=[]
+    for r in rows:
+        item=dict(r)
+        rid=int(item.get("id") or 0)
+        cname=str(item.get("name") or "").strip().lower()
+        upd_date=str(item.get("updated_at") or "")[:10]
+        from_ev=bags_by_req.get(rid,0)
+        from_sj=bags_by_name.get(cname,0)
+        bags_today=max(from_ev,from_sj)
+        checked_in=bags_today>0 or (str(item.get("status") or "")=="Fulfilled" and upd_date in today_prefixes)
+        if checked_in and bags_today==0:
+            bags_today=1
+        item["checked_in_today"]=checked_in
+        item["bags_given_today"]=bags_today
+        enriched.append(_redact_request_pii(item) if not _is_admin_user(request) else item)
+    return enriched
 
 @app.post("/api/requests")
 def add_request(x:Intake,request:Request):

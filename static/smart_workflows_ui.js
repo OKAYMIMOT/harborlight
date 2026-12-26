@@ -272,7 +272,6 @@
           <div class="sm-flow-done">
             <h2 id="modal-title" style="margin-top:0;color:var(--success)">All done!</h2>
             <div style="font-size:17px;line-height:1.55;margin-bottom:14px">${summaryHtml}</div>
-            <p class="muted" style="font-size:14px">Completed in ${this.taps} taps (${Math.max(1, Math.round(durationMs / 1000))}s).</p>
             <div class="actions" style="margin-top:16px">
               <button type="button" id="sm-done-home">Back to Home</button>
             </div>
@@ -403,9 +402,10 @@
               <div class="sm-suggestion-reason">${esc(h.reason || "Pre-filled from past visits.")}</div>
               ${remindersHtml}
               <div class="fields" style="margin-top:10px">
-                <label>Neighbor<input type="text" value="${esc(h.name)}" readonly></label>
+                <label class="wide">Neighbor<input type="text" value="${esc(h.name)}" readonly></label>
                 <label>People in household<input id="sm-ci-size" type="number" min="1" value="${Number(h.usual_household_size || 1)}"></label>
-                <label class="wide">Bag size<input id="sm-ci-bag" type="text" value="${esc(h.suggested_bag_size || "Standard Household Bag")}"></label>
+                <label>Household bags<input id="sm-ci-bags" type="number" min="1" max="50" value="1"></label>
+                <label class="wide">Bag type<input id="sm-ci-bag" type="text" value="${esc(h.suggested_bag_size || "Standard Household Bag")}"></label>
                 <label class="wide">Helper picking up (optional)<input id="sm-ci-helper" type="text" value="${esc(h.usual_helper || "")}" placeholder="Leave blank if neighbor is here in person"></label>
               </div>
             `;
@@ -415,6 +415,7 @@
               if (btn && btn.disabled) return;
               flow.countTap();
               const size = Math.max(1, Number(document.getElementById("sm-ci-size")?.value || h.usual_household_size || 1));
+              const bags = Math.max(1, Number(document.getElementById("sm-ci-bags")?.value || 1));
               const bag = (document.getElementById("sm-ci-bag")?.value || "Standard Household Bag").trim() || "Standard Household Bag";
               const helper = (document.getElementById("sm-ci-helper")?.value || "").trim();
               if (btn) { btn.disabled = true; btn.textContent = "Checking in…"; }
@@ -428,7 +429,7 @@
                         household_id: Number(h.id),
                         individuals_served: size,
                         package_type: bag,
-                        package_quantity: 1,
+                        package_quantity: bags,
                         service_method: helper ? "authorized_neighbor" : "in_person",
                       }),
                     });
@@ -438,15 +439,16 @@
                     }).catch(() => ({}));
                     undoToken = u.undo_token || null;
                   } catch (visitErr) {
-                    // Fallback if cached sj_households id is stale: record via general bags endpoint
+                    // Fallback if cached sj_households id is stale: record via give-bags endpoint
                     if (String(visitErr.message || "").toLowerCase().includes("not found")) {
-                      await assistFetch("/api/st-josephs/give-general-bags", {
+                      await assistFetch("/api/st-josephs/give-bags", {
                         method: "POST",
                         body: JSON.stringify({
                           household_name: h.name || "Neighbor",
                           household_size: size,
-                          bag_quantity: 1,
-                          notes: helper ? `Helper: ${helper} · ${bag}` : bag,
+                          bag_quantity: bags,
+                          representative_name: helper,
+                          note: bag,
                         }),
                       });
                     } else {
@@ -454,18 +456,20 @@
                     }
                   }
                 } else {
-                  await assistFetch("/api/st-josephs/give-general-bags", {
+                  await assistFetch("/api/st-josephs/give-bags", {
                     method: "POST",
                     body: JSON.stringify({
                       request_id: h.id ? Number(h.id) : null,
                       household_name: h.name || "Neighbor",
                       household_size: size,
-                      bag_quantity: 1,
-                      notes: helper ? `Helper: ${helper} · ${bag}` : bag,
+                      bag_quantity: bags,
+                      representative_name: helper,
+                      note: bag,
                     }),
                   });
                 }
-                flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${size} people, ${esc(bag)}).`, undoToken);
+                const bagWord = bags === 1 ? "household bag" : "household bags";
+                flow.finish(`Checked in <strong>${esc(h.name)}</strong> (${bags} ${bagWord}).`, undoToken);
               } catch (err) {
                 if (btn) { btn.disabled = false; btn.textContent = "Check in"; }
                 showNotice(err.message || "Could not complete check-in. Please try again.", true);
@@ -501,19 +505,28 @@
           },
         },
         {
-          question: "ZIP code & how many people?",
-          helpText: "Enter their 5-digit ZIP code (city and county fill in automatically) and how many people are in their household.",
+          question: "Household details & bags today",
+          helpText: "Enter their 5-digit ZIP code, how many people are in the household, and how many household bags they are getting today.",
           render(bodySlot, primarySlot, flow) {
             bodySlot.innerHTML = `
               <div class="fields">
-                <label>5-digit ZIP code<input id="sm-nn-zip" type="text" inputmode="numeric" maxlength="5" value="${esc(flow.state.zip)}" placeholder="92315" style="font-size:18px;min-height:52px"></label>
-                <label>Number of people<input id="sm-nn-size" type="number" min="1" value="${flow.state.size}" style="font-size:18px;min-height:52px"></label>
-                <div class="wide muted" id="sm-nn-zip-info" aria-live="polite">County: San Bernardino (updates automatically from ZIP)</div>
+                <label class="wide">5-digit ZIP code<input id="sm-nn-zip" type="text" inputmode="numeric" maxlength="5" value="${esc(flow.state.zip)}" placeholder="92315" style="font-size:18px;min-height:52px"></label>
+                <label>People in household<input id="sm-nn-size" type="number" min="1" value="${flow.state.size}" style="font-size:18px;min-height:52px"></label>
+                <label>Household bags today<input id="sm-nn-bags" type="number" min="0" max="50" value="${flow.state.bags ?? 1}" style="font-size:18px;min-height:52px"></label>
+                <div class="wide muted" id="sm-nn-zip-info" aria-live="polite">County: San Bernardino (updates automatically from ZIP) · Set bags to 0 if registering only.</div>
               </div>
             `;
             primarySlot.innerHTML = `<button type="button" id="sm-nn-save">Save &amp; Check in</button>`;
             const zipEl = document.getElementById("sm-nn-zip");
+            const bagsEl = document.getElementById("sm-nn-bags");
+            const saveBtnEl = document.getElementById("sm-nn-save");
             const infoEl = document.getElementById("sm-nn-zip-info");
+            const syncSaveLabel = () => {
+              const b = Math.max(0, Number(bagsEl?.value || 0));
+              if (saveBtnEl) saveBtnEl.textContent = b === 0 ? "Save Neighbor" : "Save & Check in";
+            };
+            bagsEl?.addEventListener("input", syncSaveLabel);
+            syncSaveLabel();
             zipEl?.focus();
             zipEl?.addEventListener("input", async () => {
               const z = zipEl.value.replace(/\D/g, "").slice(0, 5);
@@ -536,8 +549,10 @@
               }
               const z = rawZip || "92315";
               const sz = Math.max(1, Number(document.getElementById("sm-nn-size")?.value || 1));
+              const bags = Math.max(0, Number(bagsEl?.value ?? 1));
               flow.state.zip = z;
               flow.state.size = sz;
+              flow.state.bags = bags;
               const saveBtn = document.getElementById("sm-nn-save");
               if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "Saving…"; }
               try {
@@ -562,13 +577,30 @@
                     household_size: sz,
                   }),
                 }).catch(() => {});
+                // 3. If giving bags today, record the distribution & automatically deduct this week's bag items from inventory
+                if (bags > 0) {
+                  await assistFetch("/api/st-josephs/give-bags", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      request_id: coreRes.id ? Number(coreRes.id) : null,
+                      household_name: flow.state.name,
+                      household_size: sz,
+                      bag_quantity: bags,
+                      note: `New neighbor intake · ZIP ${z}`,
+                    }),
+                  });
+                }
                 const u = await assistFetch("/undo/register", {
                   method: "POST",
                   body: JSON.stringify({ target_table: "requests", target_id: String(coreRes.id || ""), undo_action: "delete" }),
                 }).catch(() => ({}));
-                flow.finish(`Added &amp; checked in <strong>${esc(flow.state.name)}</strong> (${sz} people, ZIP ${esc(z)}, ${esc(flow.state.county)} County).`, u.undo_token || null);
+                const bagWord = bags === 1 ? "household bag" : "household bags";
+                const doneMsg = bags > 0
+                  ? `Checked in <strong>${esc(flow.state.name)}</strong> (${bags} ${bagWord}).`
+                  : `Added <strong>${esc(flow.state.name)}</strong> (registered, no bags given today).`;
+                flow.finish(doneMsg, u.undo_token || null);
               } catch (err) {
-                if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "Save & Check in"; }
+                if (saveBtn) { saveBtn.disabled = false; syncSaveLabel(); }
                 showNotice(err.message);
               }
             });

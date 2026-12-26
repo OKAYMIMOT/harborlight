@@ -359,34 +359,219 @@
     });
   }
 
-  function openBagsForm() {
+  async function openBagsForm() {
     openModal(
-      "Record Prepared General Household Bags",
-      `<form id="sj-bags-form" style="display:grid;gap:8px">
-        <label>Package Type <input name="package_type" value="Standard Household Bag" required></label>
-        <label>Number Prepared <input name="prepared_qty" type="number" min="1" value="20" required></label>
-        <div style="display:flex;gap:8px"><button type="submit">Save Batch</button><button type="button" class="secondary" id="sj-back">Back</button></div>
-      </form>`
+      "Build Weekly General Household Bag",
+      `<div class="ui-state state-loading">Loading pantry inventory &amp; weekly bag recipe…</div>`
     );
-    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
-    document.getElementById("sj-bags-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        const res = await sjFetch("/package-batches", {
-          method: "POST",
-          body: JSON.stringify({
-            package_type: fd.get("package_type"),
-            prepared_qty: Number(fd.get("prepared_qty")),
-          }),
-        });
-        showToast(`Recorded ${res.prepared_qty} prepared bags (${res.package_type}) and added to Inventory!`);
-        closeModal();
-        if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
-      } catch (err) {
-        showToast(err.message);
+    try {
+      const [plansRes, invRes] = await Promise.all([
+        sjFetch("/rotating-bag-plans"),
+        fetch("/api/inventory", { credentials: "same-origin" }).then((r) => r.json()).catch(() => []),
+      ]);
+      const plans = Array.isArray(plansRes?.plans) ? plansRes.plans : [];
+      const activeWeek = Number(plansRes?.active_week || 1);
+      const inventoryItems = (Array.isArray(invRes) ? invRes : [])
+        .filter((it) => String(it.name || "").toLowerCase() !== "standard household bag");
+
+      let selectedWeek = activeWeek;
+      let currentItems = [];
+
+      function loadWeekItems(wk) {
+        const plan = plans.find((p) => Number(p.week_number) === Number(wk));
+        const raw = plan ? (plan.items || []) : [];
+        currentItems = raw.map((it) => ({
+          item_name: String(it.item_name || "").trim(),
+          quantity: Math.max(1, Number(it.quantity || 1)),
+          unit: String(it.unit || "units").trim() || "units",
+        })).filter((it) => it.item_name);
       }
-    });
+
+      loadWeekItems(selectedWeek);
+
+      function renderBagBuilder() {
+        const invOptions = inventoryItems.map((it) => {
+          const qty = Number(it.available_quantity ?? it.quantity ?? 0);
+          const unit = it.unit || "units";
+          return `<option value="${esc(it.name)}" data-unit="${esc(unit)}">${esc(it.name)} (${qty} ${esc(unit)} in stock)</option>`;
+        }).join("");
+
+        const rowsHtml = currentItems.length
+          ? currentItems.map((it, idx) => {
+              const match = inventoryItems.find((x) => String(x.name || "").toLowerCase() === it.item_name.toLowerCase());
+              const stockNote = match
+                ? `<span class="muted" style="font-size:13px"> · ${Number(match.available_quantity ?? match.quantity ?? 0)} ${esc(match.unit || it.unit)} in stock</span>`
+                : `<span class="muted" style="font-size:13px"> · Custom item</span>`;
+              return `<div class="simple-row-card" style="padding:10px 12px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div style="flex:1;min-width:160px">
+                  <strong>${esc(it.item_name)}</strong>${stockNote}
+                </div>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:700;font-size:14px">
+                    Qty/bag
+                    <input type="number" min="1" max="50" value="${it.quantity}" data-bag-qty="${idx}" style="width:74px;min-height:42px;padding:6px 8px">
+                  </label>
+                  <button type="button" class="danger" data-bag-remove="${idx}" style="min-height:42px;padding:6px 12px">Remove</button>
+                </div>
+              </div>`;
+            }).join("")
+          : `<div class="ui-state state-empty">No items in this week's bag yet. Pick an item below and tap <strong>+ Add to Bag</strong>.</div>`;
+
+        const weekTabs = [1, 2, 3, 4].map((wk) => {
+          const isCur = wk === selectedWeek;
+          const isNow = wk === activeWeek;
+          return `<button type="button" class="${isCur ? "" : "secondary"}" data-bag-wk="${wk}" style="min-height:44px;padding:8px 14px">Week ${wk}${isNow ? " (Active)" : ""}</button>`;
+        }).join("");
+
+        openModal(
+          "Build Weekly General Household Bag",
+          `<div style="display:grid;gap:14px">
+            <p class="muted" style="margin:0">Choose the exact items and quantities inside this week's General Household Bag. Whenever a bag is given out at intake, Harborlight automatically deducts each item from pantry inventory.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">${weekTabs}</div>
+            <div>
+              <strong style="display:block;margin-bottom:8px">Items in Week ${selectedWeek} Bag (${currentItems.length})</strong>
+              <div id="sj-bag-items-list">${rowsHtml}</div>
+            </div>
+            <div style="background:#f4f8f6;border:1.5px solid #cbd9d2;border-radius:12px;padding:12px;display:grid;gap:10px">
+              <strong>Add Item from Pantry Inventory</strong>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+                <label style="flex:2;min-width:180px;margin:0">Pantry Item
+                  <select id="sj-bag-add-select" style="min-height:46px">
+                    <option value="">Choose an item from inventory…</option>
+                    ${invOptions}
+                  </select>
+                </label>
+                <label style="flex:0 0 96px;margin:0">Qty / Bag
+                  <input id="sj-bag-add-qty" type="number" min="1" max="50" value="1" style="min-height:46px">
+                </label>
+                <button type="button" id="sj-bag-add-btn" class="secondary" style="min-height:46px">+ Add to Bag</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button type="button" id="sj-bag-save-recipe" style="min-height:48px">Save Week ${selectedWeek} Bag Recipe</button>
+            </div>
+            <hr style="border:none;border-top:1px solid var(--border);margin:4px 0">
+            <form id="sj-bags-pack-form" style="display:grid;gap:10px">
+              <strong>Pre-Pack Bags Now (Optional)</strong>
+              <p class="muted" style="margin:0;font-size:13.5px">If volunteers already packed bags ahead of time, enter how many below to deduct those items from shelves now.</p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+                <label style="flex:1;min-width:140px;margin:0">Number of Bags Packed
+                  <input id="sj-pack-count" name="bag_count" type="number" min="1" max="500" value="10" required style="min-height:46px">
+                </label>
+                <button type="submit" class="secondary" style="min-height:46px">Pack Bags &amp; Deduct Inventory</button>
+              </div>
+            </form>
+            <div id="sj-bag-feedback" aria-live="polite"></div>
+          </div>`
+        );
+
+        document.querySelectorAll("[data-bag-wk]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            selectedWeek = Number(btn.dataset.bagWk);
+            loadWeekItems(selectedWeek);
+            renderBagBuilder();
+          });
+        });
+
+        document.querySelectorAll("[data-bag-qty]").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            const idx = Number(inp.dataset.bagQty);
+            if (currentItems[idx]) {
+              currentItems[idx].quantity = Math.max(1, Number(inp.value || 1));
+            }
+          });
+        });
+
+        document.querySelectorAll("[data-bag-remove]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.dataset.bagRemove);
+            currentItems.splice(idx, 1);
+            renderBagBuilder();
+          });
+        });
+
+        document.getElementById("sj-bag-add-btn")?.addEventListener("click", () => {
+          const sel = document.getElementById("sj-bag-add-select");
+          const qtyInp = document.getElementById("sj-bag-add-qty");
+          const name = String(sel?.value || "").trim();
+          const qty = Math.max(1, Number(qtyInp?.value || 1));
+          if (!name) {
+            showToast("Please choose an inventory item first.");
+            return;
+          }
+          const opt = sel.options[sel.selectedIndex];
+          const unit = opt?.dataset?.unit || "units";
+          const existing = currentItems.find((it) => it.item_name.toLowerCase() === name.toLowerCase());
+          if (existing) {
+            existing.quantity += qty;
+          } else {
+            currentItems.push({ item_name: name, quantity: qty, unit });
+          }
+          renderBagBuilder();
+        });
+
+        async function saveRecipe() {
+          const payload = {
+            title: `Week ${selectedWeek} General Bag`,
+            core_items: currentItems,
+            rotating_items: [],
+            notes: `Updated via Weekly Bag Builder`,
+          };
+          const saved = await sjFetch(`/rotating-bag-plans/${selectedWeek}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          const planIdx = plans.findIndex((p) => Number(p.week_number) === selectedWeek);
+          if (planIdx >= 0) {
+            plans[planIdx] = Object.assign({}, plans[planIdx], {
+              core_items: saved.core_items || currentItems,
+              rotating_items: [],
+              items: saved.items || currentItems,
+            });
+          }
+          return saved;
+        }
+
+        document.getElementById("sj-bag-save-recipe")?.addEventListener("click", async () => {
+          const fb = document.getElementById("sj-bag-feedback");
+          try {
+            await saveRecipe();
+            if (fb) fb.innerHTML = `<div class="ui-state" style="background:#edf7f1;border:1px solid #86c5a3;color:#123529;padding:10px 12px;border-radius:10px"><strong>Saved!</strong> Week ${selectedWeek} General Bag now has ${currentItems.length} item(s). Giving out a bag will deduct these items automatically.</div>`;
+            showToast(`Saved Week ${selectedWeek} General Bag recipe.`);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+
+        document.getElementById("sj-bags-pack-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const count = Math.max(1, Number(document.getElementById("sj-pack-count")?.value || 1));
+          const fb = document.getElementById("sj-bag-feedback");
+          try {
+            await saveRecipe();
+            const res = await sjFetch(`/rotating-bag-plans/${selectedWeek}/build-bags`, {
+              method: "POST",
+              body: JSON.stringify({ bag_count: count }),
+            });
+            const deductedList = (res.deductions || [])
+              .filter((d) => d.matched_inventory)
+              .map((d) => `${esc(d.item_name)}: -${d.subtracted} (${d.remaining_in_inventory} left)`)
+              .join(" · ");
+            if (fb) {
+              fb.innerHTML = `<div class="ui-state" style="background:#edf7f1;border:1px solid #86c5a3;color:#123529;padding:10px 12px;border-radius:10px"><strong>Packed ${count} Week ${selectedWeek} bag(s)!</strong><br>${deductedList || "Batch recorded."}</div>`;
+            }
+            showToast(`Packed ${count} bag(s) & deducted items from inventory!`);
+            if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      }
+
+      renderBagBuilder();
+    } catch (err) {
+      openModal("Build Weekly General Household Bag", `<div class="ui-state state-error">${esc(err.message || "Could not load weekly bag builder.")}</div>`);
+    }
   }
 
   function openExpenseForm() {
