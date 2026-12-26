@@ -60,10 +60,8 @@ _ROUTER_SPECS: list[tuple[str, tuple[str, ...]]] = [
 def register_all_routers(app: FastAPI):
     """Install log redaction, resilience middleware, all feature routers, and /big-bear."""
     from security_correctness import install_log_redaction
-    from connectivity_resilience import connectivity_resilience_middleware
 
     install_log_redaction()
-    app.middleware("http")(connectivity_resilience_middleware)
 
     for module_name, attr_names in _ROUTER_SPECS:
         mod = import_module(module_name)
