@@ -268,15 +268,15 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
 # Deep-dive St. Joseph's & platform workflow coverage under restricted PostgreSQL + forced RLS:
 # 1. Inventory lot receiving (exercises RETURNING id + sj_inventory_ledger FK)
 lot_resp = client.post("/api/st-josephs/inventory/receive", headers=headers, json={
-    "source_type": "donation", "donor_or_vendor": "Fictional Mountain Market",
+    "source_type": "donated", "donor_or_vendor": "Fictional Mountain Market",
     "item_name": "Canned Black Beans", "category": "Food", "quantity": 24, "unit": "cans",
-    "best_by_date": "2027-06-30", "inspection_status": "approved",
+    "best_by_date": "2027-06-30", "inspection_status": "accepted",
 })
 assert lot_resp.status_code == 200 and lot_resp.json().get("lot_id"), lot_resp.text
 
 # 2. General Household Bags + Rotating Bag Plans
 bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json={
-    "household_name": "Fictional Bag Family", "household_size": 3, "bag_count": 1, "notes": "PG QA bag test",
+    "household_name": "Fictional Bag Family", "household_size": 3, "bag_quantity": 1, "note": "PG QA bag test",
 })
 assert bags_resp.status_code == 200, bags_resp.text
 assert client.get("/api/st-josephs/rotating-bag-plans").status_code == 200
@@ -305,8 +305,8 @@ assert npickup.json().get("representative_counted_as_recipient") is False
 
 # 4. Expenses, CSV Export, Contacts, Partner Export & Volunteer RBAC Denial
 exp = client.post("/api/st-josephs/expenses", headers=headers, json={
-    "vendor_name": "Fictional Produce Co", "category": "Food Purchase",
-    "amount": 42.50, "payment_method": "Card", "notes": "PG QA expense",
+    "vendor": "Fictional Produce Co", "category": "Food Purchase",
+    "amount": 42.50, "purpose": "PG QA expense",
 })
 assert exp.status_code == 200 and exp.json().get("id"), exp.text
 exp_csv = client.get("/api/st-josephs/expenses/export.csv")
