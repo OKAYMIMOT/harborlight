@@ -75,6 +75,36 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
         (schema["schema"],RUNTIME_ROLE)).fetchall()
     if owned_sequences:
         raise SystemExit("Runtime role must not own PostgreSQL sequences.")
+    # Expose only creation of a new organization and branding of the authenticated admin's pantry.
+    # Fixed object references and pg_temp last keep caller-created objects outside name resolution.
+    db.execute("""CREATE OR REPLACE FUNCTION public.hl_create_pantry(
+        text,text,text,text,text,text,text,text,text,text,text,text) RETURNS bigint
+        LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+        INSERT INTO public.organizations(slug,name,created_at,tagline,city_region,primary_color,accent_color,
+            default_language,currency_code,currency_symbol,unit_system,country_code)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        ON CONFLICT(slug) DO NOTHING RETURNING id
+        $$""")
+    db.execute("""CREATE OR REPLACE FUNCTION public.hl_update_pantry_branding(
+        text,text,text,text,text,text,text,text,text,text,text,text,text) RETURNS boolean
+        LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+        WITH changed AS (
+            UPDATE public.organizations o SET name=$2,tagline=$3,city_region=$4,primary_color=$5,
+                accent_color=$6,logo_data=$7,default_language=$8,currency_code=$9,currency_symbol=$10,
+                unit_system=$11,country_code=$12,custom_domain=$13
+            WHERE o.id=nullif(current_setting('app.current_org_id',true),'')::bigint
+            AND EXISTS (SELECT 1 FROM public.sessions s JOIN public.users u ON u.id=s.user_id
+                JOIN public.organization_memberships m ON m.org_id=s.org_id AND m.user_id=u.id
+                WHERE s.token_hash=$1 AND s.org_id=o.id AND s.expires>extract(epoch FROM now())
+                  AND u.active=1 AND u.mfa_enabled=1 AND s.session_version=u.session_version
+                  AND m.role='admin' AND m.status='active')
+            RETURNING id
+        ) SELECT EXISTS(SELECT 1 FROM changed)
+        $$""")
+    for name, count in (("hl_create_pantry",12),("hl_update_pantry_branding",13)):
+        signature = sql.SQL("public.{}({})").format(sql.Identifier(name), sql.SQL(",").join([sql.SQL("text")]*count))
+        db.execute(sql.SQL("REVOKE ALL ON FUNCTION {} FROM PUBLIC").format(signature))
+        db.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(signature,sql.Identifier(RUNTIME_ROLE)))
     db.commit()
 
 print("Least-privilege Harborlight runtime grants applied.")

@@ -848,6 +848,8 @@ def auth_demo_login(request:Request):
 @app.post("/api/auth/register-pantry")
 def auth_register_pantry(payload:dict,request:Request):
     """Self-service multi-pantry onboarding: creates a brand-new isolated organization + admin user + active session."""
+    if os.environ.get("PANTRY_REGISTRATION_ENABLED", "true").strip().lower() != "true":
+        raise HTTPException(403, "New pantry registration is closed.")
     ip=request.client.host if request.client else "unknown"
     reg_bucket=_login_bucket("register-ip",ip)
     if _login_blocked(reg_bucket):
@@ -875,52 +877,58 @@ def auth_register_pantry(payload:dict,request:Request):
         raise HTTPException(400,"Pantry name must be between 2 and 120 characters.")
     if not email or "@" not in email or len(email)>254:
         raise HTTPException(400,"Please enter a valid admin email address.")
-    if len(password)<8 or len(password)>200:
-        raise HTTPException(400,"Password must be at least 8 characters.")
-    base_slug=re.sub(r"[^a-z0-9]+","-",pantry_name.lower()).strip("-") or "pantry"
-    slug=base_slug[:48]
-    lookup_token=_auth_lookup.set(True)
+    if not PASSWORD_MIN_LENGTH <= len(password) <= 200:
+        raise HTTPException(400, f"Password must be between {PASSWORD_MIN_LENGTH} and 200 characters.")
+    base_slug = re.sub(r"[^a-z0-9]+", "-", pantry_name.lower()).strip("-")[:48] or "pantry"
+    pw_hash = password_hash(password)
+    token = secrets.token_urlsafe(36)
+    csrf = secrets.token_urlsafe(24)
+    now = time.time()
+    created = stamp()
+    branding = (pantry_name, created, tagline, city_region, primary_color, accent_color,
+                default_language, currency_code, currency_symbol, unit_system, country_code)
     try:
-        existing_user=one("SELECT id FROM users WHERE lower(email)=?",(email,))
-        if existing_user:
-            raise HTTPException(409,"An account with this email already exists. Please sign in instead.")
-        suffix=2
-        while one("SELECT id FROM organizations WHERE slug=?",(slug,)):
-            slug=f"{base_slug[:42]}-{suffix}"
-            suffix+=1
-        try:
-            org_id=run(
-                "INSERT INTO organizations(name,slug,created_at,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code) VALUES(?,?,?,?,?,?,?,'',?,?,?,?,?)",
-                (pantry_name,slug,stamp(),tagline,city_region,primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code),
-            )
-        except Exception:
-            org_id=run("INSERT INTO organizations(name,slug,created_at) VALUES(?,?,?)",(pantry_name,slug,stamp()))
-        pw_hash=password_hash(password)
-        user_id=run("INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,'admin',1,?)",(email,pw_hash,org_id))
-        try:
-            run("INSERT INTO organization_memberships(user_id,org_id,role,active,created_at) VALUES(?,?,'admin',1,?)",(user_id,org_id,stamp()))
-        except Exception:
-            pass
-    finally:
-        _auth_lookup.reset(lookup_token)
-    ip=request.client.host if request.client else "unknown"
-    ip_bucket=_login_bucket("ip",ip)
-    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
-    now=time.time()
-    user_agent=request.headers.get("user-agent","")
-    org_token=_current_org_id.set(org_id)
-    try:
-        run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,1)",
-            (hashlib.sha256(token.encode()).hexdigest(),user_id,now+SESSION_HOURS*3600,csrf,org_id,now,now,ip_bucket,_login_bucket("user-agent",user_agent)))
         with connect() as c:
-            append_audit_event(c,user_id,"pantry_registered",f"Registered new food pantry '{pantry_name}' ({slug})",stamp(),org_id)
-    finally:
-        _current_org_id.reset(org_token)
+            if not DATABASE_URL:
+                c.execute("BEGIN IMMEDIATE")
+            for suffix in range(1, 101):
+                slug = base_slug if suffix == 1 else f"{base_slug[:42]}-{suffix}"
+                if DATABASE_URL and APP_ENV == "production":
+                    row = c.execute("SELECT public.hl_create_pantry(?,?,?,?,?,?,?,?,?,?,?,?) AS id", (slug, *branding)).fetchone()
+                else:
+                    row = c.execute("""INSERT INTO organizations(slug,name,created_at,tagline,city_region,
+                        primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO NOTHING RETURNING id""",
+                        (slug, *branding)).fetchone()
+                if row and row["id"] is not None:
+                    org_id = row["id"]
+                    break
+            else:
+                raise HTTPException(409, "Choose another pantry name.")
+            if DATABASE_URL:
+                c.execute("SELECT set_config('app.current_org_id', ?, true)", (str(org_id),))
+            user_id = c.execute("""INSERT INTO users(email,password_hash,role,active,org_id)
+                VALUES(?,?,'admin',1,?) RETURNING id""", (email, pw_hash, org_id)).fetchone()["id"]
+            c.execute("""INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                         VALUES(?,?,'admin','active','pantry-registration',?,?)""", (user_id, org_id, created, created))
+            c.execute("""INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,
+                         ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,1)""",
+                      (hashlib.sha256(token.encode()).hexdigest(), user_id, now + SESSION_HOURS*3600,
+                       csrf, org_id, now, now, _login_bucket("ip", ip),
+                       _login_bucket("user-agent",request.headers.get("user-agent",""))))
+            append_audit_event(c,user_id,"pantry_registered","Created pantry and first administrator.",created,org_id)
+            org = dict(c.execute("SELECT * FROM organizations WHERE id=?", (org_id,)).fetchone())
+    except DB_INTEGRITY_ERRORS as err:
+        duplicate_email = (getattr(getattr(err, "diag", None), "constraint_name", None) == "users_email_key"
+                           or "UNIQUE constraint failed: users.email" in str(err))
+        if duplicate_email:
+            raise HTTPException(409, "An account with this email already exists. Please sign in instead.") from None
+        raise
     response=JSONResponse({
         "ok":True,"email":email,"role":"admin","sj_role":"director","csrf_token":csrf,
         "org_id":org_id,"org_name":pantry_name,"org_slug":slug,
-        "branding":_org_branding(org_id),
-        "mfa_enabled":False,"mfa_enrollment_required":False,
+        "branding":_branding_fields(org, org_id),
+        "mfa_enabled":False,"mfa_enrollment_required":MFA_REQUIRED_FOR_ADMINS,
     },status_code=201)
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
@@ -928,15 +936,10 @@ def auth_register_pantry(payload:dict,request:Request):
 
 def _org_branding(org_id:int|None)->dict:
     oid=int(org_id) if org_id else int(DEFAULT_ORG_ID or 1)
-    lookup_token=_auth_lookup.set(True)
-    org=None
-    try:
-        try:
-            org=one("SELECT id,name,slug,tagline,city_region,primary_color,accent_color,logo_data,default_language,currency_code,currency_symbol,unit_system,country_code,custom_domain,suspended FROM organizations WHERE id=?",(oid,))
-        except Exception:
-            org=one("SELECT id,name,slug FROM organizations WHERE id=?",(oid,))
-    finally:
-        _auth_lookup.reset(lookup_token)
+    org = one("SELECT * FROM organizations WHERE id=?", (oid,))
+    return _branding_fields(org, oid)
+
+def _branding_fields(org, oid):
     if not org:
         return {"org_id":oid,"org_name":"Harborlight Pantry","org_slug":"default","tagline":"Simple daily food pantry care.","city_region":"","primary_color":"#153c32","accent_color":"#2e6f5e","logo_data":"","default_language":"en","currency_code":"USD","currency_symbol":"$","unit_system":"imperial","country_code":"US","custom_domain":"","suspended":False}
     return {
@@ -997,17 +1000,19 @@ def update_pantry_branding(payload:dict,request:Request):
     if new_units not in ("imperial","metric"):new_units=current["unit_system"]
     new_country=str(payload.get("country_code",current["country_code"]) or "US").strip().upper()[:4]
     new_domain=str(payload.get("custom_domain",current.get("custom_domain","")) or "").strip().lower()[:180]
-    lookup_token=_auth_lookup.set(True)
-    try:
-        try:
-            run(
-                "UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=?,custom_domain=? WHERE id=?",
-                (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,new_sym,new_units,new_country,new_domain,oid),
-            )
-        except Exception:
-            run("UPDATE organizations SET name=? WHERE id=?",(new_name,oid))
-    finally:
-        _auth_lookup.reset(lookup_token)
+    branding = (new_name,new_tagline,new_region,new_primary,new_accent,new_logo,new_lang,new_curr,
+                new_sym,new_units,new_country,new_domain)
+    with connect() as c:
+        if DATABASE_URL and APP_ENV == "production":
+            token_hash = hashlib.sha256(request.cookies.get("hl_session", "").encode()).hexdigest()
+            updated = c.execute("SELECT public.hl_update_pantry_branding(?,?,?,?,?,?,?,?,?,?,?,?,?) AS ok",
+                                (token_hash, *branding)).fetchone()["ok"]
+            if not updated:
+                raise HTTPException(403, "Active pantry administrator required.")
+        else:
+            c.execute("""UPDATE organizations SET name=?,tagline=?,city_region=?,primary_color=?,accent_color=?,
+                         logo_data=?,default_language=?,currency_code=?,currency_symbol=?,unit_system=?,country_code=?,
+                         custom_domain=? WHERE id=?""", (*branding, oid))
     return _org_branding(oid)
 
 @app.get("/api/media/{media_key:path}")
