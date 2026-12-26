@@ -1,0 +1,89 @@
+{
+  "manifest_version": "2026-12-26",
+  "scope": "Harborlight Production Restricted-PostgreSQL & Browser QA Scenario Manifest",
+  "scenarios": [
+    {
+      "id": "AUTH-01",
+      "area": "Authentication & Mandatory Admin MFA",
+      "routes": ["POST /api/auth/login", "POST /api/auth/mfa/setup", "POST /api/auth/mfa/confirm", "POST /api/auth/mfa/disable", "GET /api/auth/me"],
+      "expected_status": [200, 403],
+      "persisted_tables": ["users", "sessions", "audit_log"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "REG-01",
+      "area": "Atomic Pantry Provisioning & Branding Under Forced RLS",
+      "routes": ["POST /api/auth/register-pantry", "GET /api/pantry/branding", "PATCH /api/pantry/branding"],
+      "expected_status": [201, 403, 409, 200],
+      "persisted_tables": ["organizations", "users", "organization_memberships", "sessions", "audit_log"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "INV-01",
+      "area": "Idempotent Inventory Adjustment & Replay Safety Under Tenant RLS",
+      "routes": ["POST /api/inventory", "POST /api/inventory/{id}/movement", "GET /api/resilience/idempotency/{key}"],
+      "expected_status": [200, 401, 403, 404, 409],
+      "persisted_tables": ["inventory", "movements", "idempotency_records"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "DASH-01",
+      "area": "St. Joseph's Dashboard, Attention Queue, Bags, Lots, Expenses, Needs, Contacts",
+      "routes": [
+        "GET /api/st-josephs/home",
+        "GET /api/attention-queue",
+        "GET /api/st-josephs/rotating-bag-plans",
+        "GET /api/st-josephs/inventory/lots",
+        "GET /api/st-josephs/expenses",
+        "GET /api/st-josephs/expenses/summary",
+        "GET /api/st-josephs/needs",
+        "GET /api/st-josephs/package-batches",
+        "GET /api/st-josephs/contacts",
+        "GET /api/assist/intake/suggest"
+      ],
+      "expected_status": [200],
+      "persisted_tables": ["sj_inventory_lots", "attention_dismissals", "sj_package_batches", "sj_rotating_bag_plans", "sj_expenses", "sj_contacts", "sj_pantry_needs", "assist_rule_config"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "VOID-01",
+      "area": "Traceable Household Archive & Volunteer Deactivation (No Raw DELETE)",
+      "routes": ["POST /api/requests", "DELETE /api/requests/{id}", "GET /api/requests", "POST /api/people", "DELETE /api/people/{id}", "GET /api/people"],
+      "expected_status": [200],
+      "persisted_tables": ["requests", "fulfillment_events", "people", "volunteer_shift_assignments", "audit_log"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "DON-01",
+      "area": "Atomic Donor Creation & Donation Recording",
+      "routes": ["POST /api/donors", "POST /api/donors/{id}/donations"],
+      "expected_status": [200],
+      "persisted_tables": ["donors", "donations"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "TEAM-01",
+      "area": "Admin Team User Provisioning & Membership Sync",
+      "routes": ["POST /api/admin/users", "PATCH /api/admin/users/{id}"],
+      "expected_status": [200, 400, 409],
+      "persisted_tables": ["users", "organization_memberships"],
+      "harness": "qa/postgres_production_runtime_test.py"
+    },
+    {
+      "id": "NAV-PG-01",
+      "area": "Full Browser Navigation, Donor Write & Stock Adjustment on Restricted PostgreSQL",
+      "routes": ["/", "/api/auth/login", "/api/donors", "/api/inventory", "/api/inventory/{id}/movement", "/api/requests", "/api/auth/logout"],
+      "expected_status": [200],
+      "persisted_tables": ["donors", "inventory", "movements", "idempotency_records"],
+      "harness": "qa/navigation_browser_regression.py (HL_USE_POSTGRES_DATABASE_URL=1)"
+    },
+    {
+      "id": "MOB-01",
+      "area": "On-Demand Mobile Browser & Native iOS Audits (iPhone 17 Pro / Pro Max)",
+      "routes": ["/", "/api/health", "/api/donors", "/api/inventory"],
+      "expected_status": [200],
+      "persisted_tables": ["donors", "inventory"],
+      "harness": ".github/workflows/mobile-audit.yml + .github/workflows/native-mobile-audit.yml (manual dispatch only)"
+    }
+  ]
+}

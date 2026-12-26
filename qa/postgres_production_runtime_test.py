@@ -125,6 +125,55 @@ short_change=client.post("/api/auth/change-password",headers=headers,json={
 })
 assert short_change.status_code==400 and str(main.PASSWORD_MIN_LENGTH) in short_change.json()["detail"],short_change.text
 
+# Provisioning uses isolated tenants and includes membership, session and audit in one commit.
+new_pantry = {"pantry_name": "Fictional Citrus Pantry", "email": "citrus@qa.invalid",
+              "password": "Fictional-Citrus-2026!", "primary_color": "#124578"}
+registration_url = "/api/auth/register-pantry"
+def pantry_client():
+    return TestClient(main.app, base_url="https://harborlight.test")
+
+with patch.dict(os.environ, {"PANTRY_REGISTRATION_ENABLED": "false"}):
+    assert pantry_client().post(registration_url, json=new_pantry).status_code == 403
+with patch("main.append_audit_event", side_effect=RuntimeError("fixture rollback")):
+    failed = TestClient(main.app, base_url="https://harborlight.test", raise_server_exceptions=False)
+    assert failed.post(registration_url, json=new_pantry).status_code == 500
+    assert "hl_session" not in failed.cookies
+
+def register_fixture(_):
+    applicant = pantry_client()
+    return applicant, applicant.post(registration_url, json=new_pantry)
+
+with ThreadPoolExecutor(max_workers=2) as pool:
+    attempts = list(pool.map(register_fixture, range(2)))
+assert sorted(r.status_code for _, r in attempts) == [201, 409]
+new_client, registered = next((c, r) for c, r in attempts if r.status_code == 201)
+assert registered.json()["org_slug"] == "fictional-citrus-pantry"
+assert registered.json()["branding"]["primary_color"] == "#124578"
+assert registered.json()["mfa_enrollment_required"] is True
+assert new_client.get("/api/inventory").status_code == 403
+new_headers = {"X-CSRF-Token": registered.json()["csrf_token"]}
+setup = new_client.post("/api/auth/mfa/setup", headers=new_headers, json={"password": new_pantry["password"]})
+assert setup.status_code == 200
+confirm = new_client.post("/api/auth/mfa/confirm", headers=new_headers, json={"totp_code": main._totp_code(setup.json()["secret"])})
+assert confirm.status_code == 200
+assert new_client.get("/api/resilience/idempotency/" + retry_key).json()["action_state"] == "not_found"
+assert new_client.post(movement_path, headers={**new_headers,"Idempotency-Key":retry_key}, json=delta).status_code == 404
+old_brand = client.get("/api/pantry/branding").json()
+changed = new_client.patch("/api/pantry/branding", headers=new_headers, json={"primary_color":"#113355","org_id":main.DEFAULT_ORG_ID})
+assert changed.status_code == 200 and changed.json()["primary_color"] == "#113355"
+assert client.get("/api/pantry/branding").json() == old_brand
+challenged = pantry_client().post("/api/auth/login", json={"email":new_pantry["email"], "password":new_pantry["password"]})
+assert challenged.status_code == 200 and challenged.json()["mfa_required"]
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    org_id = registered.json()["org_id"]
+    db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(org_id),))
+    assert db.execute("SELECT count(*) FROM organizations WHERE name=%s", (new_pantry["pantry_name"],)).fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM users WHERE org_id=%s AND email=%s", (org_id,new_pantry["email"])).fetchone() == (1,)
+    assert db.execute("SELECT role,status FROM organization_memberships WHERE org_id=%s", (org_id,)).fetchall() == [("admin","active")]
+    assert db.execute("SELECT count(*) FROM audit_log WHERE action='pantry_registered' AND org_id=%s", (org_id,)).fetchone() == (1,)
+assert main.verify_audit_chain(main.DEFAULT_ORG_ID)["valid"]
+verify_stock(12,1)
+
 recovery_password="RecoveryAdminPassword2026!"
 recovery_user=client.post("/api/admin/users",headers=headers,json={
     "email":"mfa-recovery-admin@example.invalid","password":recovery_password,"role":"admin",
@@ -181,7 +230,40 @@ created=client.post("/api/requests",headers=headers,json={
     "name":"Restricted Runtime QA Household","need":"Food assistance","household":2,
 })
 assert created.status_code==200,created.text
-assert any(row["id"]==created.json()["id"] for row in client.get("/api/requests").json())
+created_rid=created.json()["id"]
+assert any(row["id"]==created_rid for row in client.get("/api/requests").json())
+
+# Traceable soft-archive / void flows must succeed under least-privilege runtime (no table DELETE grants).
+archived_req=client.delete(f"/api/requests/{created_rid}",headers=headers)
+assert archived_req.status_code==200 and archived_req.json().get("archived") is True,archived_req.text
+assert not any(row["id"]==created_rid for row in client.get("/api/requests").json())
+assert any(row["id"]==created_rid and row["status"]=="Archived" for row in client.get("/api/requests?include_archived=true").json())
+
+created_vol=client.post("/api/people",headers=headers,json={
+    "name":"Restricted Runtime QA Volunteer","role":"Distribution","email":"qa-vol@example.invalid",
+})
+assert created_vol.status_code==200,created_vol.text
+vol_id=created_vol.json()["id"]
+assert any(row["id"]==vol_id for row in client.get("/api/people").json())
+deactivated_vol=client.delete(f"/api/people/{vol_id}",headers=headers)
+assert deactivated_vol.status_code==200 and deactivated_vol.json().get("archived") is True,deactivated_vol.text
+assert not any(row["id"]==vol_id for row in client.get("/api/people").json())
+assert any(row["id"]==vol_id and row["status"]=="Inactive" for row in client.get("/api/people?include_inactive=true").json())
+
+# Atomic donor + donation write and admin user membership creation/sync under restricted runtime.
+qa_donor=client.post("/api/donors",headers=headers,json={"name":"Fictional PG Donor","donor_type":"Food donor"})
+assert qa_donor.status_code==200,qa_donor.text
+qa_donation=client.post(f"/api/donors/{qa_donor.json()['id']}/donations",headers=headers,json={
+    "donation_type":"Monetary","amount":50.0,"currency":"USD","payment_method":"Card","received_at":"2026-12-26",
+})
+assert qa_donation.status_code==200,qa_donation.text
+with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+    db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(main.DEFAULT_ORG_ID),))
+    assert db.execute("SELECT last_gift FROM donors WHERE id=%s", (qa_donor.json()["id"],)).fetchone() == ("2026-12-26",)
+    assert db.execute(
+        "SELECT role,status FROM organization_memberships WHERE org_id=%s AND user_id=%s",
+        (main.DEFAULT_ORG_ID, valid_staff.json()["id"]),
+    ).fetchone() == ("staff", "active")
 
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     role=db.execute("SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolinherit FROM pg_roles WHERE rolname=current_user").fetchone()

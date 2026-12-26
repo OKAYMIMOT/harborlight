@@ -154,6 +154,37 @@ jobs:
           APP_BASE_URL: https://harborlight.test
           SEED_DEMO_DATA: 'false'
         run: python qa/postgres_production_runtime_test.py
+      - name: Restricted PostgreSQL Chromium browser navigation and write regression
+        env:
+          HL_USE_POSTGRES_DATABASE_URL: '1'
+          ADMIN_EMAIL: browser-pg-admin@test.local
+          ADMIN_PASSWORD: Browser-PG-Test-Password-2026!
+          LOGIN_RATE_LIMIT_SECRET: dedicated-production-rate-limit-secret-2026
+          PUBLIC_INTAKE_RATE_LIMIT_SECRET: dedicated-public-intake-rate-limit-secret-2026
+          MFA_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+          SMTP_HOST: smtp.test.local
+          SMTP_FROM: Harborlight <noreply@example.test>
+          APP_BASE_URL: https://harborlight.test
+          SEED_DEMO_DATA: 'false'
+        run: |
+          python - <<'PY'
+          import os, psycopg, sys
+          sys.path.insert(0, ".")
+          import main
+          with psycopg.connect("postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test") as db:
+              org_id = db.execute("SELECT id FROM organizations WHERE slug='harborlight-default'").fetchone()[0]
+              db.execute("SELECT set_config('app.current_org_id', %s, true)", (str(org_id),))
+              row = db.execute(
+                  "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(%s,%s,'admin',1,%s) ON CONFLICT(email) DO UPDATE SET active=1 RETURNING id",
+                  (os.environ["ADMIN_EMAIL"], main.password_hash(os.environ["ADMIN_PASSWORD"]), org_id),
+              ).fetchone()
+              db.execute(
+                  "INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at) VALUES(%s,%s,'admin','active','ci',%s,%s) ON CONFLICT(user_id,org_id) DO NOTHING",
+                  (row[0], org_id, main.stamp(), main.stamp()),
+              )
+              db.commit()
+          PY
+          APP_ENV=production AUTH_DISABLED=false COOKIE_SECURE=true MFA_REQUIRED_FOR_ADMINS=true DATABASE_URL="postgresql://harborlight_runtime:harborlight-runtime-ci-password@localhost:5432/harborlight_test" python qa/navigation_browser_regression.py
       - name: Grant and verify read-only backup role permissions
         env:
           SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
