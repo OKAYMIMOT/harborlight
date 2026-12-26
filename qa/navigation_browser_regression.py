@@ -20,10 +20,10 @@ def main():
         env = os.environ.copy()
         if use_postgres:
             env.pop("DATABASE_PATH", None)
-            env.setdefault("APP_ENV", "development")
+            env.setdefault("APP_ENV", "production")
             env.setdefault("AUTH_DISABLED", "false")
-            env.setdefault("COOKIE_SECURE", "false")
-            env.setdefault("MFA_REQUIRED_FOR_ADMINS", "false")
+            env.setdefault("COOKIE_SECURE", "true")
+            env.setdefault("MFA_REQUIRED_FOR_ADMINS", "true")
             env.setdefault("SEED_DEMO_DATA", "false")
         else:
             env.pop("DATABASE_URL", None)
@@ -42,7 +42,8 @@ def main():
                         break
                     except OSError:
                         if proc.poll() is not None:
-                            raise RuntimeError("Test server exited")
+                            log_text = (OUT / "server.log").read_text(encoding="utf-8", errors="ignore")[-2000:]
+                            raise RuntimeError("Test server exited:\n" + log_text)
                         time.sleep(.3)
                 else:
                     raise RuntimeError("Test server failed to start")
@@ -109,10 +110,37 @@ def main():
                         page.locator("#hl-login-form input[name=email]").fill(env["ADMIN_EMAIL"])
                         page.locator("#hl-login-form input[name=password]").fill(env["ADMIN_PASSWORD"])
                         page.locator("#hl-login-form button[type=submit]").click()
-                        expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
                         if use_postgres:
-                            # Ensure at least one fictional inventory item exists in non-seeded PostgreSQL mode.
-                            csrf = page.request.get(url + "/api/auth/me").json().get("csrf_token", "")
+                            # Wait for session cookie, enroll TOTP MFA if required in production mode, and ensure 1 fictional item exists.
+                            for _ in range(40):
+                                me = page.request.get(url + "/api/auth/me").json()
+                                if me.get("authenticated"):
+                                    break
+                                time.sleep(0.25)
+                            assert me.get("authenticated"), me
+                            csrf = me.get("csrf_token", "")
+                            if me.get("mfa_enrollment_required"):
+                                import base64, hashlib, hmac, struct
+                                setup = page.request.post(
+                                    url + "/api/auth/mfa/setup",
+                                    headers={"X-CSRF-Token": csrf},
+                                    data={"password": env["ADMIN_PASSWORD"]},
+                                )
+                                assert setup.ok, (setup.status, setup.text())
+                                secret = setup.json()["secret"]
+                                key = base64.b32decode(secret.upper() + "=" * ((8 - len(secret) % 8) % 8))
+                                counter = int(time.time() // 30)
+                                digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+                                off = digest[-1] & 0x0F
+                                code = f"{(struct.unpack('>I', digest[off:off+4])[0] & 0x7FFFFFFF) % 1000000:06d}"
+                                conf = page.request.post(
+                                    url + "/api/auth/mfa/confirm",
+                                    headers={"X-CSRF-Token": csrf},
+                                    data={"totp_code": code},
+                                )
+                                assert conf.ok, (conf.status, conf.text())
+                                page.reload(wait_until="domcontentloaded")
+                            expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
                             if not page.request.get(url + "/api/inventory").json():
                                 created_item = page.request.post(
                                     url + "/api/inventory",
@@ -120,6 +148,10 @@ def main():
                                     data={"name": "Fictional PG Browser Oats", "category": "Food", "quantity": 10, "unit": "boxes"},
                                 )
                                 assert created_item.ok, created_item.status
+                                page.reload(wait_until="domcontentloaded")
+                                expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
+                        else:
+                            expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
                         capture("home")
                         for selector, label in [("#tile-new-visit","intake"),("#tile-receive-donation","receive-donation")]:
                             page.locator(selector).click()

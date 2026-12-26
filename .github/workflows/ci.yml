@@ -157,12 +157,14 @@ jobs:
       - name: Restricted PostgreSQL Chromium browser navigation and write regression
         env:
           HL_USE_POSTGRES_DATABASE_URL: '1'
-          APP_ENV: development
-          AUTH_DISABLED: 'false'
-          COOKIE_SECURE: 'false'
-          MFA_REQUIRED_FOR_ADMINS: 'false'
           ADMIN_EMAIL: browser-pg-admin@test.local
           ADMIN_PASSWORD: Browser-PG-Test-Password-2026!
+          LOGIN_RATE_LIMIT_SECRET: dedicated-production-rate-limit-secret-2026
+          PUBLIC_INTAKE_RATE_LIMIT_SECRET: dedicated-public-intake-rate-limit-secret-2026
+          MFA_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+          SMTP_HOST: smtp.test.local
+          SMTP_FROM: Harborlight <noreply@example.test>
+          APP_BASE_URL: https://harborlight.test
           SEED_DEMO_DATA: 'false'
         run: |
           python - <<'PY'
@@ -182,7 +184,7 @@ jobs:
               )
               db.commit()
           PY
-          DATABASE_URL="postgresql://harborlight_runtime:harborlight-runtime-ci-password@localhost:5432/harborlight_test" python qa/navigation_browser_regression.py
+          APP_ENV=production AUTH_DISABLED=false COOKIE_SECURE=true MFA_REQUIRED_FOR_ADMINS=true DATABASE_URL="postgresql://harborlight_runtime:harborlight-runtime-ci-password@localhost:5432/harborlight_test" python qa/navigation_browser_regression.py
       - name: Grant and verify read-only backup role permissions
         env:
           SCHEMA_MIGRATION_DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
