@@ -148,12 +148,11 @@ def main():
             }""")
             assert order_ok, "Settings tile must appear before Needs your attention"
 
-            # Toggle Home disclosure closed and open
+            # Verify Home disclosure starts CLOSED by default, then opens and closes cleanly
             home_det = page.locator(".home-today-details")
+            assert not home_det.evaluate("el => el.open"), "Home disclosure should start closed by default"
             home_det.locator("summary").click()
-            assert not home_det.evaluate("el => el.open"), "Home disclosure should close"
-            home_det.locator("summary").click()
-            assert home_det.evaluate("el => el.open"), "Home disclosure should reopen"
+            assert home_det.evaluate("el => el.open"), "Home disclosure should open when clicked"
 
             # Pending requests modal & fulfill count decrement
             pending_before = [
@@ -185,7 +184,7 @@ def main():
             page.locator("#reqSearchClear").click()
             expect(page.locator("#reqSearchEmpty")).not_to_be_visible()
 
-            # Add New Neighbor (2-step guided flow)
+            # Add New Neighbor (2-step guided flow) — must auto-close modal & show bottom-right toast
             page.locator("#add").click()
             expect(page.locator("#sm-nn-name")).to_be_visible(timeout=10000)
             page.locator("#sm-nn-name").fill("Fictional Elder Neighbor")
@@ -195,9 +194,8 @@ def main():
             page.locator("#sm-nn-size").fill("2")
             page.locator("#sm-nn-bags").fill("2")
             page.locator("#sm-nn-save").click()
-            expect(page.locator("#sm-done-home")).to_be_visible(timeout=15000)
-            page.locator("#sm-done-home").click()
-            expect(page.locator("#modal")).not_to_be_visible(timeout=10000)
+            expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+            expect(page.locator("#toast")).to_contain_text("Fictional Elder Neighbor", timeout=10000)
 
             # Verify Checked In Today section shows our new neighbor
             expect(page.locator("#hh-checked-in-section")).to_contain_text("Fictional Elder Neighbor", timeout=15000)
@@ -266,20 +264,57 @@ def main():
             page.locator("#modal .close").click()
             expect(page.locator("#modal")).not_to_be_visible()
 
-            # Volunteers & Shifts
+            # Volunteers & Shifts: Create Shift, Edit Shift (name/time/capacity), Assign Volunteer (auto-close + toast), 1-tap inline Check In & Check Out
             page.get_by_role("link", name="Back to Home").click()
             page.locator("#tile-volunteers").click()
-            expect(page.locator("#vol-quick-assign-form")).to_be_visible(timeout=15000)
+            expect(page.locator("#add-shift")).to_be_visible(timeout=15000)
             audit_screen(page, "admin-volunteers", measurements, accessibility, audit_errors)
 
-            # Assign volunteer to job
-            page.locator('#vol-quick-assign-form button[type="submit"]').click()
-            page.wait_for_timeout(600)
-            if page.locator("[data-shift-roster]").first.is_visible():
-                page.locator("[data-shift-roster]").first.click()
-                expect(page.locator("#roster-assign-form")).to_be_visible(timeout=10000)
-                page.locator("#modal .close").click()
-                expect(page.locator("#modal")).not_to_be_visible()
+            # Create Shift with custom name, time, and volunteers needed
+            page.locator("#add-shift").click()
+            expect(page.locator("#shift-editor-form")).to_be_visible(timeout=10000)
+            audit_screen(page, "admin-create-shift-modal", measurements, accessibility, audit_errors)
+            page.locator("#se-title").fill("Saturday Morning Pantry")
+            page.locator("#se-start").fill("08:30")
+            page.locator("#se-end").fill("11:30")
+            page.locator("#se-cap").fill("4")
+            page.locator("#se-submit-btn").click()
+            expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+            expect(page.locator("#toast")).to_contain_text("Shift created", timeout=10000)
+            expect(page.locator("#content")).to_contain_text("Saturday Morning Pantry", timeout=15000)
+
+            # Edit Shift: rename, adjust time, adjust volunteers needed -> auto-closes modal & shows toast
+            new_card = page.locator("[data-shift-card]").filter(has_text="Saturday Morning Pantry").first
+            new_card.locator("[data-edit-shift]").click()
+            expect(page.locator("#shift-editor-form")).to_be_visible(timeout=10000)
+            audit_screen(page, "admin-edit-shift-modal", measurements, accessibility, audit_errors)
+            page.locator("#se-title").fill("Saturday Community Drive")
+            page.locator("#se-start").fill("10:00")
+            page.locator("#se-end").fill("13:00")
+            page.locator("#se-cap").fill("5")
+            page.locator("#se-submit-btn").click()
+            expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+            expect(page.locator("#toast")).to_contain_text("Saved shift", timeout=10000)
+            edited_card = page.locator("[data-shift-card]").filter(has_text="Saturday Community Drive").first
+            expect(edited_card).to_contain_text("10:00 AM", timeout=15000)
+            expect(edited_card).to_contain_text("0 of 5 filled", timeout=15000)
+
+            # Assign Volunteer via 1-tap quick chip -> must auto-close modal & show bottom-right toast!
+            edited_card.locator("[data-shift-roster]").click()
+            expect(page.locator("#roster-assign-form")).to_be_visible(timeout=10000)
+            audit_screen(page, "admin-shift-roster-modal", measurements, accessibility, audit_errors)
+            page.locator("[data-quick-assign-vol]").first.click()
+            expect(page.locator("#modal")).not_to_be_visible(timeout=15000)
+            expect(page.locator("#toast")).to_contain_text("Assigned", timeout=10000)
+            edited_card = page.locator("[data-shift-card]").filter(has_text="Saturday Community Drive").first
+            expect(edited_card).to_contain_text("1 of 5 filled", timeout=15000)
+
+            # 1-tap inline Check In -> Check Out directly on the shift card!
+            edited_card.locator('[data-inline-asgn][data-inline-next="Checked in"]').first.click()
+            expect(page.locator("#toast")).to_contain_text("checked in", timeout=10000)
+            edited_card = page.locator("[data-shift-card]").filter(has_text="Saturday Community Drive").first
+            edited_card.locator('[data-inline-asgn][data-inline-next="Completed"]').first.click()
+            expect(page.locator("#toast")).to_contain_text("checked out", timeout=10000)
 
             # Distribution — Home Deliveries: add delivery + assign to driver
             page.get_by_role("link", name="Back to Home").click()

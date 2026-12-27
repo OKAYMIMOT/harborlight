@@ -83,7 +83,7 @@ def main():
             first_roster_btn.click()
             page.wait_for_selector("#roster-assign-form", timeout=5000)
 
-            # 4. Assign an available volunteer to the shift
+            # 4. Assign an available volunteer to the shift (modal auto-closes with toast!)
             select = page.locator('#roster-assign-form select[name="person_id"]')
             options = select.locator("option").all()
             assert len(options) >= 2, f"Expected at least 1 assignable volunteer, found {len(options)-1}"
@@ -91,27 +91,25 @@ def main():
             vol1_label = options[1].inner_text().split(" (")[0].strip()
             select.select_option(vol1_val)
             page.locator("#roster-assign-btn").click()
+            page.wait_for_selector("#modal:not([open])", state="attached", timeout=5000)
 
-            # Verify volunteer appears in roster with Assigned status
-            vol1_row = page.locator("[data-roster-row]", has_text=vol1_label).first
-            vol1_row.wait_for(state="visible", timeout=5000)
-            assert "Assigned" in vol1_row.inner_text(), f"Expected Assigned status, got: {vol1_row.inner_text()}"
+            # Verify volunteer appears directly on the shift card and can be checked in/out in 1 tap
+            shift_card = page.locator(f'[data-shift-card="{shift_id}"]')
+            shift_card.locator(".shift-roster-chip", has_text=vol1_label).wait_for(state="visible", timeout=5000)
 
-            # 5. Check In the volunteer
-            vol1_row.locator('button[data-next="Checked in"]').click()
-            vol1_row = page.locator("[data-roster-row]", has_text=vol1_label).first
-            vol1_row.locator('button[data-next="Completed"]').wait_for(state="visible", timeout=5000)
-            assert "Checked in" in vol1_row.inner_text(), f"Expected Checked in status, got: {vol1_row.inner_text()}"
-            assert "In:" in vol1_row.inner_text(), f"Expected check-in timestamp, got: {vol1_row.inner_text()}"
+            # 5. Check In the volunteer inline
+            shift_card.locator('[data-inline-asgn][data-inline-next="Checked in"]', has_text="Check In").first.click()
+            shift_card = page.locator(f'[data-shift-card="{shift_id}"]')
+            shift_card.locator('[data-inline-asgn][data-inline-next="Completed"]').first.wait_for(state="visible", timeout=5000)
 
-            # 6. Check Out the volunteer
-            vol1_row.locator('button[data-next="Completed"]').click()
-            page.locator("[data-roster-row]", has_text=vol1_label).locator("text=Completed").wait_for(state="visible", timeout=5000)
-            vol1_row = page.locator("[data-roster-row]", has_text=vol1_label).first
-            assert "Completed" in vol1_row.inner_text(), f"Expected Completed status, got: {vol1_row.inner_text()}"
-            assert "Out:" in vol1_row.inner_text(), f"Expected check-out timestamp, got: {vol1_row.inner_text()}"
+            # 6. Check Out the volunteer inline
+            shift_card.locator('[data-inline-asgn][data-inline-next="Completed"]').first.click()
+            shift_card = page.locator(f'[data-shift-card="{shift_id}"]')
+            shift_card.locator(".shift-roster-chip", has_text="Completed").first.wait_for(state="visible", timeout=5000)
 
-            # 7. Assign a second volunteer and Cancel them
+            # 7. Re-open shift modal, assign a second volunteer (auto-closes), re-open and Remove (auto-closes)
+            page.locator(f'[data-shift-roster="{shift_id}"]').click()
+            page.wait_for_selector("#roster-assign-form", timeout=5000)
             select = page.locator('#roster-assign-form select[name="person_id"]')
             options2 = select.locator("option").all()
             if len(options2) >= 2:
@@ -119,13 +117,14 @@ def main():
                 vol2_label = options2[1].inner_text().split(" (")[0].strip()
                 select.select_option(vol2_val)
                 page.locator("#roster-assign-btn").click()
+                page.wait_for_selector("#modal:not([open])", state="attached", timeout=5000)
+
+                page.locator(f'[data-shift-roster="{shift_id}"]').click()
+                page.wait_for_selector("#roster-assign-form", timeout=5000)
                 vol2_row = page.locator("[data-roster-row]", has_text=vol2_label).first
                 vol2_row.wait_for(state="visible", timeout=5000)
-
                 vol2_row.locator('button[data-next="Cancelled"]').click()
-                page.locator("[data-roster-row]", has_text=vol2_label).locator("text=Cancelled").wait_for(state="visible", timeout=5000)
-                vol2_row = page.locator("[data-roster-row]", has_text=vol2_label).first
-                assert "Cancelled" in vol2_row.inner_text(), f"Expected Cancelled status, got: {vol2_row.inner_text()}"
+                page.wait_for_selector("#modal:not([open])", state="attached", timeout=5000)
 
             # 8. Full page reload & verify backend persistence
             page.reload(wait_until="networkidle")

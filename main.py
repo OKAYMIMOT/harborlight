@@ -2306,10 +2306,20 @@ def delete_person(person_id:int,request:Request):
     return {"deleted":True,"archived":True,"id":person_id,"name":existing["name"]}
 @app.get("/api/shifts")
 def get_shifts():
-    return query("""SELECT s.*,p.name person_name,
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    rows=query("""SELECT s.*,p.name person_name,
         (SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=s.id AND a.status NOT IN ('Cancelled','No-show'))+
         CASE WHEN s.person_id IS NOT NULL THEN 1 ELSE 0 END AS assigned_count
-        FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.org_id=? ORDER BY shift_date,start_time""",(_current_org_id.get() or DEFAULT_ORG_ID,))
+        FROM shifts s LEFT JOIN people p ON p.id=s.person_id WHERE s.org_id=? ORDER BY shift_date,start_time""",(org_id,))
+    asgns=query("""SELECT a.id,a.shift_id,a.person_id,a.status,a.check_in_at,a.check_out_at,p.name person_name
+        FROM volunteer_shift_assignments a JOIN people p ON p.id=a.person_id
+        WHERE a.org_id=? AND a.status NOT IN ('Cancelled') ORDER BY a.created_at,a.id""",(org_id,))
+    by_shift={}
+    for a in asgns:
+        by_shift.setdefault(a["shift_id"],[]).append(a)
+    for r in rows:
+        r["assignments"]=by_shift.get(r["id"],[])
+    return rows
 @app.post("/api/shifts")
 def add_shift(x:Shift):
     try:
@@ -2387,11 +2397,40 @@ def update_shift_assignment(assignment_id:int,payload:dict):
 
 @app.patch("/api/shifts/{shift_id}")
 def update_shift(shift_id:int,payload:dict):
-    shift=one("SELECT * FROM shifts WHERE id=?",(shift_id,))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    shift=one("SELECT * FROM shifts WHERE id=? AND org_id=?",(shift_id,org_id))
     if not shift:raise HTTPException(404,"Shift not found.")
-    target=payload.get("status")
-    if target!="Cancelled" or shift["status"]!="Scheduled":raise HTTPException(400,"Only scheduled shifts can be cancelled.")
-    run("UPDATE shifts SET status='Cancelled' WHERE id=?",(shift_id,))
+    if "status" in payload:
+        target=payload.get("status")
+        if target!="Cancelled" or shift["status"]!="Scheduled":raise HTTPException(400,"Only scheduled shifts can be cancelled.")
+        run("UPDATE shifts SET status='Cancelled' WHERE id=? AND org_id=?",(shift_id,org_id))
+        return one("SELECT * FROM shifts WHERE id=?",(shift_id,))
+    if shift["status"]!="Scheduled":raise HTTPException(409,"Only scheduled shifts can be edited.")
+    title=str(payload.get("title",shift["title"]) or "").strip()
+    if not title or len(title)>160:raise HTTPException(400,"Shift name is required (maximum 160 characters).")
+    shift_date=str(payload.get("shift_date",shift["shift_date"]) or "").strip()
+    start_time=str(payload.get("start_time",shift["start_time"]) or "").strip()
+    end_time=str(payload.get("end_time",shift["end_time"]) or "").strip()
+    location=str(payload.get("location",shift.get("location") or "Main pantry") or "Main pantry").strip()[:160]
+    try:
+        date.fromisoformat(shift_date)
+        a=datetime.strptime(start_time,"%H:%M")
+        b=datetime.strptime(end_time,"%H:%M")
+    except ValueError:
+        raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
+    if b<=a:raise HTTPException(400,"Shift end must follow shift start.")
+    try:
+        capacity=int(payload.get("capacity",shift["capacity"]))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Volunteers needed must be a whole number between 1 and 100.")
+    if capacity<1 or capacity>100:raise HTTPException(400,"Volunteers needed must be between 1 and 100.")
+    active_cnt_row=one("""SELECT (SELECT COUNT(*) FROM volunteer_shift_assignments a WHERE a.shift_id=? AND a.status NOT IN ('Cancelled','No-show'))+
+        CASE WHEN ? IS NOT NULL THEN 1 ELSE 0 END AS total""",(shift_id,shift.get("person_id")))
+    active_cnt=int((active_cnt_row or {}).get("total") or 0)
+    if capacity<active_cnt:
+        raise HTTPException(409,f"Cannot set volunteers needed below the {active_cnt} volunteer(s) already assigned.")
+    run("UPDATE shifts SET title=?,shift_date=?,start_time=?,end_time=?,capacity=?,location=? WHERE id=? AND org_id=?",
+        (title,shift_date,start_time,end_time,capacity,location,shift_id,org_id))
     return one("SELECT * FROM shifts WHERE id=?",(shift_id,))
 
 @app.get("/api/donors")

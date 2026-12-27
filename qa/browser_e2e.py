@@ -168,6 +168,8 @@ try:
         # The intake tile navigates to Intake; its Add New Neighbor opens the dialog.
         pending = [r for r in page.request.get(url + "/api/requests").json()
                    if r["status"] not in ("Fulfilled", "Cancelled")]
+        if not page.locator(".home-today-details").evaluate("el => el.open"):
+            page.locator(".home-today-details summary").click()
         page.locator('[data-stat-card="pending"]').click()
         expect(page.locator("#modal-title")).to_have_text(f"Pending Requests ({len(pending)})")
         page.locator("#modal .close").click()

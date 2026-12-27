@@ -94,7 +94,9 @@ body.graphite-subpage:not(.is-home-view) [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::before,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 /* Home corrections: identical colorful tiles; settings and attention span the same width. */
 body.is-home-view .bento-grid .bento-tile--settings{grid-column:1/-1!important;order:9!important}
-body.is-home-view .bento-grid .bento-attention{grid-column:1/-1!important;order:10!important}
+body.is-home-view .bento-grid .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:14px 18px!important;justify-content:flex-start!important}
+#content .bento-attention-head{margin-bottom:6px!important}
+#content .bento-attention-title{margin:0!important}
 #content .card{background:rgba(255,255,255,.97)!important}
 #content .card .muted{color:#394743!important}
 /* One 48px accessible, sharp sign-out control on all pages. */
@@ -211,9 +213,11 @@ body.graphite-subpage:not(.is-home-view) #content details.simple-more[open]>*:no
 body.graphite-subpage:not(.is-home-view) #content details.simple-more>.table-wrap{max-width:calc(100% - 24px)}
 #content .home-today-details>summary.hl-disclosure{padding:12px 0!important}
 /* Same alignment rules for other label/action rows in dashboard and workflows. */
-#content .bento-attention-row{gap:8px;min-width:0}
+#content .bento-attention-row{gap:10px;min-width:0;padding:2px 0!important}
+#content .bento-attention-row:first-child{padding-top:0!important}
+#content .bento-attention-row:last-child{padding-bottom:0!important}
 #content .bento-attention-row>span{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
-#content .bento-look-btn{flex:0 0 auto;min-height:48px!important;white-space:nowrap!important;padding:8px 4px}
+#content .bento-look-btn{flex:0 0 auto;min-height:44px!important;white-space:nowrap!important;padding:4px 6px!important}
 #content .card-top-row>.label{min-width:0;overflow-wrap:anywhere}
 #content .card-top-row>.card-chevron{flex:none;white-space:nowrap}
 :is(#content,#modal) .sm-choice-card{min-width:0;gap:10px}
@@ -235,3 +239,12 @@ body.graphite-subpage:not(.is-home-view) #modal>form[method="dialog"]>button.clo
 #content .graphite-inv-search label{display:block;margin-bottom:8px;font-weight:600}
 #modal{border-radius:8px!important}
 #modal>form[method="dialog"]>button.close{border-radius:6px!important}
+
+/* Shift scheduling presets, inline volunteer attendance, and crisp bottom-right toast. */
+.shift-chip-row{display:flex;flex-wrap:wrap;gap:8px}
+:is(#content,#modal) button.shift-chip{min-height:48px!important;padding:8px 13px!important;font-size:15px!important;background:#fff!important;color:#34584b!important;border:1px solid #a6b5ad!important;border-radius:6px!important}
+:is(#content,#modal) button.shift-chip.is-selected{background:#34584b!important;color:#fff!important;border-color:#34584b!important}
+.shift-roster-inline{display:flex;flex-direction:column;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.shift-roster-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 0}
+.shift-roster-chip>span{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:16px;color:#202729}
+#toast{z-index:9999!important;background:#164236!important;color:#fff!important;font-size:16px!important;font-weight:600!important;border-radius:8px!important;box-shadow:0 12px 30px rgba(17,34,29,.28)!important}

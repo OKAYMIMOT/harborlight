@@ -32,9 +32,9 @@
     const el = document.getElementById("toast");
     if (!el) return;
     el.textContent = msg;
-    el.classList.add("show");
+    el.className = "toast show";
     clearTimeout(el._sjTimer);
-    el._sjTimer = setTimeout(() => el.classList.remove("show"), 3500);
+    el._sjTimer = setTimeout(() => { el.className = ""; }, 3800);
   }
 
   function openModal(title, html) {
@@ -536,8 +536,9 @@
           const fb = document.getElementById("sj-bag-feedback");
           try {
             await saveRecipe();
-            if (fb) fb.innerHTML = `<div class="ui-state" style="background:#edf7f1;border:1px solid #86c5a3;color:#123529;padding:10px 12px;border-radius:10px"><strong>Saved!</strong> Week ${selectedWeek} General Bag now has ${currentItems.length} item(s). Giving out a bag will deduct these items automatically.</div>`;
-            showToast(`Saved Week ${selectedWeek} General Bag recipe.`);
+            closeModal();
+            showToast(`Saved Week ${selectedWeek} General Bag recipe (${currentItems.length} item${currentItems.length === 1 ? "" : "s"}).`);
+            if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
           } catch (err) {
             showToast(err.message);
           }
@@ -553,14 +554,8 @@
               method: "POST",
               body: JSON.stringify({ bag_count: count }),
             });
-            const deductedList = (res.deductions || [])
-              .filter((d) => d.matched_inventory)
-              .map((d) => `${esc(d.item_name)}: -${d.subtracted} (${d.remaining_in_inventory} left)`)
-              .join(" · ");
-            if (fb) {
-              fb.innerHTML = `<div class="ui-state" style="background:#edf7f1;border:1px solid #86c5a3;color:#123529;padding:10px 12px;border-radius:10px"><strong>Packed ${count} Week ${selectedWeek} bag(s)!</strong><br>${deductedList || "Batch recorded."}</div>`;
-            }
-            showToast(`Packed ${count} bag(s) & deducted items from inventory!`);
+            closeModal();
+            showToast(`Packed ${count} Week ${selectedWeek} bag(s) & updated inventory!`);
             if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
           } catch (err) {
             showToast(err.message);

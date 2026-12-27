@@ -257,7 +257,7 @@ async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&naviga
 if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;for(const [k,v] of apiCache.entries()){if(Date.now()-v.ts>15000&&!v.revalidating){v.revalidating=true;api(k,{noCache:true}).catch(()=>{}).finally(()=>{v.revalidating=false})}}};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
 async function api(path,opts={}){const epoch=authEpoch;const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(r.status===401){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,idempotencyKey:idemKey,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;if(epoch!==authEpoch)throw err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&isMutation&&window.HarborlightOffline&&/^\/(st-josephs\/deliveries\/|requests\/\d+\/quick-distribute|inventory\/\d+\/movement)/.test(path)){window.HarborlightOffline.enqueue(path,method,opts.body||"{}",idemKey);return {ok:true,queued_offline:true}}if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);const cleanup=()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)};runFetch.then(cleanup,cleanup)}return runFetch}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
-function toast(t){const e=$("#toast");e.textContent=t;e.className="toast";setTimeout(()=>e.className="",2600)}
+function toast(t){const e=$("#toast");if(!e)return;e.textContent=t;e.className="toast show";clearTimeout(e._hlToastTimer);e._hlToastTimer=setTimeout(()=>{e.className=""},3800)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
 function table(headers,rows){return '<div class="table-wrap" tabindex="0"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
 function panel(title,body,action=""){return '<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'}
@@ -499,20 +499,20 @@ panel("Assignment",assignment)+panel("Eligibility Assessment",assessment)+matchi
 '</div></details>';
 
 if(!$("#modal").open)$("#modal").showModal();
-const refresh=()=>{if($("#modal").open)openWorkflow(id)};
+const finishWorkflowAction=(msg)=>{closeModal();toast(msg);apiCache.clear();render()};
 $("#wf-give-food-btn").onclick=()=>openQuickGiveFoodModal(r);
 $("#wf-delete-btn").onclick=()=>deleteHouseholdRecord(r.id,r.name);
-const assign=$("#workflow-assign");if(assign)assign.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/assign",{method:"POST",body:JSON.stringify({person_id:d.person_id||null})});toast("Assignment saved");refresh()}catch(err){toast(err.message)}};
-const assess=$("#workflow-assessment");if(assess)assess.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id+"/assessment",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});toast("Assessment recorded");refresh()}catch(err){toast(err.message)}};
-const status=$("#workflow-status");if(status)status.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});toast("Status updated");render();refresh()}catch(err){toast(err.message)}};
-const reserve=$("#workflow-reserve");if(reserve)reserve.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/allocations",{method:"POST",body:JSON.stringify({item_id:+d.item_id,quantity:+d.quantity})});toast("Resource reserved");refresh()}catch(err){toast(err.message)}};
-$("#modal-content").querySelectorAll("[data-cancel-allocation]").forEach(button=>button.onclick=async()=>{try{await api("/requests/"+id+"/allocations/"+button.dataset.cancelAllocation,{method:"DELETE"});toast("Reservation released");refresh()}catch(err){toast(err.message)}});
-const complete=$("#workflow-complete");if(complete)complete.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/fulfill",{method:"POST",body:JSON.stringify({note:d.note,service_only:d.service_only==="true"})});toast("Fulfillment completed");render();refresh()}catch(err){toast(err.message)}};
+const assign=$("#workflow-assign");if(assign)assign.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/assign",{method:"POST",body:JSON.stringify({person_id:d.person_id||null})});finishWorkflowAction("Assignment saved")}catch(err){toast(err.message)}};
+const assess=$("#workflow-assessment");if(assess)assess.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id+"/assessment",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});finishWorkflowAction("Assessment recorded")}catch(err){toast(err.message)}};
+const status=$("#workflow-status");if(status)status.onsubmit=async e=>{e.preventDefault();try{await api("/requests/"+id,{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});finishWorkflowAction("Status updated")}catch(err){toast(err.message)}};
+const reserve=$("#workflow-reserve");if(reserve)reserve.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/allocations",{method:"POST",body:JSON.stringify({item_id:+d.item_id,quantity:+d.quantity})});finishWorkflowAction("Resource reserved")}catch(err){toast(err.message)}};
+$("#modal-content").querySelectorAll("[data-cancel-allocation]").forEach(button=>button.onclick=async()=>{try{await api("/requests/"+id+"/allocations/"+button.dataset.cancelAllocation,{method:"DELETE"});finishWorkflowAction("Reservation released")}catch(err){toast(err.message)}});
+const complete=$("#workflow-complete");if(complete)complete.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/fulfill",{method:"POST",body:JSON.stringify({note:d.note,service_only:d.service_only==="true"})});finishWorkflowAction("Fulfillment completed")}catch(err){toast(err.message)}};
 
-const referralEntry=$("#workflow-referral");if(referralEntry)referralEntry.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/referrals",{method:"POST",body:JSON.stringify({...d,provider_id:+d.provider_id})});toast("Referral draft created");refresh()}catch(err){toast(err.message)}};
-$("#modal-content").querySelectorAll("[data-referral-action]").forEach(button=>button.onclick=async()=>{const status=button.dataset.referralAction,payload={status};if(status==="Sent"){const method=prompt("How was the referral sent? Enter Phone, Email, Portal, In person, or Other:");if(!method)return;payload.referral_method=method.trim()}if(status==="Completed"){if(!confirm("Confirm that the referred assistance was received by the household?"))return;const outcome=prompt("Record how staff verified assistance receipt (minimum 3 characters):");if(!outcome)return;payload.assistance_verified=true;payload.outcome_note=outcome}button.disabled=true;try{await api("/referrals/"+button.dataset.referralId,{method:"PATCH",body:JSON.stringify(payload)});toast("Referral updated");refresh()}catch(err){toast(err.message)}finally{button.disabled=false}});
-$("#modal-content").querySelectorAll("[data-referral-followup]").forEach(button=>button.onclick=async()=>{const due=prompt("Follow-up date (YYYY-MM-DD):");if(!due)return;const channel=prompt("Follow-up channel: Email, Phone, Portal, In person, or Other","Phone");if(!channel)return;const notes=prompt("Internal note (avoid unnecessary beneficiary details):","");try{await api("/referrals/"+button.dataset.referralFollowup+"/follow-ups",{method:"POST",body:JSON.stringify({follow_up_at:due,channel:channel.trim(),notes:notes||""})});toast("Follow-up scheduled");refresh()}catch(err){toast(err.message)}});
-$("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>button.onclick=async()=>{if(!confirm("Create an email draft to the provider? No beneficiary identifiers will be included, and nothing will be sent."))return;try{const result=await api("/referrals/"+button.dataset.providerEmail+"/communications/draft",{method:"POST",body:"{}"});toast("Email draft #"+result.message_id+" created; consent and approval are required.");refresh()}catch(err){toast(err.message)}});
+const referralEntry=$("#workflow-referral");if(referralEntry)referralEntry.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/referrals",{method:"POST",body:JSON.stringify({...d,provider_id:+d.provider_id})});finishWorkflowAction("Referral draft created")}catch(err){toast(err.message)}};
+$("#modal-content").querySelectorAll("[data-referral-action]").forEach(button=>button.onclick=async()=>{const status=button.dataset.referralAction,payload={status};if(status==="Sent"){const method=prompt("How was the referral sent? Enter Phone, Email, Portal, In person, or Other:");if(!method)return;payload.referral_method=method.trim()}if(status==="Completed"){if(!confirm("Confirm that the referred assistance was received by the household?"))return;const outcome=prompt("Record how staff verified assistance receipt (minimum 3 characters):");if(!outcome)return;payload.assistance_verified=true;payload.outcome_note=outcome}button.disabled=true;try{await api("/referrals/"+button.dataset.referralId,{method:"PATCH",body:JSON.stringify(payload)});finishWorkflowAction("Referral updated")}catch(err){toast(err.message)}finally{button.disabled=false}});
+$("#modal-content").querySelectorAll("[data-referral-followup]").forEach(button=>button.onclick=async()=>{const due=prompt("Follow-up date (YYYY-MM-DD):");if(!due)return;const channel=prompt("Follow-up channel: Email, Phone, Portal, In person, or Other","Phone");if(!channel)return;const notes=prompt("Internal note (avoid unnecessary beneficiary details):","");try{await api("/referrals/"+button.dataset.referralFollowup+"/follow-ups",{method:"POST",body:JSON.stringify({follow_up_at:due,channel:channel.trim(),notes:notes||""})});finishWorkflowAction("Follow-up scheduled")}catch(err){toast(err.message)}});
+$("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>button.onclick=async()=>{if(!confirm("Create an email draft to the provider? No beneficiary identifiers will be included, and nothing will be sent."))return;try{const result=await api("/referrals/"+button.dataset.providerEmail+"/communications/draft",{method:"POST",body:"{}"});finishWorkflowAction("Email draft #"+result.message_id+" created")}catch(err){toast(err.message)}});
 
 }catch(err){
 if(!$("#modal").open||$("#modal-title")!==loadingTitle)return;
@@ -995,7 +995,7 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
-const moreDetailsHtml='<details class="simple-more home-today-details" open><summary class="hl-disclosure"><span class="hl-disclosure-title">Today\'s Numbers &amp; Volunteer Schedule</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+activityHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Today\'s Numbers &amp; Volunteer Schedule</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+activityHtml+scheduleHtml+'</details>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
@@ -1578,112 +1578,170 @@ content.querySelectorAll("[data-donor-ledger]").forEach(button=>button.onclick=(
 }
 
 if(view==="volunteers"){
-const [pRaw,sRaw,delRes]=await Promise.all([api("/people").catch(()=>[]),api("/shifts").catch(()=>[]),api("/st-josephs/deliveries").catch(()=>({deliveries:[]}))]);
+const [pRaw,sRaw]=await Promise.all([api("/people").catch(()=>[]),api("/shifts",{noCache:true}).catch(()=>[])]);
 const p=Array.isArray(pRaw)?pRaw:[];
 const s=Array.isArray(sRaw)?sRaw:[];
-const deliveries=Array.isArray(delRes?.deliveries)?delRes.deliveries:[];
 const volunteersOnly=p.filter(x=>x.status==="Active"&&String(x.role||"").toLowerCase()!=="client");
 
-function recommendedVolOpts(jobTitle,valueMode="id"){
-const rules={
-"Home Deliveries":/driver|deliver/i,
-"Food Distribution":/intake|distribut|bilingual|pantry|bag/i,
-"Inventory Recording":/warehouse|inventory|stock|bag|scan/i,
-"Inventory Expiration Check":/warehouse|inventory|safety|expir|stock/i
+const isoPlusDays=days=>{const d=new Date();d.setDate(d.getDate()+days);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
+const todayStr=todayIso(),tomorrowStr=isoPlusDays(1);
+const fmtShiftDate=iso=>{
+if(!iso)return "—";
+if(iso===todayStr)return "Today";
+if(iso===tomorrowStr)return "Tomorrow";
+const parts=String(iso).split("-").map(Number);
+if(parts.length===3){const d=new Date(parts[0],parts[1]-1,parts[2]);if(!isNaN(d))return d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"})}
+return iso;
 };
-const rx=rules[jobTitle]||/volunteer/i;
-const sorted=[...volunteersOnly].sort((a,b)=>{
+const fmtTime12=hhmm=>{
+const m=String(hhmm||"").match(/^(\d{1,2}):(\d{2})/);
+if(!m)return hhmm||"—";
+let h=Number(m[1]);const min=m[2],ampm=h>=12?"PM":"AM";
+h=h%12||12;
+return h+":"+min+" "+ampm;
+};
+function sortRecommendedVols(jobTitle,list){
+const rules={
+"deliver":/driver|deliver/i,
+"distribut":/intake|distribut|bilingual|pantry|bag/i,
+"inventory":/warehouse|inventory|stock|bag|scan|safety|expir/i,
+"bag":/bag|pack|warehouse|pantry|distribut/i
+};
+const low=String(jobTitle||"").toLowerCase();
+const rx=Object.entries(rules).find(([k])=>low.includes(k))?.[1]||/volunteer/i;
+return [...list].sort((a,b)=>{
 const am=rx.test(String(a.role||"")+" "+String(a.skills||""))?0:1;
 const bm=rx.test(String(b.role||"")+" "+String(b.skills||""))?0:1;
 return am-bm||String(a.name||"").localeCompare(String(b.name||""));
 });
-return sorted.map(v=>{
-const isRec=rx.test(String(v.role||"")+" "+String(v.skills||""));
-const val=valueMode==="email"?(v.email||v.name):v.id;
-return '<option value="'+esc(val)+'">'+(isRec?'★ Recommended — ':'')+esc(v.name)+' ('+esc(v.role)+')</option>';
-}).join("");
 }
-
-const driverOptsHtml='<option value="">Choose a recommended driver…</option>'+recommendedVolOpts("Home Deliveries","email");
-
-const delCards=deliveries.map(d=>{
-let btns='';
-if(!d.assigned_volunteer||d.status==="waiting_for_assignment"){
-btns='<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:46px;max-width:260px">'+driverOptsHtml+'</select><button type="button" data-assign-driver-btn="'+d.id+'">Assign Driver</button>';
-}else{
-if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
-if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+function recommendedVolOpts(jobTitle,list=volunteersOnly){
+return sortRecommendedVols(jobTitle,list).map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' ('+esc(v.role)+')</option>').join("");
 }
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(d.delivery_address)+'</div><div class="simple-row-meta">'+d.package_quantity+' &times; '+esc(d.package_type)+' · Driver: <strong>'+esc(d.assigned_volunteer||"Not assigned yet")+'</strong>'+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div></div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No home deliveries scheduled yet. Tap <strong>+ Assign Home Delivery</strong> to add a stop.</div>';
-
-const quickAssignHtml='<form id="vol-quick-assign-form" class="fields">'+
-'<label>1. Choose Pantry Job<select name="job" id="vqa-job" required>'+
-'<option value="Food Distribution">Food Distribution</option>'+
-'<option value="Home Deliveries">Home Deliveries</option>'+
-'<option value="Inventory Recording">Inventory Recording</option>'+
-'<option value="Inventory Expiration Check">Inventory Expiration Check</option>'+
-'</select></label>'+
-'<label>2. Choose Volunteer (Recommended first)<select name="person_id" id="vqa-person" required>'+recommendedVolOpts("Food Distribution","id")+'</select></label>'+
-'<label>3. Date<input name="shift_date" type="date" value="'+todayIso()+'" required></label>'+
-'<label>4. Time<select name="slot"><option value="09:00|12:00">Morning (9:00 AM – 12:00 PM)</option><option value="13:00|16:00">Afternoon (1:00 PM – 4:00 PM)</option><option value="08:00|09:30">Early Prep (8:00 AM – 9:30 AM)</option></select></label>'+
-'<div class="wide actions" style="margin-top:0"><button type="submit" style="min-height:50px">Assign Volunteer to Job</button></div>'+
-'</form>';
 
 const allVolunteers=p.filter(x=>String(x.role||"").toLowerCase()!=="client");
 const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-edit-vol="'+x.id+'">Edit</button>'+(currentUserRole==="admin"?'<button type="button" class="danger" data-remove-vol="'+x.id+'" data-remove-vol-name="'+esc(x.name)+'">Remove</button>':'')+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet. Tap <strong>+ Add Volunteer</strong>.</div>';
 
-const shiftCards=s.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.title)+'</div><div class="simple-row-meta">'+esc(x.shift_date)+' · '+esc(x.start_time)+' – '+esc(x.end_time)+(x.person_name?' · Lead: <strong>'+esc(x.person_name)+'</strong>':'')+' · ('+(x.assigned_count||0)+'/'+x.capacity+' filled)</div></div><div class="simple-row-actions">'+(x.status==="Scheduled"?'<button type="button" class="secondary" data-shift-roster="'+x.id+'">Attendance</button>':pill(x.status))+'</div></div>').join("")||'<div class="ui-state state-empty">No shifts scheduled yet. Use the quick assign form above.</div>';
+const shiftCards=s.map(x=>{
+const asgns=Array.isArray(x.assignments)?x.assignments:[];
+const filled=Math.max(Number(x.assigned_count||0),asgns.length);
+const cap=Math.max(1,Number(x.capacity||1));
+const openSpots=Math.max(0,cap-filled);
+const isScheduled=x.status==="Scheduled";
+const spotPill=isScheduled?(openSpots===0?pill("Full ("+filled+"/"+cap+")"):pill(filled+" of "+cap+" filled")):pill(x.status);
+const rosterInline=asgns.length?'<div class="shift-roster-inline">'+asgns.map(a=>{
+let quickBtn='';
+if(isScheduled&&(a.status==="Assigned"||a.status==="Confirmed"))quickBtn='<button type="button" class="secondary" data-inline-asgn="'+a.id+'" data-inline-next="Checked in" data-inline-name="'+esc(a.person_name)+'">Check In</button>';
+else if(isScheduled&&a.status==="Checked in")quickBtn='<button type="button" class="secondary" data-inline-asgn="'+a.id+'" data-inline-next="Completed" data-inline-name="'+esc(a.person_name)+'">Check Out</button>';
+return '<div class="shift-roster-chip"><span><strong>'+esc(a.person_name)+'</strong> '+pill(a.status)+'</span>'+quickBtn+'</div>';
+}).join("")+'</div>':(x.person_name?'<div class="simple-row-meta" style="margin-top:4px">Lead: <strong>'+esc(x.person_name)+'</strong></div>':'<div class="simple-row-meta" style="margin-top:4px">No volunteers assigned yet</div>');
+const cardBtns=isScheduled
+?'<button type="button"'+(openSpots===0?' class="secondary"':'')+' data-shift-roster="'+x.id+'">'+(openSpots>0?'+ Assign Volunteer':'Attendance')+'</button><button type="button" class="secondary" data-edit-shift="'+x.id+'">Edit Shift</button>'
+:'';
+return '<div class="simple-row-card" data-shift-card="'+x.id+'"><div class="simple-row-main">'+
+'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="simple-row-title">'+esc(x.title)+'</div>'+spotPill+'</div>'+
+'<div class="simple-row-meta">'+esc(fmtShiftDate(x.shift_date))+' · '+esc(fmtTime12(x.start_time))+' – '+esc(fmtTime12(x.end_time))+'</div>'+
+rosterInline+
+'</div><div class="simple-row-actions">'+cardBtns+'</div></div>';
+}).join("")||'<div class="ui-state state-empty">No shifts created yet. Tap <strong>+ Create Shift</strong> to set up a shift and assign volunteers.</div>';
 
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Assign recommended volunteers to Home Deliveries, Food Distribution, or Inventory checks.",'<button type="button" id="add">+ Add Volunteer</button>')+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Shifts</h2></div></div>'+
-panel("Assign a Volunteer to a Job",quickAssignHtml)+
-panel("Volunteer Directory",'<div class="simple-card-list">'+volCards+'</div>')+
-panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>','<button type="button" class="secondary" id="add-shift">+ Custom Shift</button>');
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Create shifts, adjust times and spots needed, and assign volunteers in one tap.")+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Volunteers &amp; Shifts</h2></div><div class="simple-row-actions"><button type="button" id="add-shift">+ Create Shift</button><button type="button" class="secondary" id="add">+ Add Volunteer</button></div></div>'+
+panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>')+
+panel("Volunteer Directory ("+allVolunteers.length+")",'<div class="simple-card-list">'+volCards+'</div>');
 bindLargeTextToggles(content);
-content.querySelectorAll("[data-vtab]").forEach(t=>t.onclick=()=>{
-activeTabs.volunteers=t.dataset.vtab;
-content.querySelectorAll("[data-vtab]").forEach(b=>b.classList.toggle("is-active",b===t));
-content.querySelectorAll("[data-vpanel]").forEach(pn=>pn.hidden=pn.dataset.vpanel!==t.dataset.vtab);
-});
 
-const jobSel=$("#vqa-job"),personSel=$("#vqa-person");
-if(jobSel&&personSel){
-jobSel.onchange=()=>{personSel.innerHTML=recommendedVolOpts(jobSel.value,"id")};
-}
-const qaf=$("#vol-quick-assign-form");
-if(qaf)qaf.onsubmit=async e=>{
-e.preventDefault();
-const d=Object.fromEntries(new FormData(qaf));
-const [stTime,enTime]=String(d.slot||"09:00|12:00").split("|");
-const locMap={"Home Deliveries":(currentBranding.city_region||"Local Delivery Area"),"Inventory Recording":"Pantry Warehouse","Inventory Expiration Check":"Cold Storage & Pantry","Food Distribution":(currentOrgName||"Main Pantry")};
+content.querySelectorAll("[data-inline-asgn]").forEach(btn=>btn.onclick=async()=>{
+btn.disabled=true;
+const nm=btn.dataset.inlineName||"Volunteer",next=btn.dataset.inlineNext;
 try{
-const created=await api("/shifts",{method:"POST",body:JSON.stringify({title:d.job,shift_date:d.shift_date,start_time:stTime,end_time:enTime,location:locMap[d.job]||(currentOrgName||"Main Pantry"),capacity:3,required_skills:d.job,person_id:d.person_id?Number(d.person_id):null})});
-toast("Assigned volunteer to "+d.job+"!");
+await api("/shift-assignments/"+btn.dataset.inlineAsgn,{method:"PATCH",body:JSON.stringify({status:next})});
+toast(next==="Checked in"?(nm+" checked in!"):(nm+" checked out!"));
 apiCache.clear();
 render();
+}catch(err){btn.disabled=false;toast(err.message)}
+});
+
+function openShiftEditor(existingShift=null){
+const isEdit=!!existingShift;
+const curTitle=existingShift?.title||"Food Distribution";
+const curDate=existingShift?.shift_date||todayStr;
+const curStart=existingShift?.start_time||"09:00";
+const curEnd=existingShift?.end_time||"12:00";
+const curCap=Number(existingShift?.capacity||3);
+const namePresets=["Food Distribution","Home Deliveries","Bag Packing","Inventory & Stock"];
+const timePresets=[
+{label:"Morning (9–12)",s:"09:00",e:"12:00"},
+{label:"Afternoon (1–4)",s:"13:00",e:"16:00"},
+{label:"Early Prep (8–9:30)",s:"08:00",e:"09:30"}
+];
+const capPresets=[1,2,3,4,5];
+openModal(isEdit?"Edit Shift":"Create Shift",
+'<form id="shift-editor-form" class="fields">'+
+'<div class="wide"><label>Shift name<input id="se-title" name="title" type="text" maxlength="160" value="'+esc(curTitle)+'" placeholder="e.g., Morning Food Distribution" required></label>'+
+'<div class="shift-chip-row" style="margin-top:8px">'+namePresets.map(n=>'<button type="button" class="secondary shift-chip'+(curTitle===n?' is-selected':'')+'" data-se-name="'+esc(n)+'">'+esc(n)+'</button>').join("")+'</div></div>'+
+'<div class="wide"><label>Date<input id="se-date" name="shift_date" type="date" value="'+esc(curDate)+'" required></label>'+
+'<div class="shift-chip-row" style="margin-top:8px"><button type="button" class="secondary shift-chip'+(curDate===todayStr?' is-selected':'')+'" data-se-date="'+todayStr+'">Today</button><button type="button" class="secondary shift-chip'+(curDate===tomorrowStr?' is-selected':'')+'" data-se-date="'+tomorrowStr+'">Tomorrow</button></div></div>'+
+'<div class="wide"><div style="font-weight:600;margin-bottom:6px">Quick time presets</div><div class="shift-chip-row">'+timePresets.map(tp=>'<button type="button" class="secondary shift-chip'+(curStart===tp.s&&curEnd===tp.e?' is-selected':'')+'" data-se-time="'+tp.s+'|'+tp.e+'">'+esc(tp.label)+'</button>').join("")+'</div></div>'+
+'<label>Start time<input id="se-start" name="start_time" type="time" value="'+esc(curStart)+'" required></label>'+
+'<label>End time<input id="se-end" name="end_time" type="time" value="'+esc(curEnd)+'" required></label>'+
+'<div class="wide"><label>Volunteers needed<input id="se-cap" name="capacity" type="number" min="1" max="100" value="'+curCap+'" required></label>'+
+'<div class="shift-chip-row" style="margin-top:8px">'+capPresets.map(c=>'<button type="button" class="secondary shift-chip'+(curCap===c?' is-selected':'')+'" data-se-cap="'+c+'">'+c+' '+(c===1?'person':'people')+'</button>').join("")+'</div></div>'+
+(!isEdit?'<label class="wide">Assign a volunteer now (optional)<select name="person_id"><option value="">Leave open — assign later</option>'+recommendedVolOpts(curTitle)+'</select></label>':'')+
+'<div class="wide actions"><button type="submit" id="se-submit-btn">'+(isEdit?'Save Shift Changes':'Create Shift')+'</button>'+(isEdit?'<button type="button" class="danger" id="se-cancel-shift">Cancel Shift</button>':'')+'<button type="button" class="secondary" data-close-modal>Close</button></div>'+
+'</form>',()=>{
+const titleInp=$("#se-title"),dateInp=$("#se-date"),startInp=$("#se-start"),endInp=$("#se-end"),capInp=$("#se-cap");
+$("#modal-content").querySelectorAll("[data-se-name]").forEach(b=>b.onclick=()=>{
+titleInp.value=b.dataset.seName;
+$("#modal-content").querySelectorAll("[data-se-name]").forEach(x=>x.classList.toggle("is-selected",x===b));
+});
+$("#modal-content").querySelectorAll("[data-se-date]").forEach(b=>b.onclick=()=>{
+dateInp.value=b.dataset.seDate;
+$("#modal-content").querySelectorAll("[data-se-date]").forEach(x=>x.classList.toggle("is-selected",x===b));
+});
+$("#modal-content").querySelectorAll("[data-se-time]").forEach(b=>b.onclick=()=>{
+const [st,en]=b.dataset.seTime.split("|");
+startInp.value=st;endInp.value=en;
+$("#modal-content").querySelectorAll("[data-se-time]").forEach(x=>x.classList.toggle("is-selected",x===b));
+});
+$("#modal-content").querySelectorAll("[data-se-cap]").forEach(b=>b.onclick=()=>{
+capInp.value=b.dataset.seCap;
+$("#modal-content").querySelectorAll("[data-se-cap]").forEach(x=>x.classList.toggle("is-selected",x===b));
+});
+if($("#se-cancel-shift"))$("#se-cancel-shift").onclick=async()=>{
+if(!confirm("Cancel \""+existingShift.title+"\"?"))return;
+try{
+await api("/shifts/"+existingShift.id,{method:"PATCH",body:JSON.stringify({status:"Cancelled"})});
+closeModal();toast("Shift cancelled.");apiCache.clear();render();
 }catch(err){toast(err.message)}
 };
-
-content.querySelectorAll("[data-assign-driver-btn]").forEach(btn=>btn.onclick=async()=>{
-const did=btn.dataset.assignDriverBtn;
-const sel=content.querySelector('[data-del-driver-for="'+did+'"]');
-const driver=sel?sel.value:"";
-if(!driver){toast("Choose a volunteer driver from the dropdown first.");return}
+$("#shift-editor-form").onsubmit=async ev=>{
+ev.preventDefault();
+const btn=$("#se-submit-btn");if(btn)btn.disabled=true;
+const fd=Object.fromEntries(new FormData(ev.target));
+const payload={title:String(fd.title||"").trim(),shift_date:fd.shift_date,start_time:String(fd.start_time||"09:00").slice(0,5),end_time:String(fd.end_time||"12:00").slice(0,5),capacity:Number(fd.capacity||3),location:existingShift?.location||(currentOrgName||"Main Pantry")};
 try{
-await api("/st-josephs/deliveries/"+did+"/status",{method:"PATCH",body:JSON.stringify({status:"assigned",assigned_volunteer:driver})});
-toast("Assigned "+driver+" to delivery stop #"+did+"!");
-apiCache.clear();
-render();
-}catch(err){toast(err.message)}
+if(isEdit){
+await api("/shifts/"+existingShift.id,{method:"PATCH",body:JSON.stringify(payload)});
+closeModal();toast("Saved shift: "+payload.title+"!");
+}else{
+const created=await api("/shifts",{method:"POST",body:JSON.stringify({...payload,required_skills:payload.title,person_id:null})});
+if(fd.person_id&&created?.id){
+await api("/shifts/"+created.id+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(fd.person_id)})});
+closeModal();toast("Created shift & assigned volunteer!");
+}else{
+closeModal();toast("Shift created: "+payload.title+"!");
+}
+}
+apiCache.clear();render();
+}catch(err){if(btn)btn.disabled=false;toast(err.message)}
+};
 });
+}
 
-content.querySelectorAll("[data-del-status]").forEach(b=>b.onclick=async()=>{
-const next=b.dataset.next;
-const note=next==="unable_to_deliver"?prompt("Short note on why delivery could not be completed:"):"";
-if(note===null)return;
-if(next==="unable_to_deliver"&&!note.trim()){toast("Please enter a reason or cancel.");return;}
-try{const result=await api("/st-josephs/deliveries/"+b.dataset.delStatus+"/status",{method:"PATCH",body:JSON.stringify({status:next,issue_note:note})});toast(result?.queued_offline?"Delivery update queued — not yet saved on server.":"Delivery updated: "+next.replace(/_/g," "));apiCache.clear();render()}catch(err){toast(err.message)}
+content.querySelectorAll("[data-edit-shift]").forEach(btn=>btn.onclick=()=>{
+const found=s.find(x=>String(x.id)===String(btn.dataset.editShift));
+if(found)openShiftEditor(found);
 });
 
 content.querySelectorAll("[data-edit-vol]").forEach(b=>b.onclick=()=>{
@@ -1726,47 +1784,63 @@ render();
 
 const openAddVol=()=>{if(window.HarborlightSmart?.openSmartAddVolunteerFlow){window.HarborlightSmart.openSmartAddVolunteerFlow()}else{openForm("Add Volunteer",field("name","Full name")+'<label>Primary Role<select name="role"><option value="Food Distribution Volunteer">Food Distribution Volunteer</option><option value="Delivery Driver">Delivery Driver</option><option value="Warehouse / Inventory Volunteer">Warehouse / Inventory Volunteer</option><option value="Intake Volunteer">Intake Volunteer</option></select></label>'+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("availability","Availability (e.g., Tue/Thu mornings)","text",true,false),d=>api("/people",{method:"POST",body:JSON.stringify({...d,skills:d.role})}))}};
 if($("#add"))$("#add").onclick=openAddVol;
-// One Add Volunteer action in the page header.
-if($("#vol-assign-delivery-btn"))$("#vol-assign-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
-if($("#add-shift"))$("#add-shift").onclick=()=>openForm("Schedule Shift",
-'<label class="wide">Pantry Job<select name="title" required><option value="Food Distribution">Food Distribution</option><option value="Home Deliveries">Home Deliveries</option><option value="Inventory Recording">Inventory Recording</option><option value="Inventory Expiration Check">Inventory Expiration Check</option><option value="Bag Packing Station">Bag Packing Station</option></select></label>'+
-'<label>Date<input name="shift_date" type="date" value="'+todayIso()+'" required></label>'+
-'<label>Time Slot<select name="slot"><option value="09:00|12:00">Morning (09:00 – 12:00)</option><option value="13:00|16:00">Afternoon (13:00 – 16:00)</option><option value="08:00|09:30">Early Prep (08:00 – 09:30)</option></select></label>'+
-'<label class="wide">Assign Volunteer (optional)<select name="person_id"><option value="">Leave open for now</option>'+recommendedVolOpts("Food Distribution","id")+'</select></label>',
-async d=>{
-const [st,en]=String(d.slot||"09:00|12:00").split("|");
-await api("/shifts",{method:"POST",body:JSON.stringify({title:d.title,shift_date:d.shift_date,start_time:st,end_time:en,location:currentOrgName||"Main Pantry",capacity:3,required_skills:d.title,person_id:d.person_id?Number(d.person_id):null})});
-});
+if($("#add-shift"))$("#add-shift").onclick=()=>openShiftEditor(null);
 
 async function loadRoster(shiftId){
 const shift=s.find(x=>String(x.id)===String(shiftId));if(!shift)return;
 const assignments=await api("/shifts/"+shiftId+"/assignments",{noCache:true});
 const activeIds=new Set(assignments.filter(a=>a.status!=="Cancelled").map(a=>Number(a.person_id)));
-const availVols=volunteersOnly.filter(v=>!activeIds.has(Number(v.id)));
+const availVols=sortRecommendedVols(shift.title,volunteersOnly.filter(v=>!activeIds.has(Number(v.id))));
+const quickChips=availVols.slice(0,4).map(v=>'<button type="button" class="secondary shift-chip" data-quick-assign-vol="'+v.id+'" data-quick-vol-name="'+esc(v.name)+'">+ '+esc(v.name)+'</button>').join("");
 const availOpts=availVols.map(v=>'<option value="'+esc(v.id)+'">'+esc(v.name)+' ('+esc(v.role)+')</option>').join("");
 const rows=assignments.map(a=>{
 let act='';
-if(a.status==="Assigned"||a.status==="Confirmed")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Checked in">Check In</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Cancel</button>';
-else if(a.status==="Checked in")act='<button type="button" data-asgn-act="'+a.id+'" data-next="Completed">Check Out</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-next="Cancelled">Cancel</button>';
+if(a.status==="Assigned"||a.status==="Confirmed")act='<button type="button" data-asgn-act="'+a.id+'" data-asgn-name="'+esc(a.person_name)+'" data-next="Checked in">Check In</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-asgn-name="'+esc(a.person_name)+'" data-next="Cancelled">Remove</button>';
+else if(a.status==="Checked in")act='<button type="button" data-asgn-act="'+a.id+'" data-asgn-name="'+esc(a.person_name)+'" data-next="Completed">Check Out</button> <button type="button" class="danger" data-asgn-act="'+a.id+'" data-asgn-name="'+esc(a.person_name)+'" data-next="Cancelled">Remove</button>';
 const times=[a.check_in_at?'In: '+esc(a.check_in_at.slice(11,16)):'',a.check_out_at?'Out: '+esc(a.check_out_at.slice(11,16)):''].filter(Boolean).join(" · ");
 return '<div class="simple-row-card" data-roster-row="'+a.id+'"><div class="simple-row-main"><div class="simple-row-title">'+esc(a.person_name)+'</div><div class="simple-row-meta">'+pill(a.status)+(times?' · '+times:'')+'</div></div><div class="simple-row-actions">'+act+'</div></div>';
-}).join("")||'<p class="muted">No volunteers assigned to this shift yet. Pick one below to assign.</p>';
-openModal("Attendance — "+shift.title,
-'<p class="muted" style="margin-top:0">'+esc(shift.shift_date)+' · '+esc(shift.start_time)+' – '+esc(shift.end_time)+' · '+esc(shift.location)+' · <strong>'+activeIds.size+'/'+(shift.capacity||3)+' filled</strong></p>'+
+}).join("")||'<p class="muted">No volunteers assigned yet. Tap a volunteer below to assign.</p>';
+const quickAddHtml=quickChips?'<div style="margin-bottom:14px"><div style="font-weight:600;margin-bottom:8px">1-tap assign volunteer</div><div class="shift-chip-row">'+quickChips+'</div></div>':'';
+openModal(shift.title,
+'<p class="muted" style="margin-top:0">'+esc(fmtShiftDate(shift.shift_date))+' · '+esc(fmtTime12(shift.start_time))+' – '+esc(fmtTime12(shift.end_time))+' · <strong>'+activeIds.size+' of '+(shift.capacity||1)+' filled</strong></p>'+
 '<div id="roster-status-msg" class="muted" role="status" aria-live="polite" style="margin-bottom:10px"></div>'+
 '<div class="simple-card-list" style="margin-bottom:16px">'+rows+'</div>'+
-'<form id="roster-assign-form" class="fields"><label class="wide">Add a Volunteer to this Shift<select name="person_id" required><option value="">'+(availVols.length?'Choose volunteer to assign…':'All active volunteers are already on this shift')+'</option>'+availOpts+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit" id="roster-assign-btn"'+(availVols.length?'':' disabled')+'>Assign to Shift</button><button type="button" class="secondary" data-close-modal>Done</button></div></form>',()=>{
+quickAddHtml+
+'<form id="roster-assign-form" class="fields"><label class="wide">Or choose from all volunteers<select name="person_id" required><option value="">'+(availVols.length?'Choose volunteer to assign…':'All active volunteers are already on this shift')+'</option>'+availOpts+'</select></label><div class="wide actions" style="margin-top:0"><button type="submit" id="roster-assign-btn"'+(availVols.length?'':' disabled')+'>Assign to Shift</button><button type="button" class="secondary" data-close-modal>Close</button></div></form>',()=>{
 const msgEl=$("#roster-status-msg");
+const assignOne=async(personId,label)=>{
+try{
+await api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(personId)})});
+closeModal();
+toast("Assigned "+(label||"volunteer")+" to "+shift.title+"!");
+apiCache.clear();
+render();
+}catch(err){if(msgEl)msgEl.textContent="Could not assign: "+err.message;toast(err.message)}
+};
+$("#modal-content").querySelectorAll("[data-quick-assign-vol]").forEach(btn=>btn.onclick=async()=>{
+btn.disabled=true;
+await assignOne(btn.dataset.quickAssignVol,btn.dataset.quickVolName);
+if($("#modal").open)btn.disabled=false;
+});
 $("#roster-assign-form").onsubmit=async e=>{
 e.preventDefault();
 const fd=Object.fromEntries(new FormData(e.target));
 if(!fd.person_id){if(msgEl)msgEl.textContent="Choose a volunteer first.";return}
 const btn=$("#roster-assign-btn");if(btn)btn.disabled=true;
-try{await api("/shifts/"+shiftId+"/assignments",{method:"POST",body:JSON.stringify({person_id:Number(fd.person_id)})});toast("Volunteer assigned!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){if(msgEl)msgEl.textContent="Could not assign: "+err.message;toast(err.message);if(btn)btn.disabled=false}
+const vObj=availVols.find(x=>String(x.id)===String(fd.person_id));
+await assignOne(fd.person_id,vObj?.name||"volunteer");
+if($("#modal").open&&btn)btn.disabled=false;
 };
 $("#modal-content").querySelectorAll("[data-asgn-act]").forEach(btn=>btn.onclick=async()=>{
 btn.disabled=true;
-try{await api("/shift-assignments/"+btn.dataset.asgnAct,{method:"PATCH",body:JSON.stringify({status:btn.dataset.next})});toast("Attendance updated ("+btn.dataset.next+")!");apiCache.clear();await loadRoster(shiftId);render()}catch(err){if(msgEl)msgEl.textContent="Could not update: "+err.message;toast(err.message);btn.disabled=false}
+const nm=btn.dataset.asgnName||"Volunteer",next=btn.dataset.next;
+try{
+await api("/shift-assignments/"+btn.dataset.asgnAct,{method:"PATCH",body:JSON.stringify({status:next})});
+closeModal();
+toast(next==="Checked in"?(nm+" checked in!"):next==="Completed"?(nm+" checked out!"):(nm+" removed from shift."));
+apiCache.clear();
+render();
+}catch(err){if(msgEl)msgEl.textContent="Could not update: "+err.message;toast(err.message);btn.disabled=false}
 });
 });
 }

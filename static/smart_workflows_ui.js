@@ -266,22 +266,13 @@
         }),
       }).catch(() => {});
 
-      const body = document.getElementById("modal-content");
-      if (body) {
-        body.innerHTML = `
-          <div class="sm-flow-done">
-            <h2 id="modal-title" style="margin-top:0;color:var(--success)">All done!</h2>
-            <div style="font-size:17px;line-height:1.55;margin-bottom:14px">${summaryHtml}</div>
-            <div class="actions" style="margin-top:16px">
-              <button type="button" id="sm-done-home">Back to Home</button>
-            </div>
-          </div>
-        `;
-        document.getElementById("sm-done-home")?.addEventListener("click", () => {
-          document.getElementById("modal")?.close();
-          if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
-        });
-      }
+      const modal = document.getElementById("modal");
+      if (modal && modal.open) modal.close();
+      const plainSummary = String(summaryHtml || "Saved!")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      showNotice(plainSummary || "Saved!");
       if (undoToken) {
         showUndoBar("Saved. Made a mistake?", undoToken);
       }
