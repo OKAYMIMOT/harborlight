@@ -407,11 +407,11 @@
                   <strong>${esc(it.item_name)}</strong>${stockNote}
                 </div>
                 <div style="display:flex;align-items:center;gap:8px">
-                  <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:700;font-size:14px">
+                  <label style="display:inline-flex;flex-direction:row;align-items:center;gap:8px;margin:0;font-weight:600;font-size:15px;white-space:nowrap">
                     Qty/bag
-                    <input type="number" min="1" max="50" value="${it.quantity}" data-bag-qty="${idx}" style="width:74px;min-height:42px;padding:6px 8px">
+                    <input type="number" min="1" max="50" value="${it.quantity}" data-bag-qty="${idx}" style="width:78px;min-height:48px;height:48px;padding:6px 10px">
                   </label>
-                  <button type="button" class="danger" data-bag-remove="${idx}" style="min-height:42px;padding:6px 12px">Remove</button>
+                  <button type="button" class="danger" data-bag-remove="${idx}" style="min-height:48px;height:48px;padding:6px 14px">Remove</button>
                 </div>
               </div>`;
             }).join("")
@@ -434,17 +434,17 @@
             </div>
             <div style="background:#f4f8f6;border:1.5px solid #cbd9d2;border-radius:12px;padding:12px;display:grid;gap:10px">
               <strong>Add Item from Pantry Inventory</strong>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
-                <label style="flex:2;min-width:180px;margin:0">Pantry Item
-                  <select id="sj-bag-add-select" style="min-height:46px">
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <label style="flex:1 1 260px;min-width:220px;margin:0">Pantry Item
+                  <select id="sj-bag-add-select" style="min-height:48px;height:48px">
                     <option value="">Choose an item from inventory…</option>
                     ${invOptions}
                   </select>
                 </label>
                 <label style="flex:0 0 96px;margin:0">Qty / Bag
-                  <input id="sj-bag-add-qty" type="number" min="1" max="50" value="1" style="min-height:46px">
+                  <input id="sj-bag-add-qty" type="number" min="1" max="50" value="1" style="min-height:48px;height:48px">
                 </label>
-                <button type="button" id="sj-bag-add-btn" class="secondary" style="min-height:46px">+ Add to Bag</button>
+                <button type="button" id="sj-bag-add-btn" class="secondary" style="min-height:48px;height:48px">+ Add to Bag</button>
               </div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -454,11 +454,11 @@
             <form id="sj-bags-pack-form" style="display:grid;gap:10px">
               <strong>Pre-Pack Bags Now (Optional)</strong>
               <p class="muted" style="margin:0;font-size:13.5px">If volunteers already packed bags ahead of time, enter how many below to deduct those items from shelves now.</p>
-              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
-                <label style="flex:1;min-width:140px;margin:0">Number of Bags Packed
-                  <input id="sj-pack-count" name="bag_count" type="number" min="1" max="500" value="10" required style="min-height:46px">
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <label style="flex:1 1 180px;min-width:150px;margin:0">Number of Bags Packed
+                  <input id="sj-pack-count" name="bag_count" type="number" min="1" max="500" value="10" required style="min-height:48px;height:48px">
                 </label>
-                <button type="submit" class="secondary" style="min-height:46px">Pack Bags &amp; Deduct Inventory</button>
+                <button type="submit" class="secondary" style="min-height:48px;height:48px">Pack Bags &amp; Deduct Inventory</button>
               </div>
             </form>
             <div id="sj-bag-feedback" aria-live="polite"></div>
