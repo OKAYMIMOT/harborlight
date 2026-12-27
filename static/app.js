@@ -13,7 +13,7 @@ function isSameDay(ts,iso){if(!ts)return false;return String(ts).slice(0,10)===i
 function isLargeTextEnabled(){return false}
 function applyLargeTextMode(){document.body.classList.remove("elderly-large-text");try{localStorage.removeItem("hl_large_text")}catch(_){}}
 function bindLargeTextToggles(){applyLargeTextMode()}
-function subpageBackBar(_sub="",rightActionHtml=""){return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><a class="back-home-pill" href="#home">&larr; Back to Home</a>'+(rightActionHtml||"")+'</div>'}
+function subpageBackBar(_sub="",rightActionHtml=""){const prof=getWorkspaceProfile(),hasHome=prof.views.includes("home"),back=hasHome?"home":prof.defaultView;const extra=!hasHome&&view!=="settings"?'<a class="account-settings-link" href="#settings">Settings</a>':"";return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">'+(view===back?"":'<a class="home-return-link" href="#'+back+'" aria-label="'+(hasHome?"Back to Home":"Back to workspace")+'">&lt; '+(hasHome?"Home":"Back")+'</a>')+extra+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 function isInternationalMode(){try{return localStorage.getItem("hl_intl_mode")==="1"}catch(_){return false}}
 function setInternationalMode(enabled){try{localStorage.setItem("hl_intl_mode",enabled?"1":"0")}catch(_){}if(!enabled){window.HarborlightI18n?.setLanguage?.("en",true)}}
@@ -30,7 +30,8 @@ partner_auditor:{views:["reports"],defaultView:"reports",badge:"Board · Aggrega
 };
 function getWorkspaceProfile(){
 if(currentUserRole==="admin")return ROLE_WORKSPACES.director;
-return ROLE_WORKSPACES[currentPantryRole]||ROLE_WORKSPACES.intake_staff;
+const profile=ROLE_WORKSPACES[currentPantryRole]||ROLE_WORKSPACES.intake_staff;
+return {...profile,views:[...profile.views,"settings"]};
 }
 function isViewAllowed(v){return getWorkspaceProfile().views.includes(normalizeView(v))}
 function applyRoleWorkspaceUI(){
@@ -216,6 +217,7 @@ function invalidateCacheFor(path){
 const p=String(path||"");
 if(p.startsWith("/auth/")){apiCache.clear();return}
 const clearKeys=(prefixes)=>{for(const k of apiCache.keys()){if(prefixes.some(pr=>k.startsWith(pr)))apiCache.delete(k)}};
+if(p.startsWith("/st-josephs/give-bags")){clearKeys(["/requests","/reports","/st-josephs/home","/attention-queue","/inventory","/st-josephs/inventory"]);return}
 if(p.startsWith("/requests")||p.startsWith("/st-josephs/household")||p.startsWith("/st-josephs/neighbor")){clearKeys(["/requests","/reports","/st-josephs/home","/attention-queue"]);return}
 if(p.startsWith("/inventory")||p.startsWith("/st-josephs/inventory")||p.startsWith("/st-josephs/needs")||p.startsWith("/st-josephs/package-batches")||p.startsWith("/st-josephs/rotating-bag-plans")){clearKeys(["/inventory","/st-josephs/inventory","/st-josephs/needs","/st-josephs/package-batches","/st-josephs/rotating-bag-plans","/st-josephs/home","/attention-queue","/reports"]);return}
 if(p.startsWith("/donors")){clearKeys(["/donors","/reports","/st-josephs/home"]);return}
@@ -260,16 +262,27 @@ function panel(title,body,action=""){return '<section class="panel"><div class="
 function metric(label,value,sub=""){return '<div class="card"><div class="label">'+label+'</div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></div>'}
 function openForm(title,fields,submit){const draftKey="form_"+title.toLowerCase().replace(/[^a-z0-9]+/g,"_");$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2><form id="entry" class="fields">'+fields+'<div class="wide"><p id="form-action-state" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save record</button></div></form>';$("#modal").showModal();const form=$("#entry"),stateEl=$("#form-action-state"),btn=form.querySelector('button[type="submit"]');const savedDraft=loadSafeDraft(draftKey);if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}stateEl.textContent="Restored unsent draft from this session."}form.oninput=()=>saveSafeDraft(draftKey,Object.fromEntries(new FormData(form)));form.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));btn.disabled=true;stateEl.textContent="Pending — waiting for server confirmation...";try{await submit(d);clearSafeDraft(draftKey);stateEl.textContent="Saved — confirmed by server.";$("#modal").close();toast("Saved");render()}catch(err){saveSafeDraft(draftKey,d);stateEl.textContent="Failed — unsent draft preserved. "+err.message;toast(err.message)}finally{btn.disabled=false}}}
 function openModal(title,bodyHtml,onReady){$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2>'+bodyHtml;if(!$("#modal").open)$("#modal").showModal();if(typeof onReady==="function")onReady()}
-function closeModal(){if($("#modal").open)$("#modal").close()}
-if(typeof document!=="undefined")document.addEventListener("click",e=>{if(e.target&&e.target.closest&&e.target.closest("[data-close-modal]"))closeModal()});
+function closeModal(){const modal=$("#modal");if(modal?.open)modal.close()}
+if(typeof document!=="undefined"){
+ const closeButton=document.querySelector("#modal > form[method=dialog] > button.close");
+ closeButton?.addEventListener("click",e=>{e.preventDefault();closeModal()});
+ document.addEventListener("click",e=>{
+  const control=e.target?.closest?.("[data-close-modal]");
+  if(control){if(control.tagName==="BUTTON")e.preventDefault();closeModal()}
+ });
+}
+function accountSettingsPanel(){return '<section class="panel settings-account-actions"><div class="panel-head"><h2>Account</h2></div><button type="button" class="secondary" id="settings-signout-btn"><svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg><span>Sign out</span></button></section>'}
+function pendingRequestRows(rows){return (Array.isArray(rows)?rows:[]).filter(x=>!["fulfilled","cancelled","canceled","deleted"].includes(String(x.status||"").trim().toLowerCase())&&!x.deleted_at&&x.deleted!==true)}
 const field=(name,label,type="text",wide=false,req=true)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'"'+(req?" required":"")+'></label>';
 
 function openCsvImportModal(defaultTarget="households"){
+const canImportHouseholds=currentUserRole==="admin"&&view==="settings";
+if(defaultTarget==="households"&&!canImportHouseholds){toast("Household imports are available in administrator Settings.");return}
 openModal("Import Spreadsheet (CSV)",
 '<p class="muted" style="margin-top:0">Move existing records from Excel or Google Sheets into Harborlight in 3 easy steps. Duplicates are flagged automatically and never merged without your review.</p>'+
 '<form id="csv-import-form" class="fields">'+
 '<label class="wide">What are you importing?<select id="csv-target" name="target">'+
-'<option value="households"'+(defaultTarget==="households"?' selected':'')+'>Households (Name, Size, County, ZIP, Phone)</option>'+
+(canImportHouseholds?'<option value="households"'+(defaultTarget==="households"?' selected':'')+'>Households (Name, Size, County, ZIP, Phone)</option>':'')+
 '<option value="inventory"'+(defaultTarget==="inventory"?' selected':'')+'>Food Inventory (Item, Category, Quantity, Unit, Location)</option>'+
 '<option value="donors"'+(defaultTarget==="donors"?' selected':'')+'>Donors (Name, Type, Email, Phone, Amount)</option>'+
 '<option value="contacts"'+(defaultTarget==="contacts"?' selected':'')+'>Organization Contacts (Organization, Contact, Email, Phone)</option>'+
@@ -309,7 +322,7 @@ render();
 
 function openIntakeForm(){
 const fields=field("name","Household name")+field("household","Usual household size (people)","number")+'<label>City / Region<input name="county" type="text" value="'+esc(currentBranding.city_region||"")+'" placeholder="e.g., London, Ontario, Riverside" required></label><label>Postal / ZIP Code<input name="zip_code" type="text" placeholder="e.g., SW1A 1AA or 92315" maxlength="16" required></label><label>Food need<input name="need" type="text" value="Standard Household Bag" required></label><label>Priority<select name="urgency"><option value="Standard">Standard</option><option value="Urgent">Urgent</option></select></label>'+field("phone","Phone (optional)","tel",false,false)+field("email","Email (optional)","email",false,false)+
-'<details class="wide" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px"><summary style="font-weight:700;cursor:pointer">Optional: Age Breakdown &amp; Dietary Needs</summary>'+
+'<details class="wide" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px"><summary class="hl-disclosure"><span class="hl-disclosure-title">Optional: age breakdown &amp; dietary needs</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px"><label>Children (0–17)<input name="children_count" type="number" min="0" max="30" value="0"></label><label>Adults (18–64)<input name="adults_count" type="number" min="0" max="30" value="0"></label><label>Seniors (65+)<input name="seniors_count" type="number" min="0" max="30" value="0"></label></div>'+
 '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:13.5px"><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_halal" value="halal">Halal</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_kosher" value="kosher">Kosher</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_vegetarian" value="vegetarian">Vegetarian</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_infant" value="infant_formula">Infant Formula</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" name="diet_gf" value="gluten_free">Gluten-Free</label></div></details>'+
 '<label class="wide">Notes (pickup details, allergies, etc.)<textarea name="notes" rows="2" maxlength="5000" placeholder="Optional notes about the household..."></textarea></label>';
@@ -436,6 +449,7 @@ render();
 
 async function openWorkflow(id){
 openModal("Household Details & History",'<p class="muted" style="padding:18px 0">Loading household details…</p>');
+const loadingTitle=$("#modal-title");
 try{
 const w=await api("/requests/"+id+"/workflow",{noCache:true});
 const [people,inventory,matches,referrals,providers]=await Promise.all([
@@ -445,6 +459,7 @@ api("/ai/resource-matches/"+id).catch(()=>({matches:[],message:"No automated sug
 api("/requests/"+id+"/referrals").catch(()=>[]),
 api("/providers?active_only=true").catch(()=>[])
 ]);
+if(!$("#modal").open||$("#modal-title")!==loadingTitle)return;
 const r=w.request;
 if(!r)throw Error("Household record could not be found.");
 const open=!["Fulfilled","Cancelled"].includes(r.status);
@@ -473,12 +488,12 @@ $("#modal-content").innerHTML=
 (r.notes?'<p style="margin:12px 0"><strong>Notes:</strong> '+esc(r.notes)+'</p>':'')+
 panel("Visit &amp; Activity History",'<ul class="timeline-list">'+events+'</ul>')+
 panel("Update Status",statusForm)+
-'<details class="advanced-details"><summary>More Options (Assign Volunteer, Eligibility Review, Reserve Stock, Referrals)</summary><div style="margin-top:14px">'+
+'<details class="advanced-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">More options: volunteer, eligibility, stock &amp; referrals</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div style="margin-top:14px">'+
 panel("Assignment",assignment)+panel("Eligibility Assessment",assessment)+matchingPanel+panel("Resource Reservations",allocationForm+table(["Resource","Quantity","State","Action"],allocationRows))+panel("Complete Fulfillment",completeForm)+referralPanel+panel("Assessment History",'<ul class="timeline-list">'+assessments+'</ul>')+
 '</div></details>';
 
 if(!$("#modal").open)$("#modal").showModal();
-const refresh=()=>openWorkflow(id);
+const refresh=()=>{if($("#modal").open)openWorkflow(id)};
 $("#wf-give-food-btn").onclick=()=>openQuickGiveFoodModal(r);
 $("#wf-delete-btn").onclick=()=>deleteHouseholdRecord(r.id,r.name);
 const assign=$("#workflow-assign");if(assign)assign.onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api("/requests/"+id+"/assign",{method:"POST",body:JSON.stringify({person_id:d.person_id||null})});toast("Assignment saved");refresh()}catch(err){toast(err.message)}};
@@ -494,6 +509,7 @@ $("#modal-content").querySelectorAll("[data-referral-followup]").forEach(button=
 $("#modal-content").querySelectorAll("[data-provider-email]").forEach(button=>button.onclick=async()=>{if(!confirm("Create an email draft to the provider? No beneficiary identifiers will be included, and nothing will be sent."))return;try{const result=await api("/referrals/"+button.dataset.providerEmail+"/communications/draft",{method:"POST",body:"{}"});toast("Email draft #"+result.message_id+" created; consent and approval are required.");refresh()}catch(err){toast(err.message)}});
 
 }catch(err){
+if(!$("#modal").open||$("#modal-title")!==loadingTitle)return;
 $("#modal-content").innerHTML='<h2 id="modal-title">Household Details &amp; History</h2><div class="ui-state state-error" style="margin:12px 0">Could not load this household\'s details: '+esc(err.message)+'</div><div class="actions"><button type="button" id="wf-retry-btn">Try Again</button><button type="button" class="secondary" data-close-modal>Close</button></div>';
 const retryBtn=$("#wf-retry-btn");if(retryBtn)retryBtn.onclick=()=>openWorkflow(id);
 toast(err.message);
@@ -840,7 +856,6 @@ try{
 view=normalizeView(view);
 const _prof=getWorkspaceProfile();
 if(!isViewAllowed(view)){view=_prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view;return}
-if(view==="settings"&&currentUserRole!=="admin"){view=_prof.defaultView;location.hash="#"+view;return}
 const tdEl=$("#topbar-date");if(tdEl)tdEl.textContent=shortReadableDate();
 bindLargeTextToggles(document);
 const titles={home:"Home",households:"Households & Intake",distribution:"Distribution",inventory:"Inventory",volunteers:"Volunteers",reports:"Reports & Money",contacts:"Contacts",settings:"Settings",messages:"Communications",providers:"External providers"};
@@ -850,7 +865,7 @@ const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="h
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
-api("/requests"),api("/inventory"),api("/people"),api("/shifts"),
+api("/requests",{noCache:true}),api("/inventory"),api("/people"),api("/shifts"),
 api("/donors").catch(()=>[]),
 api("/reports/summary?period=today").catch(()=>null),
 Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),new Promise(res=>setTimeout(()=>res({items:[],active_count:0,dismissed_count:0}),1500))]),
@@ -864,7 +879,9 @@ const sjP=sjHome?.priorities||{};
 const householdsToday=m.households_served??0;
 const individualsToday=m.individuals_served??0;
 const distributionsToday=m.total_distributions??0;
-const openRequests=m.open_requests??r.filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled").length;
+const pendingList=pendingRequestRows(r);
+const openRequests=pendingList.length;
+const urgentOpenRequests=pendingList.filter(x=>String(x.urgency||"").toLowerCase()==="urgent").length;
 const donationsToday=m.donations_count??0;
 const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.available_quantity??x.quantity??0)<=Number(x.reorder_at??x.reorder_level??5));
 const expiringCount=Number(sjP.food_expiring_soon||0);
@@ -902,7 +919,7 @@ const bentoHomeHtml=
 '<div class="bento-grid">'+
 (canHH?'<a class="bento-tile bento-tile--hero" href="#households" id="tile-new-visit">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></span>'+
-'<span class="bento-tile-text"><span class="bento-tile-title">Households &amp; Intake</span><span class="bento-tile-sub">Check in a neighbor, give food bags, or add a new household</span></span>'+
+'<span class="bento-tile-text"><span class="bento-tile-title">Households &amp; Intake</span></span>'+
 '</a>':'')+
 (canInv?'<button type="button" class="bento-tile bento-tile--donation" id="tile-receive-donation">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span>'+
@@ -932,7 +949,7 @@ const bentoHomeHtml=
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
 '<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
 '</div>'+
-(currentUserRole==="admin"?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
+(isViewAllowed("settings")?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Settings</span></span>'+
 '</a>':'')+
@@ -947,10 +964,10 @@ return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><st
 });
 
 const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date);
-const shiftRows=(todayShifts.length?todayShifts:s).map(x=>'<tr><td>'+esc(x.person_name||x.title)+'</td><td>'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</td><td>'+pill(x.status||"Scheduled")+'</td></tr>').join("")||'<tr><td colspan="3">No volunteer shifts scheduled for today.</td></tr>';
+const shiftRows=(todayShifts.length?todayShifts:s).map(x=>'<li class="home-shift-row"><strong class="home-shift-name">'+esc(x.person_name||x.title)+'</strong><div class="home-shift-meta"><span class="home-shift-time">'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</span>'+pill(x.status||"Scheduled")+'</div></li>').join("")||'<li class="home-shift-empty">No volunteer shifts scheduled for today.</li>';
 
 const clickableMetric=(key,label,value,sub)=>'<button type="button" class="card card-clickable" data-stat-card="'+key+'"><div class="card-top-row"><div class="label">'+label+'</div><span class="card-chevron" aria-hidden="true">&rsaquo;</span></div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></button>';
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,(m.urgent_open_requests||0)+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,urgentOpenRequests+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
 
 const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask Harborlight" style="padding:18px 22px">'+
 '<form id="home-chat-form" style="display:flex;flex-direction:column;gap:10px">'+
@@ -970,9 +987,9 @@ const attentionBody=attnItems.length
 :'<div class="ui-state state-success">No active attention items right now. All monitored queues look healthy.</div>';
 const attentionAction=attn.dismissed_count?'<button type="button" class="secondary" id="show-dismissed-attn">Show dismissed ('+attn.dismissed_count+')</button>':"";
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
-const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div>'+table(["Volunteer / Shift","Shift Time","Attendance Status"],shiftRows)+'</section>';
+const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
-const moreDetailsHtml='<details class="simple-more" open><summary><span>Today\'s Numbers &amp; Volunteer Schedule</span><span>Show &rsaquo;</span></summary>'+activityHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more home-today-details" open><summary class="hl-disclosure"><span class="hl-disclosure-title">Today\'s Numbers &amp; Volunteer Schedule</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+activityHtml+scheduleHtml+'</details>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);
@@ -980,7 +997,7 @@ if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(windo
 
 const openStatModal=(statKey)=>{
 const servedToday=(Array.isArray(r)?r:[]).filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
-const pendingList=(Array.isArray(r)?r:[]).filter(x=>x.status!=="Fulfilled"&&x.status!=="Cancelled");
+
 const todayDonors=(Array.isArray(donors)?donors:[]).filter(d=>isSameDay(d.updated_at,today)||isSameDay(d.created_at,today)||isSameDay(d.last_gift_date,today));
 const statRow=(title,meta,actionHtml="")=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(title)+'</div><div class="simple-row-meta">'+meta+'</div></div>'+(actionHtml?'<div class="simple-row-actions">'+actionHtml+'</div>':'')+'</div>';
 const launchVisit=()=>{closeModal();if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
@@ -1011,7 +1028,7 @@ if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
 const listHtml=pendingList.length
 ?pendingList.slice(0,25).map(x=>statRow(x.name,"Family of <strong>"+(x.household||1)+"</strong> · "+esc(x.need||"Food request")+(x.urgency==="Urgent"?" · <strong>Urgent</strong>":""),'<button type="button" data-quick-fulfill="'+x.id+'">Mark Fulfilled</button>')).join("")
 :'<p class="muted">No pending requests right now — all caught up!</p>';
-openModal("Pending Requests ("+openRequests+")",'<div class="simple-card-list" style="margin-bottom:16px;max-height:55vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Intake</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+openModal("Pending Requests ("+pendingList.length+")",'<div class="simple-card-list" style="margin-bottom:16px;max-height:55vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-visit">+ Intake</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
 if($("#stat-new-visit"))$("#stat-new-visit").onclick=launchVisit;
 $("#modal-content").querySelectorAll("[data-quick-fulfill]").forEach(btn=>btn.onclick=async()=>{
 btn.disabled=true;btn.textContent="Saving…";
@@ -1118,6 +1135,7 @@ const isAdmin=currentUserRole==="admin";
 const intlOn=isInternationalMode();
 const waitingList=r.filter(x=>!x.checked_in_today);
 const checkedInList=r.filter(x=>Boolean(x.checked_in_today));
+const bagsGivenToday=checkedInList.reduce((total,x)=>total+Math.max(0,Number(x.bags_given_today)||0),0);
 
 const renderHouseholdCard=(x,isDone)=>{
 const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
@@ -1150,12 +1168,12 @@ const checkedInSection=checkedInList.length
 '</div>':'';
 
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
-const csvMore=isAdmin?'<details class="simple-more"><summary><span>More: Import Households from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><p class="muted" style="margin-top:0">Bring in a list of families from Excel or Google Sheets.</p><button type="button" class="secondary" id="import-hh-csv">Import CSV</button></details>':'';
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Unserved neighbors appear at the top. Checked-in households move to the bottom with bag counts.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake ('+waitingList.length+' waiting'+(checkedInList.length?' · '+checkedInList.length+' served':'')+')</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
 privacyNotice+
-'<div class="search-bar-row" style="margin-bottom:16px"><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Type a neighbor\'s name or phone number…':'Type a neighbor\'s name…')+'" aria-label="Search households" style="min-height:52px;font-size:17px"></div>'+
-'<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection+csvMore;
+'<div class="graphite-overview intake-overview" aria-label="Today’s intake totals"><div><strong>'+checkedInList.length+'</strong><span>Households served today</span></div><div><strong>'+bagsGivenToday+'</strong><span>Bags given today</span></div></div>'+
+'<div class="intake-search"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Name or phone number':'Neighbor’s name')+'" autocomplete="off"></div></div>'+
+'<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection;
 bindLargeTextToggles(content);
 if($("#scan-qr-card-btn"))$("#scan-qr-card-btn").onclick=()=>{
 openModal("Scan Household Pantry Card",
@@ -1207,7 +1225,6 @@ $("#print-qr-card-btn").onclick=()=>window.print();
 }catch(err){toast(err.message)}
 });
 if($("#add"))$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartNewNeighborFlow){window.HarborlightSmart.openSmartNewNeighborFlow()}else{openIntakeForm()}};
-if($("#import-hh-csv"))$("#import-hh-csv").onclick=()=>openCsvImportModal("households");
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-req-row]").forEach(el=>{el.style.display=!q||el.dataset.reqRow.includes(q)?"":"none"})};
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
 content.querySelectorAll("[data-edit-hh]").forEach(b=>b.onclick=()=>{
@@ -1495,9 +1512,9 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("C
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
 '</section>'+
-'<details class="simple-more" id="inventory-expiry"><summary>Expiration dates &amp; food lots</summary><div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation or Lot</button></div><div class="simple-card-list">'+lotCards+'</div></details>'+
-'<details class="simple-more"><summary>Pantry needs</summary><div class="actions"><button type="button" id="inv-set-need-btn">Set Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
-'<details class="simple-more"><summary>Donors &amp; donation history</summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
+'<details class="simple-more" id="inventory-expiry"><summary class="hl-disclosure"><span class="hl-disclosure-title">Expiration dates &amp; food lots</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation or Lot</button></div><div class="simple-card-list">'+lotCards+'</div></details>'+
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Pantry needs</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-set-need-btn">Set Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Donors &amp; donation history</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
 bindLargeTextToggles(content);
 
 const lowToggleBtn=$("#filter-low-toggle");
@@ -1505,7 +1522,7 @@ if(lowToggleBtn)lowToggleBtn.onclick=()=>{
 const next=lowToggleBtn.getAttribute("aria-pressed")!=="true";
 lowToggleBtn.setAttribute("aria-pressed",next?"true":"false");
 lowToggleBtn.textContent=next?"Showing Low Stock Only ("+lowCount+") — Show All":"Show Low Stock Only ("+lowCount+")";
-content.querySelectorAll("[data-inv-low]").forEach(el=>{el.style.display=!next||el.dataset.invLow==="1"?"":"none"});
+window.HarborlightWorkspace?.filterInventory();
 };
 $("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}))}};
 if($("#inv-paste-codes-btn"))$("#inv-paste-codes-btn").onclick=()=>window.HarborlightSmart?.openSmartPasteCodesFlow?.("Stater Bros.");
@@ -1768,7 +1785,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("P
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
 (isInternationalMode()?'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for your region.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>':'')+
-'<details class="simple-more"><summary><span>More: Custom Dates, Weekly Brief &amp; Metric Definitions</span><span>Open &rsaquo;</span></summary>'+
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Custom dates, weekly brief &amp; metric definitions</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
 '<div class="actions" style="margin-bottom:14px"><button type="button" class="secondary" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-bottom:14px" aria-live="polite"></div>'+
 '<h3>Metric Definitions</h3><ul class="definitions-list"><li><strong>Households served:</strong> Distinct households that received food in the selected period.</li><li><strong>Individuals served:</strong> Total people in those households.</li><li><strong>Total visits:</strong> All recorded household visits.</li><li><strong>Total distributions:</strong> Completed food bags given out.</li></ul>'+
@@ -1865,15 +1882,18 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("O
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Contacts ('+contacts.length+')</h2></div><div class="simple-row-actions"><button type="button" id="contacts-add-btn">+ Add Contact</button></div></div>'+
 '<div class="search-bar-row" style="margin-bottom:16px"><input id="contactSearch" class="search-input-lg" type="search" placeholder="Search by organization, person, phone, or email…" aria-label="Search contacts" style="min-height:52px;font-size:17px"></div>'+
 '<div class="simple-card-list">'+cards+'</div>'+
-'<details class="simple-more"><summary><span>More: Import Contacts from Spreadsheet (CSV)</span><span>Open &rsaquo;</span></summary><button type="button" class="secondary" id="contacts-import-btn">Import Contacts CSV</button></details>';
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Import contacts from spreadsheet (CSV)</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><button type="button" class="secondary" id="contacts-import-btn">Import Contacts CSV</button></details>';
 bindLargeTextToggles(content);
 if($("#contacts-add-btn"))$("#contacts-add-btn").onclick=()=>window.HarborlightStJosephsUI?.openContactForm?.();
 if($("#contacts-import-btn"))$("#contacts-import-btn").onclick=()=>openCsvImportModal("contacts");
 if($("#contactSearch"))$("#contactSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll("[data-contact-row]").forEach(el=>{el.style.display=!q||el.dataset.contactRow.includes(q)?"":"none"})};
 }
 
-if(view==="settings"){
-if(currentUserRole!=="admin"){view="home";location.hash="#home";return}
+if(view==="settings"&&currentUserRole!=="admin"){
+if(renderSeq!==_renderSeq||!authReady)return;
+content.innerHTML=subpageBackBar("")+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+accountSettingsPanel();
+$("#settings-signout-btn").onclick=()=>window.__hlSignOut?.();
+}else if(view==="settings"){
 const [ops,records]=await Promise.all([api("/admin/operations/status"),api("/requests")]);
 const backup=ops.backup;
 const securityBody=currentMfaEnabled
@@ -1905,7 +1925,7 @@ const intlBrandingFields=intlMode?(
 '<label>Custom Domain (optional)<input name="custom_domain" type="text" placeholder="e.g., app.yourpantry.org" value="'+esc(currentBranding.custom_domain||"")+'"></label>'
 ):'';
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Manage your pantry, team accounts, and security.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div><div class="simple-row-actions"><button type="button" class="secondary" id="settings-signout-btn">Sign out</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Settings</h2></div></div>'+
 modeToggleHtml+
 (intlMode?panel("1. Pantry Branding & International Settings",
 '<form id="pantryBrandingForm" class="fields">'+
@@ -1918,14 +1938,16 @@ intlBrandingFields+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
 '</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>'):'')+
-panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role" aria-label="Pantry role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)">Or create account manually with temporary password</summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role" aria-label="Pantry role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Invite by email (volunteer sets own password)" required><select name="sj_role" aria-label="Pantry role"><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary class="hl-disclosure"><span class="hl-disclosure-title">Or create account manually with temporary password</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role" aria-label="Pantry role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option><option value="intake_staff">Intake Volunteer (Check-in &amp; Visits)</option><option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option><option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option><option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel((intlMode?"3. ":"2. ")+"Account Security (MFA)",securityBody)+
-(intlMode?'<details class="simple-more" id="platform-overview-drawer"><summary><span>Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span>Open &rsaquo;</span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>':'')+
-'<details class="simple-more"><summary><span>More: System Health, Backups &amp; Privacy Tools</span><span>Open &rsaquo;</span></summary>'+
+(intlMode?'<details class="simple-more" id="platform-overview-drawer"><summary class="hl-disclosure"><span class="hl-disclosure-title">Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>':'')+
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">System health, backups &amp; privacy tools</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div class="grid" style="margin-bottom:14px">'+metric("Database",ops.database.connected?"Connected":"Unavailable",ops.database.engine)+metric("Audit Check",ops.audit_chain.valid?"Valid":"Review",ops.audit_chain.checked+" entries")+metric("Backups",backup.s3_target_configured?"Ready":"Not set","Off-site storage")+'</div>'+
-'<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a><button type="button" class="secondary" id="settings-import-csv">Import CSV</button></div>'+
+'<div class="actions" style="margin-bottom:16px"><a class="btn secondary" href="/resilience">Connectivity &amp; Recovery</a></div>'+
 '<h3>Privacy Export &amp; Redaction</h3>'+table(["Reference","Name","Need","Status","Actions"],rows)+
-'</details>';
+'</details>'+
+'<section class="panel settings-spreadsheet-import"><div class="panel-head"><h2>Spreadsheet import</h2></div><p class="muted">Import existing household records from a CSV spreadsheet.</p><button type="button" class="secondary" id="settings-import-csv">Import households (CSV)</button></section>'+
+accountSettingsPanel();
 bindLargeTextToggles(content);
 
 if($("#settings-signout-btn"))$("#settings-signout-btn").onclick=()=>window.__hlSignOut?.();
@@ -2049,6 +2071,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=panel("External P
 
 if(renderSeq!==_renderSeq)return;
 applyViewShell();
+window.HarborlightWorkspace?.decorate(view,getWorkspaceProfile());
 content.querySelectorAll("[data-change-status]").forEach(el=>el.addEventListener("change",()=>changeStatus(Number(el.dataset.changeStatus),el.value)));
 content.querySelectorAll("[data-open-workflow]").forEach(el=>el.addEventListener("click",()=>openWorkflow(Number(el.dataset.openWorkflow))));
 content.querySelectorAll("[data-adjust]").forEach(el=>el.addEventListener("click",()=>adjust(Number(el.dataset.adjust))));
@@ -2129,7 +2152,7 @@ updatePreview();
 openModal("Adjust Stock",'<div class="ui-state state-error">'+esc(err.message)+'</div><div class="actions"><button type="button" class="secondary" data-close-modal>Close</button></div>');
 }
 };
-function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);const prof=getWorkspaceProfile();if(authReady&&!isViewAllowed(next)){location.hash="#"+prof.defaultView;return}if(next==="settings"&&authReady&&currentUserRole!=="admin"){location.hash="#"+prof.defaultView;return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));if(authReady)render()}
+function syncViewFromHash(){const raw=location.hash.slice(1);if(!raw)return;const next=normalizeView(raw);const prof=getWorkspaceProfile();if(authReady&&!isViewAllowed(next)){location.hash="#"+prof.defaultView;return}view=next;document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));if(authReady)render()}
 function initMobileMenu(){
 const menuButton=document.getElementById("mobile-menu");
 const sidebar=document.getElementById("sidebar");

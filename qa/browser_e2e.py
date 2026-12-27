@@ -164,13 +164,27 @@ try:
         expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
 
         check_layout("director-home")
-        # Actual dashboard controls and check-in/donation dialogs
-        for selector in ("#tile-new-visit", "#tile-receive-donation"):
-            page.locator(selector).click()
-            expect(page.locator("#modal")).to_be_visible()
-            check_layout("modal-"+selector)
-            page.locator("#modal .close").click()
-        page.locator("#tile-households").click()
+        # The intake tile navigates to Intake; its Add New Neighbor opens the dialog.
+        pending = [r for r in page.request.get(url + "/api/requests").json()
+                   if r["status"] not in ("Fulfilled", "Cancelled")]
+        page.locator('[data-stat-card="pending"]').click()
+        expect(page.locator("#modal-title")).to_have_text(f"Pending Requests ({len(pending)})")
+        page.locator("#modal .close").click()
+        expect(page.locator("#modal")).not_to_be_visible()
+        page.locator("#tile-new-visit").click()
+        expect(page.locator("#reqSearch")).to_be_visible(timeout=15000)
+        page.locator("#add").click()
+        expect(page.locator("#modal")).to_be_visible()
+        check_layout("modal-intake")
+        page.locator("#modal .close").click()
+        expect(page.locator("#modal")).not_to_be_visible()
+        page.get_by_role("link", name="Back to Home").click()
+        page.locator("#tile-receive-donation").click()
+        expect(page.locator("#modal")).to_be_visible()
+        check_layout("modal-donation")
+        page.locator("#modal .close").click()
+        expect(page.locator("#modal")).not_to_be_visible()
+        page.locator("#tile-new-visit").click()
         expect(page.locator("#reqSearch")).to_be_visible(timeout=15000)
         check_layout("households")
         page.locator("#reqSearch").fill("Fictional Browser Applicant")
@@ -223,7 +237,7 @@ try:
         check_layout("reports")
         page.locator("[data-period=month]").click()
         expect(page.locator("#report-period-label")).to_contain_text("Month", ignore_case=True, timeout=15000)
-        page.get_by_text("More: Custom Dates, Weekly Brief & Metric Definitions",exact=True).click()
+        page.get_by_text("Custom dates, weekly brief & metric definitions",exact=True).click()
         page.locator("#weeklyBriefButton").click()
         expect(page.locator("#weeklyBriefText .state-success")).to_be_visible(timeout=15000)
         page.locator("#open-assistant-from-reports").click()
@@ -250,7 +264,9 @@ try:
         check_layout("after-orientation-change")
         assert page.locator(".skip-link").get_attribute("href") == "#content"
         assert not errors, errors
-        page.locator("#hl-logout").click()
+        page.locator("#tile-settings").click()
+        expect(page.locator("#settings-signout-btn")).to_be_visible(timeout=15000)
+        page.locator("#settings-signout-btn").click()
         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
         browser.close()

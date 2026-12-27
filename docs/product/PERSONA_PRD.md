@@ -85,3 +85,15 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
   - **Pantry Policy Confirmation (`docs/st-josephs/decisions-needed.md`):** Confirm eligibility rules/thresholds, service-area rules, document/photo retention schedule, and Feeding America / partner report certification (`partner_certified: false` until validated).
   - **Nonprofit Privacy & Risk Sign-Off (`docs/PRIVACY_DATA_MAP.md`, `docs/THREAT_MODEL.md`):** Leadership acceptance before entering real beneficiary PII, plus off-host `audit_log` replication and independent security review if required.
   - **10-Minute In-Person Walkthrough on Real Phones:** Real iPhone/Android walkthrough with pantry director/volunteers using fictional data first (and verifying live SMTP password-reset email / live Gemini Vision camera OCR if enabled).
+
+---
+
+## December 26, 2026 — Approved mobile workspace refinement
+
+The approved mobile/tablet design and bug-fix requirements are recorded as a separate source: [Mobile UI/UX review and implementation handoff](UI_REVIEW_SESSION_2026-12-26.md).
+
+The colorful Bento home and scenic glass panels remain the product identity. Every operational subpage uses consistent light headers, a plain < Home link, clear task controls and readable record lists. Use restrained system typography, sharp small-radius controls, generous touch targets and no avoidable horizontal scroll. Keep Settings above the full-width attention panel, and put sign out only in Settings (account-only for non-admin users).
+
+Intake uses a labeled search and actual served/bag counts, not a waiting queue KPI; household CSV import is admin-only in Settings. Inventory search combines with low-stock filtering. Expandable sections use one aligned chevron, dialogs have working close controls, and pending request counts must match active records after fulfillment, cancellation or deletion. Preserve all pre-existing tenant and role limitations.
+
+Treat the linked handoff as the acceptance criteria and next-agent test checklist for this UI increment. Do not treat a standalone mock review or a successful commit as evidence of a verified deployment.

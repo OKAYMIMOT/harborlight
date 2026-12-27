@@ -77,7 +77,7 @@
           <button type="button" id="sj-btn-delivery" class="secondary" style="min-height:48px">Schedule Delivery</button>
         </div>
         <details style="border-top:1px solid var(--border);padding-top:12px">
-          <summary style="cursor:pointer;font-weight:700;font-size:14px;color:var(--muted)">More Tools &amp; Printable Forms</summary>
+          <summary class="hl-disclosure"><span class="hl-disclosure-title">More tools &amp; printable forms</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px">
             <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
             <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>

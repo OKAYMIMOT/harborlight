@@ -153,11 +153,19 @@ def main():
                         else:
                             expect(page.locator("#tile-new-visit")).to_be_visible(timeout=20000)
                         capture("home")
-                        for selector, label in [("#tile-new-visit","intake"),("#tile-receive-donation","receive-donation")]:
-                            page.locator(selector).click()
-                            expect(page.locator("#modal")).to_be_visible()
-                            capture(label)
-                            page.locator("#modal .close").click()
+                        page.locator("#tile-new-visit").click()
+                        expect(page.locator("#reqSearch")).to_be_visible(timeout=20000)
+                        page.locator("#add").click()
+                        expect(page.locator("#modal")).to_be_visible()
+                        capture("intake")
+                        page.locator("#modal .close").click()
+                        expect(page.locator("#modal")).not_to_be_visible()
+                        page.get_by_role("link", name="Back to Home").click()
+                        page.locator("#tile-receive-donation").click()
+                        expect(page.locator("#modal")).to_be_visible()
+                        capture("receive-donation")
+                        page.locator("#modal .close").click()
+                        expect(page.locator("#modal")).not_to_be_visible()
                         page.locator("#tile-inventory").click()
                         expect(page.get_by_role("heading", name="Inventory & Donations", exact=False)).to_be_visible(timeout=20000)
                         expect(page.get_by_text("Could not load workspace")).to_have_count(0)
@@ -184,7 +192,7 @@ def main():
                         updated = next(d for d in page.request.get(url+"/api/inventory").json() if d["id"]==item["id"])
                         assert updated["quantity"]==item["quantity"]+2,updated
                         page.get_by_role("link", name="Back to Home").click()
-                        page.locator("#tile-households").click()
+                        page.locator("#tile-new-visit").click()
                         expect(page.locator("#reqSearch")).to_be_visible(timeout=20000)
                         page.get_by_role("link", name="Back to Home").click()
                         for tile, heading in [("distribution", "Distribution"), ("volunteers", "Volunteers"), ("reports", "Reports"), ("contacts", "Contacts"), ("settings", "Settings")]:
@@ -193,7 +201,9 @@ def main():
                             expect(page.get_by_text("Could not load workspace")).to_have_count(0)
                             capture(tile)
                             page.get_by_role("link", name="Back to Home").click()
-                        page.locator("#hl-logout").click()
+                        page.locator("#tile-settings").click()
+                        expect(page.locator("#settings-signout-btn")).to_be_visible(timeout=15000)
+                        page.locator("#settings-signout-btn").click()
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
                         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
                         assert not errors, errors
