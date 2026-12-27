@@ -627,6 +627,7 @@
         videoEl.style.display = "none";
       }
       if (liveWrap) liveWrap.style.display = "none";
+      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
     };
 
     const modalEl = document.getElementById("modal");
@@ -653,55 +654,32 @@
       if (prev) prev.src = receiptDataUrl;
       if (fname) fname.textContent = displayName || "Receipt photo attached";
       if (wrap) wrap.style.display = "flex";
-      if (ocrStatus) ocrStatus.textContent = "Reading receipt & preparing attachment for Director's report…";
-
-      sjFetch("/ai/receipt-ocr-upload", {
-        method: "POST",
-        body: JSON.stringify({
-          filename: displayName || "receipt.jpg",
-          mime_type: "image/jpeg",
-          image_base64: receiptDataUrl,
-        }),
-      }).then((ocr) => {
-        const form = document.getElementById("sj-exp-form");
-        if (!form) return;
-        let filled = 0;
-        if (ocr.vendor && form.vendor) { form.vendor.value = ocr.vendor; filled++; }
-        if (ocr.total != null && !Number.isNaN(Number(ocr.total)) && form.amount) {
-          form.amount.value = Number(ocr.total).toFixed(2);
-          filled++;
-        }
-        if (ocr.category && form.category) {
-          const opts = Array.from(form.category.options).map((o) => o.value);
-          if (opts.includes(ocr.category)) form.category.value = ocr.category;
-        }
-        const summary = ocr.purpose || (Array.isArray(ocr.line_items) && ocr.line_items.length
-          ? ocr.line_items.slice(0, 4).map((i) => i.name || "").filter(Boolean).join(", ")
-          : "");
-        if (summary && form.purpose) { form.purpose.value = summary; filled++; }
-        if (ocrStatus) {
-          ocrStatus.textContent = filled > 0
-            ? "Receipt read automatically — will save for Director & attach to Expense Report."
-            : "Photo snapped — enter store & total below. Will save for Director & attach to Expense Report.";
-        }
-      }).catch(() => {
-        if (ocrStatus) ocrStatus.textContent = "Photo snapped — enter store & total below. Will save for Director & attach to Expense Report.";
-      });
+      if (ocrStatus) ocrStatus.textContent = "Receipt photo attached — ready to save with this expense.";
+      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
     }
 
     document.getElementById("sj-btn-take-photo")?.addEventListener("click", async () => {
+      const isTouchMobile =
+        (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+      // On phones & tablets, launch the crisp native device camera directly (autofocus, flash, no cramped in-modal video zoom).
+      if (isTouchMobile && camInput) {
+        stopReceiptCamera();
+        camInput.value = "";
+        camInput.click();
+        return;
+      }
       const liveWrap = document.getElementById("sj-exp-live-cam");
       const videoEl = document.getElementById("sj-exp-video");
       const statusEl = document.getElementById("sj-exp-cam-status");
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast("Live camera unavailable in this browser — opening file picker instead.");
         camInput?.click();
         return;
       }
       if (liveWrap) liveWrap.style.display = "block";
       if (statusEl) {
         statusEl.style.display = "block";
-        statusEl.textContent = "Starting device camera… Allow camera access when prompted.";
+        statusEl.textContent = "Starting camera… Allow camera access when prompted.";
       }
       try {
         try {
@@ -744,6 +722,7 @@
     });
 
     function handleReceiptFile(ev) {
+      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
       const file = ev.target.files && ev.target.files[0];
       if (!file) return;
       const reader = new FileReader();
@@ -911,6 +890,7 @@
         activeStream.getTracks().forEach((t) => t.stop());
         activeStream = null;
       }
+      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
     };
     const modalEl = document.getElementById("modal");
     modalEl?.addEventListener("close", stopCamera, { once: true });
@@ -1011,6 +991,7 @@
     });
 
     document.getElementById("sj-cam-file")?.addEventListener("change", (ev) => {
+      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
       const file = ev.target.files && ev.target.files[0];
       if (!file) return;
       const reader = new FileReader();

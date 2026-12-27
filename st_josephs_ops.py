@@ -2761,8 +2761,7 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
                 (req_id, "General Household Bags given", note_txt, actor, now_s, org_id),
             )
-        if hasattr(m, "_ensure_distribution_snapshots_table"):
-            m._ensure_distribution_snapshots_table(c)
+        if hasattr(m, "_ensure_distribution_snapshots_table") and m._ensure_distribution_snapshots_table(c):
             c.execute(
                 "INSERT INTO distribution_snapshots(org_id,request_id,household_name,household_size_at_distribution,item_id,quantity,actor,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (org_id, req_id, hh_name, int(payload.household_size or 1), bag_id, int(payload.bag_quantity or 1), actor, now_s),

@@ -80,7 +80,7 @@ body.graphite-subpage:not(.is-home-view) .simple-kpi{padding:15px!important}
 body.graphite-subpage:not(.is-home-view) .simple-kpi-num{color:#11221d}
 body.graphite-subpage:not(.is-home-view) #hh-checked-in-section{border-top:1px solid rgba(22,66,54,.14)!important}
 /* Complementary frosted glass pop-up panels (all modals across Home and Subpages). */
-dialog#modal{border:1.5px solid var(--hl-glass-modal-border)!important;border-radius:20px!important;background:var(--hl-glass-modal-bg)!important;backdrop-filter:var(--hl-glass-modal-blur)!important;-webkit-backdrop-filter:var(--hl-glass-modal-blur)!important;padding:0!important;max-height:90dvh!important;width:min(620px,calc(100vw - 24px))!important;box-shadow:var(--hl-glass-modal-shadow)!important;overflow:auto;color:#11221d}
+dialog#modal{border:1.5px solid var(--hl-glass-modal-border)!important;border-radius:20px!important;background:var(--hl-glass-modal-bg)!important;backdrop-filter:var(--hl-glass-modal-blur)!important;-webkit-backdrop-filter:var(--hl-glass-modal-blur)!important;padding:0!important;max-height:90dvh!important;width:min(620px,calc(100vw - 24px))!important;max-width:calc(100vw - 24px)!important;box-shadow:var(--hl-glass-modal-shadow)!important;overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:manipulation;color:#11221d;box-sizing:border-box}
 dialog#modal::backdrop{background:rgba(17,34,29,.36)!important;backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important}
 dialog#modal #modal-content{padding:0 18px 20px!important}
 dialog#modal #modal-content h2#modal-title{background:rgba(255,255,255,.72)!important;color:#11221d!important;border-bottom:1px solid rgba(22,66,54,.12)!important;border-radius:0!important;margin:0 -18px 16px!important;padding:16px 72px 16px 20px!important;min-height:68px!important;display:flex!important;align-items:center!important;font-size:22px!important;line-height:1.25}
@@ -314,4 +314,17 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  body.has-scenic-bg .auth-card,
  body.graphite-subpage.has-scenic-bg:not(.is-home-view) main#content,
  dialog#modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+}
+
+/* Mobile & Tablet anti-zoom and zero-overflow hardening across every page and pop-up modal. */
+html,body{overflow-x:clip;touch-action:manipulation;-webkit-text-size-adjust:100%}
+input,select,textarea{font-size:max(16px,1rem)!important;max-width:100%;min-width:0;box-sizing:border-box}
+#modal-content,#modal-content form,#modal-content label,#modal-content .fields,#modal-content .actions,#modal-content .receipt-preview-card,#modal-content .receipt-upload-row{max-width:100%!important;min-width:0!important;box-sizing:border-box}
+#modal-content .receipt-preview-card{flex-wrap:wrap!important}
+#modal-content form>div[style*="display:flex"]{flex-wrap:wrap!important}
+#modal-content img,#modal-content video,#modal-content canvas{max-width:100%!important;height:auto}
+@media(max-width:720px){
+ dialog#modal{width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;max-height:88dvh!important}
+ #modal-content .receipt-preview-card{align-items:flex-start!important}
+ #modal-content .receipt-preview-card button{width:100%}
 }

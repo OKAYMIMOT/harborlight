@@ -2272,11 +2272,17 @@ def delete_request(rid:int,request:Request):
         append_audit_event(c,(user or {}).get("id"),"request.archived",f"Archived household record {row['ref']} ({row['name']}).",now,org_id)
     return {"ok":True,"deleted_id":rid,"archived":True}
 
-def _ensure_distribution_snapshots_table(c):
-    pk="SERIAL PRIMARY KEY" if DATABASE_URL else "INTEGER PRIMARY KEY AUTOINCREMENT"
+def _ensure_distribution_snapshots_table(c)->bool:
+    """Return True if distribution_snapshots exists/is ready; never run DDL under restricted Postgres runtime."""
+    if DATABASE_URL:
+        try:
+            row=c.execute("SELECT to_regclass('public.distribution_snapshots') IS NOT NULL AS ready").fetchone()
+            return bool(row and row["ready"])
+        except Exception:
+            return False
     c.execute(
-        f"""CREATE TABLE IF NOT EXISTS distribution_snapshots(
-            id {pk},
+        """CREATE TABLE IF NOT EXISTS distribution_snapshots(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             org_id INTEGER NOT NULL,
             request_id INTEGER NOT NULL,
             household_name TEXT NOT NULL,
@@ -2289,6 +2295,7 @@ def _ensure_distribution_snapshots_table(c):
             voided_by TEXT DEFAULT NULL
         )"""
     )
+    return True
 
 @app.post("/api/requests/{rid}/quick-distribute")
 def quick_distribute_to_household(rid:int,payload:dict,request:Request):
@@ -2307,10 +2314,10 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
     today_prefix=now[:10]
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
-        _ensure_distribution_snapshots_table(c)
+        has_snaps=_ensure_distribution_snapshots_table(c)
         req=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
         if not req:raise HTTPException(404,"Household record not found.")
-        if not allow_repeat_today:
+        if not allow_repeat_today and has_snaps:
             already=c.execute(
                 "SELECT id,created_at,quantity FROM distribution_snapshots WHERE org_id=? AND request_id=? AND substr(created_at,1,10)=? AND voided_at IS NULL ORDER BY id DESC LIMIT 1",
                 (org_id,rid,today_prefix),
@@ -2332,11 +2339,13 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
         hh_size=int(household_size) if household_size and int(household_size)>=1 else int(req["household"] or 1)
         c.execute("UPDATE requests SET status='Fulfilled',household=?,assigned_to=COALESCE(NULLIF(assigned_to,''),?),updated_at=? WHERE id=?",
                   (hh_size,actor,now,rid))
-        snap_row=c.execute(
-            "INSERT INTO distribution_snapshots(org_id,request_id,household_name,household_size_at_distribution,item_id,quantity,actor,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id",
-            (org_id,rid,req["name"],hh_size,item_id,quantity,actor,now),
-        ).fetchone()
-        snap_id=snap_row["id"] if snap_row else None
+        snap_id=None
+        if has_snaps:
+            snap_row=c.execute(
+                "INSERT INTO distribution_snapshots(org_id,request_id,household_name,household_size_at_distribution,item_id,quantity,actor,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id",
+                (org_id,rid,req["name"],hh_size,item_id,quantity,actor,now),
+            ).fetchone()
+            snap_id=snap_row["id"] if snap_row else None
         event_note=f"Gave {quantity} {item['unit']} of {item['name']} (household of {hh_size})."
         if note:event_note+=f" Note: {note}"
         _record_fulfillment_event(c,rid,"Food distributed",event_note,actor,org_id)
@@ -2353,9 +2362,19 @@ def void_last_distribution(rid:int,request:Request):
     today_prefix=now[:10]
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
-        _ensure_distribution_snapshots_table(c)
+        has_snaps=_ensure_distribution_snapshots_table(c)
         req=c.execute("SELECT * FROM requests WHERE id=? AND org_id=?",(rid,org_id)).fetchone()
         if not req:raise HTTPException(404,"Household record not found.")
+        if not has_snaps:
+            c.execute("UPDATE requests SET status='New',updated_at=? WHERE id=?",(now,rid))
+            bag_item=c.execute("SELECT id,quantity FROM inventory WHERE org_id=? AND lower(name) IN ('standard household bag','general household bag') ORDER BY id ASC LIMIT 1",(org_id,)).fetchone()
+            if bag_item:
+                c.execute("UPDATE inventory SET quantity=?,updated_at=? WHERE id=?",(int(bag_item["quantity"] or 0)+1,now,bag_item["id"]))
+                c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                          (bag_item["id"],1,"Distribution voided",f"Undo distribution for {req['name']} ({req['ref']})",now,org_id))
+            _record_fulfillment_event(c,rid,"Distribution voided",f"Voided today's distribution by {actor}.",actor,org_id)
+            append_audit_event(c,(getattr(request.state,"user",None) or {}).get("id"),"request.distribution_voided",f"Voided distribution for {req['name']}.",now,org_id)
+            return {"ok":True,"voided_snapshot_id":None,"request_id":rid,"restored_quantity":1}
         snap=c.execute(
             "SELECT * FROM distribution_snapshots WHERE org_id=? AND request_id=? AND substr(created_at,1,10)=? AND voided_at IS NULL ORDER BY id DESC LIMIT 1",
             (org_id,rid,today_prefix),

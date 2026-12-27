@@ -270,7 +270,29 @@ let _modalReturnFocus=null;
 function rememberModalFocus(){if(!$("#modal")?.open&&document.activeElement&&document.activeElement!==document.body)_modalReturnFocus=document.activeElement}
 function openForm(title,fields,submit){rememberModalFocus();const draftKey="form_"+title.toLowerCase().replace(/[^a-z0-9]+/g,"_");$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2><form id="entry" class="fields">'+fields+'<div class="wide"><p id="form-action-state" class="muted" aria-live="polite"></p></div><div class="wide actions"><button type="submit">Save record</button></div></form>';$("#modal").showModal();const form=$("#entry"),stateEl=$("#form-action-state"),btn=form.querySelector('button[type="submit"]');const savedDraft=loadSafeDraft(draftKey);if(savedDraft){for(const [k,v] of Object.entries(savedDraft)){if(form.elements[k])form.elements[k].value=v}stateEl.textContent="Restored unsent draft from this session."}form.oninput=()=>saveSafeDraft(draftKey,Object.fromEntries(new FormData(form)));form.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));btn.disabled=true;stateEl.textContent="Pending — waiting for server confirmation...";try{await submit(d);clearSafeDraft(draftKey);stateEl.textContent="Saved — confirmed by server.";$("#modal").close();toast("Saved");render()}catch(err){saveSafeDraft(draftKey,d);stateEl.textContent="Failed — unsent draft preserved. "+err.message;toast(err.message)}finally{btn.disabled=false}}}
 function openModal(title,bodyHtml,onReady){rememberModalFocus();$("#modal-content").innerHTML='<h2 id="modal-title">'+esc(title)+'</h2>'+bodyHtml;if(!$("#modal").open)$("#modal").showModal();if(typeof onReady==="function")onReady()}
-function closeModal(){const modal=$("#modal");if(modal?.open)modal.close()}
+function resetMobileViewportZoom(){
+  try{
+    if(document.activeElement&&document.activeElement!==document.body&&typeof document.activeElement.blur==="function"){
+      document.activeElement.blur();
+    }
+    const modalEl=document.getElementById("modal");
+    if(modalEl)modalEl.scrollLeft=0;
+    window.scrollTo(0,window.scrollY||0);
+    const vp=document.querySelector('meta[name="viewport"]');
+    if(vp&&window.visualViewport&&window.visualViewport.scale>1.01){
+      const orig=vp.getAttribute("content")||"width=device-width, initial-scale=1, viewport-fit=cover";
+      vp.setAttribute("content","width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover");
+      requestAnimationFrame(()=>{setTimeout(()=>{vp.setAttribute("content",orig);},120);});
+    }
+  }catch(_){}
+}
+window.__hlResetMobileZoom=resetMobileViewportZoom;
+if(typeof window!=="undefined"){
+  const onReturnFromNativePicker=()=>{if(document.getElementById("modal")?.open)setTimeout(resetMobileViewportZoom,180);};
+  window.addEventListener("focus",onReturnFromNativePicker);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)onReturnFromNativePicker();});
+}
+function closeModal(){const modal=$("#modal");if(modal?.open)modal.close();resetMobileViewportZoom()}
 if(typeof document!=="undefined"){
  const modalEl=document.querySelector("#modal");
  modalEl?.addEventListener("close",()=>{const target=_modalReturnFocus;_modalReturnFocus=null;if(target&&target.isConnected&&typeof target.focus==="function"){try{target.focus()}catch(_){}}});
