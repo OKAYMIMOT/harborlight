@@ -11,6 +11,21 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-27 (Afternoon) - OKF Summary: 200-Household Pilot Stress Test, 7 Critical Fixes, Express 1-Tap & Smart Search, 2-Role Simplification, General Bags Loop & Visual Modal Polish (`f8cff45` → `b2280aa`)
+
+* **Accomplished**:
+  * **200-Household Full-Day Stress Test & 13-Domain Sign-Off (`f8cff45` → `dfa69f7`)**:
+    * Built `qa/pantry_day_stress_test.py` (visual Test Scope HUD + `scripts/run_pantry_stress_test.ps1`) and `docs/PANTRY_STRESS_TEST_CRITIQUE.md`, validating **208 households / 676 people** across all 13 pantry domains (**39/39 PASS · 0 WARN · 0 FAIL**).
+    * Fixed all 7 critical defects + 2 bonus holes: `distribution_snapshots` immutable historical reporting + exact 3-way reconciliation (`Core = Ops = TEFAP = 208/676`), unified lot-to-shelf inventory sync (excluding expired/quarantined), server-side `409` duplicate household (name + same-phone family) & same-day repeat distribution guards, `POST /api/requests/{rid}/void-distribution` 1-click Undo, Monthly Operating Budget (`GET/PUT /api/st-josephs/expenses/budget`), zero-dependency server-side downloadable PDFs (`pdf_reports.py`: `board.pdf` + `report.pdf`), unhidden US TEFAP Grant Pack, exact shift-duration volunteer hours, and `#reports` period filter race fix.
+  * **General Household Bags Loop, Express 1-Tap & Smart Search (`0d44ca0` → `b2280aa`)**:
+    * Blocked check-ins at 0 General Household Bags (`409`), pinned **General Household Bags** in a top hero card above all other inventory items, and verified volunteers building 4 General Bag recipes deducting exact ingredients & bags.
+    * Added **Express 1-Tap Check-In** with clickable 6-second Toast Undo, **Instant Smart Search** type-ahead recommendations (`"jo"` → `Joe Dirt` in 53ms), auto-clear/auto-focus `#reqSearch`, and removed shelving/storage-location clutter from Inventory.
+  * **2-Role Simplicity, Frosted Glass Sign-In & Modal Polish (`16a7d63` → `b2280aa`)**:
+    * Simplified Team Roles to **2 roles (`Admin` & `Volunteer`)** with strict backend RBAC (`qa/volunteer_rbac_ux_test.py` **52/52 PASS**).
+    * Made Sign In more translucent frosted glass with the Mountain Favicon logo, styled a bold crimson red **Sign Out** button (`#dc2626`) at the bottom of Settings, and aligned modal `×` close buttons cleanly inside the header band (`qa/ui_polish_modal_audit.py` **14/14 PASS · 0 defects**).
+    * Validated 208-household live demo on Mobile Phone (`402×874`) & Mobile Tablet (`820×1180`) (`qa/final_200hh_mobile_tablet_check.py` **100% PASS**, 0px overflow) and `pytest` (**28/28 PASS**).
+* **Current State**: Pilot-validated (`b2280aa`, `v=20261227g`) and deployed live via `CD - Build & Push to ECR`; local 208-household prototype running on `http://127.0.0.1:8000`.
+
 ## 2026-12-27 - OKF Summary: PR #97 Deep-Dive Audit, Simplified Director Shifts, Auto-Close Modals, Site-Wide Geometry Audit, Frosted Glass Sign-In & Clean Live Wipe (`674763f` → `eb6fd8a`)
 
 * **Accomplished**:
