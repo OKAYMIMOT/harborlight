@@ -26,8 +26,9 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
 ### 2. Rotating Floor & Senior Pantry Volunteer ("Sam" / "David", ages 55–80, occasional helper)
 - **Context:** Volunteers 1–2 shifts a week on a phone or tablet in the stockroom, intake table, or parking lot during busy distribution hours.
 - **Core Jobs-to-be-Done:**
-  - Check in 30–40 returning neighbors rapidly without re-asking household details or creating duplicate records.
-  - Hand out General Household Bags (1–4 bags) in 1–2 guided steps with a 10-second Undo safety net and automatic shelf deduction.
+  - Check in 30–40 returning or first-time neighbors from a single unified **Households & Intake** screen where unserved neighbors stay at the top and served households automatically move to **`✓ Checked In Today`** at the bottom with bag counts.
+  - Hand out General Household Bags (1+ bags) in 1–2 guided steps with a clean confirmation popup, 10-second Undo safety net, and automatic item-by-item shelf & FEFO lot deduction from the active week's General Bag recipe.
+  - Assign home delivery stops in 1 tap (via driver chips, batch assign, or driver route filter pills) without repetitive per-row dropdowns.
   - Receive grocer donations (via quick forms, live barcode/camera scanning, or remembered codes) and update stock in 2 taps.
   - Check in/out of shifts cleanly without backend transition blocks or shift overlaps.
 - **Pain Points Solved:** Clipboard line bottlenecks, tiny desktop buttons on phones, accidental double-deductions, exposure to sensitive recipient phone numbers/home addresses, and complex multi-field forms.
@@ -77,8 +78,9 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
 
 ## 4. Current State vs. Release Gates (Honest Boundaries — 2026-12-26)
 
-- **Successfully Solved, Migrated & Live (`https://harborlightpantry.com`, commit `e0e6b91`):**
+- **Successfully Solved, Migrated & Live (`https://harborlightpantry.com`, commit `f7b8a1a`):**
   - Full end-to-end pantry operations on AWS ECS Fargate + private PostgreSQL 16 RDS with forced tenant RLS, least-privilege `harborlight_runtime` role, mandatory Admin TOTP MFA, tamper-evident audit chain, idempotent inventory movements, atomic RLS-safe pantry provisioning & branding (`SECURITY DEFINER` SQL functions), traceable soft-archive/deactivate flows (zero raw `DELETE` 500s), and 8 `RETURNING id` PostgreSQL fixes across St. Joseph's and smart workflows.
+  - **2026-12-26 Afternoon Workflow & UX Release (`f7b8a1a`, `CD - Build & Push to ECR` `52024146242` PASSED, verified `HTTP 200` live):** Unified **Households & Intake** hero button and screen (unserved at top, `✓ Checked In Today` + bag counts at bottom), full-width **Settings** tile below colorful bento landmarks, high-contrast elderly-friendly secondary buttons, zero panel focus rings, **Weekly General Household Bag Builder** with automatic item-by-item `inventory` + `movements` + FEFO `sj_inventory_lots` deduction on every check-in/pack, Step 2 check-in fix + clean confirmation popup + bag count on new neighbor intake, and **1-tap Distribution driver assignment** (driver chips, batch assign, route filters, Change Driver).
   - **Verified Live Operator Gate:** In-VPC encrypted S3 backup (`cdfe281e9df2404690f9b9ea89ad70bd`), isolated S3 restore drill (`c646c7ccfd024f80b6fde905ab1b48a1`, `129` relations, `58` RLS relations), in-VPC least-privilege migration (`03db659696864cd99cdd7c4f6904312f`), **46/46 live production workflow checks PASSED** in an isolated fictional pantry, and **`0` CloudWatch HTTP 500 errors** post-migration.
   - **Verified CI/CD & iPhone 17 Pro (`e0e6b91`):** `Harborlight CI` (`51996807339`, including restricted PostgreSQL 16 + production-mode TOTP MFA Chromium browser QA) & `CD - Build & Push to ECR` (`51996807408`) **PASSED**; `iPhone 17 Pro` & `Pro Max` Playwright WebKit + `axe-core` (`51998139947`: `0` page errors, `0` 5xx, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations) **PASSED**; `iPhone 17 Pro` Native iOS Xcode Simulator (`51998142494`) **PASSED**.
 - **Remaining Non-Technical / Organizational Sign-Offs Before Real Beneficiary PII:**

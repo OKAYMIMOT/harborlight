@@ -11,6 +11,21 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-26 (Afternoon) - OKF Summary: Unified Households & Intake, Weekly General Bag Inventory Deduction, 1-Tap Driver Assignment & Elderly-Friendly UI Fixes (`f7b8a1a`)
+
+* **Accomplished**:
+  * **Fixed Check-In `Not Found` & New Neighbor Bag Selection (`static/smart_workflows_ui.js`, `st_josephs_ops.py`)**:
+    * Fixed Step 2 check-in `Not Found` by routing to `/api/st-josephs/give-bags` (plus adding `/api/st-josephs/give-general-bags` alias), removed `"Completed in X taps (Ys)."` from the `"All done!"` popup, and added household bag quantity inputs to both returning check-in and first-time **Add New Neighbor**.
+  * **Weekly General Household Bag Builder & Flawless Inventory Deduction (`st_josephs_ops.py`, `static/st_josephs_ui.js`)**:
+    * Rebuilt `openBagsForm()` into a full Week 1–4 **Weekly General Household Bag Builder** backed by live inventory items + exact qty/bag, and unified backend deduction across `/give-bags`, `/visits`, and `/rotating-bag-plans/{week}/build-bags` (`inventory`, `movements`, and FEFO `sj_inventory_lots`).
+  * **Unified `Households & Intake` & 1-Tap `Distribution` Driver Assignment (`main.py`, `static/app.js`, `static/index.html`)**:
+    * Merged `Intake` and `Households` into a single Deep Pine **`Households & Intake`** hero button & screen (with **Settings** full-width below the colorful bento grid).
+    * Added `checked_in_today` and `bags_given_today` to `GET /api/requests` so unserved households naturally remain at the top while served households move to a separated **`✓ Checked In Today`** section at the bottom with bag counts.
+    * Rebuilt **Distribution — Home Deliveries** with 1-tap driver chips, Quick Batch Assign (`Assign All Unassigned` / `Assign Selected`), driver route filter pills, and **Change Driver**.
+  * **Elderly-Friendly UI Fixes & Live Deployment (`f7b8a1a`)**:
+    * Removed the blue focus ring around panels (`main#content`, `[tabindex="-1"]`), gave secondary/tab buttons high-contrast borders & fills, refreshed `favicon-mountain.svg`, bumped cache version to `v20261226d`, deployed live via `CD - Build & Push to ECR` (`52024146242` **SUCCESS**), and verified `https://harborlightpantry.com/` (`HTTP 200`, `v20261226d`).
+* **Current State**: Live at `https://harborlightpantry.com` (`f7b8a1a`), ready for a dedicated design polish pass by the user's design agent.
+
 ## 2026-12-26 - OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, In-VPC Migration & S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
 
 * **Accomplished**:

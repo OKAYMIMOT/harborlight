@@ -21,12 +21,12 @@ A local grocer drops off canned goods and staples.
 
 ### 3. Busy Distribution Check-In — David & Returning Neighbors (Privacy-First)
 Thirty neighbors arrive at the front table.
-- David taps **Intake** (green tile), locates returning neighbor Maria Gonzalez in seconds (or scans her zero-PII opaque **QR Pantry Card** `HLQ-…`), selects `2 Bags`, and taps **Save & Give Bags**.
-- **Privacy by Default:** David never sees Maria's phone number, home address, income, or eligibility status—those fields are redacted at the backend for non-admin roles.
-- **Zero Inventory Drift & Safety Net:** Handing out General Bags automatically subtracts every item in the active bag from shelf inventory, and a **10-second Undo** bar catches any accidental tap. For a neighbor picking up for a homebound senior, Harborlight records the verified authorized proxy without counting the proxy as a food recipient.
+- David taps the single Deep Pine **Households & Intake** hero button, sees unserved neighbors right at the top, locates returning neighbor Maria Gonzalez in seconds (or taps **+ Add New Neighbor** for a 2-step new neighbor intake including today's bag count), selects `2 Bags`, and taps **Check in**.
+- **Clean Queue Separation & Privacy by Default:** As soon as Maria is checked in, she moves automatically to **`✓ Checked In Today`** at the bottom of the list marked with **`✓ Checked in · 2 bags`**, keeping the top of the list focused on neighbors still waiting. David never sees Maria's phone number, home address, income, or eligibility status—those fields are redacted at the backend for non-admin roles.
+- **Zero Inventory Drift & Safety Net:** Handing out General Bags automatically subtracts every specific item and quantity from the active week's **Weekly General Household Bag Builder** recipe out of shelf inventory and FEFO lots, shows a clean confirmation (`Checked in Maria Gonzalez (2 household bags).`), and offers a **10-second Undo** bar.
 
 ### 4. Mountain & Rural Home Deliveries — Hannah (Volunteer Delivery Driver, Offline-Capable)
-Margaret assigns two homebound senior deliveries to Hannah under **Distribution (Home Deliveries)**.
+Margaret opens **Distribution — Home Deliveries**, sees unassigned stops and each driver's live stop count in the top filter pills, and assigns two homebound senior deliveries to Hannah in **1 tap** using Hannah's quick-assign driver chip (or **Assign All Unassigned** for a full route).
 - **Role-Tailored, Privacy-Scoped Phone View:** Hannah signs in on her phone and lands straight on **My Deliveries**, showing **only** her two assigned stops—never admin dashboards, finances, or any other family's contact info.
 - **Offline Dead-Zone Resilience:** Driving into a Big Bear mountain dead zone, Hannah taps one-tap Maps directions and marks a stop **Out for delivery** and **Delivered** offline. Harborlight's installable PWA queues the idempotent updates in IndexedDB and syncs them automatically the moment cell signal returns—updating household history without counting Hannah as a recipient.
 

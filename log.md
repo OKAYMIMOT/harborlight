@@ -1,5 +1,21 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-26 (Afternoon) — OKF Summary: Unified Households & Intake, Weekly General Bag Inventory Deduction, 1-Tap Driver Assignment & Elderly-Friendly UI Fixes (`f7b8a1a`)
+- **Fixed Step 2 Check-In `Not Found` & New Neighbor Bag Flow (`static/smart_workflows_ui.js`, `st_josephs_ops.py`)**:
+  - Repaired `/api/st-josephs/give-general-bags` 404 by pointing `smart_workflows_ui.js` to `/api/st-josephs/give-bags` and adding `/api/st-josephs/give-general-bags` as a backend route alias.
+  - Removed `"Completed in X taps (Ys)."` from the `"All done!"` popup so confirmation reads cleanly (`Checked in Maria Lopez (4 household bags).`).
+  - Added **Household bags** quantity selection to both returning neighbor check-in Step 2 and first-time **Add New Neighbor** Step 2 (default `1`, or `0` for register-only), automatically calling `/api/st-josephs/give-bags` when `bags > 0`.
+- **Weekly General Household Bag Builder & Automatic Pantry Inventory Deduction (`st_josephs_ops.py`, `static/st_josephs_ui.js`)**:
+  - Replaced the broken silent-fail deduction queries in `st_josephs_ops.py` with unified helpers (`_get_effective_weekly_bag_items`, `_deduct_bag_items_from_inventory`, `_deduct_bags_on_distribution`) wired into `/give-bags`, `/visits`, and `/rotating-bag-plans/{week}/build-bags` so every bag given out or pre-packed deducts each specific item & quantity from `inventory`, logs `movements`, and deducts FEFO from `sj_inventory_lots`.
+  - Upgraded **Prepare General Bags** (`openBagsForm`) into a full **Weekly General Household Bag Builder** (Weeks 1–4) picking live inventory items + exact qty/bag, saving the weekly recipe, and supporting optional pre-packing.
+- **Unified `Households & Intake` & 1-Tap `Distribution` Driver Assignment (`main.py`, `static/app.js`, `static/index.html`)**:
+  - Merged the separate `Intake` hero and duplicate `Households` tile into one Deep Pine **`Households & Intake`** hero button and unified screen, with **Settings** promoted to full-width below the colorful bento grid.
+  - Enriched `GET /api/requests` with `checked_in_today` and `bags_given_today` so unserved households stay at the top and checked-in households automatically move to a separated **`✓ Checked In Today (N)`** section at the bottom with bag-count badges.
+  - Rebuilt **Distribution — Home Deliveries** with driver route filter pills (`All`, `Unassigned`, per-driver stop counts), a **Quick Batch Assign** bar (`Assign All Unassigned` / `Assign Selected`), 1-tap driver chips on unassigned cards, and a **Change Driver** modal.
+- **UI Clarity & Live Deployment (`static/styles.css`, `static/favicon-mountain.svg`, `static/sw.js`)**:
+  - Eliminated the blue selection outline around panels (`main#content`, `[tabindex="-1"]`), upgraded secondary/tab buttons to high-contrast sage fills with crisp borders for elderly legibility, updated the mountain favicon, and bumped cache-busting to `v20261226d`.
+  - Pushed `f7b8a1a` to `origin/main`, verified `CD - Build & Push to ECR` (`52024146242`) **SUCCESS**, and confirmed `https://harborlightpantry.com/` returns `HTTP 200` serving `v20261226d`.
+
 ## 2026-12-26 — OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, Least-Privilege PostgreSQL Migration, Live S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
 - **Completed & Merged PR #92 (`58a960a`) & PR #96 (`384e156`) + Deep-Dive PostgreSQL Fixes (`58c5b31` → `e0e6b91`)**:
   - Fixed `idempotency_records` owner initialization, forced tenant RLS, and least-privilege runtime grants (`SELECT, INSERT, UPDATE`), committing keyed inventory movements and replay records atomically under tenant RLS (`connectivity_resilience.py`, `runtime_privileges.py`, `scripts/initialize_schema.py`, `scripts/grant_runtime_permissions.py`).
