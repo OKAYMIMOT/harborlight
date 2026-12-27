@@ -2438,6 +2438,22 @@ def add_item(x:Item,request:Request):
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at,org_id) VALUES(?,?,?,?,?)",(iid,x.quantity,"Opening balance",stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
+@app.patch("/api/inventory/{iid}/threshold")
+def update_inventory_threshold(iid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer","inventory_staff"},"Your role cannot update low-stock minimum limits.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    try:
+        reorder_at=max(0,min(100000,int(payload.get("reorder_at",0))))
+    except Exception:
+        raise HTTPException(400,"Minimum stock limit must be a whole number.")
+    now=stamp()
+    with connect() as c:
+        row=c.execute("SELECT id FROM inventory WHERE id=? AND org_id=?",(iid,org_id)).fetchone()
+        if not row:raise HTTPException(404,"Inventory item not found.")
+        c.execute("UPDATE inventory SET reorder_at=?, updated_at=? WHERE id=? AND org_id=?",(reorder_at,now,iid,org_id))
+        updated=dict(c.execute("SELECT * FROM inventory WHERE id=? AND org_id=?",(iid,org_id)).fetchone())
+    return updated
+
 @app.post("/api/inventory/{iid}/movement")
 def post_movement(iid:int,x:Movement,request:Request):
     _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer","inventory_staff"},"Your role cannot adjust stock quantities.")

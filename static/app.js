@@ -1683,24 +1683,29 @@ weekBagStrip+
 '</section>';
 const shelfCards=regularItems.map(x=>{
 const avail=Number(x.available_quantity??x.quantity);
-const isLow=avail<=Number(x.reorder_at||0);
+const minLim=Number(x.reorder_at||0);
+const isLow=avail<=minLim;
 return '<div class="simple-row-card" data-inv-low="'+(isLow?"1":"0")+'">'+
 '<div class="simple-row-main">'+
 '<div class="simple-row-title">'+esc(x.name)+'</div>'+
-'<div class="simple-row-meta"><strong>'+avail+' '+esc(x.unit)+'</strong> available</div>'+
+'<div class="simple-row-meta"><strong>'+avail+' '+esc(x.unit)+'</strong> available · Low-stock min: '+minLim+'</div>'+
 '</div>'+
 '<div class="simple-row-actions">'+stockBadge(x)+'<button type="button" class="secondary" data-adjust="'+x.id+'">+ / &minus; Adjust</button></div>'+
 '</div>';
 }).join("")||'<div class="ui-state state-empty">No food items in inventory yet.</div>';
 
-const lotCards=lots.slice(0,25).map(l=>{
-const expDate=l.use_by_date||l.best_by_date||"No date";
-const stBadge=l.expiry_state==="expired"?pill("Expired — Do Not Give"):l.expiry_state==="urgent_3d"?pill("Use within 3 days"):l.expiry_state==="soon_14d"?pill("Expiring soon"):pill("Good");
-const actionBtn=l.inspection_status!=="written_off"&&Number(l.available_quantity||0)>0?'<button type="button" class="danger" data-lot-writeoff="'+l.id+'" data-lot-name="'+esc(l.item_name)+'">Remove / Write Off</button>':'';
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(l.item_name)+'</div><div class="simple-row-meta"><strong>'+l.available_quantity+' '+esc(l.unit)+'</strong> · Expires '+esc(expDate)+' · From '+esc(l.donor_or_vendor)+'</div></div><div class="simple-row-actions">'+stBadge+actionBtn+'</div></div>';
-}).join("")||'<div class="ui-state state-empty">No expiration lots recorded yet. Tap <strong>Receive Lot</strong> to track dates.</div>';
-
-const needCards=needs.map(n=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(n.item_name)+'</div><div class="simple-row-meta">Have '+n.available_quantity+' · Need <strong>'+n.shortage+' more</strong> (Target: '+n.target_quantity+')</div></div><div class="simple-row-actions">'+pill(n.priority)+'</div></div>').join("")||'<div class="ui-state state-empty">No shortages right now.</div>';
+const autoLowNeeds=regularItems.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).map(x=>{
+const have=Number(x.available_quantity??x.quantity);
+const minLim=Number(x.reorder_at||0);
+const needMore=Math.max(1,minLim-have);
+return {item_name:x.name,available_quantity:have,target_quantity:minLim,shortage:needMore,unit:x.unit||"units",inventory_id:x.id};
+});
+const seenNeedNames=new Set(autoLowNeeds.map(n=>String(n.item_name||"").toLowerCase()));
+const combinedNeeds=[
+...autoLowNeeds,
+...needs.filter(n=>!seenNeedNames.has(String(n.item_name||"").toLowerCase()))
+];
+const needCards=combinedNeeds.map(n=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(n.item_name)+'</div><div class="simple-row-meta">Have '+n.available_quantity+(n.unit?' '+esc(n.unit):'')+' · Need <strong>'+n.shortage+' more</strong> (Min limit: '+n.target_quantity+')</div></div>'+(n.inventory_id?'<div class="simple-row-actions"><button type="button" class="secondary" data-adjust="'+n.inventory_id+'">Adjust / Edit Min</button></div>':'')+'</div>').join("")||'<div class="ui-state state-empty">All items are above their minimum stock limits.</div>';
 
 const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.donor_type)+' · Last gift: '+esc(x.last_gift||"—")+'</div></div><div class="simple-row-actions"><button type="button" class="secondary" data-donor-ledger="'+x.id+'" data-donor-name="'+esc(x.name)+'">View History</button></div></div>').join("")||'<div class="ui-state state-empty">No donors added yet.</div>';
 
@@ -1713,8 +1718,7 @@ generalBagsTopCard+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
 '</section>'+
-'<details class="simple-more" id="inventory-expiry"><summary class="hl-disclosure"><span class="hl-disclosure-title">Expiration dates &amp; food lots</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Lot</button><button type="button" class="secondary" id="inv-trace-btn">Trace Donation or Lot</button></div><div class="simple-card-list">'+lotCards+'</div></details>'+
-'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Pantry needs</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-set-need-btn">Set Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
+'<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Pantry needs ('+combinedNeeds.length+')</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-set-need-btn">Add Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Donors &amp; donation history</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
 bindLargeTextToggles(content);
 
@@ -1733,8 +1737,8 @@ if($("#inv-bags-top-btn"))$("#inv-bags-top-btn").onclick=()=>window.HarborlightS
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
 if($("#inv-receive-lot-btn"))$("#inv-receive-lot-btn").onclick=()=>window.HarborlightStJosephsUI?.openReceiveFoodForm?.();
 if($("#inv-monthly-order-btn"))$("#inv-monthly-order-btn").onclick=()=>window.HarborlightSmart?.openMonthlyRestockOrderFlow?.();
-if($("#inv-print-needs-btn"))$("#inv-print-needs-btn").onclick=()=>window.HarborlightStJosephsUI?.printNeedsList?.(needs);
-if($("#inv-set-need-btn"))$("#inv-set-need-btn").onclick=()=>openForm("Set Pantry Need Target",field("item_name","Item name")+field("target_quantity","Target stock quantity","number")+'<label class="wide">Priority<select name="priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>',d=>api("/st-josephs/needs",{method:"POST",body:JSON.stringify({item_name:d.item_name,target_quantity:Number(d.target_quantity),priority:d.priority})}));
+if($("#inv-print-needs-btn"))$("#inv-print-needs-btn").onclick=()=>window.HarborlightStJosephsUI?.printNeedsList?.(combinedNeeds);
+if($("#inv-set-need-btn"))$("#inv-set-need-btn").onclick=()=>openForm("Add Pantry Need Target",field("item_name","Item name")+field("target_quantity","Minimum stock target","number"),d=>api("/st-josephs/needs",{method:"POST",body:JSON.stringify({item_name:d.item_name,target_quantity:Number(d.target_quantity),priority:"medium"})}));
 if($("#inv-trace-btn"))$("#inv-trace-btn").onclick=()=>{
 openModal("Trace Donation or Lot",'<form id="trace-form" class="fields"><label>Donor or Vendor name<input name="donor" placeholder="e.g., Big Bear Community Market"></label><label>Item name<input name="item" placeholder="e.g., Fresh Milk"></label><div class="wide actions"><button type="submit">Trace</button></div></form><div id="trace-out" style="margin-top:14px"></div>',()=>{
 $("#trace-form").onsubmit=async e=>{
@@ -2422,9 +2426,10 @@ openModal("Adjust Stock — "+item.name,
 '<button type="button" class="secondary adj-quick" data-amt="10" style="min-height:46px">10</button>'+
 '<button type="button" class="secondary adj-quick" data-amt="25" style="min-height:46px">25</button>'+
 '</div>'+
-'<input id="adj-amount" name="amount" aria-label="Exact quantity to adjust" type="number" min="1" max="100000" value="1" required style="width:100%;min-height:48px;font-size:17px;font-weight:600;text-align:center">'+
+'<input id="adj-amount" name="amount" aria-label="Exact quantity to adjust" type="number" min="0" max="100000" value="1" required style="width:100%;min-height:48px;font-size:17px;font-weight:600;text-align:center">'+
 '</div>'+
-'<label class="wide">3. Reason<select id="adj-reason" name="reason" required>'+
+'<label class="wide">3. Low-stock minimum limit (adds to Low Stock &amp; Pantry Needs when at or below this)<input id="adj-reorder-at" name="reorder_at" type="number" min="0" max="100000" value="'+Number(item.reorder_at||0)+'" required></label>'+
+'<label class="wide">4. Reason<select id="adj-reason" name="reason" required>'+
 '<option value="Restock">Restock / Delivery received</option>'+
 '<option value="Donation received">Donation received</option>'+
 '<option value="Distributed">Distributed / Used</option>'+
@@ -2435,13 +2440,14 @@ openModal("Adjust Stock — "+item.name,
 '<div class="wide"><p id="adj-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
 '<div class="wide actions" style="justify-content:flex-end"><button type="button" class="secondary" id="adj-cancel-btn" style="min-height:48px">Cancel</button><button type="submit" id="adj-submit-btn" style="min-height:48px;padding:0 24px">Save Stock Update</button></div>'+
 '</form>',()=>{
-const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),addBtn=$("#adj-mode-add"),remBtn=$("#adj-mode-remove");
+const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),addBtn=$("#adj-mode-add"),remBtn=$("#adj-mode-remove"),minEl=$("#adj-reorder-at");
+const origMin=Number(item.reorder_at||0);
 function syncModeButtons(){
 addBtn.className=mode==="add"?"":"secondary";
 remBtn.className=mode==="remove"?"danger":"secondary";
 }
 function updatePreview(){
-const n=Math.max(1,parseInt(amtEl.value,10)||1);
+const n=Math.max(0,parseInt(amtEl.value,10)||0);
 const next=mode==="add"?curQty+n:Math.max(0,curQty-n);
 prevEl.textContent=next+" "+unit;
 prevEl.style.color=mode==="add"?"#164236":"#b91c1c";
@@ -2454,14 +2460,26 @@ $("#adj-cancel-btn").onclick=closeModal;
 $("#easy-adjust-form").onsubmit=async e=>{
 e.preventDefault();
 const d=Object.fromEntries(new FormData(e.target));
-const n=Math.max(1,parseInt(d.amount,10)||1);
+const n=Math.max(0,parseInt(d.amount,10)||0);
+const newMin=Math.max(0,parseInt(d.reorder_at,10)||0);
+const minChanged=newMin!==origMin;
+if(n===0&&!minChanged){closeModal();return}
 const delta=mode==="add"?n:-n;
 const st=$("#adj-state"),sub=$("#adj-submit-btn");
 sub.disabled=true;st.textContent="Saving stock update…";
 try{
-const result=await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
+if(minChanged){
+await api("/inventory/"+id+"/threshold",{method:"PATCH",body:JSON.stringify({reorder_at:newMin})});
+}
+let result=null;
+if(n>0){
+result=await api("/inventory/"+id+"/movement",{method:"POST",body:JSON.stringify({delta,reason:d.reason||"Count correction",note:d.note||""})});
+}
 closeModal();
-toast(result?.queued_offline?"Stock update queued — not yet saved on server.":(mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");
+if(result?.queued_offline){toast("Stock update queued — not yet saved on server.");}
+else if(n>0&&minChanged){toast((mode==="add"?"Added ":"Removed ")+n+" "+unit+" & updated minimum limit to "+newMin);}
+else if(minChanged){toast("Updated low-stock minimum for "+item.name+" to "+newMin);}
+else{toast((mode==="add"?"Added ":"Removed ")+n+" "+unit+" ("+item.name+")");}
 render();
 }catch(err){st.textContent="Could not save: "+err.message;sub.disabled=false;toast(err.message)}
 };
