@@ -29,11 +29,12 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 | `--success-bg` | `#ECFDF5` | Fulfilled / online / saved fill |
 
 ## 3. Typography & Spacing
-- **Font Family:** `'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif`
-- **Scale:** `24px` page title, `19px` panel headings, `16px` body, `15.5px` inputs & buttons, `14px` form labels.
-- **Radii:** `10px–12px` architectural panels, cards & tiles, `14px` modals, `8px` buttons & inputs, `999px` status badges only.
-- **Spacing:** `20px–24px` panel padding, `18px` vertical rhythm between panels, `16px` form grid gaps.
-- **Anti-Bubble / Civic Professionalism:** No neon rainbow bento tiles or muddy translucent glassmorphism. Home uses one Deep Pine (`#153C32`) primary hero tile (**Households & Intake**) anchored above crisp white architectural cards (`#FFFFFF`, `1.5px` `#CFDCD5` border, `3px` muted top accent bar, tinted `8px` icon badge, and dark `#11221D` ink).
+- **Font Family:** `"Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif` (restrained 600–700 weights, zero bubbly styling)
+- **Scale:** `23px–27px` page headings, `18px–19px` section/row titles, `16px–17px` body & controls, `15px` helper metadata.
+- **Radii:** `6px–8px` crisp corners on cards, panels, modals, and tiles; `5px–6px` on buttons & inputs; `4px` status pills.
+- **Spacing & Touch Targets:** Minimum `48px` primary touch targets (`>= 44px` enforced across all iPhone 17 Pro portrait/landscape checks), `3px` high-contrast `:focus-visible` outlines, and focus return on dialog close.
+- **Identity Preservation:** Keep the distinctive colorful Bento Home dashboard, rotating scenic mountain backgrounds, and translucent glass subpage shell (`static/graphite.css` + `static/graphite.js`). Position **Settings** full-width above **Needs your attention**; keep **Sign out** exclusively in Settings (account-only Settings for non-admin Volunteers and Delivery Drivers, reachable via `< Home` or top-bar `Settings` link).
+- **Subpage Standardization:** Every subpage uses a transparent header inside the glass pane, borderless left-aligned `< Home` link, clear action strip, labeled search with 1-tap empty-search **Clear** recovery, single-chevron `hl-disclosure` sections, and top-right sticky `X` close buttons on all dialogs.
 
 ## 4. Core Views & Ergonomic Flows (ST-00..ST-13 & Elderly-Friendly Bento Redesign)
 1. **Home (`#home`)**: Clean bento-grid dashboard keeping Harborlight's `'Plus Jakarta Sans'` typography and Calm Daylight forest-green palette:

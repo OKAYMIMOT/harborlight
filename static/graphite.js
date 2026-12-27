@@ -4,9 +4,14 @@
  function filterInventory(){
    const q=(content.querySelector("#inventory-search")?.value||"").trim().toLowerCase();
    const low=content.querySelector("#filter-low-toggle")?.getAttribute("aria-pressed")==="true";
+   let visible=0;
    content.querySelectorAll("[data-inv-low]").forEach(item=>{
-     item.hidden=!( (!low||item.dataset.invLow==="1") && (!q||item.textContent.toLowerCase().includes(q)) );
+     const show=(!low||item.dataset.invLow==="1") && (!q||item.textContent.toLowerCase().includes(q));
+     item.hidden=!show;
+     if(show)visible++;
    });
+   const emptyEl=content.querySelector("#inventory-search-empty");
+   if(emptyEl)emptyEl.hidden=(!(q||low)||visible>0);
  }
  function decorate(page,profile){
    const isSubpage=page!=="home"&&!!content.querySelector(".simple-page-head");
@@ -50,7 +55,17 @@
      const search=document.createElement("div");search.className="graphite-inv-search intake-search";
      search.innerHTML='<label for="inventory-search">Find an inventory item</label><input id="inventory-search" type="search" placeholder="Item name" autocomplete="off">';
      search.querySelector("input").addEventListener("input",filterInventory);
+     const empty=document.createElement("div");empty.id="inventory-search-empty";empty.className="ui-state state-empty";empty.hidden=true;empty.style.marginBottom="12px";
+     empty.innerHTML='No inventory items match your filter. <button type="button" class="secondary" id="inventory-clear-filters" style="margin-left:8px">Clear filters</button>';
+     empty.querySelector("#inventory-clear-filters").addEventListener("click",()=>{
+       const inp=content.querySelector("#inventory-search");if(inp)inp.value="";
+       const lowBtn=content.querySelector("#filter-low-toggle");
+       if(lowBtn&&lowBtn.getAttribute("aria-pressed")==="true")lowBtn.click();
+       else filterInventory();
+       inp?.focus();
+     });
      (content.querySelector("#filter-low-toggle")?.parentElement||list).before(metrics,search);
+     list.before(empty);
    }
  }
  window.HarborlightWorkspace={decorate,filterInventory};

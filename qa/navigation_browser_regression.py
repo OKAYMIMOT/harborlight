@@ -16,7 +16,7 @@ OUT = Path(os.environ.get("HL_BROWSER_ARTIFACTS", str(ROOT / "test-artifacts")))
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     use_postgres = os.environ.get("HL_USE_POSTGRES_DATABASE_URL") == "1" and str(os.environ.get("DATABASE_URL", "")).startswith(("postgresql://", "postgres://"))
-    with tempfile.TemporaryDirectory(prefix="hl-navigation-") as td:
+    with tempfile.TemporaryDirectory(prefix="hl-navigation-", ignore_cleanup_errors=True) as td:
         env = os.environ.copy()
         if use_postgres:
             env.pop("DATABASE_PATH", None)

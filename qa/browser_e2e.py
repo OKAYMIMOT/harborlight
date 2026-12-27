@@ -42,6 +42,7 @@ env.update(
         "APP_ENV": "development",
         "AUTH_DISABLED": "false",
         "COOKIE_SECURE": "false",
+        "MFA_REQUIRED_FOR_ADMINS": "false",
         "ADMIN_EMAIL": "browser-admin@test.local",
         "ADMIN_PASSWORD": "Browser-Test-Password-2026",
         "SEED_DEMO_DATA": "true",
