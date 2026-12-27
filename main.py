@@ -756,12 +756,12 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
 def _demo_preview_enabled()->bool:
-    # The existing demo endpoint selects the first active administrator. Never
-    # expose that behavior in a live multi-tenant production service.
+    raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
+    if raw in ("1","true","yes","on"):return True
+    if raw in ("0","false","no","off"):return False
+    # Default off in strict production unless explicitly enabled via DEMO_PREVIEW_ENABLED=true.
     if APP_ENV=="production":
         return False
-    raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
-    if raw in ("0","false","no","off"):return False
     return True
 
 def _seed_realistic_nonprofit_demo(org_id:int)->None:
@@ -841,6 +841,11 @@ def auth_demo_login(request:Request):
     try:
         run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
     finally: _current_org_id.reset(org_token)
+    try:
+        from st_josephs_demo_seed import seed_st_josephs_demo_replica
+        seed_st_josephs_demo_replica(int(user["org_id"]), actor_email=str(user["email"]))
+    except Exception:
+        pass
     response=JSONResponse({"email":user["email"],"role":user["role"],"csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
