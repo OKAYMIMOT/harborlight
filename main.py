@@ -2342,13 +2342,13 @@ def fulfill_request(rid:int,payload:dict,request:Request):
 def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i WHERE i.org_id=? ORDER BY i.name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/inventory")
 def add_item(x:Item,request:Request):
-    _require_pantry_roles(request,{"director","director_admin","inventory_staff"},"Only inventory staff or admins can add food items.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer","inventory_staff"},"Your role cannot add food items.")
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at,org_id) VALUES(?,?,?,?,?)",(iid,x.quantity,"Opening balance",stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.post("/api/inventory/{iid}/movement")
 def post_movement(iid:int,x:Movement,request:Request):
-    _require_pantry_roles(request,{"director","director_admin","inventory_staff"},"Only inventory staff or admins can adjust stock quantities.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer","inventory_staff"},"Your role cannot adjust stock quantities.")
     return movement(iid, x, getattr(request.state, "movement_retry", None))
 
 def movement(iid:int,x:Movement,retry=None):

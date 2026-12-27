@@ -112,8 +112,8 @@ def run_volunteer_suite() -> int:
         today = date.today().isoformat()
 
         # Seed 1 household, 1 inventory item, 1 delivery for driver, and all 7 volunteer roles
-        hh1 = adm.post("/api/requests", headers=adm_h, json={"name": "Rosa Alvarez", "need": "Standard Household Bag", "household": 4, "phone": "555-8811", "notes": "ZIP 92315"}).json()
-        hh2 = adm.post("/api/requests", headers=adm_h, json={"name": "David Holloway", "need": "Halal Bag", "household": 2, "phone": "555-8822", "notes": "ZIP 92314"}).json()
+        hh1 = adm.post("/api/requests", headers=adm_h, json={"name": "Rosa Alvarez", "need": "General Household Bag", "household": 4, "phone": "555-8811", "notes": "ZIP 92315"}).json()
+        hh2 = adm.post("/api/requests", headers=adm_h, json={"name": "David Holloway", "need": "General Household Bag", "household": 2, "phone": "555-8822", "notes": "ZIP 92314"}).json()
         inv1 = adm.post("/api/inventory", headers=adm_h, json={"name": "Standard Household Bag", "category": "Prepared Bags", "quantity": 50, "unit": "bags", "reorder_at": 10, "location": "Pantry"}).json()
         sj_h = adm.post("/api/st-josephs/households", headers=adm_h, json={"primary_contact": "Evelyn Senior", "county": "San Bernardino", "zip_code": "92315", "household_size": 1}).json()
         del1 = adm.post("/api/st-josephs/deliveries", headers=adm_h, json={"household_id": sj_h["id"], "delivery_address": "412 Pine Ridge Rd", "package_quantity": 1, "package_type": "Senior Box"}).json()
@@ -153,9 +153,9 @@ def run_volunteer_suite() -> int:
             else:
                 check(r_new_hh.status_code == 403, f"[{role}] Blocked from creating households", f"POST /api/requests -> {r_new_hh.status_code}")
 
-            # Inventory mutation
+            # Inventory mutation (allowed for Volunteer / Intake / Inventory, blocked for read-only/finance/driver)
             r_inv_mv = cli.post(f"/api/inventory/{inv1['id']}/movement", headers=hdr, json={"delta": 1, "reason": "RBAC probe"})
-            if role == "inventory_staff":
+            if role in ("inventory_staff", "intake_staff", "distribution_volunteer"):
                 check(r_inv_mv.status_code in (200, 201), f"[{role}] Can adjust inventory stock", f"HTTP {r_inv_mv.status_code}")
             else:
                 check(r_inv_mv.status_code == 403, f"[{role}] Blocked from mutating inventory", f"POST /api/inventory/movement -> {r_inv_mv.status_code}")

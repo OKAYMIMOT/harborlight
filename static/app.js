@@ -18,20 +18,21 @@ if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
 function isInternationalMode(){try{return localStorage.getItem("hl_intl_mode")==="1"}catch(_){return false}}
 function setInternationalMode(enabled){try{localStorage.setItem("hl_intl_mode",enabled?"1":"0")}catch(_){}if(!enabled){window.HarborlightI18n?.setLanguage?.("en",true)}}
 let csrfToken="",currentUserRole="",currentPantryRole="",currentMfaEnabled=false,demoLoginEnabled=false,currentOrgName="",currentOrgSlug="";
+const VOLUNTEER_WORKSPACE={views:["home","households","distribution","inventory"],defaultView:"home",badge:"Volunteer · Privacy Protected",canSeePii:false,label:"Volunteer"};
 const ROLE_WORKSPACES={
-director:{views:["home","households","distribution","inventory","volunteers","reports","contacts","settings"],defaultView:"home",badge:"Admin · Full Access",canSeePii:true,label:"Director / Admin"},
-delivery_volunteer:{views:["distribution"],defaultView:"distribution",badge:"Driver · My Assigned Stops",canSeePii:false,label:"Delivery Driver"},
-inventory_staff:{views:["home","inventory"],defaultView:"inventory",badge:"Warehouse · Inventory Only",canSeePii:false,label:"Warehouse Volunteer"},
-distribution_volunteer:{views:["home","households","inventory"],defaultView:"home",badge:"Volunteer · Privacy Protected",canSeePii:false,label:"Pantry Volunteer"},
-intake_staff:{views:["home","households","inventory"],defaultView:"home",badge:"Volunteer · Privacy Protected",canSeePii:false,label:"Intake Volunteer"},
-volunteer_coordinator:{views:["home","volunteers"],defaultView:"volunteers",badge:"Coordinator · Shifts Only",canSeePii:false,label:"Volunteer Coordinator"},
-finance_staff:{views:["home","reports"],defaultView:"reports",badge:"Treasurer · Reports & Money",canSeePii:false,label:"Treasurer"},
-partner_auditor:{views:["reports"],defaultView:"reports",badge:"Board · Aggregate Reports",canSeePii:false,label:"Board / Read-Only"}
+director:{views:["home","households","distribution","inventory","volunteers","reports","contacts","settings"],defaultView:"home",badge:"Admin · Full Access",canSeePii:true,label:"Admin"},
+volunteer:VOLUNTEER_WORKSPACE,
+intake_staff:VOLUNTEER_WORKSPACE,
+distribution_volunteer:VOLUNTEER_WORKSPACE,
+inventory_staff:VOLUNTEER_WORKSPACE,
+delivery_volunteer:VOLUNTEER_WORKSPACE,
+volunteer_coordinator:VOLUNTEER_WORKSPACE,
+finance_staff:VOLUNTEER_WORKSPACE,
+partner_auditor:VOLUNTEER_WORKSPACE
 };
 function getWorkspaceProfile(){
 if(currentUserRole==="admin")return ROLE_WORKSPACES.director;
-const profile=ROLE_WORKSPACES[currentPantryRole]||ROLE_WORKSPACES.intake_staff;
-return {...profile,views:[...profile.views,"settings"]};
+return {...VOLUNTEER_WORKSPACE,views:[...VOLUNTEER_WORKSPACE.views,"settings"]};
 }
 function isViewAllowed(v){return getWorkspaceProfile().views.includes(normalizeView(v))}
 function applyRoleWorkspaceUI(){
@@ -2134,7 +2135,7 @@ intlBrandingFields+
 '<div class="wide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(21,60,50,.06);padding:10px 12px;border-radius:10px"><span class="muted" style="font-size:13.5px"><strong>Branded Login Link:</strong> <code id="pantryBrandedUrl">'+esc(location.origin+"/p/"+(currentOrgSlug||"default"))+'</code></span><button type="button" class="secondary" id="copyPantryUrlBtn" style="min-height:36px;padding:4px 12px;font-size:13px">Copy Link</button></div>'+
 '<div class="wide actions"><button type="submit">Save Pantry Branding</button><button type="button" class="secondary" id="clearPantryLogoBtn">Reset Logo</button></div>'+
 '</form><div id="pantryBrandingMsg" class="muted" role="status" style="margin-top:8px"></div>'):'')+
-panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Volunteer email address" required><select name="sj_role" aria-label="Pantry role"><option value="intake_staff">Intake Volunteer</option><option value="delivery_volunteer">Delivery Driver (Own Stops)</option><option value="inventory_staff">Warehouse Volunteer</option><option value="finance_reporting">Treasurer (Reports &amp; Money)</option><option value="director_admin">Director / Admin (Full Access)</option><option value="readonly_auditor">Board / Read-Only</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary class="hl-disclosure"><span class="hl-disclosure-title">Or create account manually with temporary password</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Staff or volunteer email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role" aria-label="Pantry role"><option value="director_admin">Director / Admin (Full Access)</option><option value="finance_reporting">Treasurer (Reports &amp; Money)</option><option value="intake_staff">Intake Volunteer</option><option value="inventory_staff">Warehouse Volunteer</option><option value="delivery_volunteer">Delivery Driver (Own Stops)</option><option value="readonly_auditor">Board / Read-Only</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
+panel((intlMode?"2. ":"1. ")+"Team Accounts & Roles",'<form id="inviteTeamForm" class="fields" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)"><input name="email" type="email" placeholder="Team member email address" required><select name="sj_role" aria-label="Role"><option value="intake_staff">Volunteer</option><option value="director_admin">Admin</option></select><button type="submit" id="sendInviteLinkBtn">Generate Invite Link</button></form><div id="inviteLinkBox" style="margin-bottom:12px" aria-live="polite"></div><details style="margin-bottom:12px"><summary class="hl-disclosure"><span class="hl-disclosure-title">Or create account manually with temporary password</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><form id="newTeamUser" class="fields" style="margin-top:10px"><input name="email" type="email" placeholder="Team member email" required><input name="password" type="password" minlength="8" placeholder="Temporary password (8+ chars)" required><select name="sj_role" aria-label="Role"><option value="intake_staff">Volunteer</option><option value="director_admin">Admin</option></select><button type="submit">Create Account</button></form></details><div id="teamUserMsg" class="muted" role="status" style="margin-top:8px"></div><div id="teamUserList" class="simple-card-list" style="margin-top:12px"></div>')+
 panel((intlMode?"3. ":"2. ")+"Account Security (MFA)",securityBody)+
 (intlMode?'<details class="simple-more" id="platform-overview-drawer"><summary class="hl-disclosure"><span class="hl-disclosure-title">Platform Super-Admin Overview (Zero-PII Multi-Pantry Health)</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div id="platformOverviewBody" class="muted">Loading platform overview…</div></details>':'')+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">System health, backups &amp; privacy tools</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
@@ -2189,8 +2190,8 @@ const users=await api("/admin/users",{noCache:true});
 const listEl=$("#teamUserList");
 if(!listEl)return;
 listEl.innerHTML=users.map(u=>{
-const roleInfo=ROLE_WORKSPACES[u.sj_role]||ROLE_WORKSPACES[u.role==="admin"?"director":"intake_staff"];
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(u.email)+'</div><div class="simple-row-meta">Access: <strong>'+esc(roleInfo?roleInfo.label:u.role)+'</strong></div></div><div class="simple-row-actions">'+pill(u.active?"Active":"Disabled")+'<button type="button" class="secondary" data-edit-user="'+u.id+'">Edit</button></div></div>';
+const roleLabel=u.role==="admin"?"Admin":"Volunteer";
+return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(u.email)+'</div><div class="simple-row-meta">Role: <strong>'+roleLabel+'</strong></div></div><div class="simple-row-actions">'+pill(u.active?"Active":"Disabled")+'<button type="button" class="secondary" data-edit-user="'+u.id+'">Edit</button></div></div>';
 }).join("")||'<div class="ui-state state-empty">No accounts found.</div>';
 listEl.querySelectorAll("[data-edit-user]").forEach(btn=>btn.onclick=()=>{
 const u=users.find(x=>String(x.id)===String(btn.dataset.editUser));
@@ -2198,13 +2199,9 @@ if(!u)return;
 openModal("Edit Team Account — "+u.email,
 '<form id="edit-user-form" class="fields">'+
 '<label class="wide">Email<input name="email" type="email" value="'+esc(u.email)+'" required></label>'+
-'<label>Pantry Role<select name="sj_role" aria-label="Pantry role">'+
-'<option value="director_admin"'+(u.role==="admin"?' selected':'')+'>Director / Admin (Full Access)</option>'+
-'<option value="finance_reporting">Treasurer (Money &amp; Financial Reports)</option>'+
-'<option value="intake_staff"'+(u.role!=="admin"?' selected':'')+'>Intake Volunteer (Check-in &amp; Visits)</option>'+
-'<option value="inventory_staff">Warehouse Volunteer (Donations, Scan &amp; Bags)</option>'+
-'<option value="delivery_volunteer">Delivery Driver (Own Assigned Stops Only)</option>'+
-'<option value="readonly_auditor">Board / Read-Only (Aggregate Reports Only)</option>'+
+'<label>Role<select name="sj_role" aria-label="Role">'+
+'<option value="intake_staff"'+(u.role!=="admin"?' selected':'')+'>Volunteer</option>'+
+'<option value="director_admin"'+(u.role==="admin"?' selected':'')+'>Admin</option>'+
 '</select></label>'+
 '<label>Account Status<select name="active"><option value="true"'+(u.active?' selected':'')+'>Active</option><option value="false"'+(!u.active?' selected':'')+'>Disabled</option></select></label>'+
 '<label class="wide">New Password (leave blank to keep current)<input name="password" type="password" minlength="8" placeholder="Optional — 8+ characters"></label>'+

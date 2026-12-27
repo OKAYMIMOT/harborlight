@@ -88,17 +88,7 @@ LAST_NAMES = [
 ]
 MIDDLE_TAGS = ["A.", "B.", "C.", "D."]
 ZIP_CODES = ["92315", "92314", "92386", "92333", "92315", "92314", "92315", "92386"]
-DIETARY_TAGS = [
-    "Standard Household Bag",
-    "Halal — no pork",
-    "Kosher preferred",
-    "Diabetic / low-sodium",
-    "Vegetarian",
-    "Gluten-free",
-    "Nut allergy",
-    "Senior soft-food / low-salt",
-    "Infant formula & baby food",
-]
+DIETARY_TAGS = ["General Household Bag"]
 SIZE_PATTERN = [4, 3, 5, 2, 1, 4, 3, 2, 6, 3, 4, 2, 3, 5, 1, 4]
 
 
@@ -122,7 +112,7 @@ def _generate_200_households() -> list[dict[str, Any]]:
                 "phone": f"555-{3000 + idx:04d}",
                 "email": f"hh{idx + 1}@fictional.test",
                 "urgency": "Urgent" if idx % 15 == 0 else "Standard",
-                "notes": f"ZIP {zc} · Dietary: {diet}",
+                "notes": f"ZIP {zc} · General Household Bag",
             }
         )
     return items
