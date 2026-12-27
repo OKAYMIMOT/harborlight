@@ -221,7 +221,6 @@
           <div class="sm-flow-footer">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               ${this.stepIndex > 0 ? `<button type="button" class="secondary" id="sm-flow-back">&larr; Back</button>` : ""}
-              <button type="button" class="secondary" id="sm-flow-home">Home</button>
             </div>
             <div id="sm-flow-primary-slot"></div>
           </div>

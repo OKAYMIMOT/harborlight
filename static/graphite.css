@@ -83,7 +83,7 @@ body.graphite-subpage:not(.is-home-view) #hh-checked-in-section{border-top:1px s
 dialog#modal{border:1.5px solid var(--hl-glass-modal-border)!important;border-radius:20px!important;background:var(--hl-glass-modal-bg)!important;backdrop-filter:var(--hl-glass-modal-blur)!important;-webkit-backdrop-filter:var(--hl-glass-modal-blur)!important;padding:0!important;max-height:90dvh!important;width:min(620px,calc(100vw - 24px))!important;max-width:calc(100vw - 24px)!important;box-shadow:var(--hl-glass-modal-shadow)!important;overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:manipulation;color:#11221d;box-sizing:border-box}
 dialog#modal::backdrop{background:rgba(17,34,29,.36)!important;backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important}
 dialog#modal #modal-content{padding:0 18px 20px!important}
-dialog#modal #modal-content h2#modal-title{background:rgba(255,255,255,.72)!important;color:#11221d!important;border-bottom:1px solid rgba(22,66,54,.12)!important;border-radius:0!important;margin:0 -18px 16px!important;padding:16px 72px 16px 20px!important;min-height:68px!important;display:flex!important;align-items:center!important;font-size:22px!important;line-height:1.25}
+dialog#modal #modal-content h2#modal-title{background:transparent!important;color:#11221d!important;border-bottom:1px solid rgba(22,66,54,.12)!important;border-radius:0!important;margin:0 -18px 16px!important;padding:16px 72px 16px 20px!important;min-height:68px!important;display:flex!important;align-items:center!important;font-size:22px!important;line-height:1.25}
 dialog#modal>form[method=dialog]{margin:0!important;padding:0!important;height:0!important}
 dialog#modal>form[method=dialog] .close{position:absolute!important;top:14px!important;right:14px!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;padding:0!important;margin:0!important;display:flex!important;align-items:center!important;justify-content:center!important;border-radius:10px!important;background:rgba(255,255,255,.92)!important;color:#11221d!important;border:1.5px solid rgba(22,66,54,.22)!important;z-index:5!important}
 dialog#modal>form[method=dialog] .close:hover{background:#e4efe9!important;border-color:#164236!important}
@@ -120,6 +120,7 @@ body.is-home-view .bento-grid .bento-attention{grid-column:1/-1!important;order:
 body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;backdrop-filter:var(--hl-glass-card-blur)!important;-webkit-backdrop-filter:var(--hl-glass-card-blur)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
 #content .bento-attention-head{margin-bottom:6px!important}
 #content .bento-attention-title{margin:0!important}
+#content .attn-alert-icon{background:#b45309!important;color:#fff!important}
 #content .card{background:rgba(255,255,255,.8)!important;backdrop-filter:blur(10px) saturate(120%)!important;-webkit-backdrop-filter:blur(10px) saturate(120%)!important;border:1px solid rgba(255,255,255,.8)!important}
 #content .card .muted{color:#2f3e3a!important}
 /* One 48px accessible, sharp sign-out control on all pages. */
@@ -171,9 +172,9 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearch{width:100%!importan
 body.graphite-subpage:not(.is-home-view) #content #reqSearch::placeholder{color:#4e5f55;opacity:1}
 
 
-/* Harborlight typography: calm, consistent, readable and touch-friendly. */
-html,body{font-family:"Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,Arial,sans-serif!important;font-weight:400;letter-spacing:normal}
-button,input,select,textarea{font-family:inherit!important}
+/* Harborlight typography: calm, consistent, readable and touch-friendly across every page, modal, and workflow. */
+html,body,dialog,#modal,#modal *,button,input,select,textarea,option,summary{font-family:"Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,Arial,sans-serif!important}
+html,body{font-weight:400;letter-spacing:normal}
 #content :is(h1,h2,h3,h4),#modal :is(h1,h2,h3,h4){font-weight:650!important;letter-spacing:-.012em;line-height:1.25}
 #content :is(h2,.simple-page-title),#modal h2{font-size:23px!important}
 #content :is(h3,h4),#modal h3{font-size:18px!important}
@@ -316,61 +317,96 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  dialog#modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 
-/* Signature tactile bottom-line button & select system (inspired by the Pantry Report tab) across the entire site. */
-:is(#content,#modal,.auth-card) :is(button:not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn),.btn){
- border-radius:10px!important;
- transition:background .15s ease,transform .08s ease!important;
+/* Sleek, restrained tactile button & select system (inspired by Pantry Report): crisp 2px bottom accent line, calm 500 weight, clean 8px corners. */
+:is(#content,#modal,.auth-card) :is(button:not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
+ border-radius:8px!important;
+ font-weight:500!important;
+ font-size:15.5px!important;
+ letter-spacing:0!important;
+ transition:background .15s ease,border-color .15s ease!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)),
-:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
  border:1px solid #103229!important;
- box-shadow:inset 0 -3px 0 #dce9e2!important;
+ box-shadow:inset 0 -2px 0 #dce9e2!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)):hover{
+:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
  background:#103229!important;
 }
+/* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker): crisp light surface + high-contrast dark ink + sleek 2px pine bottom accent. */
+:is(#content,#modal) button.sm-choice-card{
+ background:rgba(255,255,255,.96)!important;
+ color:#11221d!important;
+ border:1px solid rgba(22,66,54,.2)!important;
+ border-radius:10px!important;
+ box-shadow:inset 0 -2px 0 #164236!important;
+ padding:13px 15px!important;
+ text-align:left!important;
+ width:100%!important;
+ font-weight:500!important;
+}
+:is(#content,#modal) button.sm-choice-card:hover{
+ background:#e8f1ec!important;
+ border-color:#164236!important;
+}
+:is(#content,#modal) button.sm-choice-card strong{color:#11221d!important;font-weight:600!important}
+:is(#content,#modal) button.sm-choice-card .muted{color:#3d5149!important;font-weight:400!important}
+:is(#content,#modal) button.sm-choice-card .sm-choice-cta{color:#164236!important;font-weight:600!important;font-size:15px!important}
+#modal-content .sm-flow h2#modal-title{margin:0 -18px 16px!important;padding:6px 68px 14px 18px!important;min-height:0!important;background:transparent!important}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]){
  background:rgba(255,255,255,.94)!important;
  color:#164236!important;
- border:1.5px solid #93a69c!important;
- box-shadow:inset 0 -3px 0 #164236!important;
+ border:1px solid rgba(22,66,54,.24)!important;
+ box-shadow:inset 0 -2px 0 #164236!important;
+ font-weight:500!important;
 }
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn):hover,
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]):hover{
- background:#e4efe9!important;
+ background:#e8f1ec!important;
  border-color:#164236!important;
 }
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn),
 :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn){
  background:#fef2f2!important;
  color:#b91c1c!important;
- border:1.5px solid #e6a8a8!important;
- box-shadow:inset 0 -3px 0 #b91c1c!important;
+ border:1px solid rgba(185,28,28,.28)!important;
+ box-shadow:inset 0 -2px 0 #b91c1c!important;
+ font-weight:500!important;
 }
 body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{
- box-shadow:inset 0 -3px 0 #fecaca,0 4px 14px rgba(220,38,38,.32)!important;
+ font-weight:600!important;
+ box-shadow:inset 0 -2px 0 #fecaca,0 4px 12px rgba(220,38,38,.26)!important;
 }
-/* Clean, unmistakable dropdown selects with visible chevron and zero text clipping across all views. */
+body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
+ box-shadow:inset 0 -2px 0 #164236!important;
+ font-weight:600!important;
+}
+/* Delivery stop action bar: status anchored left, action buttons cleanly pushed to the right. */
+#content .del-stop-card{flex-direction:column!important;align-items:stretch!important;gap:10px!important}
+#content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:10px!important;flex-wrap:wrap!important;padding-top:8px;border-top:1px solid rgba(22,66,54,.08)}
+#content .del-stop-status{flex:0 0 auto}
+#content .del-stop-btns{display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:8px!important;flex-wrap:wrap!important;margin-left:auto!important}
+/* Clean, unmistakable dropdown selects with visible chevron, sleek 2px bottom accent, and zero text clipping. */
 :is(#content,#modal,.auth-card) select{
  appearance:none!important;
  -webkit-appearance:none!important;
  background-color:rgba(255,255,255,.96)!important;
- background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23164236' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")!important;
+ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23164236' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")!important;
  background-repeat:no-repeat!important;
  background-position:right 12px center!important;
- background-size:18px 18px!important;
- padding:10px 42px 10px 14px!important;
- min-height:48px!important;
- font-weight:600!important;
+ background-size:17px 17px!important;
+ padding:10px 40px 10px 14px!important;
+ min-height:46px!important;
+ font-weight:500!important;
  color:#11221d!important;
- border:1.5px solid #8ea398!important;
- border-radius:10px!important;
- box-shadow:inset 0 -3px 0 #164236!important;
+ border:1px solid rgba(22,66,54,.24)!important;
+ border-radius:8px!important;
+ box-shadow:inset 0 -2px 0 #164236!important;
  cursor:pointer;
 }
 #content select.del-driver-select{

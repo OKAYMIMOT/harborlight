@@ -1518,17 +1518,18 @@ return '<button type="button" data-quick-assign-del="'+d.id+'" data-quick-driver
 const moreDrop=sortedDrivers.length>3?'<select class="del-driver-select" data-del-driver-for="'+d.id+'" aria-label="Choose a delivery driver">'+driverOptsHtml+'</select>':'';
 btns=chips+moreDrop;
 }else{
-if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
-if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button> <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
-if(d.status!=="delivered")btns+=' <button type="button" class="secondary" data-change-driver-del="'+d.id+'">Change Driver</button>';
+if(d.status!=="delivered")btns+='<button type="button" class="secondary" data-change-driver-del="'+d.id+'">Change Driver</button>';
+if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
+if(d.status==="assigned")btns+=' <button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
+if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button>';
 }
 const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
-return '<div class="simple-row-card"><div class="simple-row-main">'+
+return '<div class="simple-row-card del-stop-card"><div class="simple-row-main">'+
 '<div style="display:flex;align-items:center">'+selectBox+'<div class="simple-row-title">'+esc(recipientName)+'</div></div>'+
 '<div class="simple-row-meta" style="margin-top:4px"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+'</div>'+
 '<div class="simple-row-meta"><strong>Phone:</strong> '+phoneHtml+'</div>'+
 '<div class="simple-row-meta"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+' · <strong>Driver:</strong> '+esc(driverLabel)+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div>'+
-'</div><div class="simple-row-actions">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+btns+'</div></div>';
+'</div><div class="simple-row-actions del-stop-actions"><span class="del-stop-status">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+'</span><div class="del-stop-btns">'+btns+'</div></div></div>';
 }).join("")||'<div class="ui-state state-empty">'+(activeDriverFilter==="all"?'No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add one.':'No deliveries match this filter.')+'</div>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("1-tap driver assignment and route tracking for home deliveries.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
