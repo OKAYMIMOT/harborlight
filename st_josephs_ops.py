@@ -48,7 +48,8 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
     },
     "intake_staff": {
         "households:read", "households:write", "eligibility:read", "eligibility:write",
-        "visits:write", "neighbor:write", "reports:read", "contacts:read", "home:read",
+        "visits:write", "neighbor:write", "inventory:read", "inventory:write", "packages:write",
+        "deliveries:update", "reports:read", "contacts:read", "home:read",
     },
     "inventory_staff": {
         "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
@@ -2696,7 +2697,21 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
     m = _m()
 
     with m.connect() as c:
-        # 1. Resolve or create household request
+        # 1. Verify enough General Household Bags are in inventory BEFORE checking in the household!
+        bag_item = c.execute(
+            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name) IN ('standard household bag','general household bag') ORDER BY id ASC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+        avail_bags = int(bag_item["quantity"] or 0) if bag_item else 0
+        if avail_bags < int(payload.bag_quantity):
+            raise HTTPException(
+                409,
+                f"Not enough General Household Bags in stock ({avail_bags} available, need {payload.bag_quantity}). Build more General Household Bags in Inventory first.",
+            )
+        bag_id = bag_item["id"]
+        new_qty = avail_bags - int(payload.bag_quantity)
+
+        # 2. Resolve or create household request
         req_id = payload.request_id
         hh_name = payload.household_name.strip()
         if req_id:
@@ -2717,27 +2732,12 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 created = c.execute(
                     """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
-                    (ref, hh_name, "", "", payload.household_size, "Standard Household Bag", "Standard", payload.note or "", "Fulfilled", now_s, now_s, org_id),
+                    (ref, hh_name, "", "", payload.household_size, "General Household Bag", "Standard", payload.note or "", "Fulfilled", now_s, now_s, org_id),
                 ).fetchone()
                 req_id = created["id"] if created else 1
 
-        # 2. Find or create Standard Household Bag in inventory & deduct bag_quantity
-        bag_item = c.execute(
-            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)='standard household bag' ORDER BY id ASC LIMIT 1",
-            (org_id,),
-        ).fetchone()
-        if bag_item:
-            bag_id = bag_item["id"]
-            new_qty = max(0, int(bag_item["quantity"] or 0) - int(payload.bag_quantity))
-            c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (new_qty, now_s, bag_id))
-        else:
-            created_bag = c.execute(
-                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
-                   VALUES(?,?,?,?,?,?,?,?) RETURNING id""",
-                ("Standard Household Bag", "Prepared Bags", 0, "bags", 10, "Distribution Area", now_s, org_id),
-            ).fetchone()
-            bag_id = created_bag["id"] if created_bag else None
-            new_qty = 0
+        # 3. Deduct bag_quantity from General Household Bags inventory
+        c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (new_qty, now_s, bag_id))
 
         if bag_id:
             note_txt = f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name} (family of {payload.household_size})"

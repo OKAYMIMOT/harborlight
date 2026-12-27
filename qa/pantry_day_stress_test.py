@@ -483,14 +483,15 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
 
             # Receive lots via /api/st-josephs/inventory/receive (testing unified sync + expired exclusion!)
             lots_seed = [
-                ("Canned Black Beans", "canned", "donated", "Oakridge Community Church", 500, "cans", exp_good, "inspected_safe"),
-                ("Long-Grain White Rice", "grains", "purchased", "Costco Wholesale", 400, "bags", exp_good, "inspected_safe"),
-                ("Halal Chicken Broth", "protein", "purchased", "Costco Wholesale", 120, "cartons", exp_good, "inspected_safe"),
-                ("Fresh Baby Spinach", "produce", "donated", "Mountain Valley Grocers", 90, "bags", exp_urgent, "inspected_safe"),
+                ("Canned Black Beans", "canned", "donated", "Oakridge Community Church", 900, "cans", exp_good, "inspected_safe"),
+                ("Long-Grain White Rice", "grains", "purchased", "Costco Wholesale", 800, "bags", exp_good, "inspected_safe"),
+                ("Peanut Butter", "protein", "purchased", "Costco Wholesale", 200, "jars", exp_good, "inspected_safe"),
+                ("Oatmeal", "grains", "purchased", "Stater Bros.", 200, "boxes", exp_good, "inspected_safe"),
+                ("Pasta", "grains", "donated", "Oakridge Community Church", 200, "boxes", exp_good, "inspected_safe"),
+                ("Canned Peaches", "canned", "donated", "Mountain Valley Grocers", 200, "cans", exp_urgent, "inspected_safe"),
                 ("Whole Milk Cartons (EXPIRED)", "dairy", "donated", "Mountain Valley Grocers", 12, "cartons", exp_past, "inspected_safe"),
                 ("Dented Tomato Soup (RECALLED/DAMAGED)", "canned", "donated", "Oakridge Community Church", 18, "cans", exp_good, "quarantined"),
-                ("Low-Sodium Oats (Diabetic)", "grains", "purchased", "Stater Bros.", 80, "boxes", exp_good, "inspected_safe"),
-                ("Infant Formula Stage 1", "baby", "purchased", "Stater Bros.", 4, "cans", exp_good, "inspected_safe"),
+                ("Canned Soup (Low Stock)", "canned", "purchased", "Stater Bros.", 4, "cans", exp_good, "inspected_safe"),
             ]
             created_lots: dict[str, dict] = {}
             for item_name, cat, src, vendor, qty, unit, exp, insp in lots_seed:
@@ -516,7 +517,7 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
             # while EXPIRED milk and QUARANTINED soup MUST NOT appear on main shelves!
             inv_after_lots = admin_http.get("/api/inventory").json()
             inv_names = {i["name"] for i in inv_after_lots}
-            synced_ok = {"Halal Chicken Broth", "Low-Sodium Oats (Diabetic)"}.issubset(inv_names)
+            synced_ok = {"Peanut Butter", "Oatmeal", "Pasta", "Canned Peaches"}.issubset(inv_names)
             expired_kept_off_shelf = "Whole Milk Cartons (EXPIRED)" not in inv_names and "Dented Tomato Soup (RECALLED/DAMAGED)" not in inv_names
             state.record(
                 2,
@@ -526,14 +527,65 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
                 f"synced_accepted={synced_ok}, expired_and_quarantined_excluded_from_shelves={expired_kept_off_shelf}",
             )
 
-            # Add Standard Household Food Bag (450 bags for 200-household rush!)
-            rb = admin_http.post(
-                "/api/inventory",
+            # Verify checking in a household with 0 General Household Bags is BLOCKED (409)!
+            zero_bag_check = admin_http.post(
+                "/api/st-josephs/give-bags",
                 headers=admin_hdrs,
-                json={"name": "Standard Household Food Bag", "category": "Prepared Bags", "quantity": 450, "unit": "bags", "reorder_at": 40, "location": "Distribution Staging"},
+                json={"household_name": "Zero Stock Probe", "household_size": 2, "bag_quantity": 1},
             )
-            assert rb.status_code in (200, 201), rb.text
-            bag_item_id = rb.json()["id"]
+            state.record(
+                2,
+                "Inventory Management",
+                "Block household check-in when 0 General Household Bags are built",
+                "PASS" if zero_bag_check.status_code == 409 else "FAIL",
+                f"HTTP {zero_bag_check.status_code}: {zero_bag_check.text[:90]}",
+            )
+
+            # VOLUNTEER creates 4 DIFFERENT General Household Bag recipes (same core staples + slight variation)
+            # and builds 100 bags of each (400 total), verifying every ingredient is deducted from inventory!
+            vol_prep_http, vol_prep_csrf = api_client_login(base_url, "intake.sam@harborlight-test.local", "Intake-Vol-2026!")
+            vol_prep_hdrs = {"X-CSRF-Token": vol_prep_csrf}
+            inv_before_build = {i["name"]: int(i["quantity"]) for i in admin_http.get("/api/inventory").json()}
+            four_bag_recipes = [
+                (1, [{"item_name": "Canned Black Beans", "quantity": 1}, {"item_name": "Long-Grain White Rice", "quantity": 1}], [{"item_name": "Peanut Butter", "quantity": 1}]),
+                (2, [{"item_name": "Canned Black Beans", "quantity": 1}, {"item_name": "Long-Grain White Rice", "quantity": 1}], [{"item_name": "Oatmeal", "quantity": 1}]),
+                (3, [{"item_name": "Canned Black Beans", "quantity": 1}, {"item_name": "Long-Grain White Rice", "quantity": 1}], [{"item_name": "Pasta", "quantity": 1}]),
+                (4, [{"item_name": "Canned Black Beans", "quantity": 1}, {"item_name": "Long-Grain White Rice", "quantity": 1}], [{"item_name": "Canned Peaches", "quantity": 1}]),
+            ]
+            for wk, core_its, rot_its in four_bag_recipes:
+                r_plan = vol_prep_http.put(
+                    f"/api/st-josephs/rotating-bag-plans/{wk}",
+                    headers=vol_prep_hdrs,
+                    json={"core_items": core_its, "rotating_items": rot_its, "notes": f"General Bag Recipe #{wk}"},
+                )
+                assert r_plan.status_code == 200, f"Save Week {wk} plan failed: {r_plan.text}"
+                r_build = vol_prep_http.post(
+                    f"/api/st-josephs/rotating-bag-plans/{wk}/build-bags",
+                    headers=vol_prep_hdrs,
+                    json={"bag_count": 100},
+                )
+                assert r_build.status_code == 200, f"Build Week {wk} bags failed: {r_build.text}"
+
+            inv_after_build = {i["name"]: int(i["quantity"]) for i in admin_http.get("/api/inventory").json()}
+            beans_deducted = inv_before_build["Canned Black Beans"] - inv_after_build["Canned Black Beans"]
+            rice_deducted = inv_before_build["Long-Grain White Rice"] - inv_after_build["Long-Grain White Rice"]
+            rot_deducted = all(
+                (inv_before_build[nm] - inv_after_build[nm]) == 100
+                for nm in ("Peanut Butter", "Oatmeal", "Pasta", "Canned Peaches")
+            )
+            bags_built_qty = inv_after_build.get("Standard Household Bag", 0)
+            state.record(
+                3,
+                "Food Distribution",
+                "Volunteers build 4 General Bag recipes (400 bags) & deduct every ingredient from inventory",
+                "PASS" if (beans_deducted == 400 and rice_deducted == 400 and rot_deducted and bags_built_qty == 400) else "FAIL",
+                f"bags_ready={bags_built_qty}, beans=-{beans_deducted}, rice=-{rice_deducted}, all_4_rotating=-100_each={rot_deducted}",
+            )
+            vol_prep_http.close()
+
+            bag_item = next(i for i in admin_http.get("/api/inventory").json() if i["name"] == "Standard Household Bag")
+            bag_item_id = bag_item["id"]
+            bags_initial_before_rush = int(bag_item["quantity"])
             beans_item = next(i for i in admin_http.get("/api/inventory").json() if i["name"] == "Canned Black Beans")
             beans_id = beans_item["id"]
             beans_initial = beans_item["quantity"]
@@ -575,7 +627,16 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
             state.record(3, "Food Distribution", "Organize weekly bag variety plans & special holiday events", "PASS" if (rot_r.status_code == 200 and hol_r.status_code in (200, 201)) else "FAIL", f"Rotating={rot_r.status_code}, Holiday={hol_r.status_code}")
 
             page.reload(wait_until="domcontentloaded")
+            expect(page.locator("#inventory-general-bags-card")).to_be_visible(timeout=15000)
             expect(page.locator("#inventory-expiry")).to_be_visible(timeout=15000)
+            # Verify General Household Bags card sits ABOVE all other inventory items!
+            bags_above_others = page.evaluate("""() => {
+                const topCard = document.getElementById('inventory-general-bags-card');
+                const firstItem = document.querySelector('.subpage-shell .simple-card-list .simple-row-card');
+                if (!topCard || !firstItem) return false;
+                return topCard.getBoundingClientRect().bottom <= firstItem.getBoundingClientRect().top + 2;
+            }""")
+            state.record(2, "Inventory Management", "Pin General Household Bags count ABOVE all other inventory items", "PASS" if bags_above_others else "FAIL", f"general_bags_above_items={bags_above_others}")
             update_hud(page, state)
             page.locator("#inventory-expiry summary").click()
             page.wait_for_timeout(pause_ms)
@@ -850,6 +911,17 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
                 "PASS" if projected_200_ui_minutes < 45 else "WARN",
                 f"Served {state.households_served} households ({state.people_served} people) — avg UI {avg_ui_ms:.0f}ms, avg API {avg_api_ms:.0f}ms (projected pure software time for 200 hh: {projected_200_ui_minutes:.1f} min vs 120 min limit)",
                 avg_ui_ms,
+            )
+
+            # Verify General Household Bags count in inventory deducted by EXACT bags distributed!
+            bags_after_rush = next(i for i in admin_http.get("/api/inventory").json() if i["id"] == bag_item_id)["quantity"]
+            expected_bags_left = bags_initial_before_rush - state.bags_given
+            state.record(
+                2,
+                "Inventory Management",
+                "Deduct exact General Household Bags from inventory as households are checked in",
+                "PASS" if bags_after_rush == expected_bags_left else "FAIL",
+                f"Started={bags_initial_before_rush}, Distributed={state.bags_given}, Remaining={bags_after_rush} (expected {expected_bags_left})",
             )
 
             # Eligibility & Neighbor Proxy Pickup

@@ -1601,7 +1601,25 @@ return '<span class="estimate-badge" title="'+esc(fc.label)+'">Est. ~'+esc(fc.es
 }
 return '<span class="muted" style="font-size:.85rem" title="'+esc(fc.label||"")+'">30d used: '+info.consumed_30d+' · Insufficient history for forecast</span>';
 };
-const shelfCards=a.map(x=>{
+const isGeneralBagItem=x=>/^(standard|general)\s+household(\s+food)?\s+bag$/i.test(String(x.name||"").trim());
+const generalBagItem=a.find(isGeneralBagItem)||null;
+const regularItems=a.filter(x=>!isGeneralBagItem(x));
+const bagsReadyCount=generalBagItem?Number(generalBagItem.available_quantity??generalBagItem.quantity??0):0;
+const bagsLowThreshold=generalBagItem?Number(generalBagItem.reorder_at??10):10;
+const bagsTone=bagsReadyCount<=0?'border:2px solid #dc2626;background:#fef2f2':(bagsReadyCount<=bagsLowThreshold?'border:2px solid #d97706;background:#fffbeb':'border:2px solid #15803d;background:#f0fdf4');
+const bagsStatusPill=bagsReadyCount<=0?pill("Out of stock — Build Bags"):(bagsReadyCount<=bagsLowThreshold?pill("Low stock"):pill("Ready to hand out"));
+const generalBagsTopCard=
+'<section id="inventory-general-bags-card" class="panel" style="padding:18px 20px;margin-bottom:18px;'+bagsTone+'">'+
+'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">'+
+'<div>'+
+'<div style="font-size:12.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#14532d;margin-bottom:4px">General Household Bags (Ready to Distribute)</div>'+
+'<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span id="general-bags-count" style="font-size:2.1rem;font-weight:900;line-height:1.1;color:#0f2920">'+bagsReadyCount+'</span><span style="font-size:15.5px;font-weight:600;color:#334155">'+(bagsReadyCount===1?'bag':'bags')+' left</span>'+bagsStatusPill+'</div>'+
+'<div class="muted" style="font-size:13.5px;margin-top:4px">'+(bagsReadyCount<=0?'Build General Household Bags below to deduct pantry items and enable household check-ins.':'Building bags deducts each item from inventory; checking in households deducts from this bag count.')+'</div>'+
+'</div>'+
+'<div class="simple-row-actions"><button type="button" id="inv-bags-top-btn">+ Build General Bags</button>'+(generalBagItem?'<button type="button" class="secondary" data-adjust="'+generalBagItem.id+'">+ / &minus; Adjust</button>':'')+'</div>'+
+'</div>'+
+'</section>';
+const shelfCards=regularItems.map(x=>{
 const avail=Number(x.available_quantity??x.quantity);
 const isLow=avail<=Number(x.reorder_at||0);
 return '<div class="simple-row-card" data-inv-low="'+(isLow?"1":"0")+'">'+
@@ -1611,7 +1629,7 @@ return '<div class="simple-row-card" data-inv-low="'+(isLow?"1":"0")+'">'+
 '</div>'+
 '<div class="simple-row-actions">'+stockBadge(x)+'<button type="button" class="secondary" data-adjust="'+x.id+'">+ / &minus; Adjust</button></div>'+
 '</div>';
-}).join("")||'<div class="ui-state state-empty">No food items on shelves yet.</div>';
+}).join("")||'<div class="ui-state state-empty">No food items in inventory yet.</div>';
 
 const lotCards=lots.slice(0,25).map(l=>{
 const expDate=l.use_by_date||l.best_by_date||"No date";
@@ -1628,7 +1646,8 @@ const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.re
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Check available food stock or update quantities in 2 simple steps.")+
 '<section class="subpage-shell">'+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+a.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+regularItems.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
+generalBagsTopCard+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
 '</section>'+
@@ -1648,6 +1667,7 @@ $("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.
 if($("#inv-paste-codes-btn"))$("#inv-paste-codes-btn").onclick=()=>window.HarborlightSmart?.openSmartPasteCodesFlow?.("Stater Bros.");
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
+if($("#inv-bags-top-btn"))$("#inv-bags-top-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
 if($("#inv-receive-lot-btn"))$("#inv-receive-lot-btn").onclick=()=>window.HarborlightStJosephsUI?.openReceiveFoodForm?.();
 if($("#inv-monthly-order-btn"))$("#inv-monthly-order-btn").onclick=()=>window.HarborlightSmart?.openMonthlyRestockOrderFlow?.();
