@@ -1947,6 +1947,9 @@ def confirm_expense_receipt(expense_id: int, request: Request):
 
 
 def _ensure_budget_table(c):
+    m = _m()
+    if m.DATABASE_URL:
+        return
     c.execute(
         """CREATE TABLE IF NOT EXISTS sj_budgets (
             org_id INTEGER PRIMARY KEY,
@@ -2006,7 +2009,12 @@ def expenses_summary(request: Request):
         _ensure_budget_table(c)
         total = float(c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"] or 0.0)
         by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
-        b_row = c.execute("SELECT monthly_budget FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+    b_row = None
+    try:
+        with m.connect() as c2:
+            b_row = c2.execute("SELECT monthly_budget FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+    except Exception:
+        b_row = None
     monthly_budget = float(b_row["monthly_budget"]) if b_row else 0.0
     remaining_budget = round(monthly_budget - total, 2) if monthly_budget > 0 else None
     percent_used = round((total / monthly_budget) * 100.0, 1) if monthly_budget > 0 else None

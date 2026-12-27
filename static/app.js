@@ -1982,10 +1982,13 @@ const fmtMoney=v=>window.HarborlightI18n?window.HarborlightI18n.formatMoney(v):(
 const expCards=expenses.map((ex,idx)=>{
 const pending=ex.review_status==="pending_receipt"||(!ex.receipt_ref&&!ex.receipt_image_data&&ex.review_status!=="confirmed");
 const recBadge=pending?pill("Receipt to confirm"):pill("Saved");
-const dlName=("receipt-"+String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date")+".jpg");
-const photoBtn=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'"><button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View</button><a class="btn secondary" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download</a>':'';
-const recAct=pending?'<button type="button" data-confirm-receipt="'+ex.id+'">Confirm</button>':(ex.receipt_image_data?'':'<span class="muted">'+esc(ex.receipt_ref||"Confirmed")+'</span>');
-return '<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — '+esc(fmtMoney(ex.amount))+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+photoBtn+recBadge+recAct+'</div></div>';
+const safeSlug=String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date");
+const dlHref=ex.receipt_image_data||("data:text/plain;charset=utf-8,"+encodeURIComponent("HARBORLIGHT PANTRY RECEIPT RECORD\nVendor: "+(ex.vendor||"")+"\nDate: "+(ex.purchase_date||"")+"\nAmount: "+fmtMoney(ex.amount)+"\nCategory: "+(ex.category||"")+"\nPurpose: "+(ex.purpose||"")+"\nReference: "+(ex.receipt_ref||"Confirmed")+"\nStatus: Saved & Confirmed\n"));
+const dlName=ex.receipt_image_data?("receipt-"+safeSlug+".jpg"):("receipt-"+safeSlug+".txt");
+const thumbHtml=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'">':'';
+const savedControls=thumbHtml+'<button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View</button><a class="btn secondary" href="'+dlHref+'" download="'+esc(dlName)+'">Download</a>'+pill("Saved");
+const actionsHtml=pending?(thumbHtml+recBadge+'<button type="button" data-confirm-receipt="'+ex.id+'" data-exp-idx="'+idx+'">Confirm</button>'):savedControls;
+return '<div class="simple-row-card" data-expense-row="'+ex.id+'"><div class="simple-row-main"><div class="simple-row-title">'+esc(ex.vendor)+' — '+esc(fmtMoney(ex.amount))+'</div><div class="simple-row-meta">'+esc(ex.purchase_date)+' · '+esc(ex.category)+(ex.purpose?' · '+esc(ex.purpose):'')+'</div></div><div class="simple-row-actions">'+actionsHtml+'</div></div>';
 }).join("")||'<div class="ui-state state-empty">No expenses or receipts saved yet. Tap <strong>+ Record Expense / Receipt</strong> to add one.</div>';
 
 const rTab=["report","money"].includes(activeTabs.reports)?activeTabs.reports:"report";
@@ -2037,14 +2040,45 @@ const photosHtml=expenses.filter(ex=>ex.receipt_image_data).map(ex=>'<div style=
 w.document.write('<!doctype html><html><head><title>'+esc(currentOrgName||"Food Pantry")+' — Receipts &amp; Expenses Report</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#111;max-width:820px;margin:auto;line-height:1.5}h1{margin:0 0 6px}p.meta{color:#444;margin:0 0 20px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ccc;padding:8px 10px;text-align:left}th{background:#f5f5f5}</style></head><body><h1>'+esc(currentOrgName||"Food Pantry")+' — Receipts &amp; Expenses Library</h1><p class="meta">Total Spent: $'+Number(expSum?.total_spending||0).toFixed(2)+' · '+expenses.length+' saved record(s) · Generated: '+new Date().toLocaleString()+'</p><table><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Amount</th><th>Notes</th><th>Receipt</th></tr>'+rowsHtml+'</table>'+(photosHtml?'<h2>Saved Receipt Photos</h2>'+photosHtml:'')+'</body></html>');
 w.document.close();w.focus();w.print();
 };
-content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>{
-const ex=expenses[Number(el.dataset.viewReceiptIdx)];
-if(!ex||!ex.receipt_image_data)return;
-const dlName=("receipt-"+String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date")+".jpg");
-openModal("Receipt — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · $'+Number(ex.amount||0).toFixed(2)+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:66vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><a class="btn" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download Receipt Photo</a><button type="button" class="secondary" data-close-modal>Close</button></div>');
-});
+function openReceiptModal(ex){
+if(!ex)return;
+const safeSlug=String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date");
+if(ex.receipt_image_data){
+const dlName="receipt-"+safeSlug+".jpg";
+openModal("Receipt — "+ex.vendor,'<p class="muted" style="margin-top:0">'+esc(ex.purchase_date)+' · '+esc(fmtMoney(ex.amount))+' · '+esc(ex.category)+'</p><img src="'+ex.receipt_image_data+'" alt="Saved receipt" style="width:100%;max-height:66vh;object-fit:contain;border-radius:12px;border:1px solid var(--border)"><div class="actions"><a class="btn" href="'+ex.receipt_image_data+'" download="'+esc(dlName)+'">Download Receipt Photo</a><button type="button" class="secondary" data-close-modal>Close</button></div>');
+}else{
+const txt="HARBORLIGHT PANTRY RECEIPT RECORD\nVendor: "+(ex.vendor||"")+"\nDate: "+(ex.purchase_date||"")+"\nAmount: "+fmtMoney(ex.amount)+"\nCategory: "+(ex.category||"")+"\nPurpose: "+(ex.purpose||"")+"\nReference: "+(ex.receipt_ref||"Confirmed")+"\nStatus: Saved & Confirmed\n";
+const dlHref="data:text/plain;charset=utf-8,"+encodeURIComponent(txt);
+const dlName="receipt-"+safeSlug+".txt";
+openModal("Receipt — "+ex.vendor,'<div class="panel" style="margin-top:0"><p style="margin:0 0 8px"><strong>Vendor:</strong> '+esc(ex.vendor)+'</p><p style="margin:0 0 8px"><strong>Amount:</strong> '+esc(fmtMoney(ex.amount))+'</p><p style="margin:0 0 8px"><strong>Date:</strong> '+esc(ex.purchase_date)+'</p><p style="margin:0 0 8px"><strong>Category:</strong> '+esc(ex.category)+'</p>'+(ex.purpose?'<p style="margin:0 0 8px"><strong>Purpose:</strong> '+esc(ex.purpose)+'</p>':'')+'<p style="margin:0"><strong>Status:</strong> Saved &amp; Confirmed'+(ex.receipt_ref?' · Ref: '+esc(ex.receipt_ref):'')+'</p></div><div class="actions"><a class="btn" href="'+dlHref+'" download="'+esc(dlName)+'">Download Receipt</a><button type="button" class="secondary" data-close-modal>Close</button></div>');
+}
+}
+content.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>openReceiptModal(expenses[Number(el.dataset.viewReceiptIdx)]));
 content.querySelectorAll("[data-confirm-receipt]").forEach(b=>b.onclick=async()=>{
-try{await api("/st-josephs/expenses/"+b.dataset.confirmReceipt+"/confirm-receipt",{method:"PATCH",body:"{}"});toast("Receipt confirmed");render()}catch(err){toast(err.message)}
+b.disabled=true;
+const expId=b.dataset.confirmReceipt;
+const idx=Number(b.dataset.expIdx);
+const ex=expenses[idx];
+try{
+await api("/st-josephs/expenses/"+expId+"/confirm-receipt",{method:"PATCH",body:"{}"});
+if(ex)ex.review_status="confirmed";
+toast("Receipt saved and confirmed");
+const actionsBox=b.closest(".simple-row-actions");
+if(actionsBox){
+actionsBox.innerHTML=pill("Saved")+'<span class="muted" style="font-weight:600;color:#065f46">Confirmed</span>';
+setTimeout(()=>{
+if(!actionsBox.isConnected||!ex)return;
+const safeSlug=String(ex.vendor||"expense").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+"-"+String(ex.purchase_date||"date");
+const dlHref=ex.receipt_image_data||("data:text/plain;charset=utf-8,"+encodeURIComponent("HARBORLIGHT PANTRY RECEIPT RECORD\nVendor: "+(ex.vendor||"")+"\nDate: "+(ex.purchase_date||"")+"\nAmount: "+fmtMoney(ex.amount)+"\nCategory: "+(ex.category||"")+"\nPurpose: "+(ex.purpose||"")+"\nReference: "+(ex.receipt_ref||"Confirmed")+"\nStatus: Saved & Confirmed\n"));
+const dlName=ex.receipt_image_data?("receipt-"+safeSlug+".jpg"):("receipt-"+safeSlug+".txt");
+const thumbHtml=ex.receipt_image_data?'<img class="receipt-thumb" src="'+ex.receipt_image_data+'" alt="Receipt photo" data-view-receipt-idx="'+idx+'">':'';
+actionsBox.innerHTML=thumbHtml+'<button type="button" class="secondary" data-view-receipt-idx="'+idx+'">View</button><a class="btn secondary" href="'+dlHref+'" download="'+esc(dlName)+'">Download</a>'+pill("Saved");
+actionsBox.querySelectorAll("[data-view-receipt-idx]").forEach(el=>el.onclick=()=>openReceiptModal(ex));
+},2500);
+}else{
+render();
+}
+}catch(err){b.disabled=false;toast(err.message)}
 });
 
 let latestSummary=null;
