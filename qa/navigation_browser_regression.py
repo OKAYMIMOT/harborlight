@@ -193,7 +193,9 @@ def main():
                             expect(page.get_by_text("Could not load workspace")).to_have_count(0)
                             capture(tile)
                             page.get_by_role("link", name="Back to Home").click()
-                        page.locator("#hl-logout").click()
+                        page.locator("#tile-settings").click()
+                        expect(page.locator("#settings-signout-btn")).to_be_visible(timeout=15000)
+                        page.locator("#settings-signout-btn").click()
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
                         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
                         assert not errors, errors

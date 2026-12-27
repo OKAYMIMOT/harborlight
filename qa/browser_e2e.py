@@ -250,7 +250,9 @@ try:
         check_layout("after-orientation-change")
         assert page.locator(".skip-link").get_attribute("href") == "#content"
         assert not errors, errors
-        page.locator("#hl-logout").click()
+        page.locator("#tile-settings").click()
+        expect(page.locator("#settings-signout-btn")).to_be_visible(timeout=15000)
+        page.locator("#settings-signout-btn").click()
         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
         assert not page.request.get(url+"/api/auth/me").json()["authenticated"]
         browser.close()

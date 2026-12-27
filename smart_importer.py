@@ -75,6 +75,11 @@ def _require_staff(request: Request) -> tuple[dict | None, int, str]:
     return user, org_id, actor
 
 
+def _require_import_target(target: str, user: dict | None) -> None:
+    if target == "households" and not _m().AUTH_DISABLED and (not user or user.get("role") != "admin"):
+        raise HTTPException(403, "Administrator access required to import households.")
+
+
 def _norm_header(h: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(h or "").strip().lower()).strip()
 
@@ -199,7 +204,8 @@ def _parse_rows(target: str, csv_text: str, org_id: int) -> dict[str, Any]:
 
 @router.post("/preview")
 def preview_csv_import(payload: ImportRequest, request: Request):
-    _, org_id, _ = _require_staff(request)
+    user, org_id, _ = _require_staff(request)
+    _require_import_target(payload.target, user)
     res = _parse_rows(payload.target, payload.csv_text, org_id)
     res.pop("all_rows", None)
     return res
@@ -209,6 +215,7 @@ def preview_csv_import(payload: ImportRequest, request: Request):
 def commit_csv_import(payload: ImportRequest, request: Request):
     m = _m()
     user, org_id, actor = _require_staff(request)
+    _require_import_target(payload.target, user)
     parsed = _parse_rows(payload.target, payload.csv_text, org_id)
     now = m.stamp()
     today_str = now[:10]
