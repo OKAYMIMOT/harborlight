@@ -1487,6 +1487,7 @@ class Intake(BaseModel):
     adults_count:int=Field(default=0,ge=0,le=30)
     seniors_count:int=Field(default=0,ge=0,le=30)
     dietary_flags:list[str]=Field(default_factory=list)
+    allow_duplicate:bool=False
 class PublicIntake(BaseModel):
     name:str=Field(min_length=2,max_length=160)
     need:str=Field(min_length=2,max_length=120)
@@ -1924,10 +1925,37 @@ def add_request(x:Intake,request:Request):
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     diet_json=json.dumps([str(f).strip().lower() for f in (x.dietary_flags or []) if str(f).strip()])
+    name_clean=x.name.strip()
+    phone_clean=re.sub(r"\D+","",x.phone or "")
     with connect() as c:
+        if not x.allow_duplicate:
+            dup=c.execute(
+                "SELECT id,ref,name,phone,household FROM requests WHERE org_id=? AND lower(trim(name))=lower(?) AND status!='Cancelled' ORDER BY id DESC LIMIT 5",
+                (org_id,name_clean),
+            ).fetchall()
+            for cand in dup:
+                cand_phone=re.sub(r"\D+","",cand["phone"] or "")
+                same_phone=bool(phone_clean and cand_phone and phone_clean==cand_phone)
+                same_size=int(cand["household"] or 1)==int(x.household or 1)
+                if same_phone or same_size or (not phone_clean and not cand_phone):
+                    raise HTTPException(
+                        409,
+                        f"Household '{cand['name']}' already exists (Ref {cand['ref']}, family of {cand['household']}). Search and check them in instead of creating a duplicate.",
+                    )
+            if len(phone_clean)>=7:
+                phone_rows=c.execute(
+                    "SELECT id,ref,name,phone,household FROM requests WHERE org_id=? AND phone!='' AND status!='Cancelled' ORDER BY id DESC LIMIT 500",
+                    (org_id,),
+                ).fetchall()
+                for cand in phone_rows:
+                    if re.sub(r"\D+","",cand["phone"] or "")==phone_clean:
+                        raise HTTPException(
+                            409,
+                            f"Phone number matches existing household '{cand['name']}' (Ref {cand['ref']}, family of {cand['household']}). Check them in instead of creating a duplicate household.",
+                        )
         row=c.execute(
             "INSERT INTO requests(ref,qr_token,name,phone,email,household,children_count,adults_count,seniors_count,dietary_flags,need,urgency,notes,created_at,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-            (ref,qr_tok,x.name,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
+            (ref,qr_tok,name_clean,x.phone,x.email,x.household,x.children_count,x.adults_count,x.seniors_count,diet_json,x.need,x.urgency,x.notes,created,created,org_id),
         ).fetchone()
         rid=row["id"]
         _record_fulfillment_event(c,rid,"Intake received","Assistance request recorded.",actor,org_id)
@@ -2149,6 +2177,24 @@ def delete_request(rid:int,request:Request):
         append_audit_event(c,(user or {}).get("id"),"request.archived",f"Archived household record {row['ref']} ({row['name']}).",now,org_id)
     return {"ok":True,"deleted_id":rid,"archived":True}
 
+def _ensure_distribution_snapshots_table(c):
+    pk="SERIAL PRIMARY KEY" if DATABASE_URL else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    c.execute(
+        f"""CREATE TABLE IF NOT EXISTS distribution_snapshots(
+            id {pk},
+            org_id INTEGER NOT NULL,
+            request_id INTEGER NOT NULL,
+            household_name TEXT NOT NULL,
+            household_size_at_distribution INTEGER NOT NULL,
+            item_id INTEGER,
+            quantity INTEGER NOT NULL DEFAULT 1,
+            actor TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            voided_at TEXT DEFAULT NULL,
+            voided_by TEXT DEFAULT NULL
+        )"""
+    )
+
 @app.post("/api/requests/{rid}/quick-distribute")
 def quick_distribute_to_household(rid:int,payload:dict,request:Request):
     """One-step food pickup for an already-registered household (no duplicate household created)."""
@@ -2156,15 +2202,28 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
     quantity=int(payload.get("quantity") or 0)
     note=str(payload.get("note") or "").strip()[:500]
     household_size=payload.get("household_size")
+    allow_repeat_today=bool(payload.get("allow_repeat_today",False))
     if item_id<1:raise HTTPException(400,"Choose a food item or package.")
     if quantity<1 or quantity>1000:raise HTTPException(400,"Enter a quantity between 1 and 1,000.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     now=stamp()
+    today_prefix=now[:10]
     with connect() as c:
         if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        _ensure_distribution_snapshots_table(c)
         req=c.execute("SELECT * FROM requests WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(rid,)).fetchone()
         if not req:raise HTTPException(404,"Household record not found.")
+        if not allow_repeat_today:
+            already=c.execute(
+                "SELECT id,created_at,quantity FROM distribution_snapshots WHERE org_id=? AND request_id=? AND substr(created_at,1,10)=? AND voided_at IS NULL ORDER BY id DESC LIMIT 1",
+                (org_id,rid,today_prefix),
+            ).fetchone()
+            if already:
+                raise HTTPException(
+                    409,
+                    f"{req['name']} already received food today ({already['quantity']} unit(s)). Use '+ Give More Bags' to confirm an additional pickup.",
+                )
         item=c.execute("SELECT id,name,quantity,unit FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(item_id,)).fetchone()
         if not item:raise HTTPException(404,"Food item not found.")
         reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(item_id,)).fetchone()["total"]
@@ -2177,11 +2236,54 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
         hh_size=int(household_size) if household_size and int(household_size)>=1 else int(req["household"] or 1)
         c.execute("UPDATE requests SET status='Fulfilled',household=?,assigned_to=COALESCE(NULLIF(assigned_to,''),?),updated_at=? WHERE id=?",
                   (hh_size,actor,now,rid))
+        snap_row=c.execute(
+            "INSERT INTO distribution_snapshots(org_id,request_id,household_name,household_size_at_distribution,item_id,quantity,actor,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id",
+            (org_id,rid,req["name"],hh_size,item_id,quantity,actor,now),
+        ).fetchone()
+        snap_id=snap_row["id"] if snap_row else None
         event_note=f"Gave {quantity} {item['unit']} of {item['name']} (household of {hh_size})."
         if note:event_note+=f" Note: {note}"
         _record_fulfillment_event(c,rid,"Food distributed",event_note,actor,org_id)
         append_audit_event(c,(getattr(request.state,"user",None) or {}).get("id"),"request.quick_distributed",f"Distributed {quantity} {item['unit']} of {item['name']} to {req['name']}.",now,org_id)
-    return {"ok":True,"request_id":rid,"item_id":item_id,"item_name":item["name"],"quantity":quantity,"remaining_quantity":new_qty}
+    return {"ok":True,"snapshot_id":snap_id,"request_id":rid,"item_id":item_id,"item_name":item["name"],"quantity":quantity,"household_size_snapshot":hh_size,"remaining_quantity":new_qty}
+
+@app.post("/api/requests/{rid}/void-distribution")
+def void_last_distribution(rid:int,request:Request):
+    """Undo/void the most recent distribution recorded today for a household and restore inventory."""
+    if _request_pantry_role(request)=="delivery_volunteer":
+        raise HTTPException(403,"Delivery drivers cannot void pantry distributions.")
+    actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    now=stamp()
+    today_prefix=now[:10]
+    with connect() as c:
+        if not DATABASE_URL:c.execute("BEGIN IMMEDIATE")
+        _ensure_distribution_snapshots_table(c)
+        req=c.execute("SELECT * FROM requests WHERE id=? AND org_id=?",(rid,org_id)).fetchone()
+        if not req:raise HTTPException(404,"Household record not found.")
+        snap=c.execute(
+            "SELECT * FROM distribution_snapshots WHERE org_id=? AND request_id=? AND substr(created_at,1,10)=? AND voided_at IS NULL ORDER BY id DESC LIMIT 1",
+            (org_id,rid,today_prefix),
+        ).fetchone()
+        if not snap:
+            raise HTTPException(404,"No active distribution from today found to undo.")
+        c.execute("UPDATE distribution_snapshots SET voided_at=?,voided_by=? WHERE id=?",(now,actor,snap["id"]))
+        if snap["item_id"] and int(snap["quantity"] or 0)>0:
+            item=c.execute("SELECT id,name,quantity,unit FROM inventory WHERE id=? AND org_id=?",(snap["item_id"],org_id)).fetchone()
+            if item:
+                restored_qty=int(item["quantity"])+int(snap["quantity"])
+                c.execute("UPDATE inventory SET quantity=?,updated_at=? WHERE id=?",(restored_qty,now,item["id"]))
+                c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                          (item["id"],int(snap["quantity"]),"Distribution voided",f"Undo distribution for {req['name']} ({req['ref']})",now,org_id))
+        remaining_today=c.execute(
+            "SELECT COUNT(*) AS cnt FROM distribution_snapshots WHERE org_id=? AND request_id=? AND substr(created_at,1,10)=? AND voided_at IS NULL",
+            (org_id,rid,today_prefix),
+        ).fetchone()["cnt"]
+        if int(remaining_today or 0)==0:
+            c.execute("UPDATE requests SET status='New',updated_at=? WHERE id=?",(now,rid))
+        _record_fulfillment_event(c,rid,"Distribution voided",f"Voided distribution #{snap['id']} ({snap['quantity']} unit(s)) by {actor}.",actor,org_id)
+        append_audit_event(c,(getattr(request.state,"user",None) or {}).get("id"),"request.distribution_voided",f"Voided distribution #{snap['id']} for {req['name']}.",now,org_id)
+    return {"ok":True,"voided_snapshot_id":snap["id"],"request_id":rid,"restored_quantity":int(snap["quantity"] or 0)}
 
 @app.post("/api/requests/{rid}/fulfill")
 def fulfill_request(rid:int,payload:dict,request:Request):
@@ -2515,17 +2617,36 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     b=_org_branding(org_id)
     try:
-        rows=query("SELECT household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
+        rows=query("SELECT id,name,household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
     except Exception:
-        rows=query("SELECT household,status FROM requests WHERE org_id=?",(org_id,))
-    total_hh=len(rows)
-    fulfilled_hh=sum(1 for r in rows if r.get("status")=="Fulfilled")
-    total_ind=sum(int(r.get("household") or 1) for r in rows)
-    children=sum(int(r.get("children_count") or 0) for r in rows)
-    adults=sum(int(r.get("adults_count") or 0) for r in rows)
-    seniors=sum(int(r.get("seniors_count") or 0) for r in rows)
+        rows=query("SELECT id,name,household,status FROM requests WHERE org_id=?",(org_id,))
+    # Reconcile strictly with served households using immutable distribution snapshots when present
+    snaps=[]
+    try:
+        snaps=query("SELECT request_id,household_name,household_size_at_distribution FROM distribution_snapshots WHERE org_id=? AND voided_at IS NULL ORDER BY id ASC",(org_id,))
+    except Exception:
+        snaps=[]
+    req_by_id={int(r["id"]):r for r in rows}
+    if snaps:
+        seen_hh={}
+        for s in snaps:
+            rid_s=int(s["request_id"])
+            if rid_s not in seen_hh:
+                seen_hh[rid_s]=int(s["household_size_at_distribution"] or 1)
+        served_rows=[req_by_id[rid_s] for rid_s in seen_hh if rid_s in req_by_id]
+        total_hh=len(seen_hh)
+        fulfilled_hh=total_hh
+        total_ind=sum(seen_hh.values())
+    else:
+        served_rows=[r for r in rows if r.get("status")=="Fulfilled"]
+        total_hh=len(served_rows)
+        fulfilled_hh=total_hh
+        total_ind=sum(int(r.get("household") or 1) for r in served_rows)
+    children=sum(int(r.get("children_count") or 0) for r in served_rows)
+    adults=sum(int(r.get("adults_count") or 0) for r in served_rows)
+    seniors=sum(int(r.get("seniors_count") or 0) for r in served_rows)
     diet_counts={}
-    for r in rows:
+    for r in served_rows:
         try:
             flags=json.loads(r.get("dietary_flags") or "[]")
             for f in flags:

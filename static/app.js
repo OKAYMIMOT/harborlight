@@ -1158,7 +1158,7 @@ const bagsToday=Math.max(1,Number(x.bags_given_today||1));
 const bagWord=bagsToday===1?"bag":"bags";
 const doneBadge=isDone?'<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#e6f4ec;color:#065f46;border:1px solid #9ad3b5;font-size:13px;font-weight:700">&#10003; Checked in &middot; '+bagsToday+' '+bagWord+'</span>':'';
 const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
-const giveBtn=isDone?'<button type="button" class="secondary" data-quick-give="'+x.id+'">+ Give More Bags</button>':'<button type="button" data-quick-give="'+x.id+'">Check In / Give Bags</button>';
+const giveBtn=isDone?'<button type="button" class="secondary" data-quick-give="'+x.id+'">+ Give More Bags</button><button type="button" class="secondary" data-void-dist="'+x.id+'" data-void-name="'+esc(x.name)+'">Undo</button>':'<button type="button" data-quick-give="'+x.id+'">Check In / Give Bags</button>';
 return '<div class="simple-row-card'+(isDone?' is-checked-in':'')+'" data-req-row="'+esc(searchKey.toLowerCase())+'"'+(isDone?' style="background:#f6faf8;border-color:#c6dfd1;opacity:0.94"':'')+'>'+
 '<div class="simple-row-main">'+
 '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="simple-row-title">'+esc(x.name)+'</div>'+doneBadge+'</div>'+
@@ -1240,8 +1240,14 @@ $("#print-qr-card-btn").onclick=()=>window.print();
 });
 if($("#add"))$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartNewNeighborFlow){window.HarborlightSmart.openSmartNewNeighborFlow()}else{openIntakeForm()}};
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();let visible=0;content.querySelectorAll("[data-req-row]").forEach(el=>{const show=!q||el.dataset.reqRow.includes(q);el.style.display=show?"":"none";if(show)visible++});const emptyEl=$("#reqSearchEmpty");if(emptyEl)emptyEl.hidden=!q||visible>0};
+if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{if(e.key==="Enter"){const visibleBtns=Array.from(content.querySelectorAll("[data-req-row]:not(.is-checked-in)")).filter(el=>el.style.display!=="none").map(el=>el.querySelector("[data-quick-give]")).filter(Boolean);if(visibleBtns.length===1){e.preventDefault();visibleBtns[0].click()}}};
 if($("#reqSearchClear"))$("#reqSearchClear").onclick=()=>{const inp=$("#reqSearch");if(inp){inp.value="";inp.dispatchEvent(new Event("input"));inp.focus()}};
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
+content.querySelectorAll("[data-void-dist]").forEach(b=>b.onclick=async()=>{
+if(!confirm("Undo today's last distribution for "+(b.dataset.voidName||"this household")+" and restore inventory?"))return;
+b.disabled=true;
+try{await api("/requests/"+b.dataset.voidDist+"/void-distribution",{method:"POST",body:"{}"});toast("Distribution undone & inventory restored.");apiCache.clear();render()}catch(err){b.disabled=false;toast(err.message)}
+});
 content.querySelectorAll("[data-edit-hh]").forEach(b=>b.onclick=()=>{
 const hh=r.find(x=>String(x.id)===String(b.dataset.editHh));
 if(!hh)return;
@@ -1874,7 +1880,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("P
 '<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
-(isInternationalMode()?'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for your region.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>':'')+
+'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for Feeding America, TEFAP, and regional funders.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Custom dates, weekly brief &amp; metric definitions</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
 '<div class="actions" style="margin-bottom:14px"><button type="button" class="secondary" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-bottom:14px" aria-live="polite"></div>'+
@@ -1882,8 +1888,8 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("P
 '</details>'+
 '</div>'+
 '<div data-rpanel="money"'+(rTab!=="money"?" hidden":"")+'>'+
-'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">'+esc(fmtMoney(expSum?.total_spending||0))+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">To Confirm</div><div class="simple-kpi-num">'+pendingReceipts+'</div></div></div>'+
-'<section class="panel" style="padding:16px 20px;margin-bottom:16px"><div class="actions" style="margin-top:0"><button type="button" id="printReceiptsReportBtn">Print / Save PDF Receipts Report</button><a class="btn secondary" href="/api/st-josephs/expenses/export.csv">Download Expenses CSV</a></div></section>'+
+'<div class="simple-kpi-strip"><div class="simple-kpi"><div class="simple-kpi-label">Total Spent</div><div class="simple-kpi-num">'+esc(fmtMoney(expSum?.total_spending||0))+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Monthly Budget</div><div class="simple-kpi-num">'+(Number(expSum?.monthly_budget||0)>0?esc(fmtMoney(expSum.monthly_budget)):'Not set')+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">'+(expSum?.over_budget?'Over Budget':'Remaining')+'</div><div class="simple-kpi-num"'+(expSum?.over_budget?' style="color:#b91c1c"':'')+'>'+(expSum?.remaining_budget!=null?esc(fmtMoney(expSum.remaining_budget)):'—')+'</div></div><div class="simple-kpi"><div class="simple-kpi-label">Saved Receipts</div><div class="simple-kpi-num">'+expenses.length+'</div></div></div>'+
+'<section class="panel" style="padding:16px 20px;margin-bottom:16px"><div class="actions" style="margin-top:0"><a class="btn" id="downloadReceiptsPdfBtn" href="/api/st-josephs/expenses/report.pdf">Download Receipts PDF</a><button type="button" class="secondary" id="printReceiptsReportBtn">Print Receipts</button><a class="btn secondary" href="/api/st-josephs/expenses/export.csv">Download Expenses CSV</a><button type="button" class="secondary" id="set-monthly-budget-btn">Set Monthly Budget</button></div></section>'+
 '<div class="simple-card-list">'+expCards+'</div>'+
 '</div>';
 bindLargeTextToggles(content);
@@ -1904,6 +1910,7 @@ content.querySelectorAll("[data-rtab]").forEach(b=>b.classList.toggle("is-active
 content.querySelectorAll("[data-rpanel]").forEach(pn=>pn.hidden=pn.dataset.rpanel!==t.dataset.rtab);
 });
 if($("#rep-money-add"))$("#rep-money-add").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
+if($("#set-monthly-budget-btn"))$("#set-monthly-budget-btn").onclick=()=>openForm("Set Monthly Operating Budget",field("monthly_budget","Monthly food & operations budget ($)","number",true,true),d=>api("/st-josephs/expenses/budget",{method:"PUT",body:JSON.stringify({monthly_budget:Number(d.monthly_budget||0)})}));
 if($("#printReceiptsReportBtn"))$("#printReceiptsReportBtn").onclick=()=>{
 const w=window.open("","_blank","width=900,height=760");
 if(!w){toast("Allow pop-ups to print or save the PDF receipts report.");return}
@@ -1936,10 +1943,10 @@ $("#report-dynamic-area").innerHTML=
 '<div class="simple-kpi"><div class="simple-kpi-label">Total visits</div><div class="simple-kpi-num">'+m.total_visits+'</div></div>'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Total distributions</div><div class="simple-kpi-num">'+m.total_distributions+'</div></div>'+
 '</div>'+
-'<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button id="printBoardReportBtn">Print / Save PDF Report</button><a class="btn secondary" href="/api/export/requests">Export CSV</a><button type="button" class="secondary" id="rep-partner-btn">Partner / Feeding America Preview</button><button type="button" class="secondary" id="rep-expense-btn" style="display:none">Record Expense</button><button type="button" class="secondary" id="rep-contact-btn" style="display:none">Add Contact</button></div></section>';
+'<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><a class="btn" id="downloadBoardPdfBtn" href="/api/reports/board.pdf?'+qs+'">Download PDF Report</a><button class="secondary" id="printBoardReportBtn">Print Report</button><a class="btn secondary" href="/api/export/requests">Export CSV</a><button type="button" class="secondary" id="rep-partner-btn">Partner / Feeding America Preview</button><button type="button" class="secondary" id="rep-expense-btn" style="display:none">Record Expense</button><button type="button" class="secondary" id="rep-contact-btn" style="display:none">Add Contact</button></div></section>';
 if($("#rep-expense-btn"))$("#rep-expense-btn").onclick=()=>window.HarborlightStJosephsUI?.openExpenseForm?.();
 if($("#rep-contact-btn"))$("#rep-contact-btn").onclick=()=>window.HarborlightStJosephsUI?.openContactForm?.();
-if($("#rep-partner-btn"))$("#rep-partner-btn").onclick=()=>window.HarborlightStJosephsUI?.openStJosephsHub?.();
+if($("#rep-partner-btn"))$("#rep-partner-btn").onclick=()=>window.HarborlightStJosephsUI?.openReconciledReport?.();
 
 $("#printBoardReportBtn").onclick=()=>{
 const w=window.open("","_blank","width=840,height=740");
@@ -1949,13 +1956,13 @@ w.document.write('<!doctype html><html><head><title>'+esc(currentOrgName||"Food 
 w.document.close();w.focus();w.print();
 };
 }
-await loadReportPeriod("week");
 content.querySelectorAll("[data-period]").forEach(btn=>btn.onclick=async()=>{try{await loadReportPeriod(btn.dataset.period);toast("Updated report: "+btn.textContent)}catch(err){toast(err.message)}});
 $("#apply-custom-period").onclick=async()=>{
 const from=$("#report-from").value,to=$("#report-to").value;
 if(!from||!to){toast("Choose both a start date and an end date.");return}
 try{await loadReportPeriod("custom",from,to);toast("Updated custom report range")}catch(err){toast(err.message)}
 };
+await loadReportPeriod("week");
 $("#weeklyBriefButton").onclick=async()=>{
 const el=$("#weeklyBriefText");
 el.innerHTML='<div class="ui-state state-loading">Generating weekly operations snapshot…</div>';

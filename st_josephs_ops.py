@@ -511,6 +511,7 @@ class HouseholdCreateRequest(BaseModel):
     household_size: int = Field(default=1, ge=1)
     intake_date: Optional[str] = None
     notes: str = ""
+    allow_duplicate: bool = False
 
 
 class HouseholdUpdateRequest(BaseModel):
@@ -723,6 +724,13 @@ def create_household(payload: HouseholdCreateRequest, request: Request):
             "SELECT id, primary_contact, zip_code FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
             (org_id, payload.primary_contact.strip()),
         ).fetchall()
+        if dup_rows and not payload.allow_duplicate:
+            exact = [r for r in dup_rows if str(r["zip_code"] or "").strip() == zip_clean]
+            if exact:
+                raise HTTPException(
+                    409,
+                    f"Household '{exact[0]['primary_contact']}' in ZIP {zip_clean} already exists (#{exact[0]['id']}). Search and select the existing household instead of creating a duplicate.",
+                )
         row = c.execute(
             """
             INSERT INTO sj_households
@@ -1268,7 +1276,12 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     rdate = payload.received_date or date.today().isoformat()
-    avail = payload.quantity if payload.inspection_status == "accepted" else 0.0
+    today_str = date.today().isoformat()
+    raw_status = str(payload.inspection_status or "accepted").strip().lower()
+    is_accepted = raw_status in ("accepted", "inspected_safe")
+    norm_status = "accepted" if is_accepted else raw_status
+    is_already_expired = bool(payload.use_by_date and str(payload.use_by_date).strip() < today_str)
+    avail = payload.quantity if (is_accepted and not is_already_expired) else 0.0
     m = _m()
     with m.connect() as c:
         if payload.idempotency_key:
@@ -1289,7 +1302,7 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
                 org_id, payload.source_type, payload.donor_or_vendor.strip(), payload.item_name.strip(), payload.category,
                 payload.quantity, avail, payload.unit, payload.lot_number, payload.storage_location,
                 payload.best_by_date, payload.sell_by_date, payload.use_by_date, rdate,
-                payload.inspection_status, payload.idempotency_key, actor, _now_iso(),
+                norm_status, payload.idempotency_key, actor, _now_iso(),
             ),
         )
         row_lot = cur.fetchone()
@@ -1298,8 +1311,8 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
             "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (org_id, lot_id, payload.quantity, f"receive_{payload.source_type}", payload.storage_location, actor, _now_iso()),
         )
-    # Also sync accepted received food into core inventory so shelf counts update immediately
-    if payload.inspection_status == "accepted" and payload.quantity > 0:
+    # Also sync accepted, non-expired received food into core inventory so shelf counts update immediately
+    if is_accepted and not is_already_expired and payload.quantity > 0:
         now_s = _now_iso()
         try:
             with m.connect() as c:
@@ -1327,7 +1340,7 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
                     )
         except Exception:
             pass
-    return {"id": lot_id or 1, "item_name": payload.item_name.strip(), "available_quantity": avail, "inspection_status": payload.inspection_status}
+    return {"id": lot_id or 1, "item_name": payload.item_name.strip(), "available_quantity": avail, "inspection_status": norm_status}
 
 
 @router.get("/inventory/lots")
@@ -1715,6 +1728,26 @@ def get_reconciled_summary(request: Request):
             """,
             (org_id,),
         ).fetchone()
+        # Reconcile with core distribution_snapshots so both reporting views share one source of truth
+        snap_hh: dict[int, int] = {}
+        snap_visits = 0
+        snap_pkgs = 0
+        try:
+            snaps = c.execute(
+                """SELECT request_id, household_size_at_distribution, quantity
+                   FROM distribution_snapshots
+                   WHERE org_id=? AND voided_at IS NULL
+                   ORDER BY id ASC""",
+                (org_id,),
+            ).fetchall()
+            for s in snaps:
+                rid_s = int(s["request_id"])
+                if rid_s not in snap_hh:
+                    snap_hh[rid_s] = int(s["household_size_at_distribution"] or 1)
+                snap_visits += 1
+                snap_pkgs += int(s["quantity"] or 1)
+        except Exception:
+            snaps = []
         inv = c.execute(
             """
             SELECT COALESCE(SUM(CASE WHEN source_type='donated' THEN quantity ELSE 0 END), 0) AS donated_qty,
@@ -1724,12 +1757,19 @@ def get_reconciled_summary(request: Request):
             """,
             (org_id,),
         ).fetchone()
+
+    unique_hh = len(snap_hh) if snap_hh else int(v["unique_households"])
+    total_ind = sum(snap_hh.values()) if snap_hh else int(v["total_individuals_served"])
+    total_visits = snap_visits + int(v["total_visits"]) if snap_hh else int(v["total_visits"])
+    total_pkgs = snap_pkgs + int(v["total_packages_distributed"]) if snap_hh else int(v["total_packages_distributed"])
     return {
+        "unique_households_served": unique_hh,
+        "individuals_served": total_ind,
         "households": {
-            "unique_households": int(v["unique_households"]),
-            "total_visits": int(v["total_visits"]),
-            "total_individuals_served": int(v["total_individuals_served"]),
-            "total_packages_distributed": int(v["total_packages_distributed"]),
+            "unique_households": unique_hh,
+            "total_visits": total_visits,
+            "total_individuals_served": total_ind,
+            "total_packages_distributed": total_pkgs,
         },
         "inventory": {
             "donated_qty": float(inv["donated_qty"]),
@@ -1905,6 +1945,56 @@ def confirm_expense_receipt(expense_id: int, request: Request):
     return {"id": expense_id, "review_status": "confirmed"}
 
 
+def _ensure_budget_table(c):
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS sj_budgets (
+            org_id INTEGER PRIMARY KEY,
+            monthly_budget REAL NOT NULL DEFAULT 0,
+            updated_by TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )"""
+    )
+
+
+class BudgetUpdateRequest(BaseModel):
+    monthly_budget: float = Field(ge=0, le=10_000_000)
+
+
+@router.get("/expenses/budget")
+def get_expense_budget(request: Request):
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        _ensure_budget_table(c)
+        row = c.execute("SELECT monthly_budget, updated_by, updated_at FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+    return {
+        "monthly_budget": float(row["monthly_budget"]) if row else 0.0,
+        "updated_by": row["updated_by"] if row else "",
+        "updated_at": row["updated_at"] if row else "",
+    }
+
+
+@router.put("/expenses/budget")
+def set_expense_budget(payload: BudgetUpdateRequest, request: Request):
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now = _now_iso()
+    m = _m()
+    with m.connect() as c:
+        _ensure_budget_table(c)
+        existing = c.execute("SELECT org_id FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+        if existing:
+            c.execute("UPDATE sj_budgets SET monthly_budget=?, updated_by=?, updated_at=? WHERE org_id=?", (float(payload.monthly_budget), actor, now, org_id))
+        else:
+            c.execute("INSERT INTO sj_budgets (org_id, monthly_budget, updated_by, updated_at) VALUES (?, ?, ?, ?)", (org_id, float(payload.monthly_budget), actor, now))
+        _audit(c, org_id, actor, "expense_budget_updated", "sj_budgets", str(org_id), f"Monthly budget set to ${payload.monthly_budget:.2f}")
+    return {"monthly_budget": float(payload.monthly_budget), "updated_by": actor, "updated_at": now}
+
+
 @router.get("/expenses/summary")
 def expenses_summary(request: Request):
     _require_permission(request, "expenses:read")
@@ -1912,9 +2002,72 @@ def expenses_summary(request: Request):
     org_id = _org_id(request)
     m = _m()
     with m.connect() as c:
-        total = c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"]
+        _ensure_budget_table(c)
+        total = float(c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"] or 0.0)
         by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
-    return {"total_spending": float(total), "by_category": [dict(r) for r in by_cat]}
+        b_row = c.execute("SELECT monthly_budget FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+    monthly_budget = float(b_row["monthly_budget"]) if b_row else 0.0
+    remaining_budget = round(monthly_budget - total, 2) if monthly_budget > 0 else None
+    percent_used = round((total / monthly_budget) * 100.0, 1) if monthly_budget > 0 else None
+    over_budget = bool(monthly_budget > 0 and total > monthly_budget)
+    return {
+        "total_spending": round(total, 2),
+        "by_category": [dict(r) for r in by_cat],
+        "monthly_budget": round(monthly_budget, 2),
+        "remaining_budget": remaining_budget,
+        "percent_used": percent_used,
+        "over_budget": over_budget,
+    }
+
+
+@router.get("/expenses/report.pdf")
+def download_expenses_report_pdf(request: Request):
+    """Download a native server-generated PDF Receipts & Expenses Report."""
+    from fastapi.responses import Response
+    from pdf_reports import build_simple_pdf
+
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    branding = m._org_branding(org_id) if hasattr(m, "_org_branding") else {"org_name": "Harborlight Pantry"}
+    org_name = branding.get("org_name") or "Harborlight Pantry"
+    summary = expenses_summary(request)
+    with m.connect() as c:
+        rows = c.execute(
+            "SELECT purchase_date, vendor, category, amount, purpose, receipt_ref, review_status, receipt_image_data FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC",
+            (org_id,),
+        ).fetchall()
+
+    budget_lines = [f"Total Spending: ${summary['total_spending']:.2f} across {len(rows)} expense record(s)"]
+    if summary["monthly_budget"] > 0:
+        status_txt = "OVER BUDGET" if summary["over_budget"] else "Within Budget"
+        budget_lines.append(
+            f"Monthly Operating Budget: ${summary['monthly_budget']:.2f}  |  Remaining: ${summary['remaining_budget']:.2f} ({summary['percent_used']}% used - {status_txt})"
+        )
+    cat_lines = [f"{r['category']}: ${float(r['total']):.2f}" for r in summary["by_category"]] or ["No categorized spending yet."]
+    item_lines = [
+        f"{r['purchase_date']}  |  {r['vendor']}  |  ${float(r['amount']):.2f}  |  {r['category']}  |  "
+        f"{'Receipt Photo Attached' if r['receipt_image_data'] else (r['receipt_ref'] or r['review_status'])}"
+        + (f" - {r['purpose']}" if r["purpose"] else "")
+        for r in rows
+    ] or ["No expenses recorded yet."]
+
+    pdf_bytes = build_simple_pdf(
+        title=f"{org_name} - Receipts & Expenses Report",
+        subtitle=f"Generated: {_now_iso()}  |  Financial Accountability & Receipt Audit Pack",
+        sections=[
+            ("Budget & Spending Summary", budget_lines),
+            ("Spending by Category", cat_lines),
+            ("Itemized Receipts & Expenses", item_lines),
+        ],
+        footer=f"{org_name}  |  Harborlight Financial Accountability",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="harborlight-receipts-expenses.pdf"'},
+    )
 
 
 @router.post("/contacts")
@@ -2599,6 +2752,12 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             c.execute(
                 "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
                 (req_id, "General Household Bags given", note_txt, actor, now_s, org_id),
+            )
+        if hasattr(m, "_ensure_distribution_snapshots_table"):
+            m._ensure_distribution_snapshots_table(c)
+            c.execute(
+                "INSERT INTO distribution_snapshots(org_id,request_id,household_name,household_size_at_distribution,item_id,quantity,actor,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (org_id, req_id, hh_name, int(payload.household_size or 1), bag_id, int(payload.bag_quantity or 1), actor, now_s),
             )
 
     # 3. Update prepared batch remaining count; if fewer pre-packed bags exist than given,

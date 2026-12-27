@@ -1044,6 +1044,7 @@
 
   window.HarborlightStJosephsUI = {
     openStJosephsHub,
+    openReconciledReport,
     openAiDraftForm,
     openBagsForm,
     openDeliveryForm,

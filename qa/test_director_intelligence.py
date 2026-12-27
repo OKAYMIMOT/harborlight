@@ -214,9 +214,9 @@ class DirectorIntelligenceTests(unittest.TestCase):
         admin = self._login(self.admin_email, self.admin_pw)
         c, h = admin["client"], admin["headers"]
 
-        # Create duplicate households with missing contact info
+        # Create duplicate households with missing contact info (explicitly overriding duplicate guard)
         c.post("/api/requests", json={"name": "Alex Rivera", "household": 2, "need": "Food box", "urgency": "Urgent"}, headers=h)
-        c.post("/api/requests", json={"name": "Alex Rivera", "household": 2, "need": "Food box", "urgency": "Standard"}, headers=h)
+        c.post("/api/requests", json={"name": "Alex Rivera", "household": 2, "need": "Food box", "urgency": "Standard", "allow_duplicate": True}, headers=h)
 
         q1 = c.get("/api/attention-queue")
         self.assertEqual(q1.status_code, 200)

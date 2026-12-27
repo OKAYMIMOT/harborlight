@@ -1523,10 +1523,40 @@ def reports_summary(
         (org_id, p_start, p_end, p_start, p_end),
     )
     fulfilled = [r for r in reqs if r["status"] == "Fulfilled"]
-    households_served = len({str(r["name"] or "").strip().lower() for r in fulfilled if str(r["name"] or "").strip()})
-    individuals_served = sum(int(r["household"] or 1) for r in fulfilled)
-    total_visits = len(reqs)
-    total_distributions = len(fulfilled)
+    # Prefer immutable distribution snapshots so later household size edits never corrupt historical totals
+    snaps = []
+    try:
+        snaps = m.query(
+            """SELECT request_id, household_name, household_size_at_distribution
+               FROM distribution_snapshots
+               WHERE org_id = ? AND voided_at IS NULL
+                 AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
+               ORDER BY id ASC""",
+            (org_id, p_start, p_end),
+        )
+    except Exception:
+        snaps = []
+
+    if snaps:
+        snap_hh: dict[int, int] = {}
+        for s in snaps:
+            rid_s = int(s["request_id"])
+            if rid_s not in snap_hh:
+                snap_hh[rid_s] = int(s["household_size_at_distribution"] or 1)
+        # Also include any legacy Fulfilled requests in period that predate snapshots
+        for r in fulfilled:
+            rid_r = int(r["id"])
+            if rid_r not in snap_hh:
+                snap_hh[rid_r] = int(r["household"] or 1)
+        households_served = len(snap_hh)
+        individuals_served = sum(snap_hh.values())
+        total_distributions = len(snaps) + sum(1 for r in fulfilled if int(r["id"]) not in {int(s["request_id"]) for s in snaps})
+        total_visits = max(total_distributions, len(reqs))
+    else:
+        households_served = len({str(r["name"] or "").strip().lower() for r in fulfilled if str(r["name"] or "").strip()})
+        individuals_served = sum(int(r["household"] or 1) for r in fulfilled)
+        total_visits = len(reqs)
+        total_distributions = len(fulfilled)
 
     all_open = m.query(
         "SELECT id, urgency FROM requests WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled')",
@@ -1566,7 +1596,7 @@ def reports_summary(
     pending_ack_count = sum(1 for x in donations if x["acknowledgement_status"] == "Pending")
 
     shifts = m.query(
-        """SELECT s.id,
+        """SELECT s.id, s.start_time, s.end_time,
                   (SELECT COUNT(*) FROM volunteer_shift_assignments a
                    WHERE a.shift_id = s.id AND a.status != 'Cancelled') AS assigned_count
            FROM shifts s
@@ -1575,12 +1605,33 @@ def reports_summary(
     )
     shifts_count = len(shifts)
     volunteer_assignments = sum(int(x["assigned_count"] or 0) for x in shifts)
-    est_volunteer_hours = volunteer_assignments * 3
+    est_volunteer_hours_f = 0.0
+    used_fallback_hours = False
+    for sh in shifts:
+        cnt = int(sh["assigned_count"] or 0)
+        if cnt <= 0:
+            continue
+        dur = None
+        try:
+            st_p = str(sh.get("start_time") or "").strip().split(":")
+            en_p = str(sh.get("end_time") or "").strip().split(":")
+            if len(st_p) >= 2 and len(en_p) >= 2:
+                st_m = int(st_p[0]) * 60 + int(st_p[1])
+                en_m = int(en_p[0]) * 60 + int(en_p[1])
+                if en_m > st_m:
+                    dur = round((en_m - st_m) / 60.0, 2)
+        except Exception:
+            dur = None
+        if dur is None:
+            dur = 3.0
+            used_fallback_hours = True
+        est_volunteer_hours_f += cnt * dur
+    est_volunteer_hours = int(est_volunteer_hours_f) if est_volunteer_hours_f.is_integer() else round(est_volunteer_hours_f, 2)
 
     incomplete_notes: list[str] = []
-    if volunteer_assignments > 0:
+    if volunteer_assignments > 0 and used_fallback_hours:
         incomplete_notes.append(
-            "Volunteer hours are estimated at 3 hours per shift assignment when exact check-in/check-out timestamps are not recorded."
+            "Some shifts lacked start/end times and were estimated at 3 hours per shift assignment."
         )
     if in_kind_count > 0:
         incomplete_notes.append(
@@ -1656,3 +1707,61 @@ def reports_summary(
         "daily_briefing": daily_briefing,
         "incomplete_data_notes": incomplete_notes,
     }
+
+
+@router.get("/api/reports/board.pdf")
+def download_board_report_pdf(
+    period: str = Query("week"),
+    start_date: str = Query(""),
+    end_date: str = Query(""),
+):
+    """Download a native server-generated PDF Board Pantry Report (no pop-up blocker dependency)."""
+    from fastapi.responses import Response
+    from pdf_reports import build_simple_pdf
+
+    data = reports_summary(period=period, start_date=start_date, end_date=end_date)
+    m = _m()
+    org_id = _org_id()
+    branding = m._org_branding(org_id) if hasattr(m, "_org_branding") else {"org_name": "Harborlight Pantry"}
+    org_name = branding.get("org_name") or "Harborlight Pantry"
+    met = data["metrics"]
+
+    sections = [
+        ("Executive Summary", [data["daily_briefing"]]),
+        (
+            "Key Pantry Impact Metrics (Zero-PII Deterministic Totals)",
+            [
+                f"Households Served (Unique): {met['households_served']}",
+                f"Individuals Served (Snapshot Accurate): {met['individuals_served']}",
+                f"Total Visits Recorded: {met['total_visits']}",
+                f"Completed Distributions: {met['total_distributions']}",
+                f"Food Received (Units): {met['food_received']}",
+                f"Food Distributed (Units): {met['food_distributed']}",
+                f"Low-Stock Items Requiring Attention: {met['low_stock_count']}",
+            ],
+        ),
+        (
+            "Donations, Volunteers & Operations",
+            [
+                f"Donations Recorded: {met['donations_count']} (${met['monetary_donations_total']:.2f} monetary, {met['in_kind_donations_count']} in-kind)",
+                f"Volunteer Shifts: {met['shifts_count']} ({met['volunteer_assignments']} assignment(s), {met['estimated_volunteer_hours']} total volunteer hours)",
+                f"Home Deliveries Completed: {met['deliveries_completed']}",
+                f"Pantry Expenses in Period: ${met['pantry_expenses_total']:.2f}",
+            ],
+        ),
+    ]
+    if data.get("incomplete_data_notes"):
+        sections.append(("Data Completeness Notes", list(data["incomplete_data_notes"])))
+
+    pdf_bytes = build_simple_pdf(
+        title=f"{org_name} - Pantry Impact Report",
+        subtitle=f"Period: {data['period_label']}  |  Generated: {data['generated_at']}  |  Zero-PII Deterministic Report",
+        sections=sections,
+        footer=f"{org_name}  |  Harborlight Food Pantry Platform",
+    )
+    safe_period = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(period or "report"))
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="harborlight-pantry-report-{safe_period}.pdf"'},
+    )

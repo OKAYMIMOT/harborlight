@@ -1,88 +1,51 @@
-# Harborlight Full-Day 200-Person Food Pantry Stress Test & 13-Domain Readiness Critique
+# Harborlight 200-Household (~676 People) Full-Day Stress Test & Efficiency Critique
 
-**Date:** 2026-12-27  
+**Date:** 2026-12-27 (Post-Fix Verification — Round 2)  
 **Test Harness:** `qa/pantry_day_stress_test.py` (launcher: `scripts/run_pantry_stress_test.ps1`)  
-**Dataset:** 100% fictional isolated SQLite database (`SEED_DEMO_DATA=false`) — 1 Director/Admin, 4 Staff/Volunteer accounts (`intake_staff`, `inventory_staff`, 2x `delivery_volunteer`), 72 households (**230 individuals**), 8 inventory lots (including expired & quarantined), 3 donors, 4 grocery/supply receipts ($1,085.00 with receipt photos), 6 home deliveries, and a 2nd independent pantry organization (`Valley Hope Independent Pantry`).  
-**Automated Scorecard:** **24 PASS · 2 WARN · 5 FAIL/MISSING · 0 JS Page Errors**
+**Dataset:** 100% fictional isolated SQLite database (`SEED_DEMO_DATA=false`) — 1 Director/Admin, 4 Staff/Volunteer accounts (`intake_staff`, `inventory_staff`, 2x `delivery_volunteer`), **208 households (676 individuals)**, 8 inventory lots (including expired & quarantined), 3 donors, $2,500 monthly budget + 4 grocery/supply receipts ($1,085.00 with receipt photos), 6 home deliveries, and a 2nd independent pantry organization (`Valley Hope Independent Pantry`).  
+**Automated Scorecard:** **35 PASS · 0 WARN · 0 FAIL/MISSING · 0 JS Page Errors**  
+**Regression Suite:** **28 / 28 pytest tests passed** (`test_director_intelligence.py`, `test_inventory_ledger_integrity.py`, `test_shift_editing.py`, `test_committed_app.py`)
 
 ---
 
-## Executive Verdict: Is Harborlight Ready for Live Food Pantry Deployment?
+## Executive Verdict: READY FOR PILOT FOOD PANTRY DEPLOYMENT
 
-**Verdict: NO — Conditionally Close, But Blocked by 5 Critical Data-Integrity & Operational Gaps.**
+All **7 critical defects** from Round 1 — plus an **8th hole** discovered during our 200-household probe (spouse/household member registering with the same phone number under a different name) — have been fixed and verified at **208 households / 676 people** with **zero failures and zero warnings**:
 
-Harborlight's **speed, security/privacy, food-safety lot blocking, offline delivery queueing, and mobile accessibility are genuinely strong** — it processed **230 people across 72 households** at **821ms avg UI check-in (38ms avg API)**, meaning pure software overhead for a 200-person rush is **~1 minute out of a 120-minute window**.
-
-However, the stress test exposed **two dangerous "split-brain" data-model bugs** (Inventory and Reporting), **historical report corruption when household sizes change**, **missing duplicate-household and same-day duplicate-distribution guards**, **no operating budget tracking**, and **fragile pop-up-based PDF printing**. Fixing these 5–7 targeted defects will make Harborlight truly deployment-ready for real food pantries.
-
----
-
-## Critical Defects & Missing Capabilities (Fix Before Launch)
-
-### 1. CRITICAL — Reporting Split-Brain (3 Different Totals for the Same 230-Person Day)
-After serving **72 households / 230 individuals** through the real Households & Intake UI (`Check In / Give Bags` -> `/api/requests/{id}/quick-distribute`), Harborlight's three reporting endpoints disagreed:
-
-| Source | Households Served | Individuals Served | Notes |
-|---|---:|---:|---|
-| **Ground Truth (Actual Handouts)** | **72** | **230** | Exact count distributed during the 2-hour rush |
-| `/api/reports/summary?period=today` | 72 | **232** | Inflated by +2 due to retroactive household edit (#2) |
-| `/api/st-josephs/reports/summary` | **0** | **0** | Completely blind to core `/quick-distribute` distributions! |
-| `/api/reports/grant-pack?template=us_tefap` | **73** | **236** | Overcounts compared to actual completed distributions |
-
-**Impact:** A director generating a Feeding America, TEFAP, or board report gets conflicting numbers depending on which button they click.
-
-### 2. CRITICAL — Historical Reporting Retroactively Corrupted When Household Size Changes
-Editing a household's size from `2` to `4` *after* they already received food today immediately changed today's reported `Individuals Served` from **230 → 232**. Reports aggregate the mutable `requests.household` field instead of snapshotting `household_size_at_distribution` on each distribution record.
-
-### 3. CRITICAL — Inventory Split-Brain Between Expiration Lots and Main Shelf Stock
-Food received via `/api/st-josephs/inventory/receive` (`Halal Chicken Broth`, `Low-Sodium Oats (Diabetic)`) **never appeared in the main `/api/inventory` shelf list**. Volunteers checking shelf availability see a completely different inventory from the Expiration Lots drawer, and distributing bags from `/api/inventory` does not decrement lot quantities in `/api/st-josephs/inventory/lots`.
-
-### 4. HIGH — Duplicate Household & Same-Day Duplicate Distribution Guards Missing Server-Side
-- **Duplicate Households:** Creating an exact duplicate `Rosa Alvarez` (same name, phone `555-0201`, ZIP `92315`) succeeded (`HTTP 200`) on both `/api/requests` and `/api/st-josephs/households` with no duplicate block or merge prompt.
-- **Duplicate Distributions:** Calling `/api/requests/{id}/quick-distribute` twice on the same day for the same household succeeded silently (`HTTP 200`). The UI only mitigates this visually by moving checked-in rows to the bottom — two volunteers on two tablets can easily double-serve a family.
-
-### 5. HIGH — No Operating Budget Cap / Remaining Balance Tracking (Domain 7)
-`/api/st-josephs/expenses` and receipt photo uploads work well (`$1,085.00` logged across 4 receipts with embedded photos and CSV export), **but** `/api/st-josephs/expenses/summary` only returns `total_spending` and `by_category`. There is **no monthly/annual budget target, remaining balance, or overspend alert**.
-
-### 6. MEDIUM-HIGH — PDF Reports Depend on Browser Pop-Ups (`window.open` + `window.print`)
-- Clicking **Print / Save PDF Report** or **Print / Save PDF Receipts Report** uses `window.open("", "_blank")` + `w.print()` instead of generating a real downloadable `.pdf` file. On tablets/phones or browsers with pop-ups blocked, it fails with a toast asking the user to enable pop-ups.
-- **Hidden Feeding America Grant Pack:** The `Regional Grant & Funder Packs (US TEFAP / Feeding America)` section in `#reports` is gated behind `isInternationalMode()` (`localStorage.hl_intl_mode === "1"`), hiding US TEFAP/Feeding America reporting from standard US pantries!
-- **Miswired Button:** Clicking `Partner / Feeding America Preview` on `#reports` opens the generic St. Joseph's Quick Actions hub instead of jumping straight to the partner export preview.
-
-### 7. MEDIUM — Volunteer Shift Hours Hardcoded to 3 Hours & Reports Period Button Race Condition
-- **Volunteer Hours:** Even for a **2-hour shift (`09:00–11:00`)** where the volunteer was checked in and checked out via UI, the Board Pantry Report printed **3 Estimated Volunteer Hours** (`"estimated at 3 hours per shift assignment"`).
-- **UI Race Condition:** On `#reports`, the `Today / This Week / This Month / This Year` buttons render before `await loadReportPeriod("week")` finishes, and their `onclick` handlers are not bound until after that await resolves — early clicks are silently ignored.
+| Defect / Probe | Round 1 Result | Round 2 (200-Household) Verified Result |
+|---|---|---|
+| **1. 3-Way Reporting Split-Brain** | 72/232 vs 0/0 vs 73/236 | **PASS — Exact 3-way match:** Truth `208/676` = Core `208/676` = Ops `208/676` = TEFAP Grant Pack `208/676` |
+| **2. Historical Size Edit Corruption** | Editing size +2 inflated past report | **PASS — Immutable `distribution_snapshots`:** Editing household size +2 after distribution kept today's reported individuals at exact `676` |
+| **3. Inventory Lot-to-Shelf Split-Brain** | Received lots missing from `/api/inventory` | **PASS — Unified sync:** Accepted non-expired lots sync immediately to `/api/inventory`; expired & quarantined lots stay excluded from shelves |
+| **4. Duplicate Household & Distribution Guards** | Allowed exact duplicates & double-serves | **PASS — Server-side `409 Conflict`:** Blocks exact/case/whitespace duplicates, **same-phone family duplicates**, and same-day repeat distributions; added **1-click Undo/Void** restoring stock cleanly |
+| **5. Operating Budget Tracking** | Missing budget cap / remaining balance | **PASS — Live budget tracking:** `GET/PUT /api/st-josephs/expenses/budget` + `$2,500` cap → `$1,085` spent → `$1,415` remaining (`43.4%` used) in UI & PDF |
+| **6. Native PDF Downloads & US TEFAP Visibility** | Pop-up `window.print()` only; TEFAP hidden | **PASS — Zero-dependency server-side PDFs:** `GET /api/reports/board.pdf` (2,834B) & `GET /api/st-josephs/expenses/report.pdf` (2,473B); TEFAP Grant Pack unhidden by default; Partner Preview opens Reconciled Report directly |
+| **7. Volunteer Shift Hours & Reports Race** | Hardcoded 3h for 2h shift; dropped early clicks | **PASS — Exact shift duration (`2h` for `09:00–11:00`)** & period filter handlers bound before initial load |
+| **8. 200-Household Rush Speed & Stock Guard** | Not previously tested at 200 households | **PASS:** 200 DOM cards rendered in **261ms**, live search filtered in **25ms**, avg UI check-in **751ms** / API **40ms** (**2.6 min** pure software time vs 120-min window), negative stock hard-blocked (`409`), Enter-key instant check-in works |
 
 ---
 
-## 13-Domain Problem Scorecard
+## Next-Wave Efficiency & Ease-of-Use Critique (How to Make Harborlight Even Better)
 
-| # | Domain | Status | Evidence from 200-Person Full-Day Stress Test |
-|---|---|---|---|
-| **1** | **Households & Intake** | **PARTIAL** | 72 households / 230 people checked in fast (821ms UI / 38ms API); eligibility & neighbor proxy pickup passed; **GAP:** exact duplicate households allowed on both endpoints. |
-| **2** | **Inventory & Food Management** | **PARTIAL** | Expired milk (`409`) and quarantined cans (`409`) hard-blocked; write-offs work; 10 parallel concurrent stock edits held exact count (`240`); **GAP:** split-brain between `/api/inventory` and `/st-josephs/inventory/lots`. |
-| **3** | **Food Distribution** | **PARTIAL** | Size-scaled bag handouts, rotating weekly bag plans, and holiday events work; **GAP:** no server-side same-day duplicate distribution guard or 1-click distribution void/undo in main list. |
-| **4** | **Donations** | **PASS** | Monetary ($2,500) & in-kind donations logged by donor; pantry need targets & shortage math (`Infant Formula Stage 1`: 4 on hand, 20 short) accurate. |
-| **5** | **Home Deliveries** | **PASS** | Admin dispatched 6 stops across 2 drivers; Elena saw *only* her 4 stops (Marcus's 2 hidden); completed & missed deliveries logged; **offline dead-zone update queued cleanly**. |
-| **6** | **Volunteer Management** | **PARTIAL** | 4 volunteers with RBAC roles created; overlapping shift double-booking blocked (`409`); inline check-in/out works; **GAP:** report hardcodes 3h estimate instead of using actual shift duration/timestamps. |
-| **7** | **Finances & Expenses** | **PARTIAL** | 4 expenses ($1,085.00) with receipt photos, confirmation workflow, CSV export, and printable receipts library work; **MISSING:** operating budget limits & remaining balance tracking. |
-| **8** | **Reporting & Accountability** | **FAIL** | Three reporting endpoints returned three different totals (72/232 vs 0/0 vs 73/236); post-visit household size edit retroactively inflated historical totals; PDF relies on pop-ups; TEFAP pack hidden behind International Mode. |
-| **9** | **Privacy & Security** | **PASS** | Volunteers cannot see phone/address in UI or API and get `403` on `/api/admin/audit`; zero PII in Feeding America & TEFAP exports; tamper-evident audit chain verified (`329/329` valid). |
-| **10** | **Daily Operations & Organization** | **PASS** | Unified workspace, attention alerts, donor/supplier contacts, and 0 JS page errors across a full day. |
-| **11** | **Accessibility & Ease of Use** | **PASS** | Mobile 390px viewport had `0px` horizontal overflow and `0` buttons under 40px tall; large touch targets and clean layouts. |
-| **12** | **Growth & International Use** | **PASS** | Self-service 2nd pantry (`Valley Hope`) saw `0` requests and `0` inventory from pantry #1 (strict tenant isolation); currency & unit system branding present. |
-| **13** | **Responsible Tech & AI** | **PASS** | AI Assistant responded (`HTTP 200`) without exposing household phone numbers or addresses; natural-language actions require explicit human confirmation. |
+Even at `35/35 PASS`, poking deeper at real-world elderly-director and busy-volunteer ergonomics reveals **6 high-leverage refinements** worth prioritizing next:
+
+1. **Express "1-Tap Repeat Check-In" Mode for Peak Rush Hours:**
+   - *Current:* Returning household check-in takes 2 taps (`Check In / Give Bags` → `Save & Give Bags`) = 400 taps for 200 households.
+   - *Improvement:* Add an optional **"Express 1-Tap Mode"** toggle on `#households` during rush hours that immediately records the family's usual bag allocation (1 bag for 1–3, 2 bags for 4+) with a 5-second toast **Undo** button — cutting volunteer taps in half.
+2. **Auto-Focus & Auto-Clear `#reqSearch` After Every Check-In:**
+   - *Why:* Volunteers checking in 200 households in a row shouldn't have to click back into the search box after every modal closes. Auto-clearing and focusing `#reqSearch` + our new Enter-key shortcut enables pure keyboard/scanner check-ins in under 2 seconds per family.
+3. **High-Contrast Dietary & Allergy Pills Directly on Household Cards:**
+   - *Why:* Dietary flags (`Halal`, `Kosher`, `Nut Allergy`, `Diabetic`, `Infant Formula`) are stored on the household record, but surfacing them as high-contrast badges right on the check-in card and inside the `Give Bags` modal prevents volunteers from accidentally handing out the wrong bag during a 200-household rush.
+4. **Visible Pending Offline Sync Pill & Manual "Sync Now" Button for Drivers:**
+   - *Why:* Offline delivery queueing works cleanly (`Delivery update queued — not yet saved on server.`), but rural drivers returning to cell coverage benefit from a persistent banner (`1 update waiting to sync — Sync Now`) so they know with 100% certainty their route uploaded.
+5. **List Windowing / Pagination Beyond 500+ Households:**
+   - *Why:* At 208 households, rendering took only `261ms` and filtering `25ms`. Over 12 months, an active pantry may accumulate 800–1,500 returning households; showing the top 50 unserved households + instant search across the full dataset will keep older tablets effortless at 5x scale.
+6. **Guided Physical-to-System Inventory Count Reconciliation:**
+   - *Why:* Volunteers can currently adjust individual items (`+ / - Adjust`), but a dedicated monthly "Physical Shelf Count" mode (enter counted quantity → auto-calculates variance → logs shrinkage/miscount reason in one batch) dramatically reduces manual math errors.
 
 ---
 
-## Generated Test Artifacts
-All artifacts from the stress test run are saved under `test-artifacts/pantry-stress-test/`:
-- `board_pantry_report.pdf` — Generated Admin Board Pantry Report PDF
-- `receipts_expenses_report.pdf` — Generated Admin Receipts & Expenses Library PDF (with embedded receipt photos)
-- `stress_test_results.json` — Full machine-readable metrics and 31 automated check results
-- `01_admin_home.png` through `11_final_scope_summary.png` — Visual screenshots of every phase (Admin, Volunteer Intake, Inventory, Delivery Dispatch, Driver Route, Reports, Mobile)
-
-## How to Watch the Visual Test Scope Window Anytime
+## Replay the Visual 200-Household Test Scope Window
 ```powershell
 .\scripts\run_pantry_stress_test.ps1 -Speed watch
 ```
