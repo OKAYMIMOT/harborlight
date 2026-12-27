@@ -1,5 +1,5 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261226h";
+const CACHE_NAME = "harborlight-shell-v20261226i";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css",
