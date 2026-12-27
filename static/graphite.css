@@ -270,9 +270,10 @@ body.graphite-subpage:not(.is-home-view) #modal-content .sm-flow h2#modal-title{
 #modal-content .sm-flow-footer>div,#modal-content #sm-flow-primary-slot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #modal-content>:first-child:not(h2#modal-title):not(.sm-flow){padding-top:18px}
 
-/* Sign-in, registration & recovery screens: matching scenic blurred backdrop and frosted glass card. */
+/* Sign-in, registration & recovery screens: matching scenic blurred backdrop and translucent frosted glass card. */
 body:has(#hl-login) .app-shell{display:none!important}
-body.has-scenic-bg .auth-backdrop{background:rgba(17,34,29,.12)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-body.has-scenic-bg .auth-card{background:rgba(255,255,255,.68)!important;backdrop-filter:blur(18px) saturate(135%)!important;-webkit-backdrop-filter:blur(18px) saturate(135%)!important;border:1px solid rgba(255,255,255,.8)!important;box-shadow:0 18px 44px rgba(17,34,29,.2)!important}
-body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.9)!important;border:1px solid rgba(17,34,29,.22)!important}
-body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#2a3a35!important}
+body.has-scenic-bg .auth-backdrop{background:rgba(17,34,29,.08)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.has-scenic-bg .auth-card{background:linear-gradient(155deg,rgba(255,255,255,.46),rgba(255,255,255,.28))!important;backdrop-filter:blur(16px) saturate(165%)!important;-webkit-backdrop-filter:blur(16px) saturate(165%)!important;border:1.5px solid rgba(255,255,255,.62)!important;box-shadow:0 22px 52px rgba(10,24,19,.24),inset 0 1px 0 rgba(255,255,255,.68)!important}
+body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.80)!important;border:1px solid rgba(17,34,29,.22)!important;backdrop-filter:blur(6px)!important}
+body.has-scenic-bg .auth-card label{color:#10221c!important;text-shadow:0 1px 8px rgba(255,255,255,.45)}
+body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#1c2f29!important}
