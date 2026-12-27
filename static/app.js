@@ -257,7 +257,10 @@ async function checkConnectionStatus(){if(typeof navigator!=="undefined"&&naviga
 if(typeof window!=="undefined"){window.addEventListener("online",checkConnectionStatus);window.addEventListener("offline",checkConnectionStatus);setTimeout(checkConnectionStatus,1200);const liveSync=()=>{if(document.hidden||!csrfToken)return;if(document.querySelector("dialog[open]")||document.querySelector("#content details[open]"))return;const ae=document.activeElement;if(ae&&["INPUT","TEXTAREA","SELECT"].includes(ae.tagName))return;if(document.querySelector("#content form[data-bg-dirty='1']"))return;for(const [k,v] of apiCache.entries()){if(Date.now()-v.ts>15000&&!v.revalidating){v.revalidating=true;api(k,{noCache:true}).catch(()=>{}).finally(()=>{v.revalidating=false})}}};setInterval(liveSync,15000);window.addEventListener("focus",liveSync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)liveSync()})}
 async function api(path,opts={}){const epoch=authEpoch;const method=(opts.method||"GET").toUpperCase();if(method==="GET"&&!opts.noCache){const hit=apiCache.get(path);if(hit&&Date.now()-hit.ts<600000){if(Date.now()-hit.ts>15000&&!hit.revalidating){hit.revalidating=true;api(path,{...opts,noCache:true}).catch(()=>{}).finally(()=>{hit.revalidating=false})}return hit.data}if(apiInflight.has(path))return apiInflight.get(path)}const headers={"Content-Type":"application/json",...(opts.headers||{})};const isMutation=["POST","PUT","PATCH","DELETE"].includes(method);if(isMutation&&csrfToken)headers["X-CSRF-Token"]=csrfToken;const idemKey=opts.idempotencyKey||(isMutation&&method!=="DELETE"&&!path.startsWith("/auth/")?makeIdempotencyKey("op"):null);if(idemKey)headers["Idempotency-Key"]=idemKey;const maxAttempts=opts.noRetry?1:((method==="GET"||idemKey)?3:1);const runFetch=(async()=>{let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const r=await fetch("/api"+path,{...opts,method,headers,credentials:"same-origin"});if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(r.status===401){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;showLogin();throw Error("Please sign in to continue.")}if(r.status===403&&isMutation&&!opts._csrfRetried){let j403=null;try{j403=await r.clone().json()}catch(_){}if(j403&&String(j403.detail||"").toLowerCase().includes("csrf")){const fresh=await window.__hlRefreshCsrfToken();if(fresh){return api(path,{...opts,idempotencyKey:idemKey,_csrfRetried:true,headers:{...(opts.headers||{}),"X-CSRF-Token":fresh}})}showLogin();throw Error("Session expired — please sign in again.")}}if(RETRYABLE_STATUSES.has(r.status)&&attempt<maxAttempts){await new Promise(res=>setTimeout(res,400*attempt));continue}if(!r.ok){let detail="Request failed ("+r.status+")";try{const j=await r.json();if(j&&j.detail)detail=typeof j.detail==="string"?j.detail:JSON.stringify(j.detail)}catch(_){}throw Error(detail)}const data=r.status===204?null:await r.json();if(epoch!==authEpoch)throw Error("Workspace changed — please retry.");if(method==="GET"){apiCache.set(path,{ts:Date.now(),data})}else{invalidateCacheFor(path)}return data}catch(err){lastErr=err;if(epoch!==authEpoch)throw err;const transient=err instanceof TypeError||/network|failed to fetch|timeout/i.test(String(err.message||""));if(transient&&isMutation&&window.HarborlightOffline&&/^\/(st-josephs\/deliveries\/|requests\/\d+\/quick-distribute|inventory\/\d+\/movement)/.test(path)){window.HarborlightOffline.enqueue(path,method,opts.body||"{}",idemKey);return {ok:true,queued_offline:true}}if(transient&&attempt<maxAttempts){updateConnectionBadge("degraded","Reconnecting (attempt "+(attempt+1)+")...");await new Promise(res=>setTimeout(res,500*attempt));continue}throw err}}throw lastErr||Error("Request failed")})();if(method==="GET"&&!opts.noCache){apiInflight.set(path,runFetch);const cleanup=()=>{if(apiInflight.get(path)===runFetch)apiInflight.delete(path)};runFetch.then(cleanup,cleanup)}return runFetch}
 function esc(v){return String(v??"").replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c]))}
-function toast(t){const e=$("#toast");if(!e)return;e.textContent=t;e.className="toast show";clearTimeout(e._hlToastTimer);e._hlToastTimer=setTimeout(()=>{e.className=""},3800)}
+function isExpressCheckinEnabled(){try{return localStorage.getItem("hl_express_checkin")==="1"}catch(_){return false}}
+function setExpressCheckinEnabled(on){try{localStorage.setItem("hl_express_checkin",on?"1":"0")}catch(_){}}
+let _refocusReqSearchAfterRender=false;
+function toast(t,opts={}){const e=$("#toast");if(!e)return;clearTimeout(e._hlToastTimer);e.replaceChildren();const span=document.createElement("span");span.textContent=t;e.appendChild(span);if(opts&&typeof opts.onUndo==="function"){e.style.pointerEvents="auto";e.style.zIndex="10000";const btn=document.createElement("button");btn.type="button";btn.id="toast-undo-btn";btn.textContent=opts.undoLabel||"Undo";btn.style.cssText="margin-left:12px;padding:4px 12px;min-height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.16);color:#fff;font-weight:700;cursor:pointer;pointer-events:auto";btn.onclick=async()=>{btn.disabled=true;clearTimeout(e._hlToastTimer);try{await opts.onUndo();e.className=""}catch(err){toast(err.message||"Could not undo.")}};e.appendChild(btn)}else{e.style.pointerEvents="";e.style.zIndex=""}e.className="toast show";e._hlToastTimer=setTimeout(()=>{e.className=""},Number(opts?.duration)||3800)}
 function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
 function table(headers,rows){return '<div class="table-wrap" tabindex="0"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
 function panel(title,body,action=""){return '<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'}
@@ -436,6 +439,7 @@ try{
 const res=await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:Number(reqObj.id),household_name:reqObj.name,household_size:Number(d.household_size||reqObj.household||1),bag_quantity:Number(d.quantity||1),representative_name:(chk&&chk.checked)?String(d.rep_name||"").trim():""})});
 closeModal();
 toast("Saved! Gave "+res.bag_quantity+" General Household Bag(s) to "+reqObj.name);
+_refocusReqSearchAfterRender=true;
 apiCache.clear();
 render();
 }catch(err){st.textContent="Could not save: "+err.message;btn.disabled=false;toast(err.message)}
@@ -871,8 +875,11 @@ const applyViewShell=()=>document.body.classList.toggle("is-home-view",view==="h
 
 if(view==="home"){
 const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
-api("/requests",{noCache:true}),api("/inventory"),api("/people"),api("/shifts"),
-api("/donors").catch(()=>[]),
+isViewAllowed("households")?api("/requests",{noCache:true}).catch(()=>[]):Promise.resolve([]),
+isViewAllowed("inventory")?api("/inventory").catch(()=>[]):Promise.resolve([]),
+isViewAllowed("volunteers")?api("/people").catch(()=>[]):Promise.resolve([]),
+isViewAllowed("volunteers")?api("/shifts").catch(()=>[]):Promise.resolve([]),
+isViewAllowed("inventory")?api("/donors").catch(()=>[]):Promise.resolve([]),
 api("/reports/summary?period=today").catch(()=>null),
 Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),new Promise(res=>setTimeout(()=>res({items:[],active_count:0,dismissed_count:0}),1500))]),
 api("/st-josephs/home").catch(()=>({priorities:{}}))
@@ -1146,6 +1153,7 @@ if(view==="households"){
 const r=await api("/requests",{noCache:true});
 const isAdmin=currentUserRole==="admin";
 const intlOn=isInternationalMode();
+const expressOn=isExpressCheckinEnabled();
 const waitingList=r.filter(x=>!x.checked_in_today);
 const checkedInList=r.filter(x=>Boolean(x.checked_in_today));
 const bagsGivenToday=checkedInList.reduce((total,x)=>total+Math.max(0,Number(x.bags_given_today)||0),0);
@@ -1155,10 +1163,13 @@ const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
 const bagsToday=Math.max(1,Number(x.bags_given_today||1));
+const usualBags=Number(x.household||1)>=4?2:1;
 const bagWord=bagsToday===1?"bag":"bags";
 const doneBadge=isDone?'<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#e6f4ec;color:#065f46;border:1px solid #9ad3b5;font-size:13px;font-weight:700">&#10003; Checked in &middot; '+bagsToday+' '+bagWord+'</span>':'';
 const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
-const giveBtn=isDone?'<button type="button" class="secondary" data-quick-give="'+x.id+'">+ Give More Bags</button><button type="button" class="secondary" data-void-dist="'+x.id+'" data-void-name="'+esc(x.name)+'">Undo</button>':'<button type="button" data-quick-give="'+x.id+'">Check In / Give Bags</button>';
+const giveBtn=isDone
+?'<button type="button" class="secondary" data-quick-give="'+x.id+'">+ Give More Bags</button><button type="button" class="secondary" data-void-dist="'+x.id+'" data-void-name="'+esc(x.name)+'">Undo</button>'
+:(expressOn?'<button type="button" data-express-give="'+x.id+'">1-Tap Check In ('+usualBags+' '+(usualBags===1?'bag':'bags')+')</button>':'<button type="button" data-quick-give="'+x.id+'">Check In / Give Bags</button>');
 return '<div class="simple-row-card'+(isDone?' is-checked-in':'')+'" data-req-row="'+esc(searchKey.toLowerCase())+'"'+(isDone?' style="background:#f6faf8;border-color:#c6dfd1;opacity:0.94"':'')+'>'+
 '<div class="simple-row-main">'+
 '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="simple-row-title">'+esc(x.name)+'</div>'+doneBadge+'</div>'+
@@ -1182,7 +1193,7 @@ const checkedInSection=checkedInList.length
 
 const privacyNotice=isAdmin?'':'<div class="privacy-shield-banner" role="note"><strong>Privacy Protected:</strong> Recipient phone numbers and home addresses are restricted to Admin only.</div>';
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Unserved neighbors appear at the top. Checked-in households move to the bottom with bag counts.")+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake</h2></div><div class="simple-row-actions">'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake</h2></div><div class="simple-row-actions"><button type="button" class="'+(expressOn?'':'secondary')+'" id="express-checkin-toggle" aria-pressed="'+(expressOn?'true':'false')+'">'+(expressOn?'Express 1-Tap: ON':'Express 1-Tap: OFF')+'</button>'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
 privacyNotice+
 '<div class="graphite-overview intake-overview" aria-label="Today’s intake totals"><div><strong>'+checkedInList.length+'</strong><span>Households served today</span></div><div><strong>'+bagsGivenToday+'</strong><span>Bags given today</span></div></div>'+
 '<div class="intake-search"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Name or phone number':'Neighbor’s name')+'" autocomplete="off"></div></div>'+
@@ -1238,11 +1249,26 @@ $("#print-qr-card-btn").onclick=()=>window.print();
 });
 }catch(err){toast(err.message)}
 });
+if($("#express-checkin-toggle"))$("#express-checkin-toggle").onclick=()=>{setExpressCheckinEnabled(!isExpressCheckinEnabled());toast(isExpressCheckinEnabled()?"Express 1-Tap Check-In ON — 1 click gives usual bags with 6s Undo.":"Express 1-Tap Check-In OFF");render()};
 if($("#add"))$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartNewNeighborFlow){window.HarborlightSmart.openSmartNewNeighborFlow()}else{openIntakeForm()}};
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();let visible=0;content.querySelectorAll("[data-req-row]").forEach(el=>{const show=!q||el.dataset.reqRow.includes(q);el.style.display=show?"":"none";if(show)visible++});const emptyEl=$("#reqSearchEmpty");if(emptyEl)emptyEl.hidden=!q||visible>0};
-if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{if(e.key==="Enter"){const visibleBtns=Array.from(content.querySelectorAll("[data-req-row]:not(.is-checked-in)")).filter(el=>el.style.display!=="none").map(el=>el.querySelector("[data-quick-give]")).filter(Boolean);if(visibleBtns.length===1){e.preventDefault();visibleBtns[0].click()}}};
+if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{if(e.key==="Enter"){const visibleBtns=Array.from(content.querySelectorAll("[data-req-row]:not(.is-checked-in)")).filter(el=>el.style.display!=="none").map(el=>el.querySelector("[data-express-give],[data-quick-give]")).filter(Boolean);if(visibleBtns.length===1){e.preventDefault();visibleBtns[0].click()}}};
 if($("#reqSearchClear"))$("#reqSearchClear").onclick=()=>{const inp=$("#reqSearch");if(inp){inp.value="";inp.dispatchEvent(new Event("input"));inp.focus()}};
+if(_refocusReqSearchAfterRender){_refocusReqSearchAfterRender=false;const inp=$("#reqSearch");if(inp){inp.value="";inp.focus()}}
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
+content.querySelectorAll("[data-express-give]").forEach(b=>b.onclick=async()=>{
+const found=r.find(x=>String(x.id)===String(b.dataset.expressGive));
+if(!found)return;
+const usualBags=Number(found.household||1)>=4?2:1;
+b.disabled=true;
+try{
+await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:Number(found.id),household_name:found.name,household_size:Number(found.household||1),bag_quantity:usualBags,representative_name:""})});
+_refocusReqSearchAfterRender=true;
+apiCache.clear();
+await render();
+toast("Checked in "+found.name+" ("+usualBags+" "+(usualBags===1?"bag":"bags")+")",{duration:6000,undoLabel:"Undo",onUndo:async()=>{await api("/requests/"+found.id+"/void-distribution",{method:"POST",body:"{}"});apiCache.clear();await render();toast("Undid check-in for "+found.name)}});
+}catch(err){b.disabled=false;toast(err.message)}
+});
 content.querySelectorAll("[data-void-dist]").forEach(b=>b.onclick=async()=>{
 if(!confirm("Undo today's last distribution for "+(b.dataset.voidName||"this household")+" and restore inventory?"))return;
 b.disabled=true;
@@ -1509,7 +1535,7 @@ const isLow=avail<=Number(x.reorder_at||0);
 return '<div class="simple-row-card" data-inv-low="'+(isLow?"1":"0")+'">'+
 '<div class="simple-row-main">'+
 '<div class="simple-row-title">'+esc(x.name)+'</div>'+
-'<div class="simple-row-meta"><strong>'+avail+' '+esc(x.unit)+'</strong> available · '+esc(x.location||"Pantry")+'</div>'+
+'<div class="simple-row-meta"><strong>'+avail+' '+esc(x.unit)+'</strong> available</div>'+
 '</div>'+
 '<div class="simple-row-actions">'+stockBadge(x)+'<button type="button" class="secondary" data-adjust="'+x.id+'">+ / &minus; Adjust</button></div>'+
 '</div>';
@@ -1528,7 +1554,7 @@ const donorCards=donors.map(x=>'<div class="simple-row-card"><div class="simple-
 
 const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).length;
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Check what is on the shelves or update quantities in 2 simple steps.")+
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Check available food stock or update quantities in 2 simple steps.")+
 '<section class="subpage-shell">'+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+a.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 lowToggleHtml+
@@ -1546,7 +1572,7 @@ lowToggleBtn.setAttribute("aria-pressed",next?"true":"false");
 lowToggleBtn.textContent=next?"Showing Low Stock Only ("+lowCount+") — Show All":"Show Low Stock Only ("+lowCount+")";
 window.HarborlightWorkspace?.filterInventory();
 };
-$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number")+field("location","Storage location"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at})}))}};
+$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at,location:"Pantry"})}))}};
 if($("#inv-paste-codes-btn"))$("#inv-paste-codes-btn").onclick=()=>window.HarborlightSmart?.openSmartPasteCodesFlow?.("Stater Bros.");
 if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();

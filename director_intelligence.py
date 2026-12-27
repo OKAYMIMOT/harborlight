@@ -1504,11 +1504,14 @@ def _resolve_period(period: str, start_date: str, end_date: str) -> tuple[str, s
 
 @router.get("/api/reports/summary")
 def reports_summary(
+    request: Request,
     period: str = Query("week"),
     start_date: str = Query(""),
     end_date: str = Query(""),
 ):
     m = _m()
+    if hasattr(m, "_request_pantry_role") and m._request_pantry_role(request) == "delivery_volunteer":
+        raise HTTPException(403, "Delivery drivers do not have access to pantry reports.")
     org_id = _org_id()
     p_start, p_end, p_label = _resolve_period(period, start_date, end_date)
 
@@ -1711,6 +1714,7 @@ def reports_summary(
 
 @router.get("/api/reports/board.pdf")
 def download_board_report_pdf(
+    request: Request,
     period: str = Query("week"),
     start_date: str = Query(""),
     end_date: str = Query(""),
@@ -1719,7 +1723,7 @@ def download_board_report_pdf(
     from fastapi.responses import Response
     from pdf_reports import build_simple_pdf
 
-    data = reports_summary(period=period, start_date=start_date, end_date=end_date)
+    data = reports_summary(request=request, period=period, start_date=start_date, end_date=end_date)
     m = _m()
     org_id = _org_id()
     branding = m._org_branding(org_id) if hasattr(m, "_org_branding") else {"org_name": "Harborlight Pantry"}

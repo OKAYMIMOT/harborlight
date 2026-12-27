@@ -607,7 +607,7 @@
   // -------------------------------------------------------------------------
 
   async function openSmartDonationFlow() {
-    let data = { suggested_donors: [], storage_suggestion: { location: "Main Pantry Shelf B2", reason: "" }, shelf_life: {} };
+    let data = { suggested_donors: [], storage_suggestion: { location: "Pantry", reason: "" }, shelf_life: {} };
     try {
       const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
       if (cache["/api/assist/donations/suggest"]?.data) data = cache["/api/assist/donations/suggest"].data;
@@ -617,7 +617,7 @@
     const runner = new FlowRunner({
       flowName: "receive_donation",
       title: "Receive Donation",
-      initialState: { donor: "", item: "", category: "Canned Goods", qty: 12, expDate: "", location: "Shelf A1 (Canned Goods)", donors: data.suggested_donors || [] },
+      initialState: { donor: "", item: "", category: "Canned Goods", qty: 12, expDate: "", location: "Pantry", donors: data.suggested_donors || [] },
       steps: [
         {
           question: "Who is donating today?",
@@ -746,7 +746,7 @@
                   method: "POST",
                   body: JSON.stringify({ target_table: "sj_inventory_lots", target_id: String(res.id || ""), undo_action: "delete" }),
                 }).catch(() => ({}));
-                flow.finish(`Saved ${qty} ${esc(nm)} from ${esc(flow.state.donor)} (${esc(flow.state.location)}).`, u.undo_token || null);
+                flow.finish(`Saved ${qty} ${esc(nm)} from ${esc(flow.state.donor)}.`, u.undo_token || null);
               } catch (err) {
                 saveBtn.disabled = false;
                 saveBtn.textContent = "Save Donation";
@@ -770,7 +770,7 @@
     const pullRows = (data.pull_list || []).map((p) => `
       <div class="sm-choice-card" style="cursor:default">
         <div>
-          <strong>${esc(p.item_name)}</strong> (${p.available_quantity} ${esc(p.unit)} · ${esc(p.storage_location)})
+          <strong>${esc(p.item_name)}</strong> (${p.available_quantity} ${esc(p.unit)})
           <div class="muted" style="font-size:14px">${esc(p.reason)}</div>
         </div>
         <span class="sm-step-pill">Put out ${p.suggested_pull_qty}</span>
@@ -957,14 +957,13 @@
           },
         },
         {
-          question: "How much & where does it go?",
+          question: "How much do we have?",
           render(bodySlot, primarySlot, flow) {
             bodySlot.innerHTML = `
               <div class="fields">
                 <label>Quantity<input id="sm-ai-qty" type="number" min="0" value="${flow.state.quantity}" style="font-size:18px;min-height:52px"></label>
                 <label>Unit<input id="sm-ai-unit" type="text" value="${esc(flow.state.unit)}" placeholder="cans, boxes, lbs"></label>
                 <label>Low-stock alert<input id="sm-ai-reord" type="number" min="0" value="${flow.state.reorder_at}"></label>
-                <label>Storage location<input id="sm-ai-loc" type="text" value="${esc(flow.state.location)}" placeholder="Shelf A1, Fridge"></label>
               </div>
             `;
             primarySlot.innerHTML = `<button type="button" id="sm-ai-save">Save Item</button>`;
@@ -973,13 +972,12 @@
               const qty = Number(document.getElementById("sm-ai-qty")?.value || 0);
               const unit = (document.getElementById("sm-ai-unit")?.value || "units").trim();
               const reorder = Number(document.getElementById("sm-ai-reord")?.value || 5);
-              const loc = (document.getElementById("sm-ai-loc")?.value || "Main Pantry").trim();
               try {
                 await assistFetch("/api/inventory", {
                   method: "POST",
-                  body: JSON.stringify({ name: flow.state.name, category: flow.state.category, quantity: qty, unit, reorder_at: reorder, location: loc }),
+                  body: JSON.stringify({ name: flow.state.name, category: flow.state.category, quantity: qty, unit, reorder_at: reorder, location: "Pantry" }),
                 });
-                flow.finish(`Added <strong>${qty} ${esc(unit)}</strong> of <strong>${esc(flow.state.name)}</strong> (${esc(loc)}).`, null);
+                flow.finish(`Added <strong>${qty} ${esc(unit)}</strong> of <strong>${esc(flow.state.name)}</strong>.`, null);
               } catch (err) {
                 showNotice(err.message);
               }

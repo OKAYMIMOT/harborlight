@@ -1851,6 +1851,14 @@ def _request_pantry_role(request:Request)->str:
     except Exception:
         return "director" if str(u.get("role","")).lower()=="admin" else "intake_staff"
 
+def _require_pantry_roles(request:Request,allowed:set[str],detail:str="Your volunteer role does not have permission for this action.")->str:
+    if AUTH_DISABLED or _is_admin_user(request):
+        return "director"
+    role=_request_pantry_role(request)
+    if role not in allowed:
+        raise HTTPException(403,detail)
+    return role
+
 def _redact_request_pii(row:dict)->dict:
     out=dict(row)
     out["phone"]=""
@@ -1860,9 +1868,7 @@ def _redact_request_pii(row:dict)->dict:
 
 @app.get("/api/requests")
 def get_requests(request:Request,include_archived:bool=False):
-    pantry_role=_request_pantry_role(request)
-    if pantry_role=="delivery_volunteer":
-        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role does not have access to household intake records.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     if include_archived:
         rows=query("SELECT * FROM requests WHERE org_id=? ORDER BY created_at DESC",(org_id,))
@@ -1873,15 +1879,32 @@ def get_requests(request:Request,include_archived:bool=False):
     today_prefixes={today_prefix,local_today}
     bags_by_req:Dict[int,int]={}
     bags_by_name:Dict[str,int]={}
+    snap_reqs:set[int]=set()
+    try:
+        s_rows=query(
+            "SELECT request_id, SUM(CASE WHEN voided_at IS NULL THEN COALESCE(quantity,1) ELSE 0 END) AS qty FROM distribution_snapshots WHERE org_id=? AND (created_at LIKE ? OR created_at LIKE ?) GROUP BY request_id",
+            (org_id,f"{local_today}%",f"{today_prefix}%"),
+        )
+        for sr in s_rows:
+            rid=int(sr.get("request_id") or 0)
+            snap_reqs.add(rid)
+            if int(sr.get("qty") or 0)>0:
+                bags_by_req[rid]=int(sr.get("qty") or 0)
+    except Exception:
+        pass
     try:
         ev_rows=query(
             "SELECT request_id, event_type, note, created_at FROM fulfillment_events WHERE org_id=? AND (created_at LIKE ? OR created_at LIKE ?)",
             (org_id,f"{local_today}%",f"{today_prefix}%"),
         )
         for ev in ev_rows:
+            rid=int(ev.get("request_id") or 0)
+            if rid in snap_reqs:
+                continue
             et=str(ev.get("event_type") or "").lower()
+            if "void" in et:
+                continue
             if "bag" in et or "distribut" in et or "fulfilled" in et:
-                rid=int(ev.get("request_id") or 0)
                 m_qty=re.search(r"gave\s+(\d+)\s+",str(ev.get("note") or ""),re.IGNORECASE)
                 qty=int(m_qty.group(1)) if m_qty else 1
                 bags_by_req[rid]=bags_by_req.get(rid,0)+qty
@@ -1919,8 +1942,7 @@ def get_requests(request:Request,include_archived:bool=False):
 
 @app.post("/api/requests")
 def add_request(x:Intake,request:Request):
-    if _request_pantry_role(request)=="delivery_volunteer":
-        raise HTTPException(403,"Delivery drivers cannot create household intake records.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot create household intake records.")
     ref="HL-"+secrets.token_hex(3).upper(); qr_tok="HLQ-"+secrets.token_hex(4).upper(); created=stamp()
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
@@ -2198,6 +2220,7 @@ def _ensure_distribution_snapshots_table(c):
 @app.post("/api/requests/{rid}/quick-distribute")
 def quick_distribute_to_household(rid:int,payload:dict,request:Request):
     """One-step food pickup for an already-registered household (no duplicate household created)."""
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot distribute household food packages.")
     item_id=int(payload.get("item_id") or 0)
     quantity=int(payload.get("quantity") or 0)
     note=str(payload.get("note") or "").strip()[:500]
@@ -2250,8 +2273,7 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
 @app.post("/api/requests/{rid}/void-distribution")
 def void_last_distribution(rid:int,request:Request):
     """Undo/void the most recent distribution recorded today for a household and restore inventory."""
-    if _request_pantry_role(request)=="delivery_volunteer":
-        raise HTTPException(403,"Delivery drivers cannot void pantry distributions.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot void pantry distributions.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     now=stamp()
@@ -2319,12 +2341,14 @@ def fulfill_request(rid:int,payload:dict,request:Request):
 @app.get("/api/inventory")
 def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i WHERE i.org_id=? ORDER BY i.name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/inventory")
-def add_item(x:Item):
+def add_item(x:Item,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","inventory_staff"},"Only inventory staff or admins can add food items.")
     iid=run("INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id) VALUES(?,?,?,?,?,?,?,?)",(x.name,x.category,x.quantity,x.unit,x.reorder_at,x.location,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     if x.quantity:run("INSERT INTO movements(item_id,delta,reason,created_at,org_id) VALUES(?,?,?,?,?)",(iid,x.quantity,"Opening balance",stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM inventory WHERE id=?",(iid,))
 @app.post("/api/inventory/{iid}/movement")
 def post_movement(iid:int,x:Movement,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","inventory_staff"},"Only inventory staff or admins can adjust stock quantities.")
     return movement(iid, x, getattr(request.state, "movement_retry", None))
 
 def movement(iid:int,x:Movement,retry=None):
@@ -2360,7 +2384,8 @@ def get_people(include_inactive:bool=False):
         return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
     return query("SELECT * FROM people WHERE org_id=? AND COALESCE(status,'Active')!='Inactive' ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/people")
-def add_person(x:Person):
+def add_person(x:Person,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator"},"Only volunteer coordinators or admins can add volunteers.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
         row=c.execute(
@@ -2423,7 +2448,8 @@ def get_shifts():
         r["assignments"]=by_shift.get(r["id"],[])
     return rows
 @app.post("/api/shifts")
-def add_shift(x:Shift):
+def add_shift(x:Shift,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator"},"Only volunteer coordinators or admins can create shifts.")
     try:
         date.fromisoformat(x.shift_date); a=datetime.strptime(x.start_time,"%H:%M"); b=datetime.strptime(x.end_time,"%H:%M")
     except ValueError:raise HTTPException(400,"Use YYYY-MM-DD and HH:MM time values.")
