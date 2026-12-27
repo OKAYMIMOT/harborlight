@@ -1515,7 +1515,7 @@ const val=v.email||v.name;
 const firstName=String(v.name||"Driver").split(" ")[0];
 return '<button type="button" data-quick-assign-del="'+d.id+'" data-quick-driver="'+esc(val)+'" style="min-height:42px;padding:6px 14px">Assign '+esc(firstName)+'</button>';
 }).join("");
-const moreDrop=sortedDrivers.length>3?'<select class="del-driver-select" data-del-driver-for="'+d.id+'" style="min-height:42px;max-width:190px">'+driverOptsHtml+'</select>':'';
+const moreDrop=sortedDrivers.length>3?'<select class="del-driver-select" data-del-driver-for="'+d.id+'" aria-label="Choose a delivery driver">'+driverOptsHtml+'</select>':'';
 btns=chips+moreDrop;
 }else{
 if(d.status==="assigned")btns='<button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';

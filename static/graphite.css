@@ -316,6 +316,69 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  dialog#modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 
+/* Signature tactile bottom-line button & select system (inspired by the Pantry Report tab) across the entire site. */
+:is(#content,#modal,.auth-card) :is(button:not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn),.btn){
+ border-radius:10px!important;
+ transition:background .15s ease,transform .08s ease!important;
+}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
+ background:#164236!important;
+ color:#fff!important;
+ border:1px solid #103229!important;
+ box-shadow:inset 0 -3px 0 #dce9e2!important;
+}
+:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip),.btn:not(.secondary):not(.danger)):hover{
+ background:#103229!important;
+}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
+:is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
+body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]){
+ background:rgba(255,255,255,.94)!important;
+ color:#164236!important;
+ border:1.5px solid #93a69c!important;
+ box-shadow:inset 0 -3px 0 #164236!important;
+}
+:is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn):hover,
+body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]):hover{
+ background:#e4efe9!important;
+ border-color:#164236!important;
+}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn),
+:is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn){
+ background:#fef2f2!important;
+ color:#b91c1c!important;
+ border:1.5px solid #e6a8a8!important;
+ box-shadow:inset 0 -3px 0 #b91c1c!important;
+}
+body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{
+ box-shadow:inset 0 -3px 0 #fecaca,0 4px 14px rgba(220,38,38,.32)!important;
+}
+/* Clean, unmistakable dropdown selects with visible chevron and zero text clipping across all views. */
+:is(#content,#modal,.auth-card) select{
+ appearance:none!important;
+ -webkit-appearance:none!important;
+ background-color:rgba(255,255,255,.96)!important;
+ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23164236' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")!important;
+ background-repeat:no-repeat!important;
+ background-position:right 12px center!important;
+ background-size:18px 18px!important;
+ padding:10px 42px 10px 14px!important;
+ min-height:48px!important;
+ font-weight:600!important;
+ color:#11221d!important;
+ border:1.5px solid #8ea398!important;
+ border-radius:10px!important;
+ box-shadow:inset 0 -3px 0 #164236!important;
+ cursor:pointer;
+}
+#content select.del-driver-select{
+ width:auto!important;
+ min-width:min(100%,270px)!important;
+ max-width:100%!important;
+}
+
 /* Mobile & Tablet anti-zoom and zero-overflow hardening across every page and pop-up modal. */
 html,body{overflow-x:clip;touch-action:manipulation;-webkit-text-size-adjust:100%}
 input,select,textarea{font-size:max(16px,1rem)!important;max-width:100%;min-width:0;box-sizing:border-box}
