@@ -266,4 +266,5 @@ body.graphite-subpage:not(.is-home-view) #modal>form[method="dialog"]>button.clo
 body.graphite-subpage:not(.is-home-view) #modal-content .sm-flow h2#modal-title{padding:6px 68px 16px 18px!important;min-height:0}
 #modal-content .sm-flow #sm-flow-body{display:grid;gap:14px}
 #modal-content .sm-flow-footer{margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#modal-content .sm-flow-footer>div,#modal-content #sm-flow-primary-slot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #modal-content>:first-child:not(h2#modal-title):not(.sm-flow){padding-top:18px}
