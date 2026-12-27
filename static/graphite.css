@@ -133,7 +133,8 @@ body.graphite-subpage:not(.is-home-view) .graphite-record-count{font-size:16px;f
 /* Sign-out is a settings-only account action, not dashboard chrome. */
 .workspace-account{display:none!important}
 body.graphite-subpage:not(.is-home-view) .settings-account-actions{padding:16px!important;margin-top:14px}
-body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{display:flex!important;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px!important;border-radius:5px!important;background:#fff!important;border:1px solid #a6b5ad!important;color:#34584b!important}
+body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{display:flex!important;align-items:center;justify-content:center;gap:10px;width:100%;max-width:360px;min-height:54px!important;border-radius:12px!important;background:#dc2626!important;border:2px solid #991b1b!important;color:#fff!important;font-size:17px!important;font-weight:800!important;box-shadow:0 4px 14px rgba(220,38,38,.32)!important}
+body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn:hover{background:#b91c1c!important;border-color:#7f1d1d!important}
 body.graphite-subpage:not(.is-home-view) #settings-signout-btn svg{display:block;flex:none;width:22px;height:22px}
 
 /* Intake: search is explicitly labeled; show meaningful recorded service totals. */

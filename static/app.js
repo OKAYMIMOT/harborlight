@@ -280,7 +280,7 @@ if(typeof document!=="undefined"){
   if(control){if(control.tagName==="BUTTON")e.preventDefault();closeModal()}
  });
 }
-function accountSettingsPanel(){return '<section class="panel settings-account-actions"><div class="panel-head"><h2>Account</h2></div><button type="button" class="secondary" id="settings-signout-btn"><svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg><span>Sign out</span></button></section>'}
+function accountSettingsPanel(){return '<section class="panel settings-account-actions" style="border:1.5px solid #fecaca;background:#fff5f5"><div class="panel-head"><h2 style="color:#991b1b">Account</h2></div><p class="muted" style="margin:0 0 14px">Finished with your shift? Sign out to protect pantry records.</p><button type="button" class="danger" id="settings-signout-btn" style="background:#dc2626;color:#fff;border:2px solid #991b1b;font-weight:800;font-size:17px;min-height:54px;padding:12px 28px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 4px 14px rgba(220,38,38,.32);width:100%;max-width:340px;cursor:pointer"><svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg><span>Sign Out</span></button></section>'}
 function pendingRequestRows(rows){return (Array.isArray(rows)?rows:[]).filter(x=>!["fulfilled","cancelled","canceled","deleted"].includes(String(x.status||"").trim().toLowerCase())&&!x.deleted_at&&x.deleted!==true)}
 const field=(name,label,type="text",wide=false,req=true)=>'<label class="'+(wide?"wide":"")+'">'+label+'<input name="'+name+'" type="'+type+'"'+(req?" required":"")+'></label>';
 
@@ -1196,7 +1196,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("U
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake</h2></div><div class="simple-row-actions"><button type="button" class="'+(expressOn?'':'secondary')+'" id="express-checkin-toggle" aria-pressed="'+(expressOn?'true':'false')+'">'+(expressOn?'Express 1-Tap: ON':'Express 1-Tap: OFF')+'</button>'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
 privacyNotice+
 '<div class="graphite-overview intake-overview" aria-label="Today’s intake totals"><div><strong>'+checkedInList.length+'</strong><span>Households served today</span></div><div><strong>'+bagsGivenToday+'</strong><span>Bags given today</span></div></div>'+
-'<div class="intake-search"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Name or phone number':'Neighbor’s name')+'" autocomplete="off"></div></div>'+
+'<div class="intake-search" style="position:relative"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Start typing a name or phone (e.g., Jo...)':'Start typing a neighbor’s name (e.g., Jo...)')+'" autocomplete="off" aria-autocomplete="list" aria-controls="reqSearchSuggest"></div><div id="reqSearchSuggest" role="listbox" aria-label="Recommended households" hidden style="margin-top:8px;background:#fff;border:1.5px solid #9ad3b5;border-radius:14px;box-shadow:0 12px 32px rgba(17,34,29,.14);overflow:hidden"></div></div>'+
 '<div id="reqSearchEmpty" class="ui-state state-empty" hidden style="margin-bottom:14px">No neighbors match your search. <button type="button" class="secondary" id="reqSearchClear" style="margin-left:8px">Clear search</button></div>'+
 '<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection;
 bindLargeTextToggles(content);
@@ -1251,8 +1251,79 @@ $("#print-qr-card-btn").onclick=()=>window.print();
 });
 if($("#express-checkin-toggle"))$("#express-checkin-toggle").onclick=()=>{setExpressCheckinEnabled(!isExpressCheckinEnabled());toast(isExpressCheckinEnabled()?"Express 1-Tap Check-In ON — 1 click gives usual bags with 6s Undo.":"Express 1-Tap Check-In OFF");render()};
 if($("#add"))$("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartNewNeighborFlow){window.HarborlightSmart.openSmartNewNeighborFlow()}else{openIntakeForm()}};
-if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();let visible=0;content.querySelectorAll("[data-req-row]").forEach(el=>{const show=!q||el.dataset.reqRow.includes(q);el.style.display=show?"":"none";if(show)visible++});const emptyEl=$("#reqSearchEmpty");if(emptyEl)emptyEl.hidden=!q||visible>0};
-if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{if(e.key==="Enter"){const visibleBtns=Array.from(content.querySelectorAll("[data-req-row]:not(.is-checked-in)")).filter(el=>el.style.display!=="none").map(el=>el.querySelector("[data-express-give],[data-quick-give]")).filter(Boolean);if(visibleBtns.length===1){e.preventDefault();visibleBtns[0].click()}}};
+const suggestBox=$("#reqSearchSuggest");
+let suggestMatches=[],suggestIdx=0;
+function highlightMatch(text,q){
+const raw=String(text||""),low=raw.toLowerCase(),qi=low.indexOf(q);
+if(qi<0||!q)return esc(raw);
+return esc(raw.slice(0,qi))+'<mark style="background:#d1fae5;color:#065f46;font-weight:800;padding:0 2px;border-radius:4px">'+esc(raw.slice(qi,qi+q.length))+'</mark>'+esc(raw.slice(qi+q.length));
+}
+function triggerSmartHouseholdAction(hh){
+if(!hh)return;
+if(suggestBox)suggestBox.hidden=true;
+if(!hh.checked_in_today&&isExpressCheckinEnabled()){
+const b=content.querySelector('[data-express-give="'+hh.id+'"]');
+if(b){b.click();return}
+}
+openQuickGiveFoodModal(hh);
+}
+function renderSmartSuggestions(q){
+if(!suggestBox)return;
+if(!q){suggestMatches=[];suggestIdx=0;suggestBox.hidden=true;suggestBox.innerHTML="";return}
+const scored=[];
+for(const x of r){
+const nameLow=String(x.name||"").toLowerCase();
+const words=nameLow.split(/\s+/).filter(Boolean);
+const phoneLow=isAdmin?String(x.phone||"").toLowerCase():"";
+const refLow=String(x.ref||"").toLowerCase();
+let score=0;
+if(nameLow.startsWith(q))score=100;
+else if(words.some(w=>w.startsWith(q)))score=85;
+else if(nameLow.includes(q))score=60;
+else if(phoneLow.includes(q)||refLow.includes(q))score=45;
+if(score>0){
+if(!x.checked_in_today)score+=10;
+scored.push({x,score});
+}
+}
+scored.sort((a,b)=>b.score-a.score||String(a.x.name||"").localeCompare(String(b.x.name||"")));
+suggestMatches=scored.slice(0,6).map(s=>s.x);
+suggestIdx=0;
+if(!suggestMatches.length){suggestBox.hidden=true;suggestBox.innerHTML="";return}
+const header='<div style="padding:8px 14px;background:#f0fdf4;border-bottom:1px solid #d1fae5;font-size:12px;font-weight:800;color:#065f46;text-transform:uppercase;letter-spacing:.05em">Recommended Matches ('+suggestMatches.length+') — Click or press Enter</div>';
+const rowsHtml=suggestMatches.map((x,idx)=>{
+const isDone=Boolean(x.checked_in_today);
+const usualBags=Number(x.household||1)>=4?2:1;
+const actTxt=isDone?'+ Give More':(expressOn?'1-Tap ('+usualBags+' '+(usualBags===1?'bag':'bags')+')':'Check In');
+const badge=isDone?'<span style="font-size:12px;color:#065f46;font-weight:700">&#10003; Checked in</span>':'<span style="font-size:12px;color:#475569">Family of '+Number(x.household||1)+'</span>';
+return '<button type="button" role="option" data-suggest-idx="'+idx+'" aria-selected="'+(idx===0?'true':'false')+'" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:'+(idx===0?'#f6faf8':'#fff')+';border:0;border-bottom:1px solid #e5efe9;text-align:left;cursor:pointer;color:var(--ink,#111);font-size:15.5px"><span><strong>'+highlightMatch(x.name,q)+'</strong> <span style="margin-left:8px">'+badge+'</span></span><span style="padding:6px 12px;border-radius:8px;background:'+(isDone?'#e2e8f0':'#153c32')+';color:'+(isDone?'#1e293b':'#fff')+';font-size:13px;font-weight:700;white-space:nowrap">'+actTxt+'</span></button>';
+}).join("");
+suggestBox.innerHTML=header+rowsHtml;
+suggestBox.hidden=false;
+suggestBox.querySelectorAll("[data-suggest-idx]").forEach(btn=>btn.onclick=()=>{
+const hh=suggestMatches[Number(btn.dataset.suggestIdx)];
+triggerSmartHouseholdAction(hh);
+});
+}
+function updateSuggestHighlight(){
+if(!suggestBox)return;
+suggestBox.querySelectorAll("[data-suggest-idx]").forEach((el,i)=>{
+const active=i===suggestIdx;
+el.setAttribute("aria-selected",active?"true":"false");
+el.style.background=active?"#ecfdf5":"#fff";
+});
+}
+if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();let visible=0;content.querySelectorAll("[data-req-row]").forEach(el=>{const show=!q||el.dataset.reqRow.includes(q);el.style.display=show?"":"none";if(show)visible++});const emptyEl=$("#reqSearchEmpty");if(emptyEl)emptyEl.hidden=!q||visible>0;renderSmartSuggestions(q)};
+if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{
+if(e.key==="Escape"&&suggestBox){suggestBox.hidden=true;return}
+if(e.key==="ArrowDown"&&suggestMatches.length){e.preventDefault();suggestIdx=(suggestIdx+1)%suggestMatches.length;updateSuggestHighlight();return}
+if(e.key==="ArrowUp"&&suggestMatches.length){e.preventDefault();suggestIdx=(suggestIdx-1+suggestMatches.length)%suggestMatches.length;updateSuggestHighlight();return}
+if(e.key==="Enter"){
+if(suggestMatches.length&&suggestBox&&!suggestBox.hidden){e.preventDefault();triggerSmartHouseholdAction(suggestMatches[suggestIdx]||suggestMatches[0]);return}
+const visibleBtns=Array.from(content.querySelectorAll("[data-req-row]:not(.is-checked-in)")).filter(el=>el.style.display!=="none").map(el=>el.querySelector("[data-express-give],[data-quick-give]")).filter(Boolean);
+if(visibleBtns.length===1){e.preventDefault();visibleBtns[0].click()}
+}
+};
 if($("#reqSearchClear"))$("#reqSearchClear").onclick=()=>{const inp=$("#reqSearch");if(inp){inp.value="";inp.dispatchEvent(new Event("input"));inp.focus()}};
 if(_refocusReqSearchAfterRender){_refocusReqSearchAfterRender=false;const inp=$("#reqSearch");if(inp){inp.value="";inp.focus()}}
 content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const found=r.find(x=>String(x.id)===String(b.dataset.quickGive));if(found)openQuickGiveFoodModal(found)});
