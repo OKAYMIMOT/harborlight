@@ -184,12 +184,13 @@
     let households = [];
     let people = [];
     try {
-      const [r1, r2] = await Promise.all([
-        fetch("/api/requests", { credentials: "same-origin" }),
-        fetch("/api/people", { credentials: "same-origin" }),
+      const getJson = window.__hlCachedGet || ((p) => fetch("/api" + p, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : [])));
+      const [hRes, pRes] = await Promise.all([
+        getJson("/requests").catch(() => []),
+        getJson("/people").catch(() => []),
       ]);
-      if (r1.ok) households = await r1.json();
-      if (r2.ok) people = await r2.json();
+      households = Array.isArray(hRes) ? hRes : [];
+      people = Array.isArray(pRes) ? pRes : [];
     } catch (_) {}
     const hhOpts = ['<option value="0">Any / Address Only</option>'].concat(
       (households || []).map((h) => `<option value="${h.id}">${h.name} (Family of ${h.household || 1})</option>`)
@@ -365,9 +366,10 @@
       `<div class="ui-state state-loading">Loading pantry inventory &amp; weekly bag recipe…</div>`
     );
     try {
+      const getJson = window.__hlCachedGet || ((p) => fetch("/api" + p, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : [])));
       const [plansRes, invRes] = await Promise.all([
-        sjFetch("/rotating-bag-plans"),
-        fetch("/api/inventory", { credentials: "same-origin" }).then((r) => r.json()).catch(() => []),
+        getJson("/st-josephs/rotating-bag-plans").catch(() => ({ plans: [] })),
+        getJson("/inventory").catch(() => []),
       ]);
       const plans = Array.isArray(plansRes?.plans) ? plansRes.plans : [];
       const activeWeek = Number(plansRes?.active_week || 1);
