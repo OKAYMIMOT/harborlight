@@ -134,7 +134,11 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
     import main as m
     from st_josephs_ops import ensure_st_josephs_tables, _ensure_budget_table
 
-    ensure_st_josephs_tables()
+    if not m.DATABASE_URL:
+        try:
+            ensure_st_josephs_tables()
+        except Exception:
+            pass
     now = m.stamp()
     today = date.today().isoformat()
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
@@ -236,7 +240,55 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
                 )
                 existing_inv.add(nm.lower())
 
-        # 4. St. Joseph's Expiration & Food-Safety Lots (idempotent via idempotency_key)
+        # 4. Core Donors table (matching key financial & grocery donors, zero duplicates)
+        try:
+            existing_donors = {
+                str(r["name"]).strip().lower()
+                for r in m.query("SELECT name FROM donors WHERE org_id=?", (org_id,))
+            }
+            donor_specs = [
+                ("Oakridge Community Church", "Church", "outreach@oakridge-demo.invalid", "555-0201", "Weekly canned food drives & holiday boxes", 6500.0, today),
+                ("Mountain Valley Grocers", "Business", "rescue@mountainvalley-demo.invalid", "555-0202", "Weekly surplus fresh produce & bakery rescue", 9200.0, today),
+                ("Big Bear Rotary Club", "Civic", "service@bbrotary-demo.invalid", "555-0203", "Quarterly protein & winter pantry grant", 4800.0, today),
+                ("Summit Valley Community Fund", "Foundation", "grants@summitfund-demo.invalid", "555-0209", "Annual mountain food security operating grant", 18000.0, today),
+            ]
+            for nm, dtype, em, ph, contrib, amt, lg in donor_specs:
+                if nm.lower() not in existing_donors:
+                    m.run(
+                        """INSERT INTO donors(name, donor_type, email, phone, contribution, amount, last_gift, org_id)
+                           VALUES(?,?,?,?,?,?,?,?)""",
+                        (nm, dtype, em, ph, contrib, amt, lg, org_id),
+                    )
+        except Exception:
+            pass
+
+        # 5. 200 Unique Fictional Households (General Household Bag ONLY, zero duplicates)
+        added_households = 0
+        try:
+            existing_reqs = m.query("SELECT ref, name FROM requests WHERE org_id=?", (org_id,))
+            existing_refs = {str(r["ref"] or "").strip().lower() for r in existing_reqs}
+            existing_names = {str(r["name"] or "").strip().lower() for r in existing_reqs}
+            households = build_200_fictional_households()
+            with m.connect() as c:
+                for hh in households:
+                    if hh["ref"].lower() in existing_refs or hh["name"].lower() in existing_names:
+                        continue
+                    c.execute(
+                        """INSERT INTO requests(ref, name, phone, email, household, need, urgency, notes, status, assigned_to, created_at, updated_at, org_id)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            hh["ref"], hh["name"], hh["phone"], hh["email"], hh["household"],
+                            hh["need"], hh["urgency"], hh["notes"], hh["status"], hh["assigned_to"],
+                            now, now, org_id,
+                        ),
+                    )
+                    existing_refs.add(hh["ref"].lower())
+                    existing_names.add(hh["name"].lower())
+                    added_households += 1
+        except Exception:
+            pass
+
+        # 6. St. Joseph's Expiration & Food-Safety Lots (idempotent via idempotency_key)
         lot_specs = [
             ("demo-lot-beans", "donated", "Oakridge Community Church", "Canned Black Beans", "canned", 400, "cans", "LOT-BB-2026A", "Dry Pantry", exp_good, "accepted"),
             ("demo-lot-rice", "purchased", "Costco Wholesale", "Long-Grain White Rice", "grains", 300, "bags", "LOT-RC-2026B", "Dry Pantry", exp_good, "accepted"),
@@ -248,192 +300,182 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
             ("demo-lot-milk-exp", "donated", "Mountain Valley Grocers", "Expired Milk Cartons (Blocked)", "dairy", 10, "cartons", "LOT-MK-EXP0", "Quarantine Hold", exp_past, "accepted"),
             ("demo-lot-soup-quar", "donated", "Oakridge Community Church", "Damaged Soup Cans (Quarantined)", "canned", 12, "cans", "LOT-SP-QRN0", "Quarantine Hold", exp_good, "quarantined"),
         ]
-        with m.connect() as c:
-            existing_lot_keys = {
-                str(r["idempotency_key"] or "")
-                for r in c.execute("SELECT idempotency_key FROM sj_inventory_lots WHERE org_id=?", (org_id,)).fetchall()
-            }
-            for ikey, src, vendor, nm, cat, qty, unit, lot_no, loc, use_by, insp in lot_specs:
-                if ikey not in existing_lot_keys:
-                    c.execute(
-                        """INSERT INTO sj_inventory_lots
-                           (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity,
-                            unit, lot_number, storage_location, best_by_date, sell_by_date, use_by_date,
-                            received_date, inspection_status, idempotency_key, recorded_by, created_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (org_id, src, vendor, nm, cat, qty, qty, unit, lot_no, loc, use_by, "", use_by, today, insp, ikey, actor_email, now),
-                    )
-
-            # 5. Bag Station Today's Batch (idempotent per day)
-            has_batch = c.execute(
-                "SELECT id FROM sj_package_batches WHERE org_id=? AND prepared_date=?",
-                (org_id, today),
-            ).fetchone()
-            if not has_batch:
-                c.execute(
-                    """INSERT INTO sj_package_batches
-                       (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, created_at)
-                       VALUES(?,?,?,?,?,?,?,?)""",
-                    (org_id, "Standard Household Bag", 60, 24, 36, today, "Robert Callahan", now),
-                )
-
-            # 6. Monthly Operating Budget ($2,500) + 4 Realistic Expenses ($1,085.00)
-            _ensure_budget_table(c)
-            b_row = c.execute("SELECT monthly_budget FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
-            if not b_row or float(b_row["monthly_budget"] or 0) == 0.0:
-                c.execute(
-                    """INSERT INTO sj_budgets(org_id, monthly_budget, updated_by, updated_at)
-                       VALUES(?,?,?,?)
-                       ON CONFLICT(org_id) DO UPDATE SET monthly_budget=excluded.monthly_budget, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
-                    (org_id, 2500.0, actor_email, now),
-                )
-
-            existing_exp = {
-                (str(r["vendor"]).lower(), str(r["receipt_ref"] or "").lower())
-                for r in c.execute("SELECT vendor, receipt_ref FROM sj_expenses WHERE org_id=?", (org_id,)).fetchall()
-            }
-            png = _receipt_png()
-            expense_specs = [
-                ("Costco Wholesale", 642.85, "food_purchase", "Bulk rice, beans, canned chicken & tuna for General Bags", "Operating Fund", "COSTCO-88412", png, "confirmed"),
-                ("Stater Bros. Market", 218.40, "food_purchase", "Shelf-stable milk and pantry staples restock", "Operating Fund", "STATER-22190", png, "confirmed"),
-                ("Valley Produce Co-op", 134.50, "produce", "Fresh apples, carrots, potatoes, and leafy greens", "Produce Grant", "VPC-0911", png, "confirmed"),
-                ("Uline Packaging", 89.25, "supplies", "Heavy-duty kraft pantry bags (500 count)", "Operating Fund", "", "", "recorded"),
-            ]
-            for vendor, amt, cat, purpose, fund, ref, img, rev in expense_specs:
-                if (vendor.lower(), ref.lower()) not in existing_exp:
-                    c.execute(
-                        """INSERT INTO sj_expenses
-                           (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, review_status, recorded_by, created_at, receipt_image_data)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (org_id, today, vendor, amt, cat, purpose, fund, ref, rev, actor_email, now, img),
-                    )
-
-            # 7. Donor-Safe Pantry Needs List (4 items)
-            needs_specs = [
-                ("Shelf-Stable Milk Cartons", 60, "high"),
-                ("Peanut Butter (16 oz Jars)", 100, "high"),
-                ("Canned Hearty Soups", 120, "medium"),
-                ("Fresh Apples & Oranges", 75, "medium"),
-            ]
-            for nm, target, prio in needs_specs:
-                if not c.execute("SELECT id FROM sj_pantry_needs WHERE org_id=? AND lower(item_name)=lower(?)", (org_id, nm)).fetchone():
-                    c.execute(
-                        """INSERT INTO sj_pantry_needs(org_id, item_name, target_quantity, priority, updated_by, updated_at)
-                           VALUES(?,?,?,?,?,?)""",
-                        (org_id, nm, target, prio, actor_email, now),
-                    )
-
-            # 8. Holiday Campaigns (Easter, Thanksgiving, Christmas)
-            year = date.today().year
-            holiday_specs = [
-                ("easter", f"Easter Family Food Drive {year}", f"{year}-04-05", "Holiday Meal Box", 180, 180, 174, "closed"),
-                ("thanksgiving", f"Thanksgiving Turkey & Fixings {year}", f"{year}-11-22", "Thanksgiving Box", 240, 240, 232, "closed"),
-                ("christmas", f"Christmas Mountain Pantry Drive {year}", f"{year}-12-20", "Christmas Family Box", 260, 220, 148, "active"),
-            ]
-            for tpl, nm, hdate, ptype, planned, prep, dist, st in holiday_specs:
-                if not c.execute("SELECT id FROM sj_holiday_events WHERE org_id=? AND lower(name)=lower(?)", (org_id, nm)).fetchone():
-                    c.execute(
-                        """INSERT INTO sj_holiday_events
-                           (org_id, template_type, name, event_date, package_type, planned_packages, prepared_packages, distributed_packages, status, created_by, created_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                        (org_id, tpl, nm, hdate, ptype, planned, prep, dist, st, actor_email, now),
-                    )
-
-            # 9. Organizations & Contacts Directory (8 unique Big Bear partners/donors/vendors)
-            contact_specs = [
-                ("Oakridge Community Church", "Pastor Linda Morales", "Outreach Director", "outreach@oakridge-demo.invalid", "555-0201", "41200 Big Bear Blvd, Big Bear Lake, CA", "church", "Weekly canned goods & parish food drives"),
-                ("Mountain Valley Grocers", "Derek Lindholm", "Store Manager", "rescue@mountainvalley-demo.invalid", "555-0202", "42150 Big Bear Blvd, Big Bear Lake, CA", "donor", "Mon/Wed/Fri morning produce & dairy rescue"),
-                ("Big Bear Rotary Club", "Diane Kowalczyk", "Community Service Chair", "service@bbrotary-demo.invalid", "555-0203", "PO Box 1984, Big Bear Lake, CA", "donor", "Quarterly peanut butter & winter warmth sponsorship"),
-                ("Feeding America Inland Empire", "Carlos Mendoza", "Agency Relations", "agencies@faie-demo.invalid", "555-0204", "2950 Jefferson St, Riverside, CA", "partner", "Monthly partner distribution reporting & bulk pallets"),
-                ("Big Bear Lake Senior Center", "Evelyn Takahashi", "Program Coordinator", "seniors@bbl-demo.invalid", "555-0205", "41220 Park Ave, Big Bear Lake, CA", "agency", "Senior homebound delivery referrals"),
-                ("Costco Wholesale — Redlands", "Kevin Patel", "Business Center", "orders@costco-demo.invalid", "555-0206", "1055 W Park Ave, Redlands, CA", "vendor", "Bulk rice, beans, and canned protein purchasing"),
-                ("Stater Bros. Market — Big Bear", "Brenda Navarro", "Front-End Manager", "store142@stater-demo.invalid", "555-0207", "42171 Big Bear Blvd, Big Bear Lake, CA", "vendor", "Local staples restock and holiday gift cards"),
-                ("Bear Valley Community Healthcare", "Dr. Samuel Osei", "Community Health Lead", "wellness@bvchd-demo.invalid", "555-0208", "41870 Garstin Dr, Big Bear Lake, CA", "agency", "Nutrition referrals for new parents & seniors"),
-            ]
-            for org_nm, cname, role, em, ph, addr, cat, notes in contact_specs:
-                if not c.execute("SELECT id FROM sj_contacts WHERE org_id=? AND lower(organization_name)=lower(?)", (org_id, org_nm)).fetchone():
-                    c.execute(
-                        """INSERT INTO sj_contacts
-                           (org_id, organization_name, contact_name, role, email, phone, address, category, preferred_contact, notes, active, created_at)
-                           VALUES(?,?,?,?,?,?,?,?,'email',?,1,?)""",
-                        (org_id, org_nm, cname, role, em, ph, addr, cat, notes, now),
-                    )
-
-        # 10. Core Donors table (matching key financial & grocery donors, zero duplicates)
-        existing_donors = {
-            str(r["name"]).strip().lower()
-            for r in m.query("SELECT name FROM donors WHERE org_id=?", (org_id,))
-        }
-        donor_specs = [
-            ("Oakridge Community Church", "Church", "outreach@oakridge-demo.invalid", "555-0201", "Weekly canned food drives & holiday boxes", 6500.0, today),
-            ("Mountain Valley Grocers", "Business", "rescue@mountainvalley-demo.invalid", "555-0202", "Weekly surplus fresh produce & bakery rescue", 9200.0, today),
-            ("Big Bear Rotary Club", "Civic", "service@bbrotary-demo.invalid", "555-0203", "Quarterly protein & winter pantry grant", 4800.0, today),
-            ("Summit Valley Community Fund", "Foundation", "grants@summitfund-demo.invalid", "555-0209", "Annual mountain food security operating grant", 18000.0, today),
-        ]
-        for nm, dtype, em, ph, contrib, amt, lg in donor_specs:
-            if nm.lower() not in existing_donors:
-                m.run(
-                    """INSERT INTO donors(name, donor_type, email, phone, contribution, amount, last_gift, org_id)
-                       VALUES(?,?,?,?,?,?,?,?)""",
-                    (nm, dtype, em, ph, contrib, amt, lg, org_id),
-                )
-
-        # 11. 200 Unique Fictional Households (General Household Bag ONLY, zero duplicates)
-        existing_reqs = m.query("SELECT ref, name FROM requests WHERE org_id=?", (org_id,))
-        existing_refs = {str(r["ref"] or "").strip().lower() for r in existing_reqs}
-        existing_names = {str(r["name"] or "").strip().lower() for r in existing_reqs}
-        households = build_200_fictional_households()
-        added_households = 0
-        for hh in households:
-            if hh["ref"].lower() in existing_refs or hh["name"].lower() in existing_names:
-                continue
-            m.run(
-                """INSERT INTO requests(ref, name, phone, email, household, need, urgency, notes, status, assigned_to, created_at, updated_at, org_id)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    hh["ref"], hh["name"], hh["phone"], hh["email"], hh["household"],
-                    hh["need"], hh["urgency"], hh["notes"], hh["status"], hh["assigned_to"],
-                    now, now, org_id,
-                ),
-            )
-            existing_refs.add(hh["ref"].lower())
-            existing_names.add(hh["name"].lower())
-            added_households += 1
-
-        # 12. 4 Realistic Big Bear Home Deliveries (zero income info, driver-safe)
-        with m.connect() as c:
-            if c.execute("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=?", (org_id,)).fetchone()["cnt"] == 0:
-                # Ensure 4 corresponding sj_households records exist for delivery stops
-                delivery_stops = [
-                    ("Lillian Peterson", "92315", 1, "42810 Moonridge Rd, Big Bear Lake, CA 92315", "Leave on covered front porch; knock gently.", "Hannah Brooks", "out_for_delivery"),
-                    ("Clarence Holloway", "92386", 2, "612 Maple Ln, Sugarloaf, CA 92386", "Blue gate on left; driveway is steep in snow.", "Hannah Brooks", "waiting_for_assignment"),
-                    ("Doris Kowalski", "92314", 1, "1140 Greenway Dr, Big Bear City, CA 92314", "Senior apartment #4B; call 555-4008 on arrival.", "Grace Mensah", "waiting_for_assignment"),
-                    ("Walter Crawford", "92333", 2, "39105 North Shore Dr, Fawnskin, CA 92333", "Side porch by pine tree; delivered before noon.", "Grace Mensah", "delivered"),
-                ]
-                for cname, zc, hsz, addr, instr, driver, st in delivery_stops:
-                    hh_row = c.execute(
-                        "SELECT id FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
-                        (org_id, cname),
-                    ).fetchone()
-                    if not hh_row:
+        try:
+            with m.connect() as c:
+                existing_lot_keys = {
+                    str(r["idempotency_key"] or "")
+                    for r in c.execute("SELECT idempotency_key FROM sj_inventory_lots WHERE org_id=?", (org_id,)).fetchall()
+                }
+                for ikey, src, vendor, nm, cat, qty, unit, lot_no, loc, use_by, insp in lot_specs:
+                    if ikey not in existing_lot_keys:
                         c.execute(
-                            """INSERT INTO sj_households
-                               (org_id, primary_contact, county, zip_code, contact_info, household_size, intake_date, notes, created_by, created_at, updated_at)
-                               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                            (org_id, cname, "San Bernardino", zc, "555-0199", hsz, today, "Homebound delivery neighbor", actor_email, now, now),
+                            """INSERT INTO sj_inventory_lots
+                               (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity,
+                                unit, lot_number, storage_location, best_by_date, sell_by_date, use_by_date,
+                                received_date, inspection_status, idempotency_key, recorded_by, created_at)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (org_id, src, vendor, nm, cat, qty, qty, unit, lot_no, loc, use_by, "", use_by, today, insp, ikey, actor_email, now),
                         )
+        except Exception:
+            pass
+
+        # 7. Bag Station Today's Batch (idempotent per day)
+        try:
+            with m.connect() as c:
+                has_batch = c.execute(
+                    "SELECT id FROM sj_package_batches WHERE org_id=? AND prepared_date=?",
+                    (org_id, today),
+                ).fetchone()
+                if not has_batch:
+                    c.execute(
+                        """INSERT INTO sj_package_batches
+                           (org_id, package_type, prepared_qty, distributed_qty, remaining_qty, prepared_date, prepared_by, created_at)
+                           VALUES(?,?,?,?,?,?,?,?)""",
+                        (org_id, "Standard Household Bag", 60, 24, 36, today, "Robert Callahan", now),
+                    )
+        except Exception:
+            pass
+
+        # 8. Monthly Operating Budget ($2,500)
+        try:
+            with m.connect() as c:
+                if not m.DATABASE_URL:
+                    _ensure_budget_table(c)
+                b_row = c.execute("SELECT monthly_budget FROM sj_budgets WHERE org_id=?", (org_id,)).fetchone()
+                if not b_row or float(b_row["monthly_budget"] or 0) == 0.0:
+                    c.execute(
+                        """INSERT INTO sj_budgets(org_id, monthly_budget, updated_by, updated_at)
+                           VALUES(?,?,?,?)
+                           ON CONFLICT(org_id) DO UPDATE SET monthly_budget=excluded.monthly_budget, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+                        (org_id, 2500.0, actor_email, now),
+                    )
+        except Exception:
+            pass
+
+        # 9. 4 Realistic Expenses ($1,085.00)
+        try:
+            with m.connect() as c:
+                existing_exp = {
+                    (str(r["vendor"]).lower(), str(r["receipt_ref"] or "").lower())
+                    for r in c.execute("SELECT vendor, receipt_ref FROM sj_expenses WHERE org_id=?", (org_id,)).fetchall()
+                }
+                png = _receipt_png()
+                expense_specs = [
+                    ("Costco Wholesale", 642.85, "food_purchase", "Bulk rice, beans, canned chicken & tuna for General Bags", "Operating Fund", "COSTCO-88412", png, "confirmed"),
+                    ("Stater Bros. Market", 218.40, "food_purchase", "Shelf-stable milk and pantry staples restock", "Operating Fund", "STATER-22190", png, "confirmed"),
+                    ("Valley Produce Co-op", 134.50, "produce", "Fresh apples, carrots, potatoes, and leafy greens", "Produce Grant", "VPC-0911", png, "confirmed"),
+                    ("Uline Packaging", 89.25, "supplies", "Heavy-duty kraft pantry bags (500 count)", "Operating Fund", "", "", "recorded"),
+                ]
+                for vendor, amt, cat, purpose, fund, ref, img, rev in expense_specs:
+                    if (vendor.lower(), ref.lower()) not in existing_exp:
+                        c.execute(
+                            """INSERT INTO sj_expenses
+                               (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, review_status, recorded_by, created_at, receipt_image_data)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (org_id, today, vendor, amt, cat, purpose, fund, ref, rev, actor_email, now, img),
+                        )
+        except Exception:
+            pass
+
+        # 10. Donor-Safe Pantry Needs List (4 items)
+        try:
+            with m.connect() as c:
+                needs_specs = [
+                    ("Shelf-Stable Milk Cartons", 60, "high"),
+                    ("Peanut Butter (16 oz Jars)", 100, "high"),
+                    ("Canned Hearty Soups", 120, "medium"),
+                    ("Fresh Apples & Oranges", 75, "medium"),
+                ]
+                for nm, target, prio in needs_specs:
+                    if not c.execute("SELECT id FROM sj_pantry_needs WHERE org_id=? AND lower(item_name)=lower(?)", (org_id, nm)).fetchone():
+                        c.execute(
+                            """INSERT INTO sj_pantry_needs(org_id, item_name, target_quantity, priority, updated_by, updated_at)
+                               VALUES(?,?,?,?,?,?)""",
+                            (org_id, nm, target, prio, actor_email, now),
+                        )
+        except Exception:
+            pass
+
+        # 11. Holiday Campaigns (Easter, Thanksgiving, Christmas)
+        try:
+            with m.connect() as c:
+                year = date.today().year
+                holiday_specs = [
+                    ("easter", f"Easter Family Food Drive {year}", f"{year}-04-05", "Holiday Meal Box", 180, 180, 174, "closed"),
+                    ("thanksgiving", f"Thanksgiving Turkey & Fixings {year}", f"{year}-11-22", "Thanksgiving Box", 240, 240, 232, "closed"),
+                    ("christmas", f"Christmas Mountain Pantry Drive {year}", f"{year}-12-20", "Christmas Family Box", 260, 220, 148, "active"),
+                ]
+                for tpl, nm, hdate, ptype, planned, prep, dist, st in holiday_specs:
+                    if not c.execute("SELECT id FROM sj_holiday_events WHERE org_id=? AND lower(name)=lower(?)", (org_id, nm)).fetchone():
+                        c.execute(
+                            """INSERT INTO sj_holiday_events
+                               (org_id, template_type, name, event_date, package_type, planned_packages, prepared_packages, distributed_packages, status, created_by, created_at)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                            (org_id, tpl, nm, hdate, ptype, planned, prep, dist, st, actor_email, now),
+                        )
+        except Exception:
+            pass
+
+        # 12. Organizations & Contacts Directory (8 unique Big Bear partners/donors/vendors)
+        try:
+            with m.connect() as c:
+                contact_specs = [
+                    ("Oakridge Community Church", "Pastor Linda Morales", "Outreach Director", "outreach@oakridge-demo.invalid", "555-0201", "41200 Big Bear Blvd, Big Bear Lake, CA", "church", "Weekly canned goods & parish food drives"),
+                    ("Mountain Valley Grocers", "Derek Lindholm", "Store Manager", "rescue@mountainvalley-demo.invalid", "555-0202", "42150 Big Bear Blvd, Big Bear Lake, CA", "donor", "Mon/Wed/Fri morning produce & dairy rescue"),
+                    ("Big Bear Rotary Club", "Diane Kowalczyk", "Community Service Chair", "service@bbrotary-demo.invalid", "555-0203", "PO Box 1984, Big Bear Lake, CA", "donor", "Quarterly peanut butter & winter warmth sponsorship"),
+                    ("Feeding America Inland Empire", "Carlos Mendoza", "Agency Relations", "agencies@faie-demo.invalid", "555-0204", "2950 Jefferson St, Riverside, CA", "partner", "Monthly partner distribution reporting & bulk pallets"),
+                    ("Big Bear Lake Senior Center", "Evelyn Takahashi", "Program Coordinator", "seniors@bbl-demo.invalid", "555-0205", "41220 Park Ave, Big Bear Lake, CA", "agency", "Senior homebound delivery referrals"),
+                    ("Costco Wholesale — Redlands", "Kevin Patel", "Business Center", "orders@costco-demo.invalid", "555-0206", "1055 W Park Ave, Redlands, CA", "vendor", "Bulk rice, beans, and canned protein purchasing"),
+                    ("Stater Bros. Market — Big Bear", "Brenda Navarro", "Front-End Manager", "store142@stater-demo.invalid", "555-0207", "42171 Big Bear Blvd, Big Bear Lake, CA", "vendor", "Local staples restock and holiday gift cards"),
+                    ("Bear Valley Community Healthcare", "Dr. Samuel Osei", "Community Health Lead", "wellness@bvchd-demo.invalid", "555-0208", "41870 Garstin Dr, Big Bear Lake, CA", "agency", "Nutrition referrals for new parents & seniors"),
+                ]
+                for org_nm, cname, role, em, ph, addr, cat, notes in contact_specs:
+                    if not c.execute("SELECT id FROM sj_contacts WHERE org_id=? AND lower(organization_name)=lower(?)", (org_id, org_nm)).fetchone():
+                        c.execute(
+                            """INSERT INTO sj_contacts
+                               (org_id, organization_name, contact_name, role, email, phone, address, category, preferred_contact, notes, active, created_at)
+                               VALUES(?,?,?,?,?,?,?,?,'email',?,1,?)""",
+                            (org_id, org_nm, cname, role, em, ph, addr, cat, notes, now),
+                        )
+        except Exception:
+            pass
+
+        # 13. 4 Realistic Big Bear Home Deliveries (zero income info, driver-safe)
+        try:
+            with m.connect() as c:
+                if c.execute("SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=?", (org_id,)).fetchone()["cnt"] == 0:
+                    delivery_stops = [
+                        ("Lillian Peterson", "92315", 1, "42810 Moonridge Rd, Big Bear Lake, CA 92315", "Leave on covered front porch; knock gently.", "Hannah Brooks", "out_for_delivery"),
+                        ("Clarence Holloway", "92386", 2, "612 Maple Ln, Sugarloaf, CA 92386", "Blue gate on left; driveway is steep in snow.", "Hannah Brooks", "waiting_for_assignment"),
+                        ("Doris Kowalski", "92314", 1, "1140 Greenway Dr, Big Bear City, CA 92314", "Senior apartment #4B; call 555-4008 on arrival.", "Grace Mensah", "waiting_for_assignment"),
+                        ("Walter Crawford", "92333", 2, "39105 North Shore Dr, Fawnskin, CA 92333", "Side porch by pine tree; delivered before noon.", "Grace Mensah", "delivered"),
+                    ]
+                    for cname, zc, hsz, addr, instr, driver, st in delivery_stops:
                         hh_row = c.execute(
                             "SELECT id FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
                             (org_id, cname),
                         ).fetchone()
-                    if hh_row:
-                        c.execute(
-                            """INSERT INTO sj_deliveries
-                               (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer,
-                                package_type, package_quantity, status, created_by, created_at, updated_at)
-                               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                            (org_id, int(hh_row["id"]), addr, instr, driver, "Standard Household Bag", 1, st, actor_email, now, now),
-                        )
+                        if not hh_row:
+                            c.execute(
+                                """INSERT INTO sj_households
+                                   (org_id, primary_contact, county, zip_code, contact_info, household_size, intake_date, notes, created_by, created_at, updated_at)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                (org_id, cname, "San Bernardino", zc, "555-0199", hsz, today, "Homebound delivery neighbor", actor_email, now, now),
+                            )
+                            hh_row = c.execute(
+                                "SELECT id FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?)",
+                                (org_id, cname),
+                            ).fetchone()
+                        if hh_row:
+                            c.execute(
+                                """INSERT INTO sj_deliveries
+                                   (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer,
+                                    package_type, package_quantity, status, created_by, created_at, updated_at)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                (org_id, int(hh_row["id"]), addr, instr, driver, "Standard Household Bag", 1, st, actor_email, now, now),
+                            )
+        except Exception:
+            pass
 
         total_reqs = len(m.query("SELECT id FROM requests WHERE org_id=?", (org_id,)))
         total_people = len(m.query("SELECT id FROM people WHERE org_id=?", (org_id,)))
