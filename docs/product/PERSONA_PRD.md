@@ -2,7 +2,7 @@
 
 **Product:** Harborlight ([https://harborlightpantry.com](https://harborlightpantry.com)) — Privacy-First Community & International Food Pantry Operating System (defaulting to **St. Joseph's Food Pantry Simple Mode** in Big Bear, CA, with one-click **International Multi-Pantry Mode**)  
 **Repository:** https://github.com/OKAYMIMOT/harborlight  
-**Updated:** 2026-12-26
+**Updated:** 2026-12-27
 
 ---
 
@@ -20,6 +20,7 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
   - Enforce food safety so expired, quarantined, recalled, or Use-By/Infant lots can never be allocated.
   - Track weekly 1–4 week rotating household bags with automatic shelf inventory deduction and generate monthly staple restock orders.
   - Capture grocery store receipts with the live device camera, auto-fill details via Gemini Vision OCR, and export a permanent CSV/PDF **Receipts & Expenses Library** plus reconciled partner/grant reports.
+  - Create and edit volunteer shifts (shift name, date, start/end time, and volunteers needed) with 1-tap preset chips, assign volunteers in 1 tap, and check volunteers in/out inline directly on shift cards—with every modal auto-closing on save so the bottom-right confirmation toast is immediately clear.
   - Fix typos or adjust team roles in 1 click without deleting and re-entering records.
 - **Pain Points Solved:** Multi-tab clutter, technical error flashes (`CSRF validation failed`, snapping tabs, collapsing drawers), lost paper receipts, spreadsheet drift, and painful record corrections.
 
@@ -76,13 +77,17 @@ Harborlight serves both single local community food pantries (anchored by St. Jo
 
 ---
 
-## 4. Current State vs. Release Gates (Honest Boundaries — 2026-12-26)
+## 4. Current State vs. Release Gates (Honest Boundaries — 2026-12-27)
 
-- **Successfully Solved, Migrated & Live (`https://harborlightpantry.com`, commit `f7b8a1a`):**
+- **Successfully Solved, Migrated, Cleaned & Live (`https://harborlightpantry.com`, commit `eb6fd8a`, `v=20261226o`):**
   - Full end-to-end pantry operations on AWS ECS Fargate + private PostgreSQL 16 RDS with forced tenant RLS, least-privilege `harborlight_runtime` role, mandatory Admin TOTP MFA, tamper-evident audit chain, idempotent inventory movements, atomic RLS-safe pantry provisioning & branding (`SECURITY DEFINER` SQL functions), traceable soft-archive/deactivate flows (zero raw `DELETE` 500s), and 8 `RETURNING id` PostgreSQL fixes across St. Joseph's and smart workflows.
-  - **2026-12-26 Afternoon Workflow & UX Release (`f7b8a1a`, `CD - Build & Push to ECR` `52024146242` PASSED, verified `HTTP 200` live):** Unified **Households & Intake** hero button and screen (unserved at top, `✓ Checked In Today` + bag counts at bottom), full-width **Settings** tile below colorful bento landmarks, high-contrast elderly-friendly secondary buttons, zero panel focus rings, **Weekly General Household Bag Builder** with automatic item-by-item `inventory` + `movements` + FEFO `sj_inventory_lots` deduction on every check-in/pack, Step 2 check-in fix + clean confirmation popup + bag count on new neighbor intake, and **1-tap Distribution driver assignment** (driver chips, batch assign, route filters, Change Driver).
-  - **Verified Live Operator Gate:** In-VPC encrypted S3 backup (`cdfe281e9df2404690f9b9ea89ad70bd`), isolated S3 restore drill (`c646c7ccfd024f80b6fde905ab1b48a1`, `129` relations, `58` RLS relations), in-VPC least-privilege migration (`03db659696864cd99cdd7c4f6904312f`), **46/46 live production workflow checks PASSED** in an isolated fictional pantry, and **`0` CloudWatch HTTP 500 errors** post-migration.
-  - **Verified CI/CD & iPhone 17 Pro (`e0e6b91`):** `Harborlight CI` (`51996807339`, including restricted PostgreSQL 16 + production-mode TOTP MFA Chromium browser QA) & `CD - Build & Push to ECR` (`51996807408`) **PASSED**; `iPhone 17 Pro` & `Pro Max` Playwright WebKit + `axe-core` (`51998139947`: `0` page errors, `0` 5xx, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations) **PASSED**; `iPhone 17 Pro` Native iOS Xcode Simulator (`51998142494`) **PASSED**.
+  - **2026-12-26 → 2026-12-27 UX, Scheduling, Frosted Glass & Clean-Slate Releases (`f7b8a1a` → `eb6fd8a`):**
+    - Unified **Households & Intake** hero button and screen (unserved at top, `✓ Checked In Today` + bag counts at bottom, 1-tap `Clear search`), **Settings** full-width above compact **Needs your attention** (with **Today's Numbers & Volunteer Schedule** collapsed by default), **Weekly General Household Bag Builder** with automatic item-by-item inventory + FEFO lot deduction, **1-tap Distribution driver assignment**, and single-entry donation receiving (duplicate `POST /api/inventory` removed).
+    - **Simplified Director Shift Scheduling & Auto-Close Modals (`88d55db`):** Full shift creation & editing (`PATCH /api/shifts/{id}` for shift name, date, start/end time, volunteers needed) with 1-tap preset chips, 1-tap volunteer assignment chips, inline card `Check In` / `Check Out`, and automatic modal dismissal on every save/check-in/confirmation with a crisp bottom-right `#toast`.
+    - **Frosted Glass & Site-Wide Visual Consistency (`53e06ad` → `eb6fd8a`):** Smooth translucent frosted glass panes across the Home dashboard, all subpages, and the single-panel Sign In screen over the blurred rotating mountain backdrop; verified **0 geometry/spacing/overlap/clipping/alignment defects** across 52 Desktop + iPhone 17 Pro screens & modals (`qa/ui_geometry_audit.py`).
+    - **Clean Production Slate (`2b41fd4`):** All fictional/pilot operational data wiped cleanly from live production RDS (`129` rows deleted via `harborlight-db-init:5` task `3bfda70cd4844c14aa4faa08e8225eb0`, `0` skipped) and local SQLite (`800` rows deleted), preserving all real user accounts, organizations, MFA, roles, and audit logs.
+  - **Verified Live Operator Gate:** In-VPC encrypted S3 backup (`cdfe281e9df2404690f9b9ea89ad70bd`), isolated S3 restore drill (`c646c7ccfd024f80b6fde905ab1b48a1`, `129` relations, `58` RLS relations), in-VPC least-privilege migration (`03db659696864cd99cdd7c4f6904312f`), **46/46 live production workflow checks PASSED**, and **`0` CloudWatch HTTP 500 errors**.
+  - **Verified CI/CD & Multi-Role iPhone 17 Pro (`674763f` → `eb6fd8a`):** `Harborlight CI` & `CD - Build & Push to ECR` **PASSED**; `qa/iphone17pro_deep_dive_e2e.py` (**20/20 screens across Admin, Intake Volunteer & Delivery Driver on WebKit + `axe-core`**: `0` errors, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations) **PASSED**; `qa/run_mobile_audit.py` portrait & landscape (`13/13` each) **PASSED**; `pytest qa/` (**355+ passed**) **PASSED**.
 - **Remaining Non-Technical / Organizational Sign-Offs Before Real Beneficiary PII:**
   - **Pantry Policy Confirmation (`docs/st-josephs/decisions-needed.md`):** Confirm eligibility rules/thresholds, service-area rules, document/photo retention schedule, and Feeding America / partner report certification (`partner_certified: false` until validated).
   - **Nonprofit Privacy & Risk Sign-Off (`docs/PRIVACY_DATA_MAP.md`, `docs/THREAT_MODEL.md`):** Leadership acceptance before entering real beneficiary PII, plus off-host `audit_log` replication and independent security review if required.

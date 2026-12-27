@@ -11,6 +11,24 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-27 - OKF Summary: PR #97 Deep-Dive Audit, Simplified Director Shifts, Auto-Close Modals, Site-Wide Geometry Audit, Frosted Glass Sign-In & Clean Live Wipe (`674763f` → `eb6fd8a`)
+
+* **Accomplished**:
+  * **PR #97 Deep-Dive Elderly-UX & iPhone 17 Pro (`WebKit` + `axe-core`) Pass (`674763f`)**:
+    * Built `qa/iphone17pro_deep_dive_e2e.py` exercising **Administrator**, **Intake Volunteer**, and **Delivery Driver** end-to-end across 20 screens (**20/20 PASSED**, `0` errors, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations), alongside `qa/run_mobile_audit.py` portrait/landscape (`exit_code: 0`) and `pytest qa/` (**355 passed**).
+    * Fixed broken Home Pending Requests `Mark Fulfilled` (`PATCH` 400 → `POST /api/st-josephs/give-bags`), stranded Delivery Driver mobile sign-out (`subpageBackBar`), post-logout `#settings` hash trap, volunteer/driver `403` & pre-auth `401` noise, empty-search 1-tap `Clear` buttons, login `<label>` nesting, dialog focus return, and `sw.js` offline caching.
+  * **Director-First Shift Scheduling & Auto-Close Modals (`88d55db`)**:
+    * Upgraded `PATCH /api/shifts/{shift_id}` to edit shift name, date, start/end time, location, and volunteers needed (`capacity`), and enriched `GET /api/shifts` with inline `assignments`.
+    * Rebuilt **Volunteers & Shifts** with **Today's & Upcoming Shifts** on top, `+ Create Shift` / `Edit Shift` preset chips, 1-tap quick-assign volunteer chips, and 1-tap inline `Check In` / `Check Out` right on shift cards (`qa/test_shift_editing.py`, `qa/test_volunteer_shifts_e2e.py` **PASSED**).
+    * Auto-closed all modals on save/check-in/confirmation (`loadRoster`, `openShiftEditor`, `openWorkflow`, `openBagsForm`, `FlowRunner.finish`) so the bottom-right `#toast` confirmation is always crisp and unblurred; tightened desktop `Needs your attention` card and defaulted `Today's Numbers & Volunteer Schedule` to closed on load.
+  * **Frosted Glass, Site-Wide Alignment & Geometry Audit (`53e06ad` → `232be87`, `d4099b8`, `eb6fd8a`)**:
+    * Restored smooth frosted glass panes across Home, all subpages, and the single-panel Sign In screen (`body:has(#hl-login) .app-shell { display: none }`).
+    * Vertically centered `Scheduled` badges on Home, fixed inline `label` stacking (`Qty/bag`, dietary checkboxes), added `Step 1 of 2` pill top clearance, spaced out Smart Flow footer buttons and table actions, and verified **0 defects** across 52 Desktop + iPhone 17 Pro screens/modals via `qa/ui_geometry_audit.py`.
+  * **Duplicate Donation Fix & Clean Live Production Wipe (`2b41fd4`)**:
+    * Removed duplicate `POST /api/inventory` in `openSmartDonationFlow` so saving a donation creates exactly one inventory entry.
+    * Wiped all fictional/pilot operational rows from live production RDS (ECS `harborlight-db-init:5` task `3bfda70cd4844c14aa4faa08e8225eb0`, `129` rows deleted, `0` skipped) and local `harborlight.db` (`800` rows deleted) while preserving all real accounts, orgs, MFA, and audit logs.
+* **Current State**: Clean production slate live at `https://harborlightpantry.com` (`eb6fd8a`, `v=20261226o`), ready for real-world walkthroughs and fresh data entry.
+
 ## 2026-12-26 (Afternoon) - OKF Summary: Unified Households & Intake, Weekly General Bag Inventory Deduction, 1-Tap Driver Assignment & Elderly-Friendly UI Fixes (`f7b8a1a`)
 
 * **Accomplished**:
