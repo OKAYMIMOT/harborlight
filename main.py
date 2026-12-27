@@ -666,7 +666,8 @@ async def security_auth_audit(request:Request,call_next):
                     resp.headers["X-Correlation-ID"]=cid
                     return resp
             mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
-            if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and path not in mfa_setup_paths:
+            is_demo_walkthrough=_demo_preview_enabled() and str(session.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL
+            if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and not is_demo_walkthrough and path not in mfa_setup_paths:
                 resp=_apply_security_headers(JSONResponse({
                     "detail":"Administrator multi-factor authentication enrollment is required.",
                     "mfa_enrollment_required":True,
@@ -755,6 +756,9 @@ def auth_login(payload:dict,request:Request):
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
+DEMO_WALKTHROUGH_EMAIL="director@stjosephs-demo.invalid"
+DEMO_WALKTHROUGH_SLUG="st-josephs-demo-pantry"
+
 def _demo_preview_enabled()->bool:
     raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
     if raw in ("1","true","yes","on"):return True
@@ -763,6 +767,66 @@ def _demo_preview_enabled()->bool:
     if APP_ENV=="production":
         return False
     return True
+
+def _ensure_isolated_demo_walkthrough_user()->dict|None:
+    """Create or return the isolated St. Joseph's Food Pantry demo user/org
+    so live demo previews never touch any real customer organization.
+    """
+    lookup_token=_auth_lookup.set(True)
+    try:
+        existing=one("SELECT * FROM users WHERE lower(email)=lower(?) AND active=1 LIMIT 1",(DEMO_WALKTHROUGH_EMAIL,))
+        if existing:
+            return existing
+    finally:
+        _auth_lookup.reset(lookup_token)
+    created=stamp()
+    pw_hash=password_hash(secrets.token_urlsafe(24))
+    branding=(
+        "St. Joseph's Food Pantry (Demo)",
+        created,
+        "Fictional walkthrough replica · St. Joseph's Food Pantry",
+        "Big Bear Valley, CA",
+        "#164236",
+        "#164236",
+        "en",
+        "USD",
+        "$",
+        "imperial",
+        "US",
+    )
+    lookup_token=_auth_lookup.set(True)
+    try:
+        with connect() as c:
+            if not DATABASE_URL:
+                c.execute("BEGIN IMMEDIATE")
+            org_row=c.execute("SELECT id FROM organizations WHERE slug=?",(DEMO_WALKTHROUGH_SLUG,)).fetchone()
+            if org_row and org_row["id"] is not None:
+                org_id=int(org_row["id"])
+            elif DATABASE_URL and APP_ENV=="production":
+                row=c.execute("SELECT public.hl_create_pantry(?,?,?,?,?,?,?,?,?,?,?,?) AS id",(DEMO_WALKTHROUGH_SLUG,*branding)).fetchone()
+                org_id=int(row["id"])
+            else:
+                row=c.execute("""INSERT INTO organizations(slug,name,created_at,tagline,city_region,
+                    primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO NOTHING RETURNING id""",
+                    (DEMO_WALKTHROUGH_SLUG,*branding)).fetchone()
+                if row and row["id"] is not None:
+                    org_id=int(row["id"])
+                else:
+                    org_id=int(c.execute("SELECT id FROM organizations WHERE slug=?",(DEMO_WALKTHROUGH_SLUG,)).fetchone()["id"])
+            if DATABASE_URL:
+                c.execute("SELECT set_config('app.current_org_id', ?, true)",(str(org_id),))
+            u_row=c.execute("SELECT * FROM users WHERE lower(email)=lower(?) LIMIT 1",(DEMO_WALKTHROUGH_EMAIL,)).fetchone()
+            if not u_row:
+                uid=c.execute("""INSERT INTO users(email,password_hash,role,active,org_id)
+                    VALUES(?,?,'admin',1,?) RETURNING id""",(DEMO_WALKTHROUGH_EMAIL,pw_hash,org_id)).fetchone()["id"]
+                c.execute("""INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                             VALUES(?,?,'admin','active','demo-walkthrough',?,?)
+                             ON CONFLICT(user_id,org_id) DO NOTHING""",(uid,org_id,created,created))
+                u_row=c.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone()
+            return dict(u_row) if u_row else None
+    finally:
+        _auth_lookup.reset(lookup_token)
 
 def _seed_realistic_nonprofit_demo(org_id:int)->None:
     existing=one("SELECT COUNT(*) c FROM requests WHERE org_id=?",(org_id,))
@@ -828,9 +892,12 @@ def _seed_realistic_nonprofit_demo(org_id:int)->None:
 @app.post("/api/auth/demo-login")
 def auth_demo_login(request:Request):
     if not _demo_preview_enabled():raise HTTPException(404,"Not found")
-    lookup_token=_auth_lookup.set(True)
-    try: user=one("SELECT * FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
-    finally: _auth_lookup.reset(lookup_token)
+    if APP_ENV=="production":
+        user=_ensure_isolated_demo_walkthrough_user()
+    else:
+        lookup_token=_auth_lookup.set(True)
+        try: user=one("SELECT * FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
+        finally: _auth_lookup.reset(lookup_token)
     if not user:raise HTTPException(404,"No active demo administrator account found.")
     ip=request.client.host if request.client else "unknown"
     ip_bucket=_login_bucket("ip",ip)
@@ -1067,7 +1134,8 @@ def auth_me(request:Request):
         touch_ctx=_current_org_id.set(active_org_id)
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
-    enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"])
+    is_demo_walkthrough=_demo_preview_enabled() and str(u.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL
+    enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"] and not is_demo_walkthrough)
     try:
         from st_josephs_ops import get_user_pantry_role
         sj_role=get_user_pantry_role(u["email"],u["role"],active_org_id)
