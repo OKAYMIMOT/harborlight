@@ -718,14 +718,17 @@
             catEl?.addEventListener("change", runSafetyAndLocationCheck);
 
             saveBtn?.addEventListener("click", async () => {
+              if (saveBtn.disabled) return;
               flow.countTap();
               const nm = (itemEl?.value || "").trim();
               const qty = Math.max(1, Number(qtyEl?.value || 1));
               const cat = catEl?.value || "General";
               const exp = expEl?.value || "";
               if (!nm) { showNotice("Please enter or tap an item name."); return; }
+              saveBtn.disabled = true;
+              saveBtn.textContent = "Saving…";
               try {
-                // Save to St. Joseph's lot ledger AND sync to core inventory shelves
+                // Save to St. Joseph's lot ledger (backend automatically syncs core inventory shelves)
                 const res = await assistFetch("/api/st-josephs/inventory/receive", {
                   method: "POST",
                   body: JSON.stringify({
@@ -739,23 +742,14 @@
                     best_by_date: exp,
                   }),
                 });
-                await assistFetch("/api/inventory", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    name: nm,
-                    category: cat,
-                    quantity: qty,
-                    unit: "units",
-                    reorder_at: 5,
-                    location: flow.state.location,
-                  }),
-                }).catch(() => {});
                 const u = await assistFetch("/undo/register", {
                   method: "POST",
                   body: JSON.stringify({ target_table: "sj_inventory_lots", target_id: String(res.id || ""), undo_action: "delete" }),
                 }).catch(() => ({}));
-                flow.finish(`${qty} ${esc(nm)} from <strong>${esc(flow.state.donor)}</strong>.<br>Put it here: <strong>${esc(flow.state.location)}</strong>.`, u.undo_token || null);
+                flow.finish(`Saved ${qty} ${esc(nm)} from ${esc(flow.state.donor)} (${esc(flow.state.location)}).`, u.undo_token || null);
               } catch (err) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = "Save Donation";
                 showNotice(err.message);
               }
             });
