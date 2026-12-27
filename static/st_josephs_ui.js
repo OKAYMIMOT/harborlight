@@ -422,14 +422,23 @@
         const weekTabs = [1, 2, 3, 4].map((wk) => {
           const isCur = wk === selectedWeek;
           const isNow = wk === activeWeek;
-          return `<button type="button" class="${isCur ? "" : "secondary"}" data-bag-wk="${wk}" style="min-height:44px;padding:8px 14px">Week ${wk}${isNow ? " (Active)" : ""}</button>`;
+          const pObj = plans.find((p) => Number(p.week_number) === wk);
+          const wkQty = Number(pObj?.bags_on_hand || 0);
+          return `<button type="button" class="${isCur ? "" : "secondary"}" data-bag-wk="${wk}" style="min-height:44px;padding:8px 14px">Week ${wk}${isNow ? " · Active" : ""} (${wkQty})</button>`;
         }).join("");
+
+        const curPlanObj = plans.find((p) => Number(p.week_number) === selectedWeek);
+        const curWeekQty = Number(curPlanObj?.bags_on_hand || 0);
 
         openModal(
           "Build Weekly General Household Bag",
           `<div style="display:grid;gap:14px">
             <p class="muted" style="margin:0">Choose the exact items and quantities inside this week's General Household Bag. Whenever a bag is given out at intake, Harborlight automatically deducts each item from pantry inventory.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap">${weekTabs}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;background:#f4f8f6;border:1px solid rgba(22,66,54,.16);border-radius:10px;padding:10px 14px">
+              <span style="font-weight:600;color:#11221d">Week ${selectedWeek} General Bags On Hand</span>
+              <strong style="font-size:1.25rem;color:#164236">${curWeekQty} ${curWeekQty === 1 ? "bag" : "bags"}</strong>
+            </div>
             <div>
               <strong style="display:block;margin-bottom:8px">Items in Week ${selectedWeek} Bag (${currentItems.length})</strong>
               <div id="sj-bag-items-list">${rowsHtml}</div>

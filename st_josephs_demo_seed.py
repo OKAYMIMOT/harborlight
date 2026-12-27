@@ -259,6 +259,34 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
                            VALUES(?,?,?,?,?,?,?,?)""",
                         (nm, dtype, em, ph, contrib, amt, lg, org_id),
                     )
+            # Populate matching donation history records for each donor (tied to actual inventory items, zero duplicates)
+            donor_id_map = {
+                str(r["name"]).strip().lower(): int(r["id"])
+                for r in m.query("SELECT id, name FROM donors WHERE org_id=?", (org_id,))
+            }
+            existing_don_refs = {
+                str(r["receipt_ref"]).strip().lower()
+                for r in m.query("SELECT receipt_ref FROM donations WHERE org_id=?", (org_id,))
+            }
+            donation_history_specs = [
+                ("Oakridge Community Church", f"DON-SJ-{org_id}-001", "In-kind", 0.0, "In-kind drop-off", "400 cans · Canned Black Beans", "Added to pantry inventory"),
+                ("Oakridge Community Church", f"DON-SJ-{org_id}-002", "In-kind", 0.0, "In-kind drop-off", "210 sets · Pasta & Marinara Sauce", "Added to pantry inventory"),
+                ("Mountain Valley Grocers", f"DON-SJ-{org_id}-003", "In-kind", 0.0, "Grocery rescue", "80 bags · Fresh Produce Pack", "Added to walk-in cooler inventory"),
+                ("Mountain Valley Grocers", f"DON-SJ-{org_id}-004", "In-kind", 0.0, "Grocery rescue", "145 boxes · Oatmeal & Cereal Boxes", "Added to dry pantry inventory"),
+                ("Big Bear Rotary Club", f"DON-SJ-{org_id}-005", "In-kind", 0.0, "Civic food drive", "180 jars · Peanut Butter Jars", "Added to dry pantry inventory"),
+                ("Summit Valley Community Fund", f"DON-SJ-{org_id}-006", "Monetary", 18000.0, "Grant ACH", "Annual mountain food security operating grant", "Supports weekly General Household Bags"),
+            ]
+            for d_name, rec_ref, d_type, amt, method, desc, notes in donation_history_specs:
+                did = donor_id_map.get(d_name.lower())
+                if did and rec_ref.lower() not in existing_don_refs:
+                    m.run(
+                        """INSERT INTO donations
+                           (donor_id, receipt_ref, donation_type, amount, currency, payment_method, received_at,
+                            restricted_purpose, in_kind_description, acknowledgement_status, notes, created_by, created_at, org_id)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (did, rec_ref, d_type, amt, "USD", method, today, "Food Pantry Operations", desc, "Acknowledged", notes, actor_email, now, org_id),
+                    )
+                    existing_don_refs.add(rec_ref.lower())
         except Exception:
             pass
 

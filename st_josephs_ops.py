@@ -1151,6 +1151,28 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
     return {"id": del_id or 1, "status": status, "assigned_volunteer": assigned, "driver_notified": bool(assigned)}
 
 
+def _auto_reset_weekly_deliveries(c, org_id: int) -> None:
+    """Automatically refresh recurring weekly delivery stops on a new ISO calendar week."""
+    now_s = _now_iso()
+    cur_week = date.today().isocalendar()[:2]
+    rows = c.execute(
+        "SELECT id, assigned_volunteer, status, updated_at FROM sj_deliveries WHERE org_id=? AND status IN ('delivered','unable_to_deliver')",
+        (org_id,),
+    ).fetchall()
+    for r in rows:
+        upd = str(r["updated_at"] or "")[:10]
+        try:
+            prev_week = date.fromisoformat(upd).isocalendar()[:2]
+        except Exception:
+            continue
+        if prev_week < cur_week:
+            next_st = "assigned" if str(r["assigned_volunteer"] or "").strip() else "waiting_for_assignment"
+            c.execute(
+                "UPDATE sj_deliveries SET status=?, visit_id=NULL, issue_note='', updated_at=? WHERE id=? AND org_id=?",
+                (next_st, now_s, r["id"], org_id),
+            )
+
+
 @router.get("/deliveries")
 def list_deliveries(request: Request):
     role = _resolve_role(request)
@@ -1162,6 +1184,7 @@ def list_deliveries(request: Request):
     m = _m()
     try:
         with m.connect() as c:
+            _auto_reset_weekly_deliveries(c, org_id)
             if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
                 rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
             else:
@@ -1178,6 +1201,39 @@ def list_deliveries(request: Request):
                 identities = _driver_identities(c, org_id, actor)
                 rows = [r for r in mapped if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
     return {"deliveries": rows}
+
+
+@router.post("/deliveries/reset-week")
+def reset_weekly_deliveries(request: Request, payload: Optional[Dict[str, Any]] = None):
+    """Reset delivered / unable-to-deliver recurring stops for the next weekly route."""
+    _require_permission(request, "deliveries:update")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    target_id = int((payload or {}).get("delivery_id") or 0)
+    m = _m()
+    reset_count = 0
+    with m.connect() as c:
+        if target_id > 0:
+            rows = c.execute(
+                "SELECT id, assigned_volunteer FROM sj_deliveries WHERE org_id=? AND id=?",
+                (org_id, target_id),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT id, assigned_volunteer FROM sj_deliveries WHERE org_id=? AND status IN ('delivered','unable_to_deliver')",
+                (org_id,),
+            ).fetchall()
+        for r in rows:
+            next_st = "assigned" if str(r["assigned_volunteer"] or "").strip() else "waiting_for_assignment"
+            c.execute(
+                "UPDATE sj_deliveries SET status=?, visit_id=NULL, issue_note='', updated_at=? WHERE id=? AND org_id=?",
+                (next_st, now_s, r["id"], org_id),
+            )
+            reset_count += 1
+        _audit(c, org_id, actor, "deliveries_week_reset", "sj_deliveries", str(target_id or "all"), f"Reset {reset_count} recurring delivery stop(s) for next week")
+    return {"ok": True, "reset_count": reset_count}
 
 
 @router.patch("/deliveries/{delivery_id}")
@@ -1338,6 +1394,39 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
                     c.execute(
                         "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
                         (inv_id, int(round(payload.quantity)), f"{payload.source_type.title()} received", f"From {payload.donor_or_vendor.strip()}", now_s, org_id),
+                    )
+        except Exception:
+            pass
+    # Record linked In-kind donation in donor history whenever donated food is received
+    if payload.source_type == "donated" and payload.donor_or_vendor.strip() and payload.quantity > 0:
+        donor_name = payload.donor_or_vendor.strip()
+        now_s = _now_iso()
+        try:
+            with m.connect() as c:
+                d_row = c.execute(
+                    "SELECT id FROM donors WHERE org_id=? AND lower(name)=lower(?) ORDER BY id ASC LIMIT 1",
+                    (org_id, donor_name),
+                ).fetchone()
+                if d_row:
+                    donor_id = int(d_row["id"])
+                    c.execute("UPDATE donors SET last_gift=? WHERE id=?", (rdate, donor_id))
+                else:
+                    d_new = c.execute(
+                        """INSERT INTO donors(name,donor_type,email,phone,contribution,amount,last_gift,org_id)
+                           VALUES(?,?,?,?,?,?,?,?) RETURNING id""",
+                        (donor_name, "Community", "", "", f"Food donations ({payload.item_name.strip()})", 0.0, rdate, org_id),
+                    ).fetchone()
+                    donor_id = int(d_new["id"]) if d_new else None
+                if donor_id:
+                    rec_ref = f"DON-{rdate.replace('-', '')}-{lot_id or int(datetime.now(timezone.utc).timestamp()) % 10000}"
+                    qty_disp = int(payload.quantity) if float(payload.quantity).is_integer() else payload.quantity
+                    desc = f"{qty_disp} {payload.unit or 'units'} · {payload.item_name.strip()}"
+                    c.execute(
+                        """INSERT INTO donations
+                           (donor_id, receipt_ref, donation_type, amount, currency, payment_method, received_at,
+                            restricted_purpose, in_kind_description, acknowledgement_status, notes, created_by, created_at, org_id)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (donor_id, rec_ref, "In-kind", 0.0, "USD", "In-kind drop-off", rdate, "Food Pantry Inventory", desc, "Acknowledged", f"Added automatically to inventory (Lot #{lot_id or ''})", actor, now_s, org_id),
                     )
         except Exception:
             pass
@@ -2878,7 +2967,17 @@ def get_rotating_bag_plans(request: Request):
     active_week = ((iso_week - 1) % 4) + 1
     m = _m()
     rows_by_week: Dict[int, Dict[str, Any]] = {}
+    week_counts: Dict[int, int] = {1: 0, 2: 0, 3: 0, 4: 0}
     with m.connect() as c:
+        for br in c.execute(
+            "SELECT package_type, COALESCE(SUM(remaining_qty), 0) AS on_hand FROM sj_package_batches WHERE org_id = ? GROUP BY package_type",
+            (org_id,),
+        ).fetchall():
+            pt = str(br["package_type"] or "")
+            qty_val = max(0, int(br["on_hand"] or 0))
+            for wk_i in range(1, 5):
+                if pt.lower() == f"week {wk_i} general bag":
+                    week_counts[wk_i] += qty_val
         for r in c.execute(
             "SELECT week_number, title, items_json, notes, updated_by, updated_at FROM sj_rotating_bag_plans WHERE org_id = ? ORDER BY week_number ASC",
             (org_id,),
@@ -2917,6 +3016,7 @@ def get_rotating_bag_plans(request: Request):
                 "core_items": effective_core,
                 "inherited_week1_core": inherited,
                 "items": effective_core + rec["rotating_items"],
+                "bags_on_hand": week_counts.get(wk, 0),
             })
         else:
             effective_core = week1_core if wk > 1 else []
@@ -2928,6 +3028,7 @@ def get_rotating_bag_plans(request: Request):
                 "rotating_items": default_rot,
                 "inherited_week1_core": bool(wk > 1 and week1_core),
                 "items": list(effective_core) + default_rot,
+                "bags_on_hand": week_counts.get(wk, 0),
                 "notes": "",
                 "updated_by": "",
                 "updated_at": "",

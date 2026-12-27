@@ -1480,12 +1480,24 @@ const waitingList=deliveries.filter(d=>!d.assigned_volunteer||d.status==="waitin
 const waitingCount=waitingList.length;
 const outCount=deliveries.filter(d=>d.status==="out_for_delivery").length;
 const doneCount=deliveries.filter(d=>d.status==="delivered").length;
+const resettableCount=deliveries.filter(d=>d.status==="delivered"||d.status==="unable_to_deliver").length;
+
+// Deduplicate driver filter tabs by resolved display name (prevents separate tabs for email vs name).
+const driverTabsByName=new Map();
+for(const d of deliveries){
+if(!d.assigned_volunteer||d.status==="waiting_for_assignment")continue;
+const label=driverNameFor(d.assigned_volunteer);
+const key=label.toLowerCase();
+const cur=driverTabsByName.get(key)||{key,label,count:0};
+cur.count+=1;
+driverTabsByName.set(key,cur);
+}
 
 const activeDriverFilter=activeTabs.distFilter||"all";
 const filterPillsHtml='<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px">'+
 '<button type="button" class="'+(activeDriverFilter==="all"?'':'secondary')+'" data-dist-filter="all" style="min-height:40px;padding:6px 14px">All ('+deliveries.length+')</button>'+
 '<button type="button" class="'+(activeDriverFilter==="unassigned"?'':'secondary')+'" data-dist-filter="unassigned" style="min-height:40px;padding:6px 14px">Unassigned ('+waitingCount+')</button>'+
-Array.from(driverStopCounts.entries()).map(([val,cnt])=>'<button type="button" class="'+(activeDriverFilter===val?'':'secondary')+'" data-dist-filter="'+esc(val)+'" style="min-height:40px;padding:6px 14px">'+esc(driverNameFor(val))+' ('+cnt+')</button>').join("")+
+Array.from(driverTabsByName.values()).map(t=>'<button type="button" class="'+(activeDriverFilter===t.key?'':'secondary')+'" data-dist-filter="'+esc(t.key)+'" style="min-height:40px;padding:6px 14px">'+esc(t.label)+' ('+t.count+')</button>').join("")+
 '</div>';
 
 const quickAssignBar=waitingCount>0&&sortedDrivers.length>0
@@ -1501,7 +1513,7 @@ const quickAssignBar=waitingCount>0&&sortedDrivers.length>0
 const visibleDeliveries=deliveries.filter(d=>{
 if(activeDriverFilter==="all")return true;
 if(activeDriverFilter==="unassigned")return !d.assigned_volunteer||d.status==="waiting_for_assignment";
-return d.assigned_volunteer===activeDriverFilter&&d.status!=="waiting_for_assignment";
+return d.assigned_volunteer&&d.status!=="waiting_for_assignment"&&driverNameFor(d.assigned_volunteer).toLowerCase()===activeDriverFilter;
 });
 
 const delCards=visibleDeliveries.map(d=>{
@@ -1526,6 +1538,9 @@ if(d.status!=="delivered")btns+='<button type="button" class="secondary" data-ch
 if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" class="danger" data-del-status="'+d.id+'" data-next="unable_to_deliver">Couldn\'t Deliver</button>';
 if(d.status==="assigned")btns+=' <button type="button" class="secondary" data-del-status="'+d.id+'" data-next="out_for_delivery">Out for Delivery</button>';
 if(d.status==="out_for_delivery"||d.status==="assigned")btns+=' <button type="button" data-del-status="'+d.id+'" data-next="delivered">Delivered</button>';
+if(d.status==="delivered"||d.status==="unable_to_deliver"){
+btns+=' <button type="button" class="secondary" data-reset-del="'+d.id+'">Reset for Next Week</button>';
+}
 }
 const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
 return '<div class="simple-row-card del-stop-card"><div class="simple-row-main">'+
@@ -1536,7 +1551,8 @@ return '<div class="simple-row-card del-stop-card"><div class="simple-row-main">
 '</div><div class="simple-row-actions del-stop-actions"><span class="del-stop-status">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+'</span><div class="del-stop-btns">'+btns+'</div></div></div>';
 }).join("")||'<div class="ui-state state-empty">'+(activeDriverFilter==="all"?'No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add one.':'No deliveries match this filter.')+'</div>';
 
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("1-tap driver assignment and route tracking for home deliveries.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>')+
+const resetWeekBtn=resettableCount>0?'<button type="button" class="secondary" id="dist-reset-week-btn">Start New Week (Reset '+resettableCount+')</button>':'';
+if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Regular weekly stops automatically reset every Monday, or tap Start New Week anytime.",'<button type="button" id="dist-add-delivery-btn">+ Add Home Delivery</button>'+resetWeekBtn)+
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Distribution — Home Deliveries</h2></div></div>'+
 '<div class="simple-kpi-strip">'+
 '<div class="simple-kpi"><div class="simple-kpi-label">Waiting for Driver</div><div class="simple-kpi-num">'+waitingCount+'</div></div>'+
@@ -1548,6 +1564,20 @@ quickAssignBar+
 '<div class="simple-card-list">'+delCards+'</div>';
 bindLargeTextToggles(content);
 if($("#dist-add-delivery-btn"))$("#dist-add-delivery-btn").onclick=()=>window.HarborlightStJosephsUI?.openDeliveryForm?.();
+if($("#dist-reset-week-btn"))$("#dist-reset-week-btn").onclick=async()=>{
+try{
+const res=await api("/st-josephs/deliveries/reset-week",{method:"POST",body:"{}"});
+toast("Reset "+(res?.reset_count||resettableCount)+" regular stop(s) for the new week!");
+render();
+}catch(err){toast(err.message)}
+};
+content.querySelectorAll("[data-reset-del]").forEach(btn=>btn.onclick=async()=>{
+try{
+await api("/st-josephs/deliveries/reset-week",{method:"POST",body:JSON.stringify({delivery_id:Number(btn.dataset.resetDel)})});
+toast("Stop reset for next week's route!");
+render();
+}catch(err){toast(err.message)}
+});
 content.querySelectorAll("[data-dist-filter]").forEach(btn=>btn.onclick=()=>{
 activeTabs.distFilter=btn.dataset.distFilter;
 render();
@@ -1603,16 +1633,19 @@ render();
 }
 if(view==="inventory"){
 const canReadLots=currentUserRole==="admin"||currentPantryRole==="inventory_staff";
-const [a,donors,intel,lotsRes,needsRes]=await Promise.all([
+const [a,donors,intel,lotsRes,needsRes,bagPlansRes]=await Promise.all([
 api("/inventory"),
 api("/donors"),
 api("/inventory/intelligence").catch(()=>({items:[]})),
 canReadLots?api("/st-josephs/inventory/lots").catch(()=>({lots:[]})):Promise.resolve({lots:[]}),
-api("/st-josephs/needs").catch(()=>({needs:[]}))
+api("/st-josephs/needs").catch(()=>({needs:[]})),
+api("/st-josephs/rotating-bag-plans").catch(()=>({active_week:1,plans:[]}))
 ]);
 const intelById=new Map((intel.items||[]).map(x=>[x.id,x]));
 const lots=lotsRes?.lots||[];
 const needs=needsRes?.needs||[];
+const bagPlansList=Array.isArray(bagPlansRes?.plans)?bagPlansRes.plans:[];
+const activeBagWeek=Number(bagPlansRes?.active_week||1);
 const stockBadge=x=>{
 const avail=Number(x.available_quantity??x.quantity);
 if(avail<=0)return pill("Out of stock");
@@ -1635,13 +1668,15 @@ const bagsReadyCount=generalBagItem?Number(generalBagItem.available_quantity??ge
 const bagsLowThreshold=generalBagItem?Number(generalBagItem.reorder_at??10):10;
 const bagsTone=bagsReadyCount<=0?'border:2px solid #dc2626;background:#fef2f2':(bagsReadyCount<=bagsLowThreshold?'border:2px solid #d97706;background:#fffbeb':'border:2px solid #15803d;background:#f0fdf4');
 const bagsStatusPill=bagsReadyCount<=0?pill("Out of stock — Build Bags"):(bagsReadyCount<=bagsLowThreshold?pill("Low stock"):pill("Ready to hand out"));
+const weekBagStrip=bagPlansList.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+bagPlansList.map(p=>'<span class="pill" style="background:'+(p.week_number===activeBagWeek?'#dcfce7':'#f4f7f5')+';color:#11221d;border:1px solid rgba(22,66,54,.16)">Week '+p.week_number+(p.week_number===activeBagWeek?' (Active)':'')+': <strong>'+Number(p.bags_on_hand||0)+'</strong></span>').join("")+'</div>':'';
 const generalBagsTopCard=
 '<section id="inventory-general-bags-card" class="panel" style="padding:18px 20px;margin-bottom:18px;'+bagsTone+'">'+
 '<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">'+
 '<div>'+
 '<div style="font-size:12.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#14532d;margin-bottom:4px">General Household Bags (Ready to Distribute)</div>'+
 '<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span id="general-bags-count" style="font-size:2.1rem;font-weight:900;line-height:1.1;color:#0f2920">'+bagsReadyCount+'</span><span style="font-size:15.5px;font-weight:600;color:#334155">'+(bagsReadyCount===1?'bag':'bags')+' left</span>'+bagsStatusPill+'</div>'+
-'<div class="muted" style="font-size:13.5px;margin-top:4px">'+(bagsReadyCount<=0?'Build General Household Bags below to deduct pantry items and enable household check-ins.':'Building bags deducts each item from inventory; checking in households deducts from this bag count.')+'</div>'+
+weekBagStrip+
+'<div class="muted" style="font-size:13.5px;margin-top:6px">'+(bagsReadyCount<=0?'Build General Household Bags below to deduct pantry items and enable household check-ins.':'Building bags deducts each item from inventory; checking in households deducts from this bag count.')+'</div>'+
 '</div>'+
 '<div class="simple-row-actions"><button type="button" id="inv-bags-top-btn">+ Build General Bags</button>'+(generalBagItem?'<button type="button" class="secondary" data-adjust="'+generalBagItem.id+'">+ / &minus; Adjust</button>':'')+'</div>'+
 '</div>'+
@@ -1673,7 +1708,7 @@ const lowCount=a.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.re
 const lowToggleHtml=lowCount>0?'<div class="actions" style="margin:0 0 12px"><button type="button" class="secondary" id="filter-low-toggle" aria-pressed="false">Show Low Stock Only ('+lowCount+')</button></div>':'';
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Check available food stock or update quantities in 2 simple steps.")+
 '<section class="subpage-shell">'+
-'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+regularItems.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="inv-bags-btn">Prepare General Bags</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
+'<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Inventory &amp; Donations ('+regularItems.length+')</h2></div><div class="simple-row-actions"><button type="button" id="receive-donation-btn">Receive Donation</button><button type="button" class="secondary" id="add">+ Add Item</button></div></div>'+
 generalBagsTopCard+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
@@ -1712,9 +1747,10 @@ $("#trace-out").innerHTML=table(["Lot / Item","Donor / Vendor","Trace (Received 
 });
 };
 content.querySelectorAll("[data-lot-writeoff]").forEach(btn=>btn.onclick=async()=>{
-const reason=prompt("Reason for removing "+btn.dataset.lotName+" (e.g., Expired past date, Damaged):");
-if(!reason||reason.trim().length<3)return;
-try{await api("/st-josephs/inventory/lots/"+btn.dataset.lotWriteoff+"/write-off",{method:"POST",body:JSON.stringify({reason:reason.trim()})});toast("Removed and logged");render()}catch(err){toast(err.message)}
+btn.disabled=true;
+const lotName=btn.dataset.lotName||"item";
+const autoReason=/expired/i.test(lotName)?"Expired — removed from stock":(/quarantin|damaged/i.test(lotName)?"Damaged / quarantined — removed from stock":"Removed from stock");
+try{await api("/st-josephs/inventory/lots/"+btn.dataset.lotWriteoff+"/write-off",{method:"POST",body:JSON.stringify({reason:autoReason})});toast("Removed "+lotName+" from stock");render()}catch(err){btn.disabled=false;toast(err.message)}
 });
 $("#receive-donation-btn").onclick=()=>openReceiveDonationModal(a,donors);
 $("#add-donor-btn").onclick=()=>openForm("Add Donor",field("name","Donor name")+field("donor_type","Donor type")+field("email","Email (optional)","email",false,false)+field("phone","Phone (optional)","tel",false,false)+field("contribution","Notes", "text",true,false),d=>api("/donors",{method:"POST",body:JSON.stringify({...d,amount:0,last_gift:todayIso()})}));
@@ -2368,23 +2404,27 @@ const curQty=Number(item.quantity||0);
 const unit=item.unit||"units";
 let mode="add";
 openModal("Adjust Stock — "+item.name,
-'<div style="background:#f3f7f5;border:1px solid #d5e2dc;border-radius:12px;padding:14px 16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
-'<div><div class="muted" style="font-size:13px">Currently on hand</div><strong style="font-size:1.35rem;color:#153c32">'+curQty+' '+esc(unit)+'</strong></div>'+
-'<div style="text-align:right"><div class="muted" style="font-size:13px">After this change</div><strong id="adj-preview" style="font-size:1.35rem;color:#153c32">'+(curQty+1)+' '+esc(unit)+'</strong></div>'+
+'<div style="background:#f3f7f5;border:1px solid #d5e2dc;border-radius:12px;padding:14px 18px;margin-bottom:16px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px">'+
+'<div><div class="muted" style="font-size:13.5px">Currently on hand</div><strong style="font-size:1.4rem;color:#11221d">'+curQty+' '+esc(unit)+'</strong></div>'+
+'<div style="font-size:1.2rem;color:#50645c" aria-hidden="true">&rarr;</div>'+
+'<div style="text-align:right"><div class="muted" style="font-size:13.5px">New total</div><strong id="adj-preview" style="font-size:1.4rem;color:#164236">'+(curQty+1)+' '+esc(unit)+'</strong></div>'+
 '</div>'+
-'<form id="easy-adjust-form" class="fields">'+
-'<div class="wide" style="display:flex;justify-content:flex-end">'+
-'<button type="button" id="adj-mode-remove" class="secondary" style="min-height:44px;font-size:15px">− Remove Stock</button>'+
-'</div>'+
-'<div class="wide"><label>How many '+esc(unit)+'?</label>'+
-'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">'+
-'<button type="button" class="secondary adj-quick" data-amt="1" style="min-height:44px;min-width:56px">1</button>'+
-'<button type="button" class="secondary adj-quick" data-amt="5" style="min-height:44px;min-width:56px">5</button>'+
-'<button type="button" class="secondary adj-quick" data-amt="10" style="min-height:44px;min-width:56px">10</button>'+
-'<button type="button" class="secondary adj-quick" data-amt="25" style="min-height:44px;min-width:56px">25</button>'+
-'<input id="adj-amount" name="amount" aria-label="Quantity to adjust" type="number" min="1" max="100000" value="1" required style="max-width:130px;min-height:44px;font-size:16px;font-weight:700;text-align:center">'+
+'<form id="easy-adjust-form" class="fields" style="display:grid;gap:14px">'+
+'<div class="wide"><label style="display:block;margin-bottom:8px">1. Add or remove stock?</label>'+
+'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+'<button type="button" id="adj-mode-add" style="min-height:48px">+ Add Stock</button>'+
+'<button type="button" id="adj-mode-remove" class="secondary" style="min-height:48px">&minus; Remove Stock</button>'+
 '</div></div>'+
-'<label class="wide">Reason<select id="adj-reason" name="reason" required>'+
+'<div class="wide"><label style="display:block;margin-bottom:8px">2. How many '+esc(unit)+'?</label>'+
+'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">'+
+'<button type="button" class="secondary adj-quick" data-amt="1" style="min-height:46px">1</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="5" style="min-height:46px">5</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="10" style="min-height:46px">10</button>'+
+'<button type="button" class="secondary adj-quick" data-amt="25" style="min-height:46px">25</button>'+
+'</div>'+
+'<input id="adj-amount" name="amount" aria-label="Exact quantity to adjust" type="number" min="1" max="100000" value="1" required style="width:100%;min-height:48px;font-size:17px;font-weight:600;text-align:center">'+
+'</div>'+
+'<label class="wide">3. Reason<select id="adj-reason" name="reason" required>'+
 '<option value="Restock">Restock / Delivery received</option>'+
 '<option value="Donation received">Donation received</option>'+
 '<option value="Distributed">Distributed / Used</option>'+
@@ -2393,16 +2433,21 @@ openModal("Adjust Stock — "+item.name,
 '</select></label>'+
 '<label class="wide">Note (optional)<input name="note" type="text" placeholder="Optional short note…"></label>'+
 '<div class="wide"><p id="adj-state" class="muted" aria-live="polite" style="margin:0"></p></div>'+
-'<div class="wide actions"><button type="submit" id="adj-submit-btn" style="min-height:48px;padding:0 24px;font-size:15.5px">Save Stock Update</button><button type="button" class="secondary" id="adj-cancel-btn" style="min-height:48px">Cancel</button></div>'+
+'<div class="wide actions" style="justify-content:flex-end"><button type="button" class="secondary" id="adj-cancel-btn" style="min-height:48px">Cancel</button><button type="submit" id="adj-submit-btn" style="min-height:48px;padding:0 24px">Save Stock Update</button></div>'+
 '</form>',()=>{
-const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),remBtn=$("#adj-mode-remove");
+const amtEl=$("#adj-amount"),prevEl=$("#adj-preview"),reasonEl=$("#adj-reason"),addBtn=$("#adj-mode-add"),remBtn=$("#adj-mode-remove");
+function syncModeButtons(){
+addBtn.className=mode==="add"?"":"secondary";
+remBtn.className=mode==="remove"?"danger":"secondary";
+}
 function updatePreview(){
 const n=Math.max(1,parseInt(amtEl.value,10)||1);
 const next=mode==="add"?curQty+n:Math.max(0,curQty-n);
 prevEl.textContent=next+" "+unit;
-prevEl.style.color=mode==="add"?"#153c32":"#b91c1c";
+prevEl.style.color=mode==="add"?"#164236":"#b91c1c";
 }
-remBtn.onclick=()=>{mode=mode==="remove"?"add":"remove";remBtn.className=mode==="remove"?"danger":"secondary";remBtn.textContent=mode==="remove"?"Removing Stock (Tap to Add)":"− Remove Stock";reasonEl.value=mode==="remove"?"Distributed":"Restock";updatePreview()};
+addBtn.onclick=()=>{mode="add";reasonEl.value="Restock";syncModeButtons();updatePreview()};
+remBtn.onclick=()=>{mode="remove";reasonEl.value="Distributed";syncModeButtons();updatePreview()};
 amtEl.oninput=updatePreview;
 $("#modal-content").querySelectorAll(".adj-quick").forEach(b=>b.onclick=()=>{amtEl.value=b.dataset.amt;updatePreview()});
 $("#adj-cancel-btn").onclick=closeModal;
@@ -2420,6 +2465,7 @@ toast(result?.queued_offline?"Stock update queued — not yet saved on server.":
 render();
 }catch(err){st.textContent="Could not save: "+err.message;sub.disabled=false;toast(err.message)}
 };
+syncModeButtons();
 updatePreview();
 });
 }catch(err){
