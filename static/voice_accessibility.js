@@ -215,10 +215,16 @@
     draftStartTs: 0,
     errorCountInView: 0,
     barEl: null,
+    captureEpoch: 0,
+    requestEpoch: 0,
+    confirming: false,
+    configLoading: false,
 
     async loadConfig() {
+      const epoch = this.requestEpoch;
       try {
         const cfg = await voiceApi("/config");
+        if (epoch !== this.requestEpoch) return null;
         this.config = cfg;
         if (cfg.preferences) {
           this.preferences = Object.assign({}, this.preferences, cfg.preferences);
@@ -253,6 +259,7 @@
     },
 
     stopAllCapture() {
+      this.captureEpoch++;
       this.adapter.cancel();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -264,38 +271,58 @@
 
     clearSensitiveStateOnLogout() {
       this.stopAllCapture();
+      this.requestEpoch++;
       this.activeDraft = null;
       this.activeSession = null;
       this.config = null;
+      this.configLoading = false;
+      this.confirming = false;
+      this.state = "ready";
+      this.barEl?.remove();
+      this.barEl = null;
+    },
+
+    showPanel(show = true) {
+      const panel = this.barEl?.querySelector("[data-va-panel]");
+      if (panel) panel.hidden = !show;
+      this.barEl?.querySelector("[data-va-mic-btn]")?.setAttribute("aria-expanded", String(show));
     },
 
     setState(nextState, message) {
       this.state = nextState;
       if (!this.barEl) return;
-      const pill = this.barEl.querySelector("[data-va-state-pill]");
-      const msg = this.barEl.querySelector("[data-va-status-msg]");
-      const micBtn = this.barEl.querySelector("[data-va-mic-btn]");
-      const stopBtn = this.barEl.querySelector("[data-va-stop-btn]");
-      const cancelBtn = this.barEl.querySelector("[data-va-cancel-btn]");
-      if (pill) {
-        pill.setAttribute("data-state", nextState);
-        pill.textContent = STATE_LABELS[nextState] || nextState;
-      }
-      if (msg && message !== undefined) {
-        msg.textContent = message;
-      }
+      const bar = this.barEl;
+      bar.dataset.state = nextState;
+      const msg = bar.querySelector("[data-va-status-msg]");
+      if (msg && message !== undefined) msg.textContent = message;
+      const listening = nextState === "listening";
+      const processing = nextState === "processing";
+      const hasDraft = Boolean(this.activeDraft);
+      const micBtn = bar.querySelector("[data-va-mic-btn]");
       if (micBtn) {
-        const isListening = nextState === "listening";
-        micBtn.classList.toggle("is-listening", isListening);
-        micBtn.setAttribute("aria-pressed", isListening ? "true" : "false");
-        const lbl = micBtn.querySelector("[data-va-mic-label]");
-        if (lbl) lbl.textContent = isListening ? "Listening…" : "Tap to speak";
+        micBtn.setAttribute("aria-pressed", String(listening));
+        micBtn.disabled = processing;
+        micBtn.querySelector("[data-va-mic-label]").textContent =
+          listening ? "I'm listening…" : processing ? "One moment…" : "Speak to Harborlight";
       }
-      if (stopBtn) stopBtn.hidden = nextState !== "listening";
-      if (cancelBtn) cancelBtn.hidden = !(nextState === "listening" || this.activeDraft || this.activeSession);
+      const stop = bar.querySelector("[data-va-stop-btn]");
+      const submit = bar.querySelector("[data-va-submit-btn]");
+      const input = bar.querySelector("[data-va-input]");
+      const type = bar.querySelector("[data-va-type-btn]");
+      const cancel = bar.querySelector("[data-va-cancel-btn]");
+      if (stop) stop.hidden = !listening;
+      if (submit) { submit.hidden = listening || processing || hasDraft; submit.disabled = processing; }
+      if (input) input.readOnly = listening || processing || hasDraft;
+      if (type) type.hidden = !listening;
+      if (cancel) { cancel.hidden = this.confirming; cancel.disabled = this.confirming; }
+      const count = bar.querySelector("[data-va-count-session-btn]");
+      if (count) count.hidden = listening || processing || hasDraft || Boolean(this.activeSession);
+      if (nextState !== "ready") this.showPanel();
     },
 
     async submitTranscript(transcript, viewName, sourceMode = "voice") {
+      if (this.state === "processing" || this.confirming || this.activeDraft) return;
+      const requestEpoch = ++this.requestEpoch;
       const clean = String(transcript || "").trim();
       if (!clean) {
         this.setState("ready", "Speak or type what you would like to do.");
@@ -315,11 +342,13 @@
               locale: this.preferences.language || "en-US",
             }),
           });
+          if (requestEpoch !== this.requestEpoch) return;
           this.activeSession = updated;
           this.setState("review", updated.notice || "Item added to counting draft.");
           this.renderCountingSession();
           this.speakIfAllowed(updated.notice || "Added to counting session.", false);
         } catch (err) {
+          if (requestEpoch !== this.requestEpoch) return;
           this.errorCountInView++;
           this.setState("not_saved", err.message);
         }
@@ -336,6 +365,10 @@
             locale: this.preferences.language || "en-US",
           }),
         });
+        if (requestEpoch !== this.requestEpoch) {
+          if (draft.draft_id) voiceApi(`/draft/${draft.draft_id}/cancel`, { method: "POST" }).catch(() => {});
+          return;
+        }
         this.activeDraft = draft;
         this.errorCountInView = 0;
         if (draft.clarifications && draft.clarifications.length > 0) {
@@ -347,6 +380,7 @@
         }
         this.renderDraftReview();
       } catch (err) {
+        if (requestEpoch !== this.requestEpoch) return;
         this.errorCountInView++;
         this.setState("not_saved", err.message);
         if (this.errorCountInView >= 2 && this.preferences.difficulty_prompts_enabled) {
@@ -456,7 +490,7 @@
         <div class="hl-voice-review" role="region" aria-label="Review voice draft">
           <div class="hl-voice-review-head">
             <h3 class="hl-voice-review-title">${esc(d.workflow_title)}</h3>
-            <span class="hl-voice-src-tag" data-src="${canConfirm ? "verified_record" : "ambiguous"}">Draft rev ${esc(d.revision)} — Not saved yet</span>
+            <span class="hl-voice-src-tag" data-src="${canConfirm ? "verified_record" : "ambiguous"}">Not saved yet</span>
           </div>
           ${bodyHtml}
           <div class="hl-voice-review-actions">
@@ -497,7 +531,10 @@
 
       const confirmBtn = host.querySelector("[data-va-confirm-btn]");
       if (confirmBtn) {
-        confirmBtn.onclick = () => this.confirmDraft();
+        confirmBtn.onclick = () => { if (!confirmBtn.disabled) this.confirmDraft(); };
+        host.querySelectorAll("[data-va-edit-field]").forEach((input) => {
+          input.addEventListener("input", () => { confirmBtn.disabled = true; });
+        });
       }
 
       const cancelBtn = host.querySelector("[data-va-cancel-draft-btn]");
@@ -507,7 +544,10 @@
     },
 
     async patchDraft(fieldUpdates) {
-      if (!this.activeDraft) return;
+      if (!this.activeDraft || this.confirming || this.state === "processing") return;
+      const epoch = this.requestEpoch;
+      this.barEl?.querySelectorAll("[data-va-review-host] button").forEach(b => b.disabled = true);
+      this.setState("processing", "Updating your draft…");
       try {
         const updated = await voiceApi(`/draft/${this.activeDraft.draft_id}`, {
           method: "PATCH",
@@ -516,17 +556,21 @@
             field_updates: fieldUpdates,
           }),
         });
+        if (epoch !== this.requestEpoch) return;
         this.activeDraft = updated;
         this.setState(updated.ready_to_confirm ? "review" : "clarification", updated.ready_to_confirm ? "Updated. Ready to confirm." : updated.clarifications[0]?.question || "Please complete missing fields.");
         this.renderDraftReview();
       } catch (err) {
+        if (epoch !== this.requestEpoch) return;
+        this.renderDraftReview();
         this.setState("not_saved", err.message);
       }
     },
 
     async confirmDraft() {
       const d = this.activeDraft;
-      if (!d) return;
+      if (!d || this.confirming || this.state === "processing") return;
+      const epoch = this.requestEpoch;
       if (d.workflow_id === "operational_help") {
         const target = d.fields?.target_view || "#home";
         this.activeDraft = null;
@@ -536,6 +580,8 @@
         return;
       }
       try {
+        this.confirming = true;
+        this.barEl?.querySelectorAll("[data-va-review-host] button").forEach(b => b.disabled = true);
         this.setState("processing", "Saving…");
         const res = await voiceApi(`/draft/${d.draft_id}/confirm`, {
           method: "POST",
@@ -545,6 +591,7 @@
             idempotency_key: newId("vaidem"),
           }),
         });
+        if (epoch !== this.requestEpoch) return;
         const elapsed = this.draftStartTs ? Date.now() - this.draftStartTs : 0;
         voiceApi("/telemetry", {
           method: "POST",
@@ -552,6 +599,7 @@
         }).catch(() => {});
         this.activeDraft = null;
         this.renderDraftReview();
+        this.confirming = false;
         this.setState("saved", `${d.workflow_title} saved.`);
         this.speakIfAllowed(`${d.workflow_title} saved.`, false);
         const inp = this.barEl?.querySelector("[data-va-input]");
@@ -561,11 +609,16 @@
         }
         return res;
       } catch (err) {
+        if (epoch !== this.requestEpoch) return;
+        this.confirming = false;
+        this.renderDraftReview();
         this.setState("not_saved", err.message);
       }
     },
 
     async cancelDraft() {
+      if (this.confirming) return;
+      this.requestEpoch++;
       const d = this.activeDraft;
       this.activeDraft = null;
       this.renderDraftReview();
@@ -576,13 +629,21 @@
     },
 
     async startCountingSession() {
+      if (this.activeSession || this.activeDraft || this.state === "processing") return;
+      const epoch = ++this.requestEpoch;
+      this.setState("processing", "Starting count…");
       try {
         const sess = await voiceApi("/counting-sessions", { method: "POST" });
+        if (epoch !== this.requestEpoch) {
+          voiceApi(`/counting-sessions/${sess.session_id}/cancel`, { method: "POST" }).catch(() => {});
+          return;
+        }
         this.activeSession = sess;
         this.activeDraft = null;
         this.setState("review", "Counting session started. Speak each item, count, unit, and date.");
         this.renderCountingSession();
       } catch (err) {
+        if (epoch !== this.requestEpoch) return;
         this.setState("not_saved", err.message);
       }
     },
@@ -622,15 +683,25 @@
       `;
 
       host.querySelector("[data-va-confirm-session]")?.addEventListener("click", async () => {
+        if (this.confirming) return;
+        const epoch = this.requestEpoch;
+        this.confirming = true;
+        host.querySelectorAll("button").forEach(b => b.disabled = true);
+        this.setState("processing", "Saving count…");
         try {
           await voiceApi(`/counting-sessions/${s.session_id}/confirm`, {
             method: "POST",
             body: JSON.stringify({ confirmed: true, revision: s.revision, idempotency_key: newId("vcsidem") }),
           });
+          if (epoch !== this.requestEpoch) return;
           this.activeSession = null;
           this.renderCountingSession();
+          this.confirming = false;
           this.setState("saved", "Counting session reconciled and saved.");
         } catch (err) {
+          if (epoch !== this.requestEpoch) return;
+          this.confirming = false;
+          this.renderCountingSession();
           this.setState("not_saved", err.message);
         }
       });
@@ -738,110 +809,135 @@
 
     mountIntoCurrentView() {
       const content = document.getElementById("content");
-      if (!content) return;
-      // Do not mount on login/auth screen
-      if (content.querySelector(".auth-card, #login-form")) return;
-
+      if (!content || content.querySelector(".auth-card, #login-form")) return;
       const view = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+      const settings = content.querySelector(".settings-account-actions");
+      if (view === "settings" && settings) {
+        if (!content.querySelector("[data-va-settings-panel]")) {
+          const prefs = document.createElement("section");
+          prefs.className = "panel";
+          prefs.setAttribute("data-va-settings-panel", "");
+          prefs.innerHTML = '<div class="panel-head"><h2>Accessibility</h2></div><button type="button" class="secondary" data-va-prefs-btn>Voice &amp; comfort preferences</button>';
+          prefs.querySelector("button").onclick = async () => {
+            await this.loadConfig();
+            this.openPreferencesModal();
+          };
+          settings.before(prefs);
+        }
+        return;
+      }
       if (!["home", "households", "distribution", "inventory", "volunteers", "reports"].includes(view)) return;
-
-      // Remove stale bar if re-rendering
+      const grid = view === "home" ? content.querySelector(".bento-home .bento-grid") : null;
+      const heading = view !== "home" ? content.querySelector(".simple-page-head, .graphite-heading, .subpage-back-row") : null;
+      if (!grid && !heading) return; // wait for the real, authenticated workspace
+      if (!this.config) {
+        if (this.configLoading) return;
+        this.configLoading = true;
+        this.loadConfig().then(cfg => {
+          this.configLoading = false;
+          if (cfg) this.mountIntoCurrentView();
+        });
+        return;
+      }
+      if (!this.config.flags?.voice_enabled || !this.preferences.voice_enabled) {
+        content.querySelector(".hl-voice-bar")?.remove();
+        return;
+      }
       const existing = content.querySelector(".hl-voice-bar");
-      if (existing) existing.remove();
-
-      if (this.config && this.config.flags && !this.config.flags.voice_enabled) return;
-      if (!this.preferences.voice_enabled) return;
-
-      const tips = VIEW_TIPS[view] || VIEW_TIPS.home;
-      const showTips = this.preferences.guidance_level !== "independent";
-      const supported = this.adapter.isSupported();
-
+      if (existing && existing.dataset.view === view) return;
+      existing?.remove();
+      // Preserve in-progress UI on same-view data refresh; never start recording on mount.
+      if (this.barEl?.dataset.view === view) {
+        if (grid) grid.prepend(this.barEl);
+        else heading.after(this.barEl);
+        return;
+      }
+      this.stopAllCapture();
       const bar = document.createElement("section");
-      bar.className = "hl-voice-bar";
-      bar.setAttribute("aria-label", "Voice assistant and quick entry");
+      bar.className = "hl-voice-bar" + (grid ? " hl-voice-home" : " hl-voice-subpage");
+      bar.dataset.view = view;
+      bar.setAttribute("aria-label", "Voice assistant");
       bar.setAttribute("data-guidance", this.preferences.guidance_level || "assisted");
+      const tip = (VIEW_TIPS[view] || VIEW_TIPS.home)[0];
       bar.innerHTML = `
-        <div class="hl-voice-bar-top">
-          <button type="button" class="hl-voice-mic-btn" data-va-mic-btn ${supported ? "" : "disabled"} aria-pressed="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-              <line x1="12" x2="12" y1="19" y2="22"/>
-            </svg>
-            <span data-va-mic-label>Tap to speak</span>
-          </button>
-          <button type="button" class="hl-voice-stop-btn" data-va-stop-btn hidden>Stop</button>
-          <button type="button" class="hl-voice-secondary-btn" data-va-cancel-btn hidden>Cancel</button>
+        <button type="button" class="hl-voice-ribbon bento-tile" data-va-mic-btn aria-pressed="false" aria-expanded="false" aria-controls="va-voice-panel">
+          <span class="hl-voice-orb" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+          </span>
+          <span class="hl-voice-ribbon-copy"><span data-va-mic-label>Speak to Harborlight</span><span class="hl-voice-ribbon-sub">Tell me what you’d like to do.</span></span>
+          <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,48,30,42,20,12,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
+          <svg class="hl-voice-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <div id="va-voice-panel" class="hl-voice-panel" data-va-panel hidden>
+          <p class="hl-voice-status" data-va-status-msg role="status" aria-live="polite"></p>
           <div class="hl-voice-input-wrap">
             <label class="skip-link" for="va-transcript-input">Spoken or typed pantry task</label>
-            <input id="va-transcript-input" class="hl-voice-input" data-va-input type="text" placeholder="Tap to speak, or type a pantry task naturally…" autocomplete="off">
+            <textarea id="va-transcript-input" class="hl-voice-input" data-va-input rows="2" placeholder="Say or type what you want to do…" autocomplete="off"></textarea>
+          </div>
+          <div class="hl-voice-actions">
+            <button type="button" class="hl-voice-go-btn" data-va-stop-btn hidden>Done speaking</button>
+            <button type="button" class="secondary hl-voice-secondary-btn" data-va-type-btn hidden>Type instead</button>
             <button type="button" class="hl-voice-go-btn" data-va-submit-btn>Review</button>
+            ${view === "inventory" ? '<button type="button" class="secondary hl-voice-secondary-btn" data-va-count-session-btn>Count food</button>' : ""}
+            <button type="button" class="secondary hl-voice-secondary-btn" data-va-cancel-btn>Close</button>
           </div>
-          ${view === "inventory" ? `<button type="button" class="hl-voice-secondary-btn" data-va-count-session-btn>Count Session</button>` : ""}
-          <button type="button" class="hl-voice-secondary-btn" data-va-prefs-btn aria-label="Voice and comfort preferences">Comfort</button>
-        </div>
-        <div class="hl-voice-meta-row">
-          <span class="hl-voice-state-pill" data-va-state-pill data-state="${supported ? "ready" : "unavailable"}">${supported ? STATE_LABELS.ready : STATE_LABELS.unavailable}</span>
-          <span data-va-status-msg role="status" aria-live="polite">${supported ? "Nothing is saved until you review and confirm." : "Voice is unavailable in this browser. Typing and touch forms work normally."}</span>
-        </div>
-        ${showTips ? `
-          <div class="hl-voice-tip">
-            <span><strong>Try saying:</strong></span>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              ${tips.slice(0, 2).map((t) => `<button type="button" class="hl-voice-example-chip" data-va-example="${esc(t)}">"${esc(t)}"</button>`).join("")}
-            </div>
-          </div>
-        ` : ""}
-        <div class="hl-voice-warning" data-va-help-offer hidden>
-          Having trouble with voice? You can type right in the box above or use the standard pantry buttons below anytime.
-        </div>
-        <div data-va-review-host></div>
-      `;
-
-      // Place calmly at top of Bento Home or right below subpage heading
-      const targetAnchor = content.querySelector(".bento-greeting, .graphite-heading");
-      if (targetAnchor && targetAnchor.parentNode) {
-        targetAnchor.parentNode.insertBefore(bar, targetAnchor.nextSibling);
-      } else {
-        content.prepend(bar);
-      }
+          ${this.preferences.guidance_level === "independent" ? "" : `<p class="hl-voice-example">Try: “${esc(tip)}”</p>`}
+          <div class="hl-voice-warning" data-va-help-offer hidden>You can type instead, or use the usual pantry forms.</div>
+          <div data-va-review-host></div>
+        </div>`;
+      if (grid) grid.prepend(bar); else heading.after(bar);
       this.barEl = bar;
-
-      const inputEl = bar.querySelector("[data-va-input]");
-      const micBtn = bar.querySelector("[data-va-mic-btn]");
-      const stopBtn = bar.querySelector("[data-va-stop-btn]");
-      const cancelBtn = bar.querySelector("[data-va-cancel-btn]");
-      const submitBtn = bar.querySelector("[data-va-submit-btn]");
-
-      micBtn?.addEventListener("click", () => {
-        if (this.state === "listening") {
-          this.adapter.stop();
+      const input = bar.querySelector("[data-va-input]");
+      const mic = bar.querySelector("[data-va-mic-btn]");
+      const cancel = bar.querySelector("[data-va-cancel-btn]");
+      const stop = bar.querySelector("[data-va-stop-btn]");
+      const manual = bar.querySelector("[data-va-type-btn]");
+      const submit = bar.querySelector("[data-va-submit-btn]");
+      const start = () => {
+        this.showPanel();
+        if (this.confirming || this.state === "processing" || this.activeDraft) return;
+        if (this.state === "listening") { this.adapter.stop(); return; }
+        if (!this.adapter.isSupported()) {
+          this.setState("unavailable", "Speech is unavailable here. You can type instead.");
+          input.focus();
           return;
         }
-        this.setState("listening", "Listening… Speak naturally, then tap Stop or pause.");
+        const epoch = ++this.captureEpoch;
+        const valid = () => epoch === this.captureEpoch && this.barEl === bar;
+        input.value = "";
+        this.setState("listening", "I'm listening. Speak naturally and tap Done speaking when finished.");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
           pauseToleranceMs: this.preferences.pause_tolerance_ms || 2500,
-          onInterim: (txt) => { if (inputEl) inputEl.value = txt; },
-          onFinal: (txt) => {
-            if (inputEl) inputEl.value = txt;
-            this.submitTranscript(txt, view, "voice");
-          },
+          onInterim: txt => { if (valid()) input.value = txt; },
+          onFinal: txt => { if (valid()) input.value = txt; },
           onError: (code, friendly) => {
+            if (!valid()) return;
+            this.captureEpoch++;
             this.setState(code === "unsupported" ? "unavailable" : "stopped", friendly);
           },
-          onEnd: () => {
-            if (this.state === "listening") {
-              const typed = inputEl?.value.trim();
-              if (typed) this.submitTranscript(typed, view, "voice");
-              else this.setState("ready", "Listening stopped. Tap to speak or type above.");
+          onEnd: finalText => {
+            if (!valid() || this.state !== "listening") return;
+            this.captureEpoch++;
+            if (finalText?.trim()) {
+              input.value = finalText;
+              this.submitTranscript(finalText, view, "voice");
+            } else {
+              this.setState("stopped", "No complete speech was captured. Try again or type below.");
             }
           },
         });
-      });
-
-      stopBtn?.addEventListener("click", () => this.adapter.stop());
-      cancelBtn?.addEventListener("click", () => {
+      };
+      mic.onclick = start;
+      stop.onclick = () => this.adapter.stop();
+      manual.onclick = () => {
+        this.stopAllCapture();
+        this.setState("stopped", "Type or edit your request, then select Review.");
+        input.focus();
+      };
+      cancel.onclick = () => {
+        if (this.confirming) return;
+        this.requestEpoch++;
         this.stopAllCapture();
         if (this.activeDraft) this.cancelDraft();
         if (this.activeSession) {
@@ -849,32 +945,20 @@
           this.activeSession = null;
           this.renderCountingSession();
         }
-        if (inputEl) inputEl.value = "";
-        this.setState("ready", "Cancelled. Nothing was saved.");
-      });
-
-      submitBtn?.addEventListener("click", () => {
-        this.submitTranscript(inputEl?.value || "", view, "text");
-      });
-
-      inputEl?.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
+        input.value = "";
+        this.setState("ready", "");
+        this.showPanel(false);
+        mic.focus();
+      };
+      submit.onclick = () => this.submitTranscript(input.value, view, "text");
+      input.onkeydown = ev => {
+        if (ev.key === "Enter" && !ev.shiftKey && !input.readOnly) {
           ev.preventDefault();
-          this.submitTranscript(inputEl.value, view, "text");
+          this.submitTranscript(input.value, view, "text");
         }
-      });
-
-      bar.querySelectorAll("[data-va-example]").forEach((chip) => {
-        chip.addEventListener("click", () => {
-          const ex = chip.getAttribute("data-va-example") || "";
-          if (inputEl) inputEl.value = ex;
-          this.submitTranscript(ex, view, "text");
-        });
-      });
-
+      };
       bar.querySelector("[data-va-count-session-btn]")?.addEventListener("click", () => this.startCountingSession());
-      bar.querySelector("[data-va-prefs-btn]")?.addEventListener("click", () => this.openPreferencesModal());
-
+      this.setState(this.activeDraft || this.activeSession ? "review" : "ready", this.activeDraft || this.activeSession ? "Review your information." : "");
       if (this.activeDraft) this.renderDraftReview();
       else if (this.activeSession) this.renderCountingSession();
     },
@@ -883,6 +967,7 @@
   // Lifecycle safety: cancel active capture on navigation, background tab, or logout
   window.addEventListener("hashchange", () => {
     controller.stopAllCapture();
+    if (!controller.confirming) controller.requestEpoch++;
     controller.errorCountInView = 0;
     setTimeout(() => controller.mountIntoCurrentView(), 120);
   });
@@ -896,7 +981,8 @@
     const main = document.getElementById("content");
     if (!main) return;
     const obs = new MutationObserver(() => {
-      if (main.querySelector(".hl-voice-bar") || main.querySelector(".auth-card, #login-form")) return;
+      if (main.querySelector(".auth-card, #login-form")) return;
+      if (main.querySelector(".hl-voice-bar, [data-va-settings-panel]")) return;
       clearTimeout(mountTimer);
       mountTimer = setTimeout(() => controller.mountIntoCurrentView(), 80);
     });
@@ -916,7 +1002,7 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     initObserver();
-    await controller.loadConfig();
     controller.mountIntoCurrentView();
   });
 })();
+
