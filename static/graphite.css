@@ -420,15 +420,15 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  letter-spacing:0!important;
  transition:background .15s ease,border-color .15s ease!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)),
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
  border:1px solid #103229!important;
  box-shadow:inset 0 -2px 0 #dce9e2!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)):hover{
  background:#103229!important;
 }
 /* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker): crisp light surface + high-contrast dark ink + sleek 2px pine bottom accent. */
@@ -583,49 +583,11 @@ body.has-scenic-bg.is-home-view #content > .home-today-details {
 }
 
 /* ==========================================================================
-   Harmonized Multi-Tone Workspace Accents, Colored Status Pills & Shift Cards
-   Eliminates monotonous dark green across subpages while preserving WCAG AA+
-   contrast and matching Home's Bento workspace identities.
+   Restrained Harborlight Pine Base + Targeted Semantic Accent Buttons,
+   Colored Status Pills & Clean Shift Cards (WCAG AA+ Verified)
    ========================================================================== */
 
-/* Per-page workspace accent tokens (aligned to Home Bento tiles) */
-body.graphite-subpage[data-view="households"] { --hl-accent:#047857; --hl-accent-hover:#065f46; --hl-accent-soft:#ecfdf5; --hl-accent-border:#6ee7b7; --hl-accent-ink:#065f46; }
-body.graphite-subpage[data-view="distribution"] { --hl-accent:#1d4ed8; --hl-accent-hover:#1e40af; --hl-accent-soft:#eff6ff; --hl-accent-border:#93c5fd; --hl-accent-ink:#1e40af; }
-body.graphite-subpage[data-view="inventory"] { --hl-accent:#0f766e; --hl-accent-hover:#115e59; --hl-accent-soft:#f0fdfa; --hl-accent-border:#5eead4; --hl-accent-ink:#115e59; }
-body.graphite-subpage[data-view="volunteers"] { --hl-accent:#5b21b6; --hl-accent-hover:#4c1d95; --hl-accent-soft:#f5f3ff; --hl-accent-border:#c4b5fd; --hl-accent-ink:#5b21b6; }
-body.graphite-subpage[data-view="reports"] { --hl-accent:#9d174d; --hl-accent-hover:#831843; --hl-accent-soft:#fdf2f8; --hl-accent-border:#f9a8d4; --hl-accent-ink:#9d174d; }
-body.graphite-subpage[data-view="contacts"] { --hl-accent:#3730a3; --hl-accent-hover:#312e81; --hl-accent-soft:#eef2ff; --hl-accent-border:#a5b4fc; --hl-accent-ink:#3730a3; }
-body.graphite-subpage[data-view="settings"] { --hl-accent:#334155; --hl-accent-hover:#1e293b; --hl-accent-soft:#f1f5f9; --hl-accent-border:#cbd5e1; --hl-accent-ink:#334155; }
-
-/* Primary workspace buttons inherit each page's harmonious accent color */
-body.graphite-subpage:not(.is-home-view)[data-view] :is(#content,#modal) :is(button:not(.hl-voice-ribbon):not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#downloadReceiptsPdfBtn):not(#generate-grant-pack-btn),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)) {
-  background:var(--hl-accent,#164236)!important;
-  color:#ffffff!important;
-  border:1px solid var(--hl-accent-hover,#103229)!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.35)!important;
-}
-body.graphite-subpage:not(.is-home-view)[data-view] :is(#content,#modal) :is(button:not(.hl-voice-ribbon):not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#downloadReceiptsPdfBtn):not(#generate-grant-pack-btn),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)):hover {
-  background:var(--hl-accent-hover,#103229)!important;
-}
-
-/* Secondary buttons harmonize softly with each page's accent instead of uniform dark green */
-body.graphite-subpage:not(.is-home-view)[data-view] :is(#content,#modal) :is(button.secondary,.btn.secondary):not(.hl-btn-edit-shift):not(.hl-btn-checkin):not(.hl-btn-checkout) {
-  background:rgba(255,255,255,.95)!important;
-  color:var(--hl-accent-ink,#164236)!important;
-  border:1px solid var(--hl-accent-border,#9bb0a5)!important;
-  box-shadow:inset 0 -2px 0 var(--hl-accent,#164236)!important;
-}
-body.graphite-subpage:not(.is-home-view)[data-view] :is(#content,#modal) :is(button.secondary,.btn.secondary):not(.hl-btn-edit-shift):not(.hl-btn-checkin):not(.hl-btn-checkout):hover {
-  background:var(--hl-accent-soft,#e8f1ec)!important;
-  border-color:var(--hl-accent,#164236)!important;
-}
-body.graphite-subpage:not(.is-home-view)[data-view] #content .simple-tab.is-active {
-  background:var(--hl-accent-soft,#e4efe9)!important;
-  color:var(--hl-accent-ink,#11221d)!important;
-  box-shadow:inset 0 -3px 0 var(--hl-accent,#164236)!important;
-}
-
-/* Distinct semantic action buttons across key pages */
+/* Distinct semantic action buttons across key pages (classic pine remains default) */
 body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn {
   background:#9a3412!important;
   color:#ffffff!important;
