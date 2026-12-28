@@ -109,8 +109,9 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                     page.locator("[data-va-submit-btn]").first.click()
                     page.wait_for_selector(".hl-voice-review", timeout=8000)
                     rev_text = page.locator(".hl-voice-review").inner_text()
-                    if "Not saved yet" not in rev_text or "36" not in rev_text:
-                        failures.append(f"[Desktop] Voice review card missing expected fields: {rev_text[:160]}")
+                    qty_val = page.locator("[data-va-edit-field='quantity']").first.input_value() if page.locator("[data-va-edit-field='quantity']").count() else ""
+                    if "Not saved yet" not in rev_text or qty_val != "36":
+                        failures.append(f"[Desktop] Voice review card missing expected fields (qty={qty_val!r}): {rev_text[:160]}")
                     else:
                         passed_checks.append("Desktop: Voice Draft review card (36 cans green beans, zero auto-commit) OK")
                     page.locator("[data-va-cancel-draft-btn]").first.click()
