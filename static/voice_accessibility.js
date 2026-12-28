@@ -99,11 +99,60 @@
       this._active = false;
       this._pauseTimer = null;
       this._initTimer = null;
+      this._audioCtx = null;
+      this._mediaStream = null;
+      this._rafId = 0;
     }
     isSupported() {
       return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     }
-    start({ lang = "en-US", pauseToleranceMs = 2200, onListening, onInterim, onFinal, onError, onEnd }) {
+    _stopMeter() {
+      if (this._rafId) {
+        cancelAnimationFrame(this._rafId);
+        this._rafId = 0;
+      }
+      if (this._mediaStream) {
+        try { this._mediaStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        this._mediaStream = null;
+      }
+      if (this._audioCtx) {
+        try { this._audioCtx.close(); } catch (_) {}
+        this._audioCtx = null;
+      }
+    }
+    _startMeter(onLevels) {
+      if (!onLevels || !navigator.mediaDevices?.getUserMedia) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+        if (!this._active) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        this._mediaStream = stream;
+        const ctx = new AC();
+        this._audioCtx = ctx;
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.65;
+        src.connect(analyser);
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (!this._active) return;
+          analyser.getByteFrequencyData(bins);
+          const levels = [];
+          for (let i = 0; i < 10; i++) {
+            const v = bins[i + 1] || 0;
+            levels.push(Math.max(0.18, Math.min(1.0, (v / 190) + 0.14)));
+          }
+          onLevels(levels);
+          this._rafId = requestAnimationFrame(tick);
+        };
+        this._rafId = requestAnimationFrame(tick);
+      }).catch(() => {});
+    }
+    start({ lang = "en-US", pauseToleranceMs = 2200, onListening, onLevels, onInterim, onFinal, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -144,7 +193,10 @@
       };
 
       rec.onaudiostart = () => {
-        if (this._active && onListening) onListening();
+        if (this._active) {
+          if (onListening) onListening();
+          this._startMeter(onLevels);
+        }
       };
 
       rec.onspeechstart = () => {
@@ -177,6 +229,7 @@
 
       rec.onerror = (ev) => {
         clearTimers();
+        this._stopMeter();
         this._active = false;
         const code = String(ev?.error || "error");
         // If we already captured spoken words before a minor timeout/no-speech, deliver them instead of failing!
@@ -197,6 +250,7 @@
 
       rec.onend = () => {
         clearTimers();
+        this._stopMeter();
         this._active = false;
         if (endedWithError) return;
         // Preserve interim speech if browser ended before marking final — NEVER discard what user said!
@@ -217,6 +271,7 @@
     stop() {
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
+      this._stopMeter();
       this._active = false;
       if (this._rec) {
         try { this._rec.stop(); } catch (_) {}
@@ -226,6 +281,7 @@
     cancel() {
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
+      this._stopMeter();
       this._active = false;
       if (this._rec) {
         try { this._rec.abort(); } catch (_) {}
@@ -395,20 +451,14 @@
           : processing
             ? "Preparing review…"
             : saved
-              ? "Done!"
+              ? (message || "Done!")
               : "Speak to Harborlight";
-      }
-      if (subEl) {
-        subEl.textContent = listening
-          ? "Speak naturally — tap again when finished"
-          : processing
-            ? "Getting everything ready for you…"
-            : saved
-              ? (message || "Saved to Harborlight.")
-              : "Tap the microphone and tell me what you’d like to do.";
       }
       if (badgeEl) {
         badgeEl.hidden = !listening;
+      }
+      if (!listening) {
+        bar.querySelectorAll(".hl-voice-wave i").forEach(el => { el.style.transform = ""; });
       }
       if (msgEl && message !== undefined) {
         msgEl.textContent = (listening || saved || nextState === "ready") ? "" : message;
@@ -975,16 +1025,18 @@
       bar.innerHTML = `
         <button type="button" class="hl-voice-ribbon bento-tile" data-va-mic-btn aria-pressed="false" aria-expanded="false" aria-controls="va-voice-panel">
           <span class="hl-voice-orb" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2.5a3.25 3.25 0 0 0-3.25 3.25v5.5a3.25 3.25 0 0 0 6.5 0v-5.5A3.25 3.25 0 0 0 12 2.5Z"/>
+              <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" d="M18.25 10.75v.5a6.25 6.25 0 0 1-12.5 0v-.5M12 17.5v3.5M9 21h6"/>
+            </svg>
           </span>
           <span class="hl-voice-ribbon-copy">
             <span class="hl-voice-ribbon-title-row">
               <span data-va-mic-label>Speak to Harborlight</span>
               <span class="hl-voice-live-pill" data-va-live-badge hidden><span class="hl-voice-live-dot" aria-hidden="true"></span>LIVE</span>
             </span>
-            <span class="hl-voice-ribbon-sub" data-va-mic-sub>Tap the microphone and tell me what you’d like to do.</span>
           </span>
-          <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,48,30,42,20,12,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
+          <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,46,30,42,20,14,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
         </button>
         <div id="va-voice-panel" class="hl-voice-panel" data-va-panel hidden>
           <p class="hl-voice-caption" data-va-caption aria-live="polite"></p>
@@ -1019,8 +1071,18 @@
           pauseToleranceMs: this.preferences.pause_tolerance_ms || 2200,
           onListening: () => {
             if (valid() && caption && !caption.dataset.hasWords) {
-              caption.textContent = "Listening… speak naturally whenever you're ready.";
+              caption.textContent = "Listening…";
             }
+          },
+          onLevels: levels => {
+            if (!valid()) return;
+            const bars = bar.querySelectorAll(".hl-voice-wave i");
+            bars.forEach((b, idx) => {
+              const lv = levels[idx % levels.length] || 0.25;
+              b.style.animation = "none";
+              b.style.transform = `scaleY(${(0.3 + lv * 1.15).toFixed(2)})`;
+              b.style.opacity = String(Math.min(1, 0.55 + lv * 0.5).toFixed(2));
+            });
           },
           onInterim: txt => {
             if (valid() && caption) {
