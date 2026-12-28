@@ -159,28 +159,37 @@ body.has-scenic-bg .bento-home{
 }
 body.is-home-view .bento-home .bento-grid{
   display:grid!important;
-  grid-template-columns:repeat(4,minmax(0,1fr))!important;
+  grid-template-columns:repeat(6,minmax(0,1fr))!important;
   gap:14px!important;
 }
-body.is-home-view .bento-grid .bento-tile{
-  border-radius:16px!important;
-  min-height:146px!important;
-  padding:18px!important;
+body.is-home-view .bento-home .bento-grid .hl-voice-bar{
+  grid-column:1/-1!important;
 }
-body.is-home-view .bento-grid .bento-tile--hero{
+body.is-home-view .bento-grid .bento-tile{
   grid-column:span 2!important;
-  min-height:185px!important;
-  padding:20px!important;
+  border-radius:16px!important;
+  min-height:108px!important;
+  padding:16px 18px!important;
+  display:flex!important;
+  flex-direction:column!important;
+  align-items:flex-start!important;
+  justify-content:space-between!important;
+}
+body.is-home-view .bento-grid .bento-tile--hero,
+body.is-home-view .bento-grid .bento-tile--donation{
+  grid-column:span 3!important;
+  min-height:108px!important;
+  padding:16px 18px!important;
 }
 body.is-home-view .bento-grid .bento-tile--settings{
-  grid-column:1/-1!important;
+  grid-column:span 2!important;
   order:9!important;
-  flex-direction:row!important;
-  align-items:center!important;
-  justify-content:flex-start!important;
-  gap:12px!important;
-  min-height:66px!important;
-  padding:14px 20px!important;
+  flex-direction:column!important;
+  align-items:flex-start!important;
+  justify-content:space-between!important;
+  gap:8px!important;
+  min-height:108px!important;
+  padding:16px 18px!important;
 }
 body.is-home-view .bento-grid .bento-attention,body.is-home-view .home-today-details .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:16px 18px!important;justify-content:flex-start!important;background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:14px!important}
 body.is-home-view .home-today-details .bento-attention{margin:14px 0 16px!important}
@@ -210,8 +219,10 @@ body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box
   }
   body.has-scenic-bg .bento-home{padding:14px!important;border-radius:18px!important}
   body.is-home-view .bento-home .bento-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
-  body.is-home-view .bento-grid .bento-tile--hero{grid-column:1/-1!important;min-height:112px!important}
-  body.is-home-view .bento-grid .bento-tile--settings{min-height:58px!important;padding:12px 14px!important}
+  body.is-home-view .bento-grid .bento-tile,
+  body.is-home-view .bento-grid .bento-tile--hero,
+  body.is-home-view .bento-grid .bento-tile--donation,
+  body.is-home-view .bento-grid .bento-tile--settings{grid-column:span 1!important;min-height:92px!important;padding:14px 12px!important}
   body.is-home-view .home-today-details{padding:4px 14px!important}
 }
 body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
@@ -295,11 +306,12 @@ body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button,.btn){f
 body.graphite-subpage:not(.is-home-view) #content .intake-search label{font-weight:600!important}
 body.graphite-subpage:not(.is-home-view) .graphite-overview strong{font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 @media(max-width:650px){
- #content .bento-grid .bento-tile{padding:14px 12px!important;min-height:92px!important}
+ #content .bento-grid .bento-tile,
+ #content .bento-grid .bento-tile--hero,
+ #content .bento-grid .bento-tile--donation,
+ #content .bento-grid .bento-tile--settings{padding:14px 12px!important;min-height:92px!important}
  #content .bento-grid .bento-tile-title,#content .bento-grid .bento-tile--hero .bento-tile-title{font-size:17px!important;font-weight:650!important}
  #content .bento-grid .bento-tile-icon svg{width:26px!important;height:26px!important}
- #content .bento-grid .bento-tile--hero{min-height:112px!important;padding:16px 14px!important}
- #content .bento-grid .bento-tile--settings{min-height:58px!important}
 }
 
 
