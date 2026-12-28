@@ -1114,12 +1114,49 @@ def get_public_branding_media(media_key:str):
         raise HTTPException(404,"Logo not found.")
     return Response(content=blob,media_type=ctype,headers={"Cache-Control":"public, max-age=3600"})
 
+def _build_metadata()->dict:
+    version="dev"
+    try:
+        vfile=Path(__file__).resolve().parent/"VERSION"
+        if vfile.exists():
+            version=vfile.read_text(encoding="utf-8").strip() or "dev"
+    except Exception:
+        pass
+    sha=os.getenv("HARBORLIGHT_BUILD_SHA","").strip()
+    if not sha:
+        try:
+            head=Path(__file__).resolve().parent/".git"/"HEAD"
+            if head.exists():
+                raw=head.read_text(encoding="utf-8").strip()
+                if raw.startswith("ref:"):
+                    ref_path=Path(__file__).resolve().parent/".git"/raw.split(" ",1)[1].strip()
+                    if ref_path.exists():
+                        sha=ref_path.read_text(encoding="utf-8").strip()
+                else:
+                    sha=raw
+        except Exception:
+            pass
+    short_sha=(sha[:7] if sha else "dev")
+    pilot_mode=os.getenv("PILOT_MODE","true").strip().lower()!="false"
+    return {
+        "version":version,
+        "commit_sha":short_sha,
+        "pilot_mode":pilot_mode,
+        "pilot_banner":"PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data.",
+    }
+
 @app.get("/api/auth/me")
 def auth_me(request:Request):
+    build=_build_metadata()
     if AUTH_DISABLED:
         b=_org_branding(DEFAULT_ORG_ID)
+        try:
+            from st_josephs_ops import get_org_safeguards
+            safeguards=get_org_safeguards(int(b["org_id"]))
+        except Exception:
+            safeguards={"simple_mode_locked":True,"external_ai_vendor_approved":False,"speech_third_party_consent_required":True}
         return {"authenticated":True,"user_id":0,"email":"local-development","role":"admin","sj_role":"director","csrf_token":"local-development",
-                "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b}
+                "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,"build":build,"safeguards":safeguards}
     raw=request.cookies.get("hl_session",""); h=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
     lookup_token=_auth_lookup.set(True)
     try:
@@ -1129,7 +1166,7 @@ def auth_me(request:Request):
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
-            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled()}
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled(),"build":build}
     if now-u["last_seen_at"]>300:
         touch_ctx=_current_org_id.set(active_org_id)
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
@@ -1137,13 +1174,15 @@ def auth_me(request:Request):
     is_demo_walkthrough=_demo_preview_enabled() and str(u.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL
     enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"] and not is_demo_walkthrough)
     try:
-        from st_josephs_ops import get_user_pantry_role
+        from st_josephs_ops import get_user_pantry_role, get_org_safeguards
         sj_role=get_user_pantry_role(u["email"],u["role"],active_org_id)
+        safeguards=get_org_safeguards(int(active_org_id))
     except Exception:
         sj_role="director" if u["role"]=="admin" else "intake_staff"
+        safeguards={"simple_mode_locked":True,"external_ai_vendor_approved":False,"speech_third_party_consent_required":True}
     b=_org_branding(active_org_id)
     return {"authenticated":True,"user_id":u["user_id"],"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
-        "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,
+        "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,"build":build,"safeguards":safeguards,
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
@@ -1780,7 +1819,7 @@ def public_pantry_manifest(org_slug:str):
 def favicon():
     return FileResponse("static/favicon.ico", media_type="image/x-icon")
 @app.get("/api/health")
-def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
+def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV,"build":_build_metadata()}
 @app.get("/api/health/ready")
 def readiness():
     from production_observability import get_readiness_status
@@ -2420,6 +2459,9 @@ def fulfill_request(rid:int,payload:dict,request:Request):
         for allocation in allocations:
             item=c.execute("SELECT id,name,quantity FROM inventory WHERE id=?"+(" FOR UPDATE" if DATABASE_URL else ""),(allocation["item_id"],)).fetchone()
             if not item or item["quantity"]<allocation["quantity"]:raise HTTPException(409,"Reserved stock is no longer available; review inventory before completing.")
+            # Enforce food-safety lot checks (blocks expired/quarantined/recalled stock)
+            from st_josephs_ops import consume_safe_lots_fefo
+            consume_safe_lots_fefo(c,org_id,str(item["name"]),float(allocation["quantity"]),f"request:{request_row['ref']}",actor,now)
             c.execute("UPDATE fulfillment_allocations SET status='Fulfilled',fulfilled_at=? WHERE id=? AND status='Reserved'",(now,allocation["id"]))
             updated=c.execute("UPDATE inventory SET quantity=quantity-?,updated_at=? WHERE id=? AND quantity>=?",
                               (allocation["quantity"],now,allocation["item_id"],allocation["quantity"]))
@@ -2464,7 +2506,7 @@ def movement(iid:int,x:Movement,retry=None):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
         if not DATABASE_URL: c.execute("BEGIN IMMEDIATE")
-        lock_sql="SELECT quantity FROM inventory WHERE id=? AND org_id=?"+(" FOR UPDATE" if DATABASE_URL else "")
+        lock_sql="SELECT name,quantity FROM inventory WHERE id=? AND org_id=?"+(" FOR UPDATE" if DATABASE_URL else "")
         item=c.execute(lock_sql,(iid,org_id)).fetchone()
         if not item:raise HTTPException(404,"Inventory item not found.")
         if retry:
@@ -2474,6 +2516,9 @@ def movement(iid:int,x:Movement,retry=None):
                 return replay_response(outcome, record, retry[3])
         reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND org_id=? AND status='Reserved'",(iid,org_id)).fetchone()["total"]
         if item["quantity"]+x.delta<reserved:raise HTTPException(409,"Movement would consume stock already reserved for an open request.")
+        if x.delta < 0:
+            from st_josephs_ops import consume_safe_lots_fefo
+            consume_safe_lots_fefo(c,org_id,str(item["name"]),float(abs(x.delta)),x.reason or "inventory_movement","system",stamp())
         c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=? AND org_id=?",(x.delta,stamp(),iid,org_id))
         c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",(iid,x.delta,x.reason,x.note,stamp(),org_id))
         updated = dict(c.execute("SELECT * FROM inventory WHERE id=? AND org_id=?", (iid, org_id)).fetchone())
@@ -2798,6 +2843,7 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
         "currency_code":b["currency_code"],
         "unit_system":b["unit_system"],
         "pii_included":False,
+        "partner_certified":False,
         "generated_at":stamp(),
         "metrics":{
             "unique_households":total_hh,

@@ -83,6 +83,10 @@
             <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
             <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
             <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
+            <button type="button" id="sj-btn-lots" class="secondary">Food Safety Lots</button>
+            <button type="button" id="sj-btn-eod" class="secondary">End-of-Day Closeout</button>
+            <button type="button" id="sj-btn-exp-approvals" class="secondary">Expense Approvals</button>
+            <button type="button" id="sj-btn-safeguards" class="secondary">Safeguards &amp; AI</button>
             <button type="button" id="sj-btn-print-needs" class="secondary">Print Needs List</button>
             <button type="button" id="sj-btn-print-proxy" class="secondary">Print Proxy Form</button>
           </div>
@@ -99,6 +103,10 @@
     document.getElementById("sj-btn-expense")?.addEventListener("click", openExpenseForm);
     document.getElementById("sj-btn-contact")?.addEventListener("click", openContactForm);
     document.getElementById("sj-btn-report")?.addEventListener("click", openReconciledReport);
+    document.getElementById("sj-btn-lots")?.addEventListener("click", openFoodSafetyLotsModal);
+    document.getElementById("sj-btn-eod")?.addEventListener("click", openEodCloseoutModal);
+    document.getElementById("sj-btn-exp-approvals")?.addEventListener("click", openExpenseChangeApprovalModal);
+    document.getElementById("sj-btn-safeguards")?.addEventListener("click", openSafeguardsSettingsModal);
     document.getElementById("sj-btn-print-needs")?.addEventListener("click", () => printNeedsList(needs.needs || []));
     document.getElementById("sj-btn-print-proxy")?.addEventListener("click", printNeighborProxyForm);
   }
@@ -806,9 +814,10 @@
       openModal(
         "Reconciled Pantry Report",
         `<div style="display:grid;gap:8px">
+          <div class="muted" style="font-size:13px">Partner Certified: <strong>${rep.partner_certified ? "Yes" : "No (awaiting partner sign-off)"}</strong> · Zero-PII Export</div>
           <div><strong>Unique Households Served:</strong> ${rep.households.unique_households}</div>
-          <div><strong>Total Visits:</strong> ${rep.households.total_visits}</div>
-          <div><strong>Total Individuals Served:</strong> ${rep.households.total_individuals_served}</div>
+          <div><strong>Unique People Served:</strong> ${rep.households.unique_people_served ?? rep.households.total_individuals_served}</div>
+          <div><strong>Total Visit Events:</strong> ${rep.households.total_visits} (Individual visit-events: ${rep.households.individuals_served_events ?? rep.households.total_individuals_served})</div>
           <div><strong>Total Packages Distributed:</strong> ${rep.households.total_packages_distributed}</div>
           <hr>
           <div><strong>Donated Inventory Received:</strong> ${rep.inventory.donated_qty}</div>
@@ -823,6 +832,298 @@
     }
   }
 
+  function renderPilotBannerAndBuildStamp(me) {
+    const build = (me && me.build) || {};
+    const safeguards = (me && me.safeguards) || {};
+    window.__hlSafeguards = safeguards;
+    window.__hlBuildMeta = build;
+
+    // 1. Pilot Mode — Fictional Data Only banner
+    const host = document.querySelector(".main-column");
+    let banner = document.getElementById("hl-pilot-banner");
+    if (host && build.pilot_mode !== false) {
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "hl-pilot-banner";
+        banner.setAttribute("role", "note");
+        banner.style.cssText = "background:#fffbeb;border-bottom:1px solid #f59e0b;color:#78350f;padding:6px 14px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap";
+        host.insertBefore(banner, host.firstChild);
+      }
+      const ver = build.version || "dev";
+      const sha = build.commit_sha || "dev";
+      banner.innerHTML = `<span>PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data.</span><span id="hl-build-stamp-top" style="font-family:monospace;font-weight:600;font-size:12px;opacity:.9">Build ${esc(ver)} · ${esc(sha)}</span>`;
+    } else if (banner) {
+      banner.remove();
+    }
+
+    // 2. Sidebar Build / Commit SHA stamp
+    const sideBottom = document.querySelector(".sidebar-bottom");
+    if (sideBottom) {
+      let stampEl = document.getElementById("hl-build-stamp");
+      if (!stampEl) {
+        stampEl = document.createElement("div");
+        stampEl.id = "hl-build-stamp";
+        stampEl.style.cssText = "font-size:11.5px;color:var(--muted);font-family:monospace;margin-top:4px;opacity:.85";
+        sideBottom.appendChild(stampEl);
+      }
+      stampEl.textContent = `Build ${build.version || "dev"} · ${build.commit_sha || "dev"}`;
+    }
+  }
+
+  async function openFoodSafetyLotsModal(filter = "all") {
+    try {
+      const data = await sjFetch(`/inventory/lots?filter=${encodeURIComponent(filter)}`);
+      const lots = data.lots || [];
+      const rowsHtml = lots.length
+        ? lots.map((l) => `
+          <div class="card" style="padding:10px 12px;display:grid;gap:6px">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong>${esc(l.item_name)} (#${l.id})</strong>
+              <span class="pill">${esc(l.inspection_status)} · ${esc(l.expiry_state || "ok")}</span>
+            </div>
+            <div class="muted" style="font-size:13px">
+              Source: ${esc(l.source_type)} (${esc(l.donor_or_vendor)}) · Avail: ${l.available_quantity}/${l.quantity} ${esc(l.unit)}
+              ${l.use_by_date ? ` · Use-by: ${esc(l.use_by_date)}` : ""}
+              ${l.best_by_date ? ` · Best-by: ${esc(l.best_by_date)}` : ""}
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="secondary" data-lot-action="quarantined" data-lot-id="${l.id}" style="min-height:44px">Quarantine</button>
+              <button type="button" class="secondary" data-lot-action="recalled" data-lot-id="${l.id}" style="min-height:44px">Recall</button>
+              <button type="button" class="secondary" data-lot-action="accepted" data-lot-id="${l.id}" style="min-height:44px">Mark Safe</button>
+              <button type="button" class="danger" data-lot-writeoff="${l.id}" style="min-height:44px">Write Off</button>
+            </div>
+          </div>
+        `).join("")
+        : `<p class="muted">No food lots match this filter.</p>`;
+      openModal(
+        "Food Safety & Expiration Lots",
+        `<div style="display:grid;gap:12px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${["all", "expiring_soon", "expired", "quarantined", "recalled"].map((f) => `<button type="button" class="${f === filter ? "" : "secondary"}" data-lot-filter="${f}" style="min-height:44px">${esc(f.replace("_", " "))}</button>`).join("")}
+          </div>
+          <div style="display:grid;gap:8px;max-height:55vh;overflow:auto">${rowsHtml}</div>
+        </div>`
+      );
+      document.querySelectorAll("[data-lot-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => openFoodSafetyLotsModal(btn.dataset.lotFilter));
+      });
+      document.querySelectorAll("[data-lot-action]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const st = btn.dataset.lotAction;
+          const reason = window.prompt(`Reason for marking lot #${btn.dataset.lotId} as ${st}:`, st === "recalled" ? "Supplier recall notice" : "Inspection update");
+          if (reason === null) return;
+          try {
+            await sjFetch(`/inventory/lots/${btn.dataset.lotId}/status`, { method: "PATCH", body: JSON.stringify({ inspection_status: st, reason: reason || st }) });
+            showToast(`Lot #${btn.dataset.lotId} updated to ${st}`);
+            openFoodSafetyLotsModal(filter);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+      document.querySelectorAll("[data-lot-writeoff]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const reason = window.prompt(`Required write-off reason for lot #${btn.dataset.lotWriteoff}:`);
+          if (!reason || reason.trim().length < 3) return;
+          try {
+            await sjFetch(`/inventory/lots/${btn.dataset.lotWriteoff}/write-off`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
+            showToast(`Lot #${btn.dataset.lotWriteoff} written off`);
+            openFoodSafetyLotsModal(filter);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function openEodCloseoutModal(closeoutDate = "") {
+    try {
+      const q = closeoutDate ? `?closeout_date=${encodeURIComponent(closeoutDate)}` : "";
+      const d = await sjFetch(`/eod-closeout${q}`);
+      openModal(
+        "End-of-Day Closeout & Reconciliation",
+        `<div style="display:grid;gap:12px">
+          <div class="card" style="padding:12px 14px;display:grid;gap:6px">
+            <div><strong>Date:</strong> ${esc(d.closeout_date)}</div>
+            <div><strong>Starting Stock:</strong> ${d.starting_stock_units} units</div>
+            <div><strong>+ Donations &amp; Purchases:</strong> +${d.donations_and_purchases_units} units</div>
+            <div><strong>− Bag Handoffs:</strong> −${d.bag_handoffs_units} units</div>
+            <div><strong>− Home Deliveries:</strong> ${d.delivery_units} bags delivered</div>
+            <div><strong>= Ending Stock:</strong> ${d.ending_stock_units} units (Variance: ${d.variance_units})</div>
+            <hr>
+            <div><strong>Today's Expenses:</strong> $${Number(d.expenses_total || 0).toFixed(2)} (${d.expenses_count} active, ${d.voided_expenses_count} voided, ${d.pending_expense_approvals} pending approvals)</div>
+          </div>
+          <form id="sj-eod-form" style="display:grid;gap:8px">
+            <label>Closeout Notes <input name="notes" placeholder="e.g., Physical shelf count verified by Director"></label>
+            <button type="submit" style="min-height:48px">Record Official End-of-Day Closeout</button>
+          </form>
+        </div>`
+      );
+      document.getElementById("sj-eod-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await sjFetch("/eod-closeout", { method: "POST", body: JSON.stringify({ closeout_date: d.closeout_date, notes: fd.get("notes") || "" }) });
+          showToast("End-of-Day Closeout recorded and audited.");
+          closeModal();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function openVoidExpenseModal(expenseId, vendor = "", amount = 0) {
+    openModal(
+      `Void / Correct Expense #${expenseId}`,
+      `<form id="sj-void-exp-form" style="display:grid;gap:10px">
+        <p class="muted" style="margin:0">Original: <strong>${esc(vendor)}</strong> ($${Number(amount || 0).toFixed(2)}). Voided expenses remain in the audit trail.</p>
+        <label>Required Reason <input name="reason" required minlength="3" placeholder="e.g., Duplicate entry or wrong amount"></label>
+        <label><input type="checkbox" name="create_correction" id="sj-void-corr-chk"> Create linked replacement expense</label>
+        <div id="sj-void-corr-fields" style="display:none;gap:8px">
+          <label>Corrected Vendor <input name="vendor" value="${esc(vendor)}"></label>
+          <label>Corrected Amount ($) <input name="amount" type="number" step="0.01" min="0.01" value="${Number(amount || 0).toFixed(2)}"></label>
+        </div>
+        <button type="submit" class="danger" style="min-height:48px">Void Expense</button>
+      </form>`
+    );
+    const chk = document.getElementById("sj-void-corr-chk");
+    const box = document.getElementById("sj-void-corr-fields");
+    chk?.addEventListener("change", () => { if (box) box.style.display = chk.checked ? "grid" : "none"; });
+    document.getElementById("sj-void-exp-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const body = { reason: String(fd.get("reason") || "").trim() };
+      if (chk?.checked) {
+        body.correction = { vendor: String(fd.get("vendor") || vendor).trim(), amount: Number(fd.get("amount") || amount) };
+      }
+      try {
+        await sjFetch(`/expenses/${expenseId}/void`, { method: "POST", body: JSON.stringify(body) });
+        showToast(`Expense #${expenseId} voided.`);
+        closeModal();
+        window.__hlRefreshView?.();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openVoidDeliveryModal(deliveryId, address = "") {
+    openModal(
+      `Void / Correct Delivery #${deliveryId}`,
+      `<form id="sj-void-del-form" style="display:grid;gap:10px">
+        <p class="muted" style="margin:0">Delivery to <strong>${esc(address)}</strong>. Linked visit record will also be voided.</p>
+        <label>Required Reason <input name="reason" required minlength="3" placeholder="e.g., Wrong address or cancelled by household"></label>
+        <button type="submit" class="danger" style="min-height:48px">Void Delivery</button>
+      </form>`
+    );
+    document.getElementById("sj-void-del-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await sjFetch(`/deliveries/${deliveryId}/void`, { method: "POST", body: JSON.stringify({ reason: String(fd.get("reason") || "").trim() }) });
+        showToast(`Delivery #${deliveryId} voided.`);
+        closeModal();
+        window.__hlRefreshView?.();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  async function openExpenseChangeApprovalModal() {
+    try {
+      const data = await sjFetch("/expenses/change-requests");
+      const reqs = data.change_requests || [];
+      const rows = reqs.length
+        ? reqs.map((r) => `
+          <div class="card" style="padding:10px 12px;display:grid;gap:6px">
+            <div style="display:flex;justify-content:space-between"><strong>Request #${r.id} (Expense #${r.expense_id})</strong><span class="pill">${esc(r.status)}</span></div>
+            <div class="muted" style="font-size:13px">Reason: ${esc(r.reason)} · Proposed Amount: ${r.proposed_amount != null ? "$" + Number(r.proposed_amount).toFixed(2) : "unchanged"} · By: ${esc(r.requested_by)}</div>
+            ${r.status === "pending_approval" ? `<div style="display:flex;gap:8px"><button type="button" data-cr-decide="approve" data-cr-id="${r.id}" style="min-height:44px">Approve</button><button type="button" class="danger" data-cr-decide="reject" data-cr-id="${r.id}" style="min-height:44px">Reject</button></div>` : ""}
+          </div>
+        `).join("")
+        : `<p class="muted">No expense change requests yet.</p>`;
+      openModal("Admin Expense Change Approvals", `<div style="display:grid;gap:10px">${rows}</div>`);
+      document.querySelectorAll("[data-cr-decide]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await sjFetch(`/expenses/change-requests/${btn.dataset.crId}/decide`, { method: "POST", body: JSON.stringify({ decision: btn.dataset.crDecide }) });
+            showToast(`Request #${btn.dataset.crId} ${btn.dataset.crDecide}d.`);
+            openExpenseChangeApprovalModal();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function openSafeguardsSettingsModal() {
+    try {
+      const s = await sjFetch("/safeguards");
+      openModal(
+        "Organization Safeguards & AI Governance",
+        `<form id="sj-safeguards-form" style="display:grid;gap:12px">
+          <label style="display:flex;align-items:center;gap:10px;min-height:44px">
+            <input type="checkbox" name="simple_mode_locked" ${s.simple_mode_locked ? "checked" : ""}>
+            <span><strong>Server-Lock St. Joseph's Simple Mode</strong> (enforced org-wide for all browsers)</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:10px;min-height:44px">
+            <input type="checkbox" name="external_ai_vendor_approved" ${s.external_ai_vendor_approved ? "checked" : ""}>
+            <span><strong>External AI Vendor Approval</strong> (Status: ${s.external_ai_vendor_approved ? "Approved" : "Not Approved — Local Mode Only"})</span>
+          </label>
+          <label>Approved Vendor Name (if any) <input name="external_ai_vendor_name" value="${esc(s.external_ai_vendor_name || "")}" placeholder="None"></label>
+          <label style="display:flex;align-items:center;gap:10px;min-height:44px">
+            <input type="checkbox" name="speech_third_party_consent_required" ${s.speech_third_party_consent_required ? "checked" : ""}>
+            <span><strong>Require Browser Speech Recognition Third-Party Audio Consent</strong></span>
+          </label>
+          <div class="muted" style="font-size:12px">Build: ${esc(s.version || "dev")} · ${esc(s.build_sha || "dev")} · Pilot Mode: ${s.pilot_mode ? "ON" : "OFF"}</div>
+          <button type="submit" style="min-height:48px">Save Safeguard Settings (Admin)</button>
+        </form>`
+      );
+      document.getElementById("sj-safeguards-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const updated = await sjFetch("/safeguards", {
+            method: "PATCH",
+            body: JSON.stringify({
+              simple_mode_locked: f.elements.simple_mode_locked.checked,
+              external_ai_vendor_approved: f.elements.external_ai_vendor_approved.checked,
+              external_ai_vendor_name: f.elements.external_ai_vendor_name.value.trim(),
+              speech_third_party_consent_required: f.elements.speech_third_party_consent_required.checked,
+            }),
+          });
+          window.__hlSafeguards = updated;
+          showToast("Organization safeguard settings saved.");
+          closeModal();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  window.HarborlightSafeguards = {
+    renderPilotBannerAndBuildStamp,
+    openFoodSafetyLotsModal,
+    openEodCloseoutModal,
+    openVoidExpenseModal,
+    openVoidDeliveryModal,
+    openExpenseChangeApprovalModal,
+    openSafeguardsSettingsModal,
+  };
+
   window.HarborlightStJosephsUI = {
     openStJosephsHub,
     openReconciledReport,
@@ -833,5 +1134,11 @@
     openReceiveFoodForm,
     printNeedsList,
     printNeighborProxyForm,
+    openFoodSafetyLotsModal,
+    openEodCloseoutModal,
+    openVoidExpenseModal,
+    openVoidDeliveryModal,
+    openExpenseChangeApprovalModal,
+    openSafeguardsSettingsModal,
   };
 })();

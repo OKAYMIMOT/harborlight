@@ -36,9 +36,9 @@ window.SpeechRecognition = class {
 window.emitInterim = () => { const item=[{transcript:'Received 24 cans'}];item.isFinal=false;rec.onresult({resultIndex:0,results:[item]}); };
 window.emitSpeech = () => {
  const result = [{transcript:'Received 24 cans of corn'}]; result.isFinal=true;
- rec.onresult({resultIndex:0,results:[result]});
+ rec.onresult?.({resultIndex:0,results:[result]});
  const result2 = [{transcript:'best by March 2027'}]; result2.isFinal=true;
- rec.onresult({resultIndex:1,results:[result,result2]});
+ rec.onresult?.({resultIndex:1,results:[result,result2]});
 };
 }"""
 def setup(browser, width, height):
@@ -124,7 +124,7 @@ def main():
             # Navigation stops capture and ignores late speech callbacks.
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("window.dispatchEvent(new HashChangeEvent('hashchange'))")
-            page.evaluate("emitSpeech(); rec.onend()")
+            page.evaluate("emitSpeech(); rec.onend?.()")
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==3
             # Unsupported microphones keep the manual pantry tiles available.
             page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")

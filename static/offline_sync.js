@@ -59,7 +59,21 @@
       btn.type="button";btn.className="secondary";btn.id="hl-sync-now-btn";
       btn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px";btn.textContent="Sync Now";
       btn.onclick=()=>flushQueue();el.appendChild(btn);
+      if(items.some(i=>i.last_error===409)){
+        const dropBtn=document.createElement("button");
+        dropBtn.type="button";dropBtn.className="secondary";dropBtn.id="hl-discard-conflict-btn";
+        dropBtn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px;margin-left:8px";dropBtn.textContent="Discard Conflicting Item";
+        dropBtn.onclick=()=>{
+          try{write(scope,read(scope).filter(x=>x.last_error!==409));}catch(_){}
+        };
+        el.appendChild(dropBtn);
+      }
     }
+  }
+  function clearCurrentScope() {
+    if (!scope) return;
+    try { localStorage.removeItem(scope); } catch (_) {}
+    renderBanner();
   }
   async function flushQueue() {
     if (flushing || !scope || navigator.onLine === false) return 0;
@@ -86,6 +100,11 @@
             // Re-read to retain any operations queued during this request.
             write(key,read(key).filter(x=>x.id!==item.id));synced++;continue;
           }
+          if(status===401||status===403){
+            // Expired or revoked session: lock replay immediately without leaking across users.
+            try{write(key,read(key).map(x=>x.id===item.id?{...x,last_error:status}:x))}catch(_){}
+            break;
+          }
         }catch(_){status="network_or_storage"}
         // Preserve the failed entry and all later operations in order.
         try{write(key,read(key).map(x=>x.id===item.id?{...x,last_error:status}:x))}catch(_){}
@@ -99,5 +118,5 @@
   if("serviceWorker" in navigator)window.addEventListener("load",()=>{
     navigator.serviceWorker.register("/static/sw.js").catch(()=>{});renderBanner();
   });
-  window.HarborlightOffline={setScope,enqueue,flushQueue,count:()=>safeRead().length};
+  window.HarborlightOffline={setScope,clearCurrentScope,enqueue,flushQueue,count:()=>safeRead().length};
 })();

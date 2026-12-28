@@ -843,6 +843,12 @@ def _get_org_flags(conn, org_id: int) -> Dict[str, Any]:
             "approved_data_classes": ["operational_non_pii", "fictional_pilot"],
             "allowed_workflows": all_wfs,
             "camera_voice_combined_enabled": False,  # Permanently false (Section 11 excluded)
+            "noise_suppression_is_not_speaker_id": True,
+            "browser_speech_third_party_audio_notice": (
+                "Browser-native SpeechRecognition may route audio through Apple or Google even when AI_MODE=local "
+                "and external_speech_provider_enabled=False. Obtain explicit consent and vendor privacy sign-off "
+                "before any real beneficiary PII is spoken."
+            ),
             "updated_by": "system",
             "updated_at": _now_iso(),
         }
@@ -856,6 +862,12 @@ def _get_org_flags(conn, org_id: int) -> Dict[str, Any]:
         "approved_data_classes": json.loads(row["approved_data_classes_json"] or '["operational_non_pii","fictional_pilot"]'),
         "allowed_workflows": [w for w in allowed if w in WORKFLOW_REGISTRY],
         "camera_voice_combined_enabled": False,  # Permanently false (Section 11 excluded)
+        "noise_suppression_is_not_speaker_id": True,
+        "browser_speech_third_party_audio_notice": (
+            "Browser-native SpeechRecognition may route audio through Apple or Google even when AI_MODE=local "
+            "and external_speech_provider_enabled=False. Obtain explicit consent and vendor privacy sign-off "
+            "before any real beneficiary PII is spoken."
+        ),
         "updated_by": str(row["updated_by"] or "system"),
         "updated_at": str(row["updated_at"] or ""),
     }

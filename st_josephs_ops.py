@@ -122,23 +122,49 @@ def get_user_pantry_role(email: str, core_role: str = "staff", org_id: int | Non
     return ROLE_ALIASES.get(core_clean, core_clean or "distribution_volunteer")
 
 
-def _driver_identities(conn, org_id: int, actor: str) -> set[str]:
-    """Return lowercase identifiers (email + matching people.name) for a delivery driver."""
-    ids = {actor.strip().lower()} if actor and actor.strip() else set()
-    if actor and actor.strip():
+def _driver_user_id(request: Request) -> Optional[int]:
+    u = getattr(request.state, "user", None)
+    if isinstance(u, dict):
+        uid = u.get("uid") or u.get("id") or u.get("user_id")
+        if uid is not None and int(uid) > 0:
+            return int(uid)
+    return None
+
+
+def _resolve_driver_user_id(conn, org_id: int, assigned_volunteer: str, explicit_user_id: Optional[int] = None) -> Optional[int]:
+    if explicit_user_id is not None and int(explicit_user_id) > 0:
+        return int(explicit_user_id)
+    val = str(assigned_volunteer or "").strip().lower()
+    if not val:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT id FROM users WHERE org_id=? AND lower(email)=lower(?) LIMIT 1",
+            (org_id, val),
+        ).fetchone()
+        if row and row["id"]:
+            return int(row["id"])
+    except Exception:
+        pass
+    return None
+
+
+def _delivery_matches_driver(row: Dict[str, Any], user_id: Optional[int], actor_email: str) -> bool:
+    """Match deliveries strictly by stable user ID when present; legacy fallback uses exact email only (never display name)."""
+    row_uid = row.get("assigned_driver_user_id")
+    if row_uid is not None and str(row_uid).strip() != "":
         try:
-            rows = conn.execute(
-                "SELECT name, email FROM people WHERE org_id=? AND lower(email)=lower(?)",
-                (org_id, actor.strip()),
-            ).fetchall()
-            for r in rows:
-                if r["name"]:
-                    ids.add(str(r["name"]).strip().lower())
-                if r["email"]:
-                    ids.add(str(r["email"]).strip().lower())
+            return user_id is not None and int(row_uid) == int(user_id)
         except Exception:
-            pass
-    return ids
+            return False
+    assigned = str(row.get("assigned_volunteer") or "").strip().lower()
+    actor_clean = str(actor_email or "").strip().lower()
+    return bool(assigned and actor_clean and assigned == actor_clean)
+
+
+def _driver_identities(conn, org_id: int, actor: str) -> set[str]:
+    """Return exact lowercase email identifier for a delivery driver (never ambiguous display names)."""
+    return {actor.strip().lower()} if actor and actor.strip() else set()
 
 
 def _resolve_role(request: Request) -> str:
@@ -205,6 +231,11 @@ SJ_TENANT_TABLES = (
     "sj_partner_exports",
     "sj_camera_catalog",
     "sj_rotating_bag_plans",
+    "org_safeguard_settings",
+    "sj_idempotency_keys",
+    "sj_void_corrections",
+    "sj_expense_change_requests",
+    "sj_eod_closeouts",
 )
 
 def ensure_st_josephs_tables() -> None:
@@ -468,6 +499,71 @@ def ensure_st_josephs_tables() -> None:
                 updated_at TEXT NOT NULL,
                 UNIQUE(org_id, week_number)
             );
+
+            CREATE TABLE IF NOT EXISTS org_safeguard_settings (
+                org_id INTEGER PRIMARY KEY,
+                simple_mode_locked INTEGER NOT NULL DEFAULT 1,
+                external_ai_vendor_approved INTEGER NOT NULL DEFAULT 0,
+                external_ai_vendor_name TEXT NOT NULL DEFAULT '',
+                external_ai_approved_by TEXT NOT NULL DEFAULT '',
+                external_ai_approved_at TEXT NOT NULL DEFAULT '',
+                speech_third_party_consent_required INTEGER NOT NULL DEFAULT 1,
+                updated_by TEXT NOT NULL DEFAULT 'system',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_idempotency_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                scope TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                response_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(org_id, scope, idempotency_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_void_corrections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                record_type TEXT NOT NULL,
+                original_id INTEGER NOT NULL,
+                correction_id INTEGER,
+                reason TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_expense_change_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                expense_id INTEGER NOT NULL,
+                proposed_vendor TEXT,
+                proposed_amount REAL,
+                proposed_category TEXT,
+                proposed_purpose TEXT,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending_approval',
+                requested_by TEXT NOT NULL,
+                requested_at TEXT NOT NULL,
+                decided_by TEXT DEFAULT '',
+                decided_at TEXT DEFAULT '',
+                decision_note TEXT DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS sj_eod_closeouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                closeout_date TEXT NOT NULL,
+                starting_stock_units INTEGER NOT NULL DEFAULT 0,
+                donations_and_purchases_units INTEGER NOT NULL DEFAULT 0,
+                bag_handoffs_units INTEGER NOT NULL DEFAULT 0,
+                delivery_units INTEGER NOT NULL DEFAULT 0,
+                ending_stock_units INTEGER NOT NULL DEFAULT 0,
+                expenses_total REAL NOT NULL DEFAULT 0,
+                notes TEXT DEFAULT '',
+                closed_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
     if getattr(m, "DATABASE_URL", ""):
         ddl = ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
@@ -476,6 +572,25 @@ def ensure_st_josephs_tables() -> None:
         cols = {col[0] for col in c.execute("SELECT * FROM sj_expenses LIMIT 0").description}
         if "receipt_image_data" not in cols:
             c.execute("ALTER TABLE sj_expenses ADD COLUMN receipt_image_data TEXT DEFAULT ''")
+        if "void_reason" not in cols:
+            c.execute("ALTER TABLE sj_expenses ADD COLUMN void_reason TEXT DEFAULT ''")
+        if "voided_by" not in cols:
+            c.execute("ALTER TABLE sj_expenses ADD COLUMN voided_by TEXT DEFAULT ''")
+        if "voided_at" not in cols:
+            c.execute("ALTER TABLE sj_expenses ADD COLUMN voided_at TEXT DEFAULT ''")
+        if "correction_id" not in cols:
+            c.execute("ALTER TABLE sj_expenses ADD COLUMN correction_id INTEGER")
+        del_cols = {col[0] for col in c.execute("SELECT * FROM sj_deliveries LIMIT 0").description}
+        if "assigned_driver_user_id" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN assigned_driver_user_id INTEGER")
+        if "void_reason" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN void_reason TEXT DEFAULT ''")
+        if "voided_by" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN voided_by TEXT DEFAULT ''")
+        if "voided_at" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN voided_at TEXT DEFAULT ''")
+        if "correction_id" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN correction_id INTEGER")
         for statement in (
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",
@@ -562,6 +677,7 @@ class DeliveryCreateRequest(BaseModel):
     delivery_address: str
     delivery_instructions: str = ""
     assigned_volunteer: str = ""
+    assigned_driver_user_id: Optional[int] = None
     package_type: str = "Standard Household Bag"
     package_quantity: int = Field(default=1, ge=1)
 
@@ -569,7 +685,9 @@ class DeliveryCreateRequest(BaseModel):
 class DeliveryStatusUpdateRequest(BaseModel):
     status: str
     assigned_volunteer: Optional[str] = None
+    assigned_driver_user_id: Optional[int] = None
     issue_note: str = ""
+    idempotency_key: Optional[str] = None
 
 
 class InventoryReceiveRequest(BaseModel):
@@ -640,6 +758,159 @@ class ExpenseCreateRequest(BaseModel):
     inventory_item_name: str = ""
     inventory_quantity: int = 0
     inventory_unit: str = "items"
+    idempotency_key: Optional[str] = None
+
+
+class LotStatusUpdateRequest(BaseModel):
+    inspection_status: str = Field(pattern="^(accepted|quarantined|recalled|rejected|pending)$")
+    reason: str = Field(default="", max_length=300)
+
+
+class VoidRecordRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=400)
+    correction: Optional[Dict[str, Any]] = None
+
+
+class ExpenseChangeRequestIn(BaseModel):
+    proposed_vendor: Optional[str] = None
+    proposed_amount: Optional[float] = Field(default=None, gt=0)
+    proposed_category: Optional[str] = None
+    proposed_purpose: Optional[str] = None
+    reason: str = Field(min_length=3, max_length=400)
+
+
+class ExpenseChangeDecisionIn(BaseModel):
+    decision: str = Field(pattern="^(approve|reject)$")
+    decision_note: str = Field(default="", max_length=400)
+
+
+class SafeguardSettingsUpdate(BaseModel):
+    simple_mode_locked: Optional[bool] = None
+    external_ai_vendor_approved: Optional[bool] = None
+    external_ai_vendor_name: Optional[str] = Field(default=None, max_length=120)
+    speech_third_party_consent_required: Optional[bool] = None
+
+
+class EodCloseoutIn(BaseModel):
+    closeout_date: Optional[str] = None
+    notes: str = Field(default="", max_length=1000)
+
+
+def _extract_idem_key(request: Request, body_key: Optional[str] = None) -> str:
+    val = (body_key or request.headers.get("Idempotency-Key") or "").strip()
+    return val[:128]
+
+
+def _check_idempotency(c, org_id: int, scope: str, key: str) -> Optional[Dict[str, Any]]:
+    if not key:
+        return None
+    try:
+        row = c.execute(
+            "SELECT response_json FROM sj_idempotency_keys WHERE org_id=? AND scope=? AND idempotency_key=?",
+            (org_id, scope, key),
+        ).fetchone()
+        if row and row["response_json"]:
+            parsed = json.loads(row["response_json"])
+            if isinstance(parsed, dict):
+                return {**parsed, "idempotent_replay": True}
+    except Exception:
+        pass
+    return None
+
+
+def _save_idempotency(c, org_id: int, scope: str, key: str, response: Dict[str, Any], now_s: str) -> None:
+    if not key:
+        return
+    try:
+        c.execute(
+            """INSERT INTO sj_idempotency_keys(org_id, scope, idempotency_key, response_json, created_at)
+               VALUES(?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+            (org_id, scope, key, json.dumps(response), now_s),
+        )
+    except Exception:
+        pass
+
+
+def consume_safe_lots_fefo(
+    c,
+    org_id: int,
+    item_name: str,
+    quantity: float,
+    destination: str,
+    actor: str,
+    now_s: str,
+    *,
+    fuzzy: bool = False,
+) -> float:
+    """Enforce food-safety lot checks (block expired/quarantined/recalled) and deduct FEFO.
+
+    Returns total quantity deducted from lots (0 if the item has no lot records).
+    Raises HTTPException(409) when lots exist for the item and safe non-expired stock is insufficient.
+    """
+    nm = str(item_name or "").strip()
+    need = float(quantity or 0)
+    if not nm or need <= 0:
+        return 0.0
+    today = date.today().isoformat()
+    try:
+        all_lots = c.execute(
+            "SELECT id, item_name, available_quantity, inspection_status, use_by_date, best_by_date FROM sj_inventory_lots WHERE org_id=? AND lower(item_name)=lower(?)",
+            (org_id, nm),
+        ).fetchall()
+        if not all_lots and fuzzy:
+            all_lots = c.execute(
+                "SELECT id, item_name, available_quantity, inspection_status, use_by_date, best_by_date FROM sj_inventory_lots WHERE org_id=? AND lower(item_name) LIKE lower(?)",
+                (org_id, f"%{nm}%"),
+            ).fetchall()
+    except Exception:
+        return 0.0
+    if not all_lots:
+        return 0.0
+
+    safe_lots = []
+    unsafe_reasons: set[str] = set()
+    for lot in all_lots:
+        st = str(lot["inspection_status"] or "").lower()
+        ub = str(lot["use_by_date"] or "").strip()
+        avail = float(lot["available_quantity"] or 0)
+        if st in ("quarantined", "recalled", "rejected", "pending", "written_off"):
+            unsafe_reasons.add(st)
+            continue
+        if ub and ub < today:
+            unsafe_reasons.add("expired")
+            continue
+        if st == "accepted" and avail > 0:
+            safe_lots.append(dict(lot))
+
+    safe_avail = sum(float(l["available_quantity"] or 0) for l in safe_lots)
+    if safe_avail < need and unsafe_reasons:
+        reasons_txt = ", ".join(sorted(unsafe_reasons))
+        raise HTTPException(
+            409,
+            f"Food safety block: '{nm}' has only {safe_avail:g} safe unit(s) available (need {need:g}); blocked lot status: {reasons_txt}.",
+        )
+    if safe_avail <= 0:
+        return 0.0
+
+    safe_lots.sort(key=lambda l: (l.get("use_by_date") or l.get("best_by_date") or "9999-12-31", int(l["id"])))
+    rem = min(need, safe_avail)
+    taken_total = 0.0
+    for lot in safe_lots:
+        if rem <= 0:
+            break
+        avail = float(lot["available_quantity"] or 0)
+        take = min(avail, rem)
+        c.execute(
+            "UPDATE sj_inventory_lots SET available_quantity=? WHERE id=? AND org_id=?",
+            (max(0.0, avail - take), lot["id"], org_id),
+        )
+        c.execute(
+            "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, 'allocate', ?, ?, ?)",
+            (org_id, lot["id"], -take, destination, actor, now_s),
+        )
+        rem -= take
+        taken_total += take
+    return taken_total
 
 
 class ContactCreateRequest(BaseModel):
@@ -1093,9 +1364,10 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
     actor = _actor(request)
     now = _now_iso()
     assigned = payload.assigned_volunteer.strip()
-    status = "assigned" if assigned else "waiting_for_assignment"
+    status = "assigned" if (assigned or payload.assigned_driver_user_id) else "waiting_for_assignment"
     m = _m()
     del_id = None
+    driver_uid = None
     try:
         with m.connect() as c:
             if payload.household_id and payload.household_id > 0:
@@ -1104,22 +1376,23 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
                     req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
                     if not req_hh:
                         raise HTTPException(404, "Household not found.")
+            driver_uid = _resolve_driver_user_id(c, org_id, assigned, payload.assigned_driver_user_id)
             cur = c.execute(
                 """
                 INSERT INTO sj_deliveries
-                (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, package_type, package_quantity, status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 (
                     org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
-                    assigned, payload.package_type, payload.package_quantity, status, actor, now, now,
+                    assigned, driver_uid, payload.package_type, payload.package_quantity, status, actor, now, now,
                 ),
             )
             row = cur.fetchone()
             del_id = row["id"] if row else getattr(cur, "lastrowid", None)
-            if assigned:
+            if assigned or driver_uid:
                 try:
-                    _audit(c, org_id, actor, "driver_notification_dispatched", "sj_deliveries", str(del_id or ""), f"Notified assigned driver {assigned}")
+                    _audit(c, org_id, actor, "driver_notification_dispatched", "sj_deliveries", str(del_id or ""), f"Notified assigned driver {assigned or driver_uid}")
                 except Exception:
                     pass
     except HTTPException:
@@ -1130,6 +1403,7 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
             "delivery_instructions": payload.delivery_instructions.strip(),
             "package_type": payload.package_type,
             "package_quantity": payload.package_quantity,
+            "assigned_driver_user_id": payload.assigned_driver_user_id,
             "sj_status": status,
         })
         req_id = payload.household_id if (payload.household_id and payload.household_id > 0) else None
@@ -1148,29 +1422,29 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
             )
             row = cur.fetchone()
             del_id = row["id"] if row else getattr(cur, "lastrowid", None)
-    return {"id": del_id or 1, "status": status, "assigned_volunteer": assigned, "driver_notified": bool(assigned)}
+    return {
+        "id": del_id or 1,
+        "status": status,
+        "assigned_volunteer": assigned,
+        "assigned_driver_user_id": driver_uid,
+        "driver_notified": bool(assigned or driver_uid),
+    }
 
 
-def _auto_reset_weekly_deliveries(c, org_id: int) -> None:
-    """Automatically refresh recurring weekly delivery stops on a new ISO calendar week."""
-    now_s = _now_iso()
+def _count_prior_week_deliveries(rows: List[Dict[str, Any]]) -> int:
+    """Read-only check: count completed/failed stops from an earlier ISO week (never mutates DB on GET)."""
     cur_week = date.today().isocalendar()[:2]
-    rows = c.execute(
-        "SELECT id, assigned_volunteer, status, updated_at FROM sj_deliveries WHERE org_id=? AND status IN ('delivered','unable_to_deliver')",
-        (org_id,),
-    ).fetchall()
+    count = 0
     for r in rows:
-        upd = str(r["updated_at"] or "")[:10]
+        if r.get("status") not in ("delivered", "unable_to_deliver"):
+            continue
+        upd = str(r.get("updated_at") or "")[:10]
         try:
-            prev_week = date.fromisoformat(upd).isocalendar()[:2]
+            if date.fromisoformat(upd).isocalendar()[:2] < cur_week:
+                count += 1
         except Exception:
             continue
-        if prev_week < cur_week:
-            next_st = "assigned" if str(r["assigned_volunteer"] or "").strip() else "waiting_for_assignment"
-            c.execute(
-                "UPDATE sj_deliveries SET status=?, visit_id=NULL, issue_note='', updated_at=? WHERE id=? AND org_id=?",
-                (next_st, now_s, r["id"], org_id),
-            )
+    return count
 
 
 @router.get("/deliveries")
@@ -1179,18 +1453,18 @@ def list_deliveries(request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
+    user_id = _driver_user_id(request)
     if role not in ROLE_PERMISSIONS or ("deliveries:view_all" not in ROLE_PERMISSIONS[role] and "deliveries:view_assigned" not in ROLE_PERMISSIONS[role]):
         raise HTTPException(403, "Not permitted to view deliveries.")
     m = _m()
     try:
         with m.connect() as c:
-            _auto_reset_weekly_deliveries(c, org_id)
+            # Purely read-only GET: never mutate delivery state on fetch!
+            all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
             if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
-                rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+                rows = all_rows
             else:
-                identities = _driver_identities(c, org_id, actor)
-                all_rows = [dict(r) for r in c.execute("SELECT * FROM sj_deliveries WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
-                rows = [r for r in all_rows if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
+                rows = [r for r in all_rows if _delivery_matches_driver(r, user_id, actor)]
     except Exception:
         with m.connect() as c:
             raw_rows = [dict(r) for r in c.execute("SELECT * FROM logistics_deliveries WHERE org_id=? AND operation_type='Delivery' ORDER BY id DESC", (org_id,)).fetchall()]
@@ -1198,9 +1472,8 @@ def list_deliveries(request: Request):
             if "deliveries:view_all" in ROLE_PERMISSIONS[role]:
                 rows = mapped
             else:
-                identities = _driver_identities(c, org_id, actor)
-                rows = [r for r in mapped if str(r.get("assigned_volunteer") or "").strip().lower() in identities]
-    return {"deliveries": rows}
+                rows = [r for r in mapped if _delivery_matches_driver(r, user_id, actor)]
+    return {"deliveries": rows, "needs_weekly_reset": _count_prior_week_deliveries(rows)}
 
 
 @router.post("/deliveries/reset-week")
@@ -1245,16 +1518,24 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
+    user_id = _driver_user_id(request)
     is_admin = "deliveries:view_all" in ROLE_PERMISSIONS.get(role, set())
+    idem_key = _extract_idem_key(request, payload.idempotency_key)
+    now_s = _now_iso()
     m = _m()
     try:
         with m.connect() as c:
+            if idem_key:
+                cached = _check_idempotency(c, org_id, f"delivery_status:{delivery_id}", idem_key)
+                if cached is not None:
+                    return cached
             d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
             if not d:
                 raise HTTPException(404, "Delivery not found.")
+            if d["status"] == "voided":
+                raise HTTPException(409, "Voided deliveries cannot be updated; use the linked correction record.")
             if not is_admin:
-                identities = _driver_identities(c, org_id, actor)
-                if str(d["assigned_volunteer"] or "").strip().lower() not in identities:
+                if not _delivery_matches_driver(dict(d), user_id, actor):
                     raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
             visit_id = d["visit_id"]
             if payload.status == "delivered" and not visit_id:
@@ -1266,7 +1547,7 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
                     (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?) RETURNING id
                     """,
-                    (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, _now_iso()),
+                    (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, now_s),
                 )
                 row_v = cur.fetchone()
                 visit_id = row_v["id"] if row_v else getattr(cur, "lastrowid", None)
@@ -1276,23 +1557,29 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
                         (org_id, hh["primary_contact"]),
                     ).fetchone()
                     if req_row:
-                        now_s = _now_iso()
                         c.execute("UPDATE requests SET status='Fulfilled', updated_at=? WHERE id=?", (now_s, req_row["id"]))
                         c.execute(
                             "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
                             (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
                         )
             volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_volunteer"])
+            driver_uid = (
+                _resolve_driver_user_id(c, org_id, volunteer or "", payload.assigned_driver_user_id)
+                if (is_admin and (payload.assigned_volunteer is not None or payload.assigned_driver_user_id is not None))
+                else d["assigned_driver_user_id"]
+            )
             c.execute(
-                "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
-                (payload.status, volunteer, payload.issue_note, visit_id, _now_iso(), delivery_id),
+                "UPDATE sj_deliveries SET status=?, assigned_volunteer=?, assigned_driver_user_id=?, issue_note=?, visit_id=?, updated_at=? WHERE id=?",
+                (payload.status, volunteer, driver_uid, payload.issue_note, visit_id, now_s, delivery_id),
             )
             if payload.status == "out_for_delivery":
                 try:
                     _audit(c, org_id, actor, "recipient_delivery_alert", "sj_deliveries", str(delivery_id), "Dispatched opt-in out-for-delivery notification")
                 except Exception:
                     pass
-        return {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "courier_counted_as_recipient": False}
+            resp = {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "assigned_driver_user_id": driver_uid, "courier_counted_as_recipient": False}
+            _save_idempotency(c, org_id, f"delivery_status:{delivery_id}", idem_key, resp, now_s)
+        return resp
     except HTTPException:
         raise
     except Exception:
@@ -1301,8 +1588,7 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
             if not d:
                 raise HTTPException(404, "Delivery not found.")
             if not is_admin:
-                identities = _driver_identities(c, org_id, actor)
-                if str(d["assigned_to"] or "").strip().lower() not in identities:
+                if not _delivery_matches_driver(_logistics_row_to_sj(dict(d)), user_id, actor):
                     raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
             volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_to"])
             meta = {}
@@ -1315,9 +1601,66 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
             meta["sj_status"] = payload.status
             c.execute(
                 "UPDATE logistics_deliveries SET status=?, assigned_to=?, failure_reason=?, manifest_json=?, updated_at=? WHERE id=? AND org_id=?",
-                (_SJ_TO_LOGISTICS_STATUS.get(payload.status, "Scheduled"), volunteer or "", payload.issue_note or "", json.dumps(meta), _now_iso(), delivery_id, org_id),
+                (_SJ_TO_LOGISTICS_STATUS.get(payload.status, "Scheduled"), volunteer or "", payload.issue_note or "", json.dumps(meta), now_s, delivery_id, org_id),
             )
         return {"id": delivery_id, "status": payload.status, "visit_id": None, "courier_counted_as_recipient": False}
+
+
+@router.post("/deliveries/{delivery_id}/void")
+def void_delivery(delivery_id: int, payload: VoidRecordRequest, request: Request):
+    """Void a delivery with a required reason and optional linked correction record."""
+    _require_permission(request, "deliveries:assign")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    reason = payload.reason.strip()
+    m = _m()
+    correction_id = None
+    with m.connect() as c:
+        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+        if not d:
+            raise HTTPException(404, "Delivery not found.")
+        if d["status"] == "voided":
+            raise HTTPException(409, "Delivery is already voided.")
+        if d["visit_id"]:
+            c.execute("UPDATE sj_visits SET status='voided' WHERE id=? AND org_id=?", (d["visit_id"], org_id))
+        if payload.correction and isinstance(payload.correction, dict):
+            corr = payload.correction
+            assigned = str(corr.get("assigned_volunteer", d["assigned_volunteer"]) or "").strip()
+            driver_uid = _resolve_driver_user_id(c, org_id, assigned, corr.get("assigned_driver_user_id"))
+            next_st = str(corr.get("status") or ("assigned" if (assigned or driver_uid) else "waiting_for_assignment"))
+            cur = c.execute(
+                """INSERT INTO sj_deliveries
+                   (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                (
+                    org_id,
+                    int(corr.get("household_id", d["household_id"]) or 0),
+                    str(corr.get("delivery_address", d["delivery_address"]) or "").strip(),
+                    str(corr.get("delivery_instructions", d["delivery_instructions"]) or "").strip(),
+                    assigned,
+                    driver_uid,
+                    str(corr.get("package_type", d["package_type"]) or "Standard Household Bag"),
+                    int(corr.get("package_quantity", d["package_quantity"]) or 1),
+                    next_st,
+                    actor,
+                    now_s,
+                    now_s,
+                ),
+            )
+            r_corr = cur.fetchone()
+            correction_id = r_corr["id"] if r_corr else getattr(cur, "lastrowid", None)
+        c.execute(
+            "UPDATE sj_deliveries SET status='voided', void_reason=?, voided_by=?, voided_at=?, correction_id=?, updated_at=? WHERE id=? AND org_id=?",
+            (reason, actor, now_s, correction_id, now_s, delivery_id, org_id),
+        )
+        c.execute(
+            "INSERT INTO sj_void_corrections(org_id, record_type, original_id, correction_id, reason, actor, created_at) VALUES (?, 'delivery', ?, ?, ?, ?, ?)",
+            (org_id, delivery_id, correction_id, reason, actor, now_s),
+        )
+        _audit(c, org_id, actor, "delivery_voided", "sj_deliveries", str(delivery_id), f"reason={reason}; correction_id={correction_id or ''}")
+    return {"ok": True, "delivery_id": delivery_id, "status": "voided", "reason": reason, "correction_id": correction_id}
 
 
 # ---------------------------------------------------------------------------
@@ -1474,12 +1817,77 @@ def list_inventory_lots(request: Request, filter: str = Query(default="all")):
     return {"lots": rows}
 
 
+def _reconcile_core_inventory_delta(c, org_id: int, item_name: str, delta_qty: float, reason: str, note: str, now_s: str) -> None:
+    """Keep aggregate shelf `inventory.quantity` reconciled when lots are quarantined, recalled, written off, or accepted."""
+    d_int = int(round(delta_qty))
+    if d_int == 0:
+        return
+    try:
+        inv = c.execute(
+            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?) LIMIT 1",
+            (org_id, item_name.strip()),
+        ).fetchone()
+        if not inv:
+            return
+        cur_q = int(inv["quantity"] or 0)
+        new_q = max(0, cur_q + d_int)
+        actual_delta = new_q - cur_q
+        c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=? AND org_id=?", (new_q, now_s, inv["id"], org_id))
+        if actual_delta != 0:
+            c.execute(
+                "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                (inv["id"], actual_delta, reason, note, now_s, org_id),
+            )
+    except Exception:
+        pass
+
+
+@router.patch("/inventory/lots/{lot_id}/status")
+def update_inventory_lot_status(lot_id: int, payload: LotStatusUpdateRequest, request: Request):
+    """Transition a lot between accepted, quarantined, recalled, rejected, or pending while reconciling shelf stock."""
+    _require_permission(request, "inventory:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    today = date.today().isoformat()
+    now_s = _now_iso()
+    new_status = payload.inspection_status
+    reason = payload.reason.strip() or f"Lot status changed to {new_status}"
+    m = _m()
+    with m.connect() as c:
+        lot = c.execute("SELECT * FROM sj_inventory_lots WHERE id=? AND org_id=?", (lot_id, org_id)).fetchone()
+        if not lot:
+            raise HTTPException(404, "Inventory lot not found.")
+        old_status = str(lot["inspection_status"] or "").lower()
+        old_avail = float(lot["available_quantity"] or 0)
+        is_expired = bool(lot["use_by_date"] and str(lot["use_by_date"]) < today)
+        if new_status == "accepted" and is_expired:
+            raise HTTPException(409, f"Cannot accept expired lot {lot_id} (use_by_date={lot['use_by_date']}).")
+        if new_status == "accepted":
+            new_avail = old_avail if old_avail > 0 else float(lot["quantity"] or 0)
+        else:
+            new_avail = 0.0
+        delta_avail = new_avail - old_avail
+        c.execute(
+            "UPDATE sj_inventory_lots SET inspection_status=?, available_quantity=? WHERE id=? AND org_id=?",
+            (new_status, new_avail, lot_id, org_id),
+        )
+        c.execute(
+            "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (org_id, lot_id, delta_avail, f"status_{new_status}", reason, actor, now_s),
+        )
+        _reconcile_core_inventory_delta(c, org_id, str(lot["item_name"]), delta_avail, f"Lot {new_status}", f"Lot #{lot_id}: {reason}", now_s)
+        _audit(c, org_id, actor, f"inventory_lot_{new_status}", "sj_inventory_lots", str(lot_id), f"{old_status}->{new_status}: {reason}")
+    return {"lot_id": lot_id, "inspection_status": new_status, "available_quantity": new_avail, "reason": reason}
+
+
 @router.post("/inventory/lots/{lot_id}/write-off")
 def write_off_inventory_lot(lot_id: int, payload: LotWriteOffRequest, request: Request):
     _require_permission(request, "inventory:write")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
+    now_s = _now_iso()
     m = _m()
     with m.connect() as c:
         lot = c.execute("SELECT * FROM sj_inventory_lots WHERE id=? AND org_id=?", (lot_id, org_id)).fetchone()
@@ -1492,8 +1900,9 @@ def write_off_inventory_lot(lot_id: int, payload: LotWriteOffRequest, request: R
         )
         c.execute(
             "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, 'write_off', ?, ?, ?)",
-            (org_id, lot_id, -qty, payload.reason.strip(), actor, _now_iso()),
+            (org_id, lot_id, -qty, payload.reason.strip(), actor, now_s),
         )
+        _reconcile_core_inventory_delta(c, org_id, str(lot["item_name"]), -qty, "Food safety write-off", f"Lot #{lot_id}: {payload.reason.strip()}", now_s)
         _audit(c, org_id, actor, "inventory_write_off", "sj_inventory_lots", str(lot_id), payload.reason.strip())
     return {"lot_id": lot_id, "written_off_qty": qty, "status": "written_off", "reason": payload.reason.strip()}
 
@@ -1801,48 +2210,111 @@ def closeout_holiday_event(event_id: int, request: Request):
 # PR-14 & PR-15: Reconciled Reports & Partner Reporting
 # ---------------------------------------------------------------------------
 
+def _utc_bounds_for_local_dates(start_date: Optional[str], end_date: Optional[str], tz_name: str = "America/Los_Angeles") -> tuple[Optional[datetime], Optional[datetime]]:
+    """Convert local YYYY-MM-DD bounds in `tz_name` (handling DST/Pacific midnight) to UTC datetimes."""
+    try:
+        from zoneinfo import ZoneInfo
+        tzinfo = ZoneInfo(tz_name or "America/Los_Angeles")
+    except Exception:
+        tzinfo = timezone.utc
+    start_utc = None
+    end_utc = None
+    if start_date:
+        d = date.fromisoformat(start_date.strip()[:10])
+        start_utc = datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=tzinfo).astimezone(timezone.utc)
+    if end_date:
+        d = date.fromisoformat(end_date.strip()[:10])
+        # Exclusive end = next local midnight (handles 23h/25h DST days accurately)
+        nd = d + timedelta(days=1)
+        end_utc = datetime(nd.year, nd.month, nd.day, 0, 0, 0, tzinfo=tzinfo).astimezone(timezone.utc)
+    return start_utc, end_utc
+
+
+def _parse_ts_utc(raw: str) -> Optional[datetime]:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    if len(s) == 10 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return datetime.fromisoformat(s + "T12:00:00+00:00")
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 @router.get("/reports/summary")
-def get_reconciled_summary(request: Request):
+def get_reconciled_summary(
+    request: Request,
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    tz: str = Query(default="America/Los_Angeles"),
+):
     _require_permission(request, "reports:read")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
+    start_utc, end_utc = _utc_bounds_for_local_dates(start_date, end_date, tz)
     m = _m()
     with m.connect() as c:
-        v = c.execute(
-            """
-            SELECT COUNT(DISTINCT household_id) AS unique_households,
-                   COUNT(*) AS total_visits,
-                   COALESCE(SUM(individuals_served), 0) AS total_individuals_served,
-                   COALESCE(SUM(package_quantity), 0) AS total_packages_distributed
-            FROM sj_visits WHERE org_id=?
-            """,
-            (org_id,),
-        ).fetchone()
-        # Reconcile with core distribution_snapshots so both reporting views share one source of truth
-        snap_hh: dict[int, int] = {}
-        snap_visits = 0
-        snap_pkgs = 0
-        # A missing optional snapshot table is expected in older schemas.
-        # Do not run a failing SELECT inside a PostgreSQL transaction: catching
-        # the exception does not clear the transaction's aborted state.
+        visit_rows = [
+            dict(r)
+            for r in c.execute(
+                """
+                SELECT id, household_id, visit_date, individuals_served, package_quantity, service_method, status, created_at
+                FROM sj_visits WHERE org_id=? AND status != 'voided'
+                ORDER BY id ASC
+                """,
+                (org_id,),
+            ).fetchall()
+        ]
+        # Filter sj_visits by Pacific/local date bounds
+        filtered_visits = []
+        for vr in visit_rows:
+            if start_utc or end_utc:
+                ts = _parse_ts_utc(vr.get("created_at") or vr.get("visit_date") or "")
+                # If visit_date was explicitly backdated on a different calendar day than created_at, honor visit_date
+                vdate = str(vr.get("visit_date") or "")[:10]
+                if start_date and vdate and vdate < start_date[:10]:
+                    if not (ts and start_utc and ts >= start_utc):
+                        continue
+                elif end_date and vdate and vdate > end_date[:10]:
+                    if not (ts and end_utc and ts < end_utc):
+                        continue
+                elif ts is not None:
+                    if start_utc and ts < start_utc:
+                        continue
+                    if end_utc and ts >= end_utc:
+                        continue
+            filtered_visits.append(vr)
+
+        # Reconcile with core distribution_snapshots (excluding voided rows)
         if m.DATABASE_URL:
             snapshot_ready = c.execute("SELECT to_regclass('public.distribution_snapshots') IS NOT NULL AS ready").fetchone()["ready"]
         else:
             snapshot_ready = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='distribution_snapshots'").fetchone() is not None
+        filtered_snaps = []
         if snapshot_ready:
-            snaps = c.execute(
-                """SELECT request_id, household_size_at_distribution, quantity
+            raw_snaps = c.execute(
+                """SELECT id, request_id, household_name, household_size_at_distribution, quantity, created_at
                    FROM distribution_snapshots
                    WHERE org_id=? AND voided_at IS NULL
                    ORDER BY id ASC""",
                 (org_id,),
             ).fetchall()
-            for s in snaps:
-                rid_s = int(s["request_id"])
-                if rid_s not in snap_hh:
-                    snap_hh[rid_s] = int(s["household_size_at_distribution"] or 1)
-                snap_visits += 1
-                snap_pkgs += int(s["quantity"] or 1)
+            for s in raw_snaps:
+                sd = dict(s)
+                if start_utc or end_utc:
+                    ts = _parse_ts_utc(sd.get("created_at") or "")
+                    if ts is None:
+                        continue
+                    if start_utc and ts < start_utc:
+                        continue
+                    if end_utc and ts >= end_utc:
+                        continue
+                filtered_snaps.append(sd)
+
         inv = c.execute(
             """
             SELECT COALESCE(SUM(CASE WHEN source_type='donated' THEN quantity ELSE 0 END), 0) AS donated_qty,
@@ -1853,17 +2325,46 @@ def get_reconciled_summary(request: Request):
             (org_id,),
         ).fetchone()
 
-    unique_hh = len(snap_hh) if snap_hh else int(v["unique_households"])
-    total_ind = sum(snap_hh.values()) if snap_hh else int(v["total_individuals_served"])
-    total_visits = snap_visits + int(v["total_visits"]) if snap_hh else int(v["total_visits"])
-    total_pkgs = snap_pkgs + int(v["total_packages_distributed"]) if snap_hh else int(v["total_packages_distributed"])
+    # Strictly separate UNIQUE households & UNIQUE people from total visit-event counts!
+    unique_hh_sizes: dict[str, int] = {}
+    total_visits = 0
+    individuals_served_events = 0
+    total_pkgs = 0
+
+    for s in filtered_snaps:
+        hk = f"req:{int(s['request_id'])}"
+        sz = max(1, int(s.get("household_size_at_distribution") or 1))
+        if hk not in unique_hh_sizes:
+            unique_hh_sizes[hk] = sz
+        total_visits += 1
+        individuals_served_events += sz
+        total_pkgs += max(1, int(s.get("quantity") or 1))
+
+    for vr in filtered_visits:
+        hk = f"sj:{int(vr['household_id'])}"
+        sz = max(1, int(vr.get("individuals_served") or 1))
+        if hk not in unique_hh_sizes:
+            unique_hh_sizes[hk] = sz
+        total_visits += 1
+        individuals_served_events += sz
+        total_pkgs += max(1, int(vr.get("package_quantity") or 1))
+
+    unique_hh = len(unique_hh_sizes)
+    unique_people = sum(unique_hh_sizes.values())
     return {
         "unique_households_served": unique_hh,
-        "individuals_served": total_ind,
+        "unique_people_served": unique_people,
+        "individuals_served": unique_people,
+        "individuals_served_events": individuals_served_events,
+        "partner_certified": False,
+        "pii_included": False,
+        "period": {"start_date": start_date, "end_date": end_date, "timezone": tz},
         "households": {
             "unique_households": unique_hh,
+            "unique_people_served": unique_people,
             "total_visits": total_visits,
-            "total_individuals_served": total_ind,
+            "total_individuals_served": unique_people,
+            "individuals_served_events": individuals_served_events,
             "total_packages_distributed": total_pkgs,
         },
         "inventory": {
@@ -1916,10 +2417,16 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     pdate = payload.purchase_date or date.today().isoformat()
+    idem_key = _extract_idem_key(request, payload.idempotency_key)
     m = _m()
     now_s = _now_iso()
     linked_inv_id = None
     expense_id = None
+    if idem_key:
+        with m.connect() as c:
+            cached = _check_idempotency(c, org_id, "expense_create", idem_key)
+            if cached is not None:
+                return cached
     stored_receipt_url = payload.receipt_image_data or ""
     if stored_receipt_url:
         try:
@@ -1972,7 +2479,155 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
                 "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
                 (linked_inv_id, qty_to_post, "Purchased food", f"Vendor: {payload.vendor.strip()} · ${payload.amount:.2f} (Expense #{expense_id or 1})", now_s, org_id),
             )
-    return {"id": expense_id or 1, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
+    resp = {"id": expense_id or 1, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
+    if idem_key:
+        with m.connect() as c:
+            _save_idempotency(c, org_id, "expense_create", idem_key, resp, now_s)
+    return resp
+
+
+@router.post("/expenses/{expense_id}/void")
+def void_expense(expense_id: int, payload: VoidRecordRequest, request: Request):
+    """Void an expense with a required reason and optional linked correction record (never hard-deletes)."""
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    reason = payload.reason.strip()
+    m = _m()
+    correction_id = None
+    with m.connect() as c:
+        row = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Expense not found.")
+        if str(row["review_status"] or "").lower() == "voided":
+            raise HTTPException(409, "Expense is already voided.")
+        if payload.correction and isinstance(payload.correction, dict):
+            corr = payload.correction
+            corr_amt = float(corr.get("amount", row["amount"]))
+            if corr_amt <= 0:
+                raise HTTPException(422, "Correction amount must be greater than zero.")
+            cur = c.execute(
+                """INSERT INTO sj_expenses
+                   (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, receipt_image_data, inventory_lot_id, review_status, recorded_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?) RETURNING id""",
+                (
+                    org_id,
+                    str(corr.get("purchase_date") or row["purchase_date"]),
+                    str(corr.get("vendor") or row["vendor"]).strip(),
+                    corr_amt,
+                    str(corr.get("category") or row["category"]).strip(),
+                    str(corr.get("purpose") or f"Correction for Expense #{expense_id}: {reason}").strip(),
+                    str(corr.get("funding_source") or row["funding_source"] or ""),
+                    str(corr.get("receipt_ref") or row["receipt_ref"] or ""),
+                    str(row["receipt_image_data"] or ""),
+                    row["inventory_lot_id"],
+                    actor,
+                    now_s,
+                ),
+            )
+            r_corr = cur.fetchone()
+            correction_id = r_corr["id"] if r_corr else getattr(cur, "lastrowid", None)
+        c.execute(
+            "UPDATE sj_expenses SET review_status='voided', void_reason=?, voided_by=?, voided_at=?, correction_id=? WHERE id=? AND org_id=?",
+            (reason, actor, now_s, correction_id, expense_id, org_id),
+        )
+        c.execute(
+            "INSERT INTO sj_void_corrections(org_id, record_type, original_id, correction_id, reason, actor, created_at) VALUES (?, 'expense', ?, ?, ?, ?, ?)",
+            (org_id, expense_id, correction_id, reason, actor, now_s),
+        )
+        _audit(c, org_id, actor, "expense_voided", "sj_expenses", str(expense_id), f"reason={reason}; correction_id={correction_id or ''}")
+    return {"ok": True, "expense_id": expense_id, "review_status": "voided", "reason": reason, "correction_id": correction_id}
+
+
+@router.post("/expenses/{expense_id}/change-request")
+def create_expense_change_request(expense_id: int, payload: ExpenseChangeRequestIn, request: Request):
+    """Submit an expense change proposal requiring Admin approval before modifying the expense."""
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    m = _m()
+    with m.connect() as c:
+        row = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Expense not found.")
+        if str(row["review_status"] or "").lower() == "voided":
+            raise HTTPException(409, "Cannot request changes on a voided expense.")
+        cur = c.execute(
+            """INSERT INTO sj_expense_change_requests
+               (org_id, expense_id, proposed_vendor, proposed_amount, proposed_category, proposed_purpose, reason, status, requested_by, requested_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?) RETURNING id""",
+            (
+                org_id,
+                expense_id,
+                payload.proposed_vendor.strip() if payload.proposed_vendor is not None else None,
+                payload.proposed_amount,
+                payload.proposed_category.strip() if payload.proposed_category is not None else None,
+                payload.proposed_purpose.strip() if payload.proposed_purpose is not None else None,
+                payload.reason.strip(),
+                actor,
+                now_s,
+            ),
+        )
+        r = cur.fetchone()
+        req_id = r["id"] if r else getattr(cur, "lastrowid", None)
+        _audit(c, org_id, actor, "expense_change_requested", "sj_expense_change_requests", str(req_id or ""), f"expense_id={expense_id}; reason={payload.reason.strip()}")
+    return {"id": req_id, "expense_id": expense_id, "status": "pending_approval", "reason": payload.reason.strip()}
+
+
+@router.get("/expenses/change-requests")
+def list_expense_change_requests(request: Request):
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM sj_expense_change_requests WHERE org_id=? ORDER BY id DESC LIMIT 100", (org_id,)).fetchall()]
+    return {"change_requests": rows}
+
+
+@router.post("/expenses/change-requests/{req_id}/decide")
+def decide_expense_change_request(req_id: int, payload: ExpenseChangeDecisionIn, request: Request):
+    """Admin-only approval/rejection of a proposed expense change."""
+    _require_permission(request, "rbac:manage")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    m = _m()
+    with m.connect() as c:
+        cr = c.execute("SELECT * FROM sj_expense_change_requests WHERE id=? AND org_id=?", (req_id, org_id)).fetchone()
+        if not cr:
+            raise HTTPException(404, "Expense change request not found.")
+        if cr["status"] != "pending_approval":
+            raise HTTPException(409, f"Change request already decided ({cr['status']}).")
+        new_status = "approved" if payload.decision == "approve" else "rejected"
+        if new_status == "approved":
+            exp = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (cr["expense_id"], org_id)).fetchone()
+            if not exp:
+                raise HTTPException(404, "Linked expense not found.")
+            c.execute(
+                """UPDATE sj_expenses
+                   SET vendor=?, amount=?, category=?, purpose=?
+                   WHERE id=? AND org_id=?""",
+                (
+                    cr["proposed_vendor"] if cr["proposed_vendor"] is not None else exp["vendor"],
+                    cr["proposed_amount"] if cr["proposed_amount"] is not None else exp["amount"],
+                    cr["proposed_category"] if cr["proposed_category"] is not None else exp["category"],
+                    cr["proposed_purpose"] if cr["proposed_purpose"] is not None else exp["purpose"],
+                    cr["expense_id"],
+                    org_id,
+                ),
+            )
+        c.execute(
+            "UPDATE sj_expense_change_requests SET status=?, decided_by=?, decided_at=?, decision_note=? WHERE id=? AND org_id=?",
+            (new_status, actor, now_s, payload.decision_note.strip(), req_id, org_id),
+        )
+        _audit(c, org_id, actor, f"expense_change_{new_status}", "sj_expense_change_requests", str(req_id), f"expense_id={cr['expense_id']}; note={payload.decision_note.strip()}")
+    return {"id": req_id, "expense_id": cr["expense_id"], "status": new_status, "decided_by": actor}
 
 
 @router.get("/expenses")
@@ -2101,8 +2756,8 @@ def expenses_summary(request: Request):
     m = _m()
     with m.connect() as c:
         _ensure_budget_table(c)
-        total = float(c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["total"] or 0.0)
-        by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? GROUP BY category", (org_id,)).fetchall()
+        total = float(c.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM sj_expenses WHERE org_id=? AND review_status != 'voided'", (org_id,)).fetchone()["total"] or 0.0)
+        by_cat = c.execute("SELECT category, SUM(amount) AS total FROM sj_expenses WHERE org_id=? AND review_status != 'voided' GROUP BY category", (org_id,)).fetchall()
     b_row = None
     try:
         with m.connect() as c2:
@@ -2633,6 +3288,7 @@ class GiveGeneralBagsRequest(BaseModel):
     bag_quantity: int = Field(default=1, ge=1, le=50)
     representative_name: str = ""
     note: str = ""
+    idempotency_key: Optional[str] = None
 
 
 def _get_effective_weekly_bag_items(c, org_id: int, week_number: Optional[int] = None) -> tuple[int, List[Dict[str, Any]]]:
@@ -2716,25 +3372,17 @@ def _deduct_bag_items_from_inventory(
                     (inv_row["id"], -subtracted, "Distributed", note_text, now_s, org_id),
                 )
 
-        rem_to_take = float(needed)
-        lots = c.execute(
-            """
-            SELECT id, available_quantity FROM sj_inventory_lots
-            WHERE org_id = ? AND available_quantity > 0 AND lower(item_name) LIKE lower(?)
-            ORDER BY CASE WHEN use_by_date != '' THEN use_by_date WHEN best_by_date != '' THEN best_by_date ELSE '9999-12-31' END ASC
-            """,
-            (org_id, f"%{nm}%"),
-        ).fetchall()
-        for lot in lots:
-            if rem_to_take <= 0:
-                break
-            avail = float(lot["available_quantity"] or 0)
-            take = min(avail, rem_to_take)
-            c.execute(
-                "UPDATE sj_inventory_lots SET available_quantity = ? WHERE id = ?",
-                (max(0.0, avail - take), lot["id"]),
-            )
-            rem_to_take -= take
+        # Enforce food-safety lot checks (blocks expired/quarantined/recalled lots) and deduct FEFO
+        consume_safe_lots_fefo(
+            c,
+            org_id,
+            inv_row["name"] if inv_row else nm,
+            float(needed),
+            note_text,
+            "system",
+            now_s,
+            fuzzy=True,
+        )
 
         deductions.append({
             "item_name": inv_row["name"] if inv_row else nm,
@@ -2792,16 +3440,22 @@ def _deduct_bags_on_distribution(
 def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Request):
     """Simple 1-step intake/distribution: give a quantity of Standard Household Bags and update all counts."""
     _require_permission(request, "visits:write")
+    ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
     now_s = _now_iso()
     today_s = date.today().isoformat()
+    idem_key = _extract_idem_key(request, payload.idempotency_key)
     m = _m()
 
     with m.connect() as c:
+        if idem_key:
+            cached = _check_idempotency(c, org_id, "give_bags", idem_key)
+            if cached is not None:
+                return cached
         # 1. Verify enough General Household Bags are in inventory BEFORE checking in the household!
         bag_item = c.execute(
-            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name) IN ('standard household bag','general household bag') ORDER BY id ASC LIMIT 1",
+            "SELECT id, name, quantity FROM inventory WHERE org_id=? AND lower(name) IN ('standard household bag','general household bag') ORDER BY id ASC LIMIT 1",
             (org_id,),
         ).fetchone()
         avail_bags = int(bag_item["quantity"] or 0) if bag_item else 0
@@ -2812,6 +3466,8 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             )
         bag_id = bag_item["id"]
         new_qty = avail_bags - int(payload.bag_quantity)
+        # Enforce food-safety lot checks on bag item if tracked in lots
+        consume_safe_lots_fefo(c, org_id, str(bag_item["name"]), float(payload.bag_quantity), f"give-bags:{payload.household_name}", actor, now_s)
 
         # 2. Resolve or create household request
         req_id = payload.request_id
@@ -2861,11 +3517,8 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 (org_id, req_id, hh_name, int(payload.household_size or 1), bag_id, int(payload.bag_quantity or 1), actor, now_s),
             )
 
-    # 3. Update prepared batch remaining count; if fewer pre-packed bags exist than given,
-    # automatically subtract the active General Bag's specific items directly from shelf inventory.
-    taken_from_batches = 0
-    inventory_deductions: List[Dict[str, Any]] = []
-    with m.connect() as c:
+        # 4. Update prepared batch remaining count; if fewer pre-packed bags exist than given,
+        # automatically subtract the active General Bag's specific items directly from shelf inventory (atomic with tx).
         taken_from_batches, inventory_deductions = _deduct_bags_on_distribution(
             c,
             org_id,
@@ -2874,15 +3527,18 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             now_s,
         )
 
-    return {
-        "ok": True,
-        "request_id": req_id,
-        "household_name": hh_name,
-        "bag_quantity": payload.bag_quantity,
-        "taken_from_batches": taken_from_batches,
-        "inventory_deductions": inventory_deductions,
-        "remaining_bags_in_stock": new_qty,
-    }
+        resp = {
+            "ok": True,
+            "request_id": req_id,
+            "household_name": hh_name,
+            "bag_quantity": payload.bag_quantity,
+            "taken_from_batches": taken_from_batches,
+            "inventory_deductions": inventory_deductions,
+            "remaining_bags_in_stock": new_qty,
+        }
+        _save_idempotency(c, org_id, "give_bags", idem_key, resp, now_s)
+
+    return resp
 
 
 @router.get("/home")
@@ -3150,3 +3806,213 @@ def save_rotating_bag_plan(week_number: int, payload: RotatingBagPlanIn, request
         "updated_by": actor,
         "updated_at": now,
     }
+
+
+# ---------------------------------------------------------------------------
+# Safeguards Form v1.1: Org-Locked Simple Mode, External AI Vendor Approval,
+# Pilot Build Stamp & Unified End-of-Day Closeout / Reconciliation
+# ---------------------------------------------------------------------------
+
+def get_org_safeguards(org_id: int) -> Dict[str, Any]:
+    """Return server-enforced org-level safeguards (Simple Mode lock, External AI vendor approval, build stamp)."""
+    ensure_st_josephs_tables()
+    m = _m()
+    row = None
+    try:
+        with m.connect() as c:
+            row = c.execute("SELECT * FROM org_safeguard_settings WHERE org_id=?", (org_id,)).fetchone()
+    except Exception:
+        row = None
+    build = m._build_metadata() if hasattr(m, "_build_metadata") else {"version": "dev", "commit_sha": "dev", "pilot_mode": True, "pilot_banner": "PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data."}
+    return {
+        "org_id": org_id,
+        "simple_mode_locked": bool(row["simple_mode_locked"]) if row else True,
+        "external_ai_vendor_approved": bool(row["external_ai_vendor_approved"]) if row else False,
+        "external_ai_vendor_name": str(row["external_ai_vendor_name"] or "") if row else "",
+        "external_ai_approved_by": str(row["external_ai_approved_by"] or "") if row else "",
+        "external_ai_approved_at": str(row["external_ai_approved_at"] or "") if row else "",
+        "speech_third_party_consent_required": bool(row["speech_third_party_consent_required"]) if row else True,
+        "updated_by": str(row["updated_by"] or "system") if row else "system",
+        "updated_at": str(row["updated_at"] or "") if row else "",
+        "pilot_mode": bool(build.get("pilot_mode", True)),
+        "pilot_banner": str(build.get("pilot_banner") or "PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data."),
+        "build_sha": str(build.get("commit_sha") or "dev"),
+        "version": str(build.get("version") or "dev"),
+    }
+
+
+@router.get("/safeguards")
+def read_org_safeguards(request: Request):
+    _require_permission(request, "home:read")
+    return get_org_safeguards(_org_id(request))
+
+
+@router.patch("/safeguards")
+def update_org_safeguards(payload: SafeguardSettingsUpdate, request: Request):
+    """Admin-only update of org-level safeguards (Simple Mode server lock, External AI Vendor Approval)."""
+    _require_permission(request, "rbac:manage")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    cur_cfg = get_org_safeguards(org_id)
+    simple_locked = cur_cfg["simple_mode_locked"] if payload.simple_mode_locked is None else bool(payload.simple_mode_locked)
+    ext_ai = cur_cfg["external_ai_vendor_approved"] if payload.external_ai_vendor_approved is None else bool(payload.external_ai_vendor_approved)
+    ext_vendor = cur_cfg["external_ai_vendor_name"] if payload.external_ai_vendor_name is None else payload.external_ai_vendor_name.strip()
+    speech_consent = cur_cfg["speech_third_party_consent_required"] if payload.speech_third_party_consent_required is None else bool(payload.speech_third_party_consent_required)
+    approved_by = actor if ext_ai else ""
+    approved_at = now_s if ext_ai else ""
+    m = _m()
+    with m.connect() as c:
+        existing = c.execute("SELECT org_id FROM org_safeguard_settings WHERE org_id=?", (org_id,)).fetchone()
+        if existing:
+            c.execute(
+                """UPDATE org_safeguard_settings
+                   SET simple_mode_locked=?, external_ai_vendor_approved=?, external_ai_vendor_name=?,
+                       external_ai_approved_by=?, external_ai_approved_at=?,
+                       speech_third_party_consent_required=?, updated_by=?, updated_at=?
+                   WHERE org_id=?""",
+                (int(simple_locked), int(ext_ai), ext_vendor, approved_by, approved_at, int(speech_consent), actor, now_s, org_id),
+            )
+        else:
+            c.execute(
+                """INSERT INTO org_safeguard_settings
+                   (org_id, simple_mode_locked, external_ai_vendor_approved, external_ai_vendor_name,
+                    external_ai_approved_by, external_ai_approved_at, speech_third_party_consent_required, updated_by, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (org_id, int(simple_locked), int(ext_ai), ext_vendor, approved_by, approved_at, int(speech_consent), actor, now_s),
+            )
+        _audit(
+            c,
+            org_id,
+            actor,
+            "safeguards_updated",
+            "org_safeguard_settings",
+            str(org_id),
+            f"simple_mode_locked={simple_locked}; external_ai_vendor_approved={ext_ai}; speech_consent={speech_consent}",
+        )
+    return get_org_safeguards(org_id)
+
+
+def _compute_eod_closeout(c, org_id: int, closeout_date: str) -> Dict[str, Any]:
+    """Compute unified End-of-Day Reconciliation: starting + donations/purchases - bag handoffs - deliveries = ending stock + expenses."""
+    ending_stock = int(c.execute("SELECT COALESCE(SUM(quantity), 0) AS s FROM inventory WHERE org_id=?", (org_id,)).fetchone()["s"] or 0)
+    movs = c.execute(
+        "SELECT delta, reason FROM movements WHERE org_id=? AND substr(created_at, 1, 10)=?",
+        (org_id, closeout_date),
+    ).fetchall()
+    inflows = 0
+    bag_handoffs = 0
+    other_outflows = 0
+    for mv in movs:
+        d = int(mv["delta"] or 0)
+        rsn = str(mv["reason"] or "").lower()
+        if d > 0:
+            inflows += d
+        elif d < 0:
+            if "distributed" in rsn or "bag" in rsn or "fulfillment" in rsn:
+                bag_handoffs += abs(d)
+            else:
+                other_outflows += abs(d)
+    deliveries_units = int(
+        c.execute(
+            "SELECT COALESCE(SUM(package_quantity), 0) AS s FROM sj_deliveries WHERE org_id=? AND status='delivered' AND substr(updated_at, 1, 10)=?",
+            (org_id, closeout_date),
+        ).fetchone()["s"]
+        or 0
+    )
+    starting_stock = ending_stock - inflows + bag_handoffs + other_outflows
+    reconciled_ending = starting_stock + inflows - bag_handoffs - other_outflows
+    exp_row = c.execute(
+        """SELECT COALESCE(SUM(CASE WHEN review_status != 'voided' THEN amount ELSE 0 END), 0) AS total,
+                  SUM(CASE WHEN review_status != 'voided' THEN 1 ELSE 0 END) AS active_cnt,
+                  SUM(CASE WHEN review_status = 'voided' THEN 1 ELSE 0 END) AS voided_cnt
+           FROM sj_expenses WHERE org_id=? AND purchase_date=?""",
+        (org_id, closeout_date),
+    ).fetchone()
+    pending_cr = int(
+        c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_expense_change_requests WHERE org_id=? AND status='pending_approval'",
+            (org_id,),
+        ).fetchone()["cnt"]
+        or 0
+    )
+    prev = [
+        dict(r)
+        for r in c.execute(
+            "SELECT * FROM sj_eod_closeouts WHERE org_id=? ORDER BY id DESC LIMIT 14",
+            (org_id,),
+        ).fetchall()
+    ]
+    return {
+        "closeout_date": closeout_date,
+        "starting_stock_units": starting_stock,
+        "donations_and_purchases_units": inflows,
+        "bag_handoffs_units": bag_handoffs,
+        "other_stock_adjustments_out": other_outflows,
+        "delivery_units": deliveries_units,
+        "ending_stock_units": ending_stock,
+        "reconciled_ending_units": reconciled_ending,
+        "variance_units": ending_stock - reconciled_ending,
+        "expenses_total": round(float(exp_row["total"] or 0.0), 2),
+        "expenses_count": int(exp_row["active_cnt"] or 0),
+        "voided_expenses_count": int(exp_row["voided_cnt"] or 0),
+        "pending_expense_approvals": pending_cr,
+        "previous_closeouts": prev,
+    }
+
+
+@router.get("/eod-closeout")
+def get_eod_closeout(request: Request, closeout_date: Optional[str] = Query(default=None)):
+    _require_permission(request, "reports:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    target_date = (closeout_date or date.today().isoformat()).strip()[:10]
+    m = _m()
+    with m.connect() as c:
+        return _compute_eod_closeout(c, org_id, target_date)
+
+
+@router.post("/eod-closeout")
+def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
+    """Record and audit an official End-of-Day Closeout / Reconciliation snapshot."""
+    _require_permission(request, "reports:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    target_date = (payload.closeout_date or date.today().isoformat()).strip()[:10]
+    m = _m()
+    with m.connect() as c:
+        summary = _compute_eod_closeout(c, org_id, target_date)
+        cur = c.execute(
+            """INSERT INTO sj_eod_closeouts
+               (org_id, closeout_date, starting_stock_units, donations_and_purchases_units, bag_handoffs_units,
+                delivery_units, ending_stock_units, expenses_total, notes, closed_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+            (
+                org_id,
+                target_date,
+                summary["starting_stock_units"],
+                summary["donations_and_purchases_units"],
+                summary["bag_handoffs_units"],
+                summary["delivery_units"],
+                summary["ending_stock_units"],
+                summary["expenses_total"],
+                payload.notes.strip(),
+                actor,
+                now_s,
+            ),
+        )
+        r = cur.fetchone()
+        cid = r["id"] if r else getattr(cur, "lastrowid", None)
+        _audit(
+            c,
+            org_id,
+            actor,
+            "eod_closeout_recorded",
+            "sj_eod_closeouts",
+            str(cid or ""),
+            f"date={target_date}; ending_stock={summary['ending_stock_units']}; expenses=${summary['expenses_total']:.2f}",
+        )
+    return {"ok": True, "closeout_id": cid, "closed_by": actor, "created_at": now_s, **summary}
