@@ -27,15 +27,21 @@ html[data-va-reduced-motion="true"] *::after {
   scroll-behavior: auto !important;
 }
 
-/* Main Tap-to-Speak Bar — Tier 2 Luminous Frosted Glass */
+/* Strict [hidden] enforcement so Stop/Cancel never leak when Ready */
+.hl-voice-bar [hidden],
+.hl-voice-review [hidden] {
+  display: none !important;
+}
+
+/* Main Tap-to-Speak Bar — Harmonized Tier 1/2 Frosted Glass Shell */
 .hl-voice-bar {
-  background: var(--hl-glass-card-bg, rgba(255, 255, 255, 0.86));
-  backdrop-filter: var(--hl-glass-card-blur, blur(12px) saturate(125%));
-  -webkit-backdrop-filter: var(--hl-glass-card-blur, blur(12px) saturate(125%));
-  border: 1.5px solid var(--hl-glass-card-border, rgba(255, 255, 255, 0.9));
-  box-shadow: var(--hl-glass-card-shadow, 0 4px 16px rgba(17, 34, 29, 0.08));
-  border-radius: 16px;
-  padding: 14px 16px;
+  background: var(--hl-glass-shell-bg, rgba(255, 255, 255, 0.72));
+  backdrop-filter: var(--hl-glass-shell-blur, blur(18px) saturate(135%));
+  -webkit-backdrop-filter: var(--hl-glass-shell-blur, blur(18px) saturate(135%));
+  border: 1px solid var(--hl-glass-shell-border, rgba(255, 255, 255, 0.82));
+  box-shadow: var(--hl-glass-shell-shadow, 0 14px 36px rgba(17, 34, 29, 0.14));
+  border-radius: 22px;
+  padding: 16px 18px;
   margin: 0 0 16px 0;
   color: var(--ink, #11221d);
   display: flex;
@@ -123,27 +129,31 @@ html[data-va-reduced-motion="true"] *::after {
   color: var(--ink, #11221d) !important;
 }
 
-.hl-voice-go-btn,
-.hl-voice-secondary-btn {
+#content .hl-voice-bar button.hl-voice-go-btn,
+#content .hl-voice-bar button.hl-voice-secondary-btn,
+#modal .hl-voice-secondary-btn {
   min-height: 50px !important;
   padding: 0 16px !important;
   border-radius: 11px !important;
   font-size: 15.5px !important;
   font-weight: 650 !important;
-  border: 1.5px solid #93a69c !important;
+  border: 1.5px solid #9bb0a5 !important;
   background: rgba(255, 255, 255, 0.94) !important;
   color: var(--pine, #164236) !important;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: none !important;
 }
 
-.hl-voice-go-btn:hover,
-.hl-voice-secondary-btn:hover {
+#content .hl-voice-bar button.hl-voice-go-btn:hover,
+#content .hl-voice-bar button.hl-voice-secondary-btn:hover,
+#modal .hl-voice-secondary-btn:hover {
   background: var(--pine-soft, #e9f2ee) !important;
   border-color: var(--pine, #164236) !important;
 }
 
-.hl-voice-stop-btn {
+#content .hl-voice-bar button.hl-voice-stop-btn,
+#modal .hl-voice-stop-btn {
   min-height: 50px !important;
   padding: 0 18px !important;
   border-radius: 11px !important;
@@ -152,6 +162,7 @@ html[data-va-reduced-motion="true"] *::after {
   border: 1.5px solid #fca5a5 !important;
   font-weight: 700 !important;
   cursor: pointer;
+  box-shadow: none !important;
 }
 
 /* Status Pill — Icon + Text (never color-only) */
@@ -225,22 +236,25 @@ html[data-va-reduced-motion="true"] *::after {
   flex-wrap: wrap;
 }
 
-.hl-voice-example-chip {
+#content .hl-voice-bar button.hl-voice-example-chip {
   display: inline-flex;
   align-items: center;
   min-height: 40px !important;
-  padding: 4px 12px !important;
+  padding: 6px 14px !important;
   border-radius: 999px !important;
-  border: 1px solid #93a69c !important;
-  background: #ffffff !important;
+  border: 1.5px solid #b7c9bf !important;
+  background: rgba(255, 255, 255, 0.92) !important;
   color: #164236 !important;
-  font-size: 14px !important;
+  font-size: 14.5px !important;
   font-weight: 600 !important;
   cursor: pointer;
+  box-shadow: none !important;
+  text-align: left;
 }
 
-.hl-voice-example-chip:hover {
+#content .hl-voice-bar button.hl-voice-example-chip:hover {
   background: #e4efe9 !important;
+  border-color: #164236 !important;
 }
 
 /* Draft Review Card — Clear, High-Contrast, Zero Auto-Commit */

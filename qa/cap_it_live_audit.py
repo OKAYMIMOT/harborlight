@@ -60,7 +60,10 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
         if page.locator(".hl-voice-bar").count() == 0:
             failures.append("Voice-First Tap-to-Speak bar (.hl-voice-bar) not mounted on Home.")
         else:
-            print("[CAP IT] PASS: Voice-First Tap-to-Speak bar mounted on Home.")
+            if page.locator("[data-va-stop-btn]").first.is_visible():
+                failures.append("Voice 'Stop' button should be hidden while in Ready state.")
+            else:
+                print("[CAP IT] PASS: Voice-First Tap-to-Speak bar mounted cleanly (Stop hidden while Ready).")
             page.locator("[data-va-prefs-btn]").first.click()
             page.wait_for_selector("#modal[open]", timeout=5000)
             modal_title = page.locator("#modal-title").inner_text()
