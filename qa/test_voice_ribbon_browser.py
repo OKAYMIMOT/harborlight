@@ -6,19 +6,26 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT if (ROOT / "voice_accessibility.js").exists() else ROOT.parent / "static"
 MARKUP = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body class="is-home-view has-scenic-bg"><main id="content"><section class="bento-home"><div class="bento-grid">
+<body class="is-home-view has-scenic-bg"><div class="app-shell"><div class="main-column"><main id="content"><section class="bento-home"><div class="bento-grid">
 <a class="bento-tile bento-tile--hero">Households &amp; Intake</a><a class="bento-tile bento-tile--donation">Receive donation</a>
 <a class="bento-tile bento-tile--distribution">Distribution</a><a class="bento-tile bento-tile--inventory">Inventory</a>
 <a class="bento-tile bento-tile--volunteers">Volunteers</a><a class="bento-tile bento-tile--reports">Reports &amp; money</a>
 <a class="bento-tile bento-tile--contacts">Contacts</a><a class="bento-tile bento-tile--settings">Settings</a>
-</div></section><details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview <span class="home-glance-badge">2 items need attention</span></span><span class="hl-disclosure-action">Show</span></summary><div class="bento-attention">Needs your attention</div></details></main><dialog id="modal"><div id="modal-content"></div></dialog></body></html>"""
+</div></section><details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview <span class="home-glance-badge">2 items need attention</span></span><span class="hl-disclosure-action">Show</span></summary><div class="bento-attention">Needs your attention</div></details></main></div></div><dialog id="modal"><div id="modal-content"></div></dialog></body></html>"""
 MOCK = """() => {
 window.calls = [];
+let draft;
 window.fetch = async (url, opts={}) => {
- calls.push([url,opts.method||'GET']);
- const draft = {draft_id:'d1',revision:1,workflow_id:'inventory_receive',workflow_title:'Receive food',fields:{item_name:'Corn',quantity:24},field_status:{item_name:'provided',quantity:'provided'},ready_to_confirm:true,clarifications:[],candidates:[]};
- let body = url.endsWith('/config') ? {flags:{voice_enabled:true},preferences:{voice_enabled:true}} :
- url.endsWith('/draft') ? draft : url.endsWith('/confirm') ? {ok:true} : {};
+ calls.push([url,opts.method||'GET',opts.body||null]);
+ const data = opts.body ? JSON.parse(opts.body) : {};
+ let body = {};
+ if (url.endsWith('/config')) body = {flags:{voice_enabled:true},preferences:{voice_enabled:true}};
+ if (url.endsWith('/draft')) {
+   draft = {draft_id:'d'+calls.filter(c=>c[0].endsWith('/draft')).length,revision:1,workflow_id:'inventory_receive',workflow_title:'Receive food',fields:{item_name:'Corn',quantity:24},field_status:{item_name:'provided',quantity:'provided'},ready_to_confirm:true,clarifications:[],candidates:[]};
+   body=draft;
+ }
+ if (opts.method==='PATCH') { draft={...draft,revision:draft.revision+1,fields:{...draft.fields,...data.field_updates}};body=draft; }
+ if (url.endsWith('/confirm')) body={ok:true};
  return {ok:true,status:200,json:async()=>body};
 };
 window.SpeechRecognition = class {
@@ -26,12 +33,12 @@ window.SpeechRecognition = class {
  stop(){ this.onend?.(); }
  abort(){ this.onend?.(); }
 };
+window.emitInterim = () => { const item=[{transcript:'Received 24 cans'}];item.isFinal=false;rec.onresult({resultIndex:0,results:[item]}); };
 window.emitSpeech = () => {
  const result = [{transcript:'Received 24 cans of corn'}]; result.isFinal=true;
  rec.onresult({resultIndex:0,results:[result]});
  const result2 = [{transcript:'best by March 2027'}]; result2.isFinal=true;
  rec.onresult({resultIndex:1,results:[result,result2]});
- rec.onend();
 };
 }"""
 def setup(browser, width, height):
@@ -57,16 +64,16 @@ def main():
             page,errors=setup(browser,width,height)
             assert page.locator(".bento-grid > .hl-voice-home").count()==1
             assert not page.locator("[data-va-panel]").is_visible()
-            assert not page.locator("[data-va-live-badge]").is_visible()
+            assert not page.locator("[data-va-mic-action]").is_visible()
             assert page.locator("[data-va-mic-btn]").is_visible()
             assert page.locator("[data-va-mic-btn]").bounding_box()["height"]>=48
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             if width >= 781:
                 shell = page.locator(".bento-home").bounding_box()
                 overview = page.locator(".home-today-details").bounding_box()
-                assert 6 <= height - overview["y"] - overview["height"] <= 25, (width,height,shell,overview)
+                assert 8 <= height - overview["y"] - overview["height"] <= 38, (width,height,shell,overview)
                 assert abs(shell["x"] - (width-shell["width"])/2) <= 2
-                assert 0 < shell["width"] <= 820
+                assert abs(shell["width"]-920) <= 2
                 assert overview["y"] >= shell["y"] + shell["height"]
                 assert page.evaluate("""() => {
                     const shell = getComputedStyle(document.querySelector('.bento-home'));
@@ -80,31 +87,45 @@ def main():
             if width==1440 and os.environ.get("VOICE_SCREENSHOT"): page.screenshot(path=os.environ["VOICE_SCREENSHOT"])
             page.locator("[data-va-mic-btn]").click()
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
-            assert page.locator("[data-va-live-badge]").is_visible()
+            assert page.locator("[data-va-mic-action]").inner_text() == "Tap to stop"
             assert page.locator("[data-va-panel]").is_visible()
+            page.evaluate("emitInterim()")
+            assert page.locator("[data-va-caption]").inner_text() == "Received 24 cans"
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==0
             page.evaluate("emitSpeech()")
+            assert "best by March 2027" in page.locator("[data-va-caption]").inner_text()
+            page.locator("[data-va-mic-btn]").click()
             page.locator("[data-va-confirm-btn]").wait_for()
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==0
+            assert page.locator("[data-va-mic-label]").inner_text()=="Start over"
+            # Save exactly the edited, validated revision.
+            page.locator("[data-va-edit-field='quantity']").fill("25")
             page.locator("[data-va-confirm-btn]").click()
             page.wait_for_function("calls.filter(c=>c[0].endsWith('/confirm')).length===1")
             page.wait_for_function("document.querySelector('[data-va-mic-label]').textContent.includes('saved')")
+            assert page.evaluate("JSON.parse(calls.find(c=>c[1]==='PATCH')[2]).field_updates.quantity")==25
+            assert page.evaluate("JSON.parse(calls.find(c=>c[0].endsWith('/confirm'))[2]).revision")==2
             assert not page.locator("[data-va-panel]").is_visible()
-            # Review edits require revalidation; cancel never commits data.
+            # Start over discards only the unsaved draft, then starts listening again.
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("emitSpeech()")
+            page.locator("[data-va-mic-btn]").click()
             page.locator("[data-va-confirm-btn]").wait_for()
-            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
-            page.locator("[data-va-edit-field='quantity']").fill("25")
-            assert page.locator("[data-va-confirm-btn]").is_disabled()
+            page.locator("[data-va-mic-btn]").click()
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed")=="true"
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/cancel')).length")==1
+            page.evaluate("emitSpeech()")
+            page.locator("[data-va-mic-btn]").click()
+            page.locator("[data-va-confirm-btn]").wait_for()
             page.locator("[data-va-cancel-draft-btn]").click()
             assert not page.locator("[data-va-panel]").is_visible()
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==1
             # Navigation stops capture and ignores late speech callbacks.
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("window.dispatchEvent(new HashChangeEvent('hashchange'))")
-            page.evaluate("emitSpeech()")
-            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
+            page.evaluate("emitSpeech(); rec.onend()")
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==3
             # Unsupported microphones keep the manual pantry tiles available.
             page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")
             page.locator("[data-va-mic-btn]").click()
@@ -120,7 +141,7 @@ def main():
             assert page.locator("[data-va-mic-btn]").count()==0
             assert not errors, errors
             page.close()
-            print(f"PASS {width}x{height}: layout, one draft, explicit confirm, cancel, manual fallback, edit guard, remount, Settings")
+            print(f"PASS {width}x{height}: layout, live transcript, tap stop, validated edit/save, restart, cancel, manual fallback, remount, Settings")
         browser.close()
 
 def test_voice_ribbon_browser():
