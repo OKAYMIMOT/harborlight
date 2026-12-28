@@ -627,14 +627,15 @@ body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-n
   flex-direction:column!important;
   align-items:stretch!important;
   gap:12px!important;
-  padding:18px 18px 14px!important;
+  padding:18px 14px 14px!important;
 }
 #content .shift-card-header {
   display:flex!important;
-  align-items:flex-start!important;
+  align-items:center!important;
   justify-content:space-between!important;
   gap:14px!important;
   flex-wrap:wrap!important;
+  padding:0 12px!important;
 }
 #content .shift-card-info {
   flex:1 1 260px!important;
