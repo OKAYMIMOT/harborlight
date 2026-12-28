@@ -19,192 +19,24 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/st-josephs", tags=["st-josephs-pantry"])
 
-# ---------------------------------------------------------------------------
-# PR-01: 8-Role RBAC & Permission Matrix
-# ---------------------------------------------------------------------------
-
-ROLE_ALIASES: Dict[str, str] = {
-    "admin": "director",
-    "director_admin": "director",
-    "staff": "intake_staff",
-    "intake_volunteer": "intake_staff",
-    "warehouse_volunteer": "inventory_staff",
-    "volunteer": "distribution_volunteer",
-    "driver": "delivery_volunteer",
-    "delivery_driver": "delivery_volunteer",
-    "treasurer": "finance_staff",
-    "finance_reporting": "finance_staff",
-    "board_readonly": "partner_auditor",
-    "readonly_auditor": "partner_auditor",
-}
-
-ROLE_PERMISSIONS: Dict[str, set[str]] = {
-    "director": {
-        "rbac:manage", "pii:read", "households:read", "households:write", "eligibility:read", "eligibility:write",
-        "visits:write", "neighbor:write", "deliveries:assign", "deliveries:view_all", "deliveries:update",
-        "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
-        "reports:read", "reports:export", "expenses:read", "expenses:write", "contacts:read", "contacts:write",
-        "ai:draft", "home:read",
-    },
-    "intake_staff": {
-        "households:read", "households:write", "eligibility:read", "eligibility:write",
-        "visits:write", "neighbor:write", "inventory:read", "inventory:write", "packages:write",
-        "deliveries:update", "reports:read", "contacts:read", "home:read",
-    },
-    "inventory_staff": {
-        "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
-        "contacts:read", "ai:draft", "home:read",
-    },
-    "distribution_volunteer": {
-        "households:read", "visits:write", "neighbor:write", "inventory:read", "packages:write",
-        "ai:draft", "home:read",
-    },
-    "delivery_volunteer": {
-        "deliveries:view_assigned", "deliveries:update", "home:read",
-    },
-    "volunteer_coordinator": {
-        "holidays:write", "contacts:read", "home:read",
-    },
-    "finance_staff": {
-        "expenses:read", "expenses:write", "reports:read", "reports:export",
-        "inventory:read", "contacts:read", "contacts:write", "ai:draft", "home:read",
-    },
-    "partner_auditor": {
-        "reports:read", "home:read",
-    },
-}
-
-ZIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\s-]{1,14}$")
-
-
-def _m():
-    import main as m
-    return m
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _pantry_local_date(stamp=None):
-    from zoneinfo import ZoneInfo
-
-    utc_time = datetime.fromisoformat(stamp) if stamp else datetime.now(timezone.utc)
-    return utc_time.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()
-
-
-def _org_id(request: Request) -> int:
-    m = _m()
-    org = m._current_org_id.get()
-    return int(org) if org is not None else int(m.DEFAULT_ORG_ID)
-
-
-def _actor(request: Request) -> str:
-    u = getattr(request.state, "user", None)
-    if isinstance(u, dict) and u.get("email"):
-        return str(u["email"])
-    return request.headers.get("X-Actor", "director@stjosephs.local")
-
-
-def get_user_pantry_role(email: str, core_role: str = "staff", org_id: int | None = None) -> str:
-    """Resolve the canonical St. Joseph's pantry role for a user from sj_role_assignments or core role."""
-    core_clean = str(core_role or "").strip().lower()
-    if core_clean == "admin":
-        return "director"
-    email_clean = str(email or "").strip().lower()
-    if email_clean:
-        try:
-            m = _m()
-            oid = int(org_id) if org_id is not None else int(m._current_org_id.get() or m.DEFAULT_ORG_ID)
-            with m.connect() as c:
-                row = c.execute(
-                    "SELECT role FROM sj_role_assignments WHERE org_id=? AND lower(user_email)=lower(?) ORDER BY updated_at DESC LIMIT 1",
-                    (oid, email_clean),
-                ).fetchone()
-                if row and row["role"]:
-                    r = str(row["role"]).strip().lower()
-                    return ROLE_ALIASES.get(r, r)
-        except Exception:
-            pass
-    return ROLE_ALIASES.get(core_clean, core_clean or "distribution_volunteer")
-
-
-def _driver_user_id(request: Request) -> Optional[int]:
-    u = getattr(request.state, "user", None)
-    if isinstance(u, dict):
-        uid = u.get("uid") or u.get("id") or u.get("user_id")
-        if uid is not None and int(uid) > 0:
-            return int(uid)
-    return None
-
-
-def _resolve_driver_user_id(conn, org_id: int, assigned_volunteer: str, explicit_user_id: Optional[int] = None) -> Optional[int]:
-    if explicit_user_id is not None and int(explicit_user_id) > 0:
-        return int(explicit_user_id)
-    val = str(assigned_volunteer or "").strip().lower()
-    if not val:
-        return None
-    try:
-        row = conn.execute(
-            "SELECT id FROM users WHERE org_id=? AND lower(email)=lower(?) LIMIT 1",
-            (org_id, val),
-        ).fetchone()
-        if row and row["id"]:
-            return int(row["id"])
-    except Exception:
-        pass
-    return None
-
-
-def _delivery_matches_driver(row: Dict[str, Any], user_id: Optional[int], actor_email: str) -> bool:
-    """Match deliveries strictly by stable user ID when present; legacy fallback uses exact email only (never display name)."""
-    row_uid = row.get("assigned_driver_user_id")
-    if row_uid is not None and str(row_uid).strip() != "":
-        try:
-            return user_id is not None and int(row_uid) == int(user_id)
-        except Exception:
-            return False
-    assigned = str(row.get("assigned_volunteer") or "").strip().lower()
-    actor_clean = str(actor_email or "").strip().lower()
-    return bool(assigned and actor_clean and assigned == actor_clean)
-
-
-def _driver_identities(conn, org_id: int, actor: str) -> set[str]:
-    """Return exact lowercase email identifier for a delivery driver (never ambiguous display names)."""
-    return {actor.strip().lower()} if actor and actor.strip() else set()
-
-
-def _resolve_role(request: Request) -> str:
-    u = getattr(request.state, "user", None)
-    m = _m()
-    header_role = request.headers.get("X-StJosephs-Role", "").strip().lower()
-    # Allow explicit X-StJosephs-Role header in local/test mode or for admins; non-admin users cannot escalate via header.
-    if header_role and (m.AUTH_DISABLED or not isinstance(u, dict) or str(u.get("role", "")).lower() == "admin"):
-        return ROLE_ALIASES.get(header_role, header_role)
-    if isinstance(u, dict) and u.get("role"):
-        return get_user_pantry_role(str(u.get("email", "")), str(u.get("role", "")), u.get("org_id"))
-    if m.AUTH_DISABLED:
-        return "director"
-    return ""
-
-
-def _require_permission(request: Request, permission: str) -> str:
-    role = _resolve_role(request)
-    if not role or role not in ROLE_PERMISSIONS:
-        raise HTTPException(403, f"Unauthorized role for permission '{permission}'.")
-    if permission not in ROLE_PERMISSIONS[role]:
-        raise HTTPException(403, f"Role '{role}' is not permitted to perform '{permission}'.")
-    return role
-
-
-def _audit(conn, org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: str = "") -> None:
-    conn.execute(
-        """
-        INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (org_id, actor, action, target_type, str(target_id), detail, _now_iso()),
-    )
+from st_josephs.rbac import (  # noqa: E402,F401
+    ROLE_ALIASES,
+    ROLE_PERMISSIONS,
+    ZIP_RE,
+    _actor,
+    _audit,
+    _delivery_matches_driver,
+    _driver_identities,
+    _driver_user_id,
+    _m,
+    _now_iso,
+    _org_id,
+    _pantry_local_date,
+    _require_permission,
+    _resolve_driver_user_id,
+    _resolve_role,
+    get_user_pantry_role,
+)
 
 
 _SJ_MEM: dict[str, list[dict[str, Any]]] = {
@@ -652,230 +484,37 @@ def ensure_st_josephs_tables() -> None:
 # Request Schemas
 # ---------------------------------------------------------------------------
 
-class RoleAssignRequest(BaseModel):
-    user_email: str
-    role: str
-
-
-class HouseholdCreateRequest(BaseModel):
-    primary_contact: str
-    county: str
-    zip_code: str
-    contact_info: str = ""
-    household_size: int = Field(default=1, ge=1)
-    intake_date: Optional[str] = None
-    notes: str = ""
-    allow_duplicate: bool = False
-
-
-class HouseholdUpdateRequest(BaseModel):
-    household_size: Optional[int] = Field(default=None, ge=1)
-    county: Optional[str] = None
-    zip_code: Optional[str] = None
-    contact_info: Optional[str] = None
-    notes: Optional[str] = None
-
-
-class VisitCreateRequest(BaseModel):
-    household_id: int
-    visit_date: Optional[str] = None
-    individuals_served: Optional[int] = Field(default=None, ge=1)
-    package_type: str = "Standard Household Bag"
-    package_quantity: int = Field(default=1, ge=1)
-    service_method: str = "in_person"
-    holiday_event_id: Optional[int] = None
-
-
-class EligibilityReviewRequest(BaseModel):
-    household_id: int
-    status: str = "awaiting_review"
-    income_details: str = ""
-    document_ref: str = ""
-    renewal_date: str = ""
-    notes: str = ""
-    ai_decided: bool = False
-
-
-class NeighborAuthRequest(BaseModel):
-    household_id: int
-    representative_name: str
-    authorization_details: str = ""
-    expires_on: str = ""
-
-
-class NeighborPickupRequest(BaseModel):
-    authorization_id: int
-    package_type: str = "Standard Household Bag"
-    package_quantity: int = Field(default=1, ge=1)
-    visit_date: Optional[str] = None
-    idempotency_key: Optional[str] = None
-
-
-class DeliveryCreateRequest(BaseModel):
-    request_id: Optional[int] = Field(default=None, gt=0)
-    household_id: int = Field(default=0, ge=0)
-    delivery_address: str
-    delivery_instructions: str = ""
-    assigned_volunteer: str = ""
-    assigned_driver_user_id: Optional[int] = None
-    package_type: str = "Standard Household Bag"
-    package_quantity: int = Field(default=1, ge=1)
-
-
-class DeliveryStatusUpdateRequest(BaseModel):
-    status: str
-    assigned_volunteer: Optional[str] = None
-    assigned_driver_user_id: Optional[int] = None
-    issue_note: str = ""
-    idempotency_key: Optional[str] = None
-
-
-class InventoryReceiveRequest(BaseModel):
-    source_type: str = "donated"
-    donor_or_vendor: str
-    item_name: str
-    category: str = "General"
-    quantity: float = Field(gt=0)
-    unit: str = "units"
-    lot_number: str = ""
-    storage_location: str = "Main Pantry"
-    best_by_date: str = ""
-    sell_by_date: str = ""
-    use_by_date: str = ""
-    received_date: Optional[str] = None
-    inspection_status: str = "accepted"
-    idempotency_key: Optional[str] = None
-
-
-class InventoryAllocateRequest(BaseModel):
-    lot_id: int
-    quantity: float = Field(gt=0)
-    destination: str = "general_household_bags"
-
-
-class PackageTemplateRequest(BaseModel):
-    name: str
-    description: str = ""
-
-
-class PackageBatchRequest(BaseModel):
-    package_type: str = "Standard Household Bag"
-    prepared_qty: int = Field(ge=1)
-    prepared_date: Optional[str] = None
-    holiday_event_id: Optional[int] = None
-
-
-class PantryNeedRequest(BaseModel):
-    item_name: str
-    target_quantity: float = Field(ge=0)
-    priority: str = "medium"
-
-
-class HolidayEventRequest(BaseModel):
-    template_type: str  # easter, thanksgiving, christmas
-    name: str
-    event_date: str
-    package_type: str
-    planned_packages: int = Field(ge=1)
-
-
-class LotWriteOffRequest(BaseModel):
-    reason: str = Field(min_length=3, max_length=300)
-
-
-class ExpenseCreateRequest(BaseModel):
-    purchase_date: Optional[str] = None
-    vendor: str
-    amount: float = Field(gt=0)
-    category: str
-    purpose: str = ""
-    funding_source: str = ""
-    receipt_ref: str = ""
-    receipt_image_data: str = ""
-    no_receipt_reason: str = ""
-    review_status: str = "recorded"
-    inventory_lot_id: Optional[int] = None
-    inventory_item_name: str = ""
-    inventory_quantity: int = 0
-    inventory_unit: str = "items"
-    idempotency_key: Optional[str] = None
-
-
-class LotStatusUpdateRequest(BaseModel):
-    inspection_status: str = Field(pattern="^(accepted|quarantined|recalled|rejected|pending)$")
-    reason: str = Field(default="", max_length=300)
-
-
-class VoidRecordRequest(BaseModel):
-    reason: str = Field(min_length=3, max_length=400)
-    correction: Optional[Dict[str, Any]] = None
-
-
-class ExpenseChangeRequestIn(BaseModel):
-    proposed_vendor: Optional[str] = None
-    proposed_amount: Optional[float] = Field(default=None, gt=0)
-    proposed_category: Optional[str] = None
-    proposed_purpose: Optional[str] = None
-    reason: str = Field(min_length=3, max_length=400)
-
-
-class ExpenseChangeDecisionIn(BaseModel):
-    decision: str = Field(pattern="^(approve|reject)$")
-    decision_note: str = Field(default="", max_length=400)
-
-
-class SafeguardSettingsUpdate(BaseModel):
-    simple_mode_locked: Optional[bool] = None
-    external_ai_vendor_approved: Optional[bool] = None
-    external_ai_vendor_name: Optional[str] = Field(default=None, max_length=120)
-    speech_third_party_consent_required: Optional[bool] = None
-
-
-class PhysicalStockCount(BaseModel):
-    item_id: int = Field(gt=0)
-    opening_quantity: int = Field(ge=0)
-    closing_quantity: int = Field(ge=0)
-
-
-class EodCloseoutIn(BaseModel):
-    counts: List[PhysicalStockCount]
-    closeout_date: Optional[str] = None
-    notes: str = Field(default="", max_length=1000)
-
-
-def _extract_idem_key(request: Request, body_key: Optional[str] = None) -> str:
-    val = (body_key or request.headers.get("Idempotency-Key") or "").strip()
-    return val[:128]
-
-
-def _check_idempotency(c, org_id: int, scope: str, key: str) -> Optional[Dict[str, Any]]:
-    if not key:
-        return None
-    try:
-        row = c.execute(
-            "SELECT response_json FROM sj_idempotency_keys WHERE org_id=? AND scope=? AND idempotency_key=?",
-            (org_id, scope, key),
-        ).fetchone()
-        if row and row["response_json"]:
-            parsed = json.loads(row["response_json"])
-            if isinstance(parsed, dict):
-                return {**parsed, "idempotent_replay": True}
-    except Exception:
-        pass
-    return None
-
-
-def _save_idempotency(c, org_id: int, scope: str, key: str, response: Dict[str, Any], now_s: str) -> None:
-    if not key:
-        return
-    try:
-        c.execute(
-            """INSERT INTO sj_idempotency_keys(org_id, scope, idempotency_key, response_json, created_at)
-               VALUES(?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
-            (org_id, scope, key, json.dumps(response), now_s),
-        )
-    except Exception:
-        pass
+from st_josephs.schemas import (  # noqa: E402,F401
+    DeliveryCreateRequest,
+    DeliveryStatusUpdateRequest,
+    EligibilityReviewRequest,
+    EodCloseoutIn,
+    ExpenseChangeDecisionIn,
+    ExpenseChangeRequestIn,
+    ExpenseCreateRequest,
+    HolidayEventRequest,
+    HouseholdCreateRequest,
+    HouseholdUpdateRequest,
+    InventoryAllocateRequest,
+    InventoryReceiveRequest,
+    LotStatusUpdateRequest,
+    LotWriteOffRequest,
+    NeighborAuthRequest,
+    NeighborPickupRequest,
+    PackageBatchRequest,
+    PackageTemplateRequest,
+    PantryNeedRequest,
+    PhysicalStockCount,
+    RoleAssignRequest,
+    SafeguardSettingsUpdate,
+    VisitCreateRequest,
+    VoidRecordRequest,
+)
+from st_josephs.idempotency import (  # noqa: E402,F401
+    _check_idempotency,
+    _extract_idem_key,
+    _save_idempotency,
+)
 
 
 def consume_safe_lots_fefo(
