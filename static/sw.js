@@ -1,5 +1,5 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261227ribbon2";
+const CACHE_NAME = "harborlight-shell-v20261227ribbon3";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css",
@@ -12,8 +12,8 @@ const SHELL_ASSETS = [
   "/static/smart_workflows_ui.js",
   "/static/favicon-mountain.svg",
   "/static/manifest.json",
-  "/static/voice_accessibility.css?v=20261227ribbon1",
-  "/static/voice_accessibility.js?v=20261227ribbon1",
+  "/static/voice_accessibility.css?v=20261227ribbon3",
+  "/static/voice_accessibility.js?v=20261227ribbon3",
 ];
 
 self.addEventListener("install", (event) => {

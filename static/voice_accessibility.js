@@ -871,7 +871,7 @@
         <div id="va-voice-panel" class="hl-voice-panel" data-va-panel hidden>
           <p class="hl-voice-status" data-va-status-msg role="status" aria-live="polite"></p>
           <div class="hl-voice-input-wrap">
-            <label class="skip-link" for="va-transcript-input">Spoken or typed pantry task</label>
+            <label class="hl-voice-sr-only" for="va-transcript-input">Spoken or typed pantry task</label>
             <textarea id="va-transcript-input" class="hl-voice-input" data-va-input rows="2" placeholder="Say or type what you want to do…" autocomplete="off"></textarea>
           </div>
           <div class="hl-voice-actions">
