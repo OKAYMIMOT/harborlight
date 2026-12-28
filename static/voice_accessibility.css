@@ -28,6 +28,8 @@ html[data-va-reduced-motion="true"] *::after {
 }
 
 /* Strict [hidden] enforcement so Stop/Cancel never leak when Ready */
+#content .hl-voice-bar [hidden],
+#content .hl-voice-bar button[hidden],
 .hl-voice-bar [hidden],
 .hl-voice-review [hidden] {
   display: none !important;

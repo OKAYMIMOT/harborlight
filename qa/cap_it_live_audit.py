@@ -39,11 +39,11 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
         page.goto(base_url, wait_until="networkidle", timeout=30000)
 
         # Enter Preview Live Demo via the real sign-in UI button if on login screen
-        demo_btn = page.locator("button:has-text('Preview Live Demo'), button:has-text('Try Live Demo'), #demo-login-btn").first
+        demo_btn = page.locator("#hl-demo-login, button:has-text('Preview live nonprofit demo'), button:has-text('Preview Live Demo')").first
         if demo_btn.count() > 0 and demo_btn.is_visible():
-            print("[CAP IT] Clicking Preview Live Demo ...")
+            print("[CAP IT] Clicking Preview live nonprofit demo (#hl-demo-login) ...")
             demo_btn.click()
-            page.wait_for_selector(".bento-home", timeout=25000)
+            page.wait_for_selector(".bento-home", timeout=30000)
         else:
             page.wait_for_selector(".bento-home", timeout=20000)
 
