@@ -494,3 +494,45 @@ input,select,textarea{font-size:max(16px,1rem)!important;max-width:100%;min-widt
  #modal-content .receipt-preview-card{align-items:flex-start!important}
  #modal-content .receipt-preview-card button{width:100%}
 }
+
+
+/* Fill the desktop viewport, not its width. Open forms and short/mobile
+   displays retain natural document flow so nothing is clipped. */
+body.has-scenic-bg.is-home-view #content > .home-today-details {
+  background:var(--hl-glass-shell-bg)!important;
+  backdrop-filter:var(--hl-glass-shell-blur)!important;
+  -webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;
+  border:1px solid var(--hl-glass-shell-border)!important;
+  box-shadow:var(--hl-glass-shell-shadow)!important;
+}
+@media (min-width:781px) and (min-height:650px) {
+  body.is-home-view main#content:has(>.bento-home):not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) {
+    box-sizing:border-box;
+    height:100vh!important;
+    height:100dvh!important;
+    min-height:min-content!important;
+    padding:16px 0!important;
+    display:grid!important;
+    grid-template-rows:minmax(min-content,1fr) auto;
+    align-content:stretch;
+  }
+  body.is-home-view main#content:has(>.bento-home):not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) > .bento-home {
+    display:grid;
+    grid-template-rows:minmax(min-content,1fr);
+  }
+  body.is-home-view .bento-grid:has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory):not(:has(>.bento-tile--volunteers,>.bento-tile--reports,>.bento-tile--contacts)) > .bento-tile--inventory {
+    grid-column:1/-1!important;
+  }
+  body.is-home-view main#content:not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) .bento-grid:has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory) {
+    grid-template-rows:minmax(185px,1.15fr) minmax(146px,1fr) auto;
+  }
+  body.is-home-view main#content:not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) .bento-grid:has(>.hl-voice-home):has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory) {
+    grid-template-rows:auto minmax(185px,1.15fr) minmax(146px,1fr) auto;
+  }
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  body.has-scenic-bg.is-home-view #content > .home-today-details {
+    backdrop-filter:none!important;
+    -webkit-backdrop-filter:none!important;
+  }
+}

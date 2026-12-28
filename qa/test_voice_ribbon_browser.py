@@ -11,7 +11,7 @@ MARKUP = """<!doctype html><html><head><meta name="viewport" content="width=devi
 <a class="bento-tile bento-tile--distribution">Distribution</a><a class="bento-tile bento-tile--inventory">Inventory</a>
 <a class="bento-tile bento-tile--volunteers">Volunteers</a><a class="bento-tile bento-tile--reports">Reports &amp; money</a>
 <a class="bento-tile bento-tile--contacts">Contacts</a><a class="bento-tile bento-tile--settings">Settings</a>
-<div class="bento-attention">Needs your attention</div></div></section></main><dialog id="modal"><div id="modal-content"></div></dialog></body></html>"""
+</div></section><details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview <span class="home-glance-badge">2 items need attention</span></span><span class="hl-disclosure-action">Show</span></summary><div class="bento-attention">Needs your attention</div></details></main><dialog id="modal"><div id="modal-content"></div></dialog></body></html>"""
 MOCK = """() => {
 window.calls = [];
 window.fetch = async (url, opts={}) => {
@@ -53,44 +53,63 @@ def main():
         opts={"headless":True,"args":["--no-sandbox"]}
         if os.environ.get("CHROMIUM_PATH"): opts["executable_path"]=os.environ["CHROMIUM_PATH"]
         browser=p.chromium.launch(**opts)
-        for width,height in [(1440,900),(393,852),(320,740)]:
+        for width,height in [(1920,1080),(1440,900),(1280,720),(393,852),(320,740)]:
             page,errors=setup(browser,width,height)
             assert page.locator(".bento-grid > .hl-voice-home").count()==1
             assert not page.locator("[data-va-panel]").is_visible()
-            assert not page.locator("[data-va-stop-btn]").is_visible()
+            assert not page.locator("[data-va-live-badge]").is_visible()
             assert page.locator("[data-va-mic-btn]").is_visible()
             assert page.locator("[data-va-mic-btn]").bounding_box()["height"]>=48
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            if width >= 781:
+                shell = page.locator(".bento-home").bounding_box()
+                overview = page.locator(".home-today-details").bounding_box()
+                assert 6 <= height - overview["y"] - overview["height"] <= 25, (width,height,shell,overview)
+                assert abs(shell["x"] - (width-shell["width"])/2) <= 2
+                assert 0 < shell["width"] <= 820
+                assert overview["y"] >= shell["y"] + shell["height"]
+                assert page.evaluate("""() => {
+                    const shell = getComputedStyle(document.querySelector('.bento-home'));
+                    const overview = getComputedStyle(document.querySelector('.home-today-details'));
+                    return [shell, overview].every(s => s.backgroundColor.startsWith('rgba(') && s.backdropFilter.includes('blur('));
+                }""")
+                assert abs(page.locator(".bento-tile--hero").bounding_box()["height"] - page.locator(".bento-tile--donation").bounding_box()["height"]) <= 1
+                page.locator(".home-today-details summary").click()
+                assert page.locator(".bento-attention").is_visible()
+                page.locator(".home-today-details summary").click()
             if width==1440 and os.environ.get("VOICE_SCREENSHOT"): page.screenshot(path=os.environ["VOICE_SCREENSHOT"])
             page.locator("[data-va-mic-btn]").click()
-            assert page.locator("[data-va-stop-btn]").is_visible()
-            assert not page.locator("[data-va-submit-btn]").is_visible()
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
+            assert page.locator("[data-va-live-badge]").is_visible()
+            assert page.locator("[data-va-panel]").is_visible()
             page.evaluate("emitSpeech()")
             page.locator("[data-va-confirm-btn]").wait_for()
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==0
             page.locator("[data-va-confirm-btn]").click()
             page.wait_for_function("calls.filter(c=>c[0].endsWith('/confirm')).length===1")
-            page.wait_for_function("document.querySelector('[data-va-status-msg]').textContent.includes('saved')")
-            page.locator("[data-va-cancel-btn]").click()
+            page.wait_for_function("document.querySelector('[data-va-mic-label]').textContent.includes('saved')")
             assert not page.locator("[data-va-panel]").is_visible()
-            # Cancel while listening must not cause late recognition to submit.
+            # Review edits require revalidation; cancel never commits data.
             page.locator("[data-va-mic-btn]").click()
-            page.locator("[data-va-cancel-btn]").click()
             page.evaluate("emitSpeech()")
-            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
-            assert not page.locator("[data-va-panel]").is_visible()
-            # Browser microphone fallback and typed review.
-            page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")
-            page.locator("[data-va-mic-btn]").click()
-            page.locator("[data-va-input]").fill("Received 24 cans of corn")
-            page.locator("[data-va-submit-btn]").click()
             page.locator("[data-va-confirm-btn]").wait_for()
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
             page.locator("[data-va-edit-field='quantity']").fill("25")
             assert page.locator("[data-va-confirm-btn]").is_disabled()
-            page.locator("[data-va-cancel-btn]").click()
+            page.locator("[data-va-cancel-draft-btn]").click()
             assert not page.locator("[data-va-panel]").is_visible()
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==1
+            # Navigation stops capture and ignores late speech callbacks.
+            page.locator("[data-va-mic-btn]").click()
+            page.evaluate("window.dispatchEvent(new HashChangeEvent('hashchange'))")
+            page.evaluate("emitSpeech()")
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
+            # Unsupported microphones keep the manual pantry tiles available.
+            page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")
+            page.locator("[data-va-mic-btn]").click()
+            assert "not supported" in page.locator("[data-va-status-msg]").inner_text()
+            assert page.locator(".bento-tile--hero").is_visible()
             # Main content refresh remounts exactly one ribbon.
             page.evaluate("document.querySelector('#content').innerHTML=document.querySelector('#content').innerHTML.replace(/<section class=\"hl-voice-bar[\\s\\S]*?<\\/section>/,'')")
             page.locator("[data-va-mic-btn]").wait_for()
@@ -101,7 +120,7 @@ def main():
             assert page.locator("[data-va-mic-btn]").count()==0
             assert not errors, errors
             page.close()
-            print(f"PASS {width}x{height}: layout, one draft, explicit confirm, cancel, typed fallback, edit guard, remount, Settings")
+            print(f"PASS {width}x{height}: layout, one draft, explicit confirm, cancel, manual fallback, edit guard, remount, Settings")
         browser.close()
 
 def test_voice_ribbon_browser():
