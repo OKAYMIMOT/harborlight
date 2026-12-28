@@ -426,85 +426,109 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  dialog#modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 
-/* Sleek, restrained tactile button & select system (inspired by Pantry Report): crisp 2px bottom accent line, calm 500 weight, clean 8px corners. */
+/* Site-wide Earthy Mountain + Soft Sage Tint Clean Rounded (10px) button & select system (matching Volunteers & Shifts). */
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
- border-radius:8px!important;
- font-weight:500!important;
+ border-radius:10px!important;
+ font-weight:600!important;
  font-size:15.5px!important;
  letter-spacing:0!important;
- transition:background .15s ease,border-color .15s ease!important;
+ transition:background .15s ease,border-color .15s ease,box-shadow .15s ease!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)),
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
- border:1px solid #103229!important;
- box-shadow:inset 0 -2px 0 #dce9e2!important;
+ border:1px solid #164236!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(#receive-donation-btn):not(#inv-bags-top-btn):not(#generate-grant-pack-btn):not([data-confirm-receipt]):not([data-next="delivered"]):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger):not(#downloadReceiptsPdfBtn)):hover{
- background:#103229!important;
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
+ background:#0f3128!important;
+ border-color:#0f3128!important;
 }
-/* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker): crisp light surface + high-contrast dark ink + sleek 2px pine bottom accent. */
+/* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker): crisp white + Pine left stripe. */
 :is(#content,#modal) button.sm-choice-card{
- background:rgba(255,255,255,.96)!important;
+ background:#ffffff!important;
  color:#11221d!important;
- border:1px solid rgba(22,66,54,.2)!important;
- border-radius:10px!important;
- box-shadow:inset 0 -2px 0 #164236!important;
+ border:1.5px solid #c5d3cc!important;
+ border-left:4px solid #164236!important;
+ border-radius:12px!important;
+ box-shadow:0 2px 8px rgba(17,34,29,.06)!important;
  padding:13px 15px!important;
  text-align:left!important;
  width:100%!important;
  font-weight:500!important;
 }
 :is(#content,#modal) button.sm-choice-card:hover{
- background:#e8f1ec!important;
+ background:#f1f6f3!important;
  border-color:#164236!important;
 }
-:is(#content,#modal) button.sm-choice-card strong{color:#11221d!important;font-weight:600!important}
+:is(#content,#modal) button.sm-choice-card strong{color:#11221d!important;font-weight:650!important}
 :is(#content,#modal) button.sm-choice-card .muted{color:#3d5149!important;font-weight:400!important}
 :is(#content,#modal) button.sm-choice-card .sm-choice-cta{color:#164236!important;font-weight:600!important;font-size:15px!important}
 #modal-content .sm-flow h2#modal-title{margin:0 -18px 16px!important;padding:6px 68px 14px 18px!important;min-height:0!important;background:transparent!important}
+/* Soft Sage Tint secondary / check-in / details buttons site-wide */
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
-body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]){
- background:rgba(255,255,255,.94)!important;
- color:#164236!important;
- border:1px solid rgba(22,66,54,.24)!important;
- box-shadow:inset 0 -2px 0 #164236!important;
- font-weight:500!important;
+body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]){
+ background:#e7f3ed!important;
+ color:#144536!important;
+ border:1px solid #9fc6b6!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+ font-weight:600!important;
 }
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn):hover,
-body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-edit-hh],button[data-open-workflow],button[data-adjust]):hover{
- background:#e8f1ec!important;
+body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]):hover{
+ background:#d5eae0!important;
  border-color:#164236!important;
+}
+/* Warm Terracotta Tint for Edit / Adjust / Change actions site-wide (matching Edit Shift) */
+body.graphite-subpage:not(.is-home-view) #content :is(button[data-edit-hh],button[data-adjust],button[data-edit-shift],button[data-edit-contact],button[data-edit-expense],button[data-change-driver],button[data-del-assign],button[data-reset-week],#reset-deliveries-week-btn){
+ background:#fdf4ee!important;
+ color:#9a3412!important;
+ border:1px solid #e6b89c!important;
+ border-radius:10px!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+ font-weight:600!important;
+}
+body.graphite-subpage:not(.is-home-view) #content :is(button[data-edit-hh],button[data-adjust],button[data-edit-shift],button[data-edit-contact],button[data-edit-expense],button[data-change-driver],button[data-del-assign],button[data-reset-week],#reset-deliveries-week-btn):hover{
+ background:#fae6d8!important;
+ border-color:#d99b76!important;
 }
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn),
 :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn){
  background:#fef2f2!important;
  color:#b91c1c!important;
- border:1px solid rgba(185,28,28,.28)!important;
- box-shadow:inset 0 -2px 0 #b91c1c!important;
- font-weight:500!important;
+ border:1px solid #fca5a5!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+ font-weight:600!important;
+}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn):hover,
+:is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn):hover{
+ background:#fee2e2!important;
+ border-color:#ef4444!important;
 }
 body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{
  font-weight:600!important;
- box-shadow:inset 0 -2px 0 #fecaca,0 4px 12px rgba(220,38,38,.26)!important;
+ box-shadow:0 4px 12px rgba(220,38,38,.26)!important;
 }
 body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
- box-shadow:inset 0 -2px 0 #164236!important;
+ background:#164236!important;
+ color:#ffffff!important;
+ border-color:#164236!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
  font-weight:600!important;
 }
 /* Delivery stop action bar: status anchored left, action buttons cleanly pushed to the right. */
 #content .del-stop-card{flex-direction:column!important;align-items:stretch!important;gap:10px!important}
-#content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:10px!important;flex-wrap:wrap!important;padding-top:8px;border-top:1px solid rgba(22,66,54,.08)}
+#content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:10px!important;flex-wrap:wrap!important;padding-top:10px;border-top:1px solid #dce6e0}
 #content .del-stop-status{flex:0 0 auto}
 #content .del-stop-btns{display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:8px!important;flex-wrap:wrap!important;margin-left:auto!important}
-/* Clean, unmistakable dropdown selects with visible chevron, sleek 2px bottom accent, and zero text clipping. */
+/* Clean, unmistakable dropdown selects with visible chevron and matching 10px corners. */
 :is(#content,#modal,.auth-card) select{
  appearance:none!important;
  -webkit-appearance:none!important;
- background-color:rgba(255,255,255,.96)!important;
+ background-color:#ffffff!important;
  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23164236' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")!important;
  background-repeat:no-repeat!important;
  background-position:right 12px center!important;
@@ -513,9 +537,9 @@ body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
  min-height:46px!important;
  font-weight:500!important;
  color:#11221d!important;
- border:1px solid rgba(22,66,54,.24)!important;
- border-radius:8px!important;
- box-shadow:inset 0 -2px 0 #164236!important;
+ border:1.5px solid #c5d3cc!important;
+ border-radius:10px!important;
+ box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
  cursor:pointer;
 }
 #content select.del-driver-select{
@@ -597,44 +621,70 @@ body.has-scenic-bg.is-home-view #content > .home-today-details {
 }
 
 /* ==========================================================================
-   Restrained Harborlight Pine Base + Targeted Semantic Accent Buttons,
-   Colored Status Pills & Clean Shift Cards (WCAG AA+ Verified)
+   Site-Wide Volunteer-Page Design System: Distinct Pine-Striped Cards +
+   Earthy Mountain & Soft Sage Tint Clean Rounded (10px) Buttons
    ========================================================================== */
 
-/* Distinct semantic action buttons across key pages (classic pine remains default) */
+/* Distinct separated floating cards across ALL subpages (Households, Distribution, Inventory, Volunteers, Reports, Contacts) */
+body.graphite-subpage:not(.is-home-view) #content .simple-card-list {
+  display:flex!important;
+  flex-direction:column!important;
+  gap:14px!important;
+  background:transparent!important;
+  border:0!important;
+  box-shadow:none!important;
+  padding:0!important;
+}
+body.graphite-subpage:not(.is-home-view) #content .simple-row-card:not(.shift-card) {
+  background:#ffffff!important;
+  border:1.5px solid #c5d3cc!important;
+  border-left:5px solid #164236!important;
+  border-radius:14px!important;
+  box-shadow:0 4px 14px rgba(17,34,29,.07)!important;
+  padding:15px 18px!important;
+}
+body.graphite-subpage:not(.is-home-view) #content .panel {
+  border:1.5px solid #c5d3cc!important;
+  border-radius:16px!important;
+  box-shadow:0 4px 14px rgba(17,34,29,.07)!important;
+}
+body.graphite-subpage:not(.is-home-view) #content .panel .panel-head {
+  padding-bottom:10px!important;
+  margin-bottom:14px!important;
+  border-bottom:1px solid #dce6e0!important;
+}
+
+/* Harmonized Earthy Mountain + Soft Sage Tint accents for key workflow actions */
 body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn {
   background:#9a3412!important;
   color:#ffffff!important;
-  border:1px solid #7c2d12!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.34)!important;
+  border:1px solid #9a3412!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
 }
-body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn:hover { background:#7c2d12!important; }
+body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn:hover { background:#7c2d12!important; border-color:#7c2d12!important; }
 
-body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn {
-  background:#3730a3!important;
-  color:#ffffff!important;
-  border:1px solid #312e81!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.34)!important;
-}
-body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn:hover { background:#312e81!important; }
-
+body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn,
 body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn) {
-  background:#1d4ed8!important;
+  background:#164236!important;
   color:#ffffff!important;
-  border:1px solid #1e40af!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.34)!important;
+  border:1px solid #164236!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
 }
-body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn):hover { background:#1e40af!important; }
+body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn:hover,
+body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn):hover { background:#0f3128!important; border-color:#0f3128!important; }
 
 body.graphite-subpage:not(.is-home-view) #content button[data-confirm-receipt],
 body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-next="delivered"] {
-  background:#047857!important;
-  color:#ffffff!important;
-  border:1px solid #065f46!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.34)!important;
+  background:#e7f3ed!important;
+  color:#144536!important;
+  border:1px solid #9fc6b6!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
 }
 body.graphite-subpage:not(.is-home-view) #content button[data-confirm-receipt]:hover,
-body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-next="delivered"]:hover { background:#065f46!important; }
+body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-next="delivered"]:hover { background:#d5eae0!important; border-color:#164236!important; }
 
 /* Shift card separation & Earthy Mountain + Soft Sage Tint button system */
 #content .simple-card-list:has(.shift-card) {
