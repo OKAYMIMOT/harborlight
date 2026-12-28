@@ -121,8 +121,8 @@ body.is-home-view .main-shell{
 }
 body.is-home-view main#content,
 body.is-home-view #content.is-home-view{
-  width:min(820px,calc(100vw - 32px))!important;
-  max-width:820px!important;
+  width:min(860px,calc(100vw - 32px))!important;
+  max-width:860px!important;
   margin:0 auto!important;
   padding:16px 0 24px!important;
   display:flex!important;
@@ -500,8 +500,8 @@ input,select,textarea{font-size:max(16px,1rem)!important;max-width:100%;min-widt
 @media (min-width:1024px) {
   body.is-home-view main#content,
   body.is-home-view #content.is-home-view {
-    width:min(920px,calc(100vw - 80px))!important;
-    max-width:920px!important;
+    width:min(966px,calc(100vw - 64px))!important;
+    max-width:966px!important;
   }
 }
 

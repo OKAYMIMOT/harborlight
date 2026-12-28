@@ -1066,19 +1066,19 @@ def classify_intent(text: str, explicit_workflow: Optional[str] = None) -> str:
         return "new_household"
     if re.search(r"\b(check\s*in|checking\s+in|sign\s+in|arrived\s+for\s+pickup|pickup\s+for|picking\s+up\s+for|here\s+for\s+food|stopped\s+by)\b", low) and not re.search(r"\bshift\b", low):
         return "returning_checkin"
-    if re.search(r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|clock\s*in|clock\s*out|starting\s+my\s+shift|finishing\s+my\s+shift|leaving\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|done\s+with\s+my\s+shift)\b", low):
+    if re.search(r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|clock\s*(?:me\s+)?(?:in|out)|starting\s+my\s+shift|finishing\s+my\s+shift|leaving\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|done\s+with\s+my\s+shift)\b", low):
         return "volunteer_shift"
     if re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+(?:my\s+)?(?:current\s+)?delivery|dropped\s+off\s+my\s+delivery|finished\s+my\s+delivery|completed\s+my\s+stop|delivery\s+(?:completed|delivered|done|out\s+for\s+delivery|unable))\b", low):
         return "assigned_delivery"
-    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low):
+    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|bucks|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low):
         return "admin_expense"
-    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|we\s+need\s+more)\b", low):
+    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|we\s+need(?:\s+more)?)\b", low):
         return "pantry_needs"
     if re.search(r"\b(prepared|prepped|built|packed|assembled|made)\s+\d+|\b(prepared|prepped|built|packed|assembled|made)\s+(?:one|two|three|four|five|ten|twenty|thirty|forty|fifty)\b.*\bbags?\b", low):
         return "bag_preparation"
     if re.search(r"\b(give|gave\s+out|handed\s+out|hand\s+out|pass\s+out|distribute|distributed)\b.*\bbags?\b", low):
         return "inventory_distribute"
-    if re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low):
+    if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(r"\b(donated|donation)\b", low):
         return "donation_record"
     if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|brought\s+in|recib[ií])\b", low):
         return "inventory_receive"
@@ -1086,6 +1086,9 @@ def classify_intent(text: str, explicit_workflow: Optional[str] = None) -> str:
         return "inventory_count"
     if re.search(r"\b(gave\s+out|distributed)\b", low):
         return "inventory_distribute"
+    # Fallback: concise single-sentence household check-in ("Johnson family, 4 people, 2 bags")
+    if re.search(r"\b(family|household)\b", low) and re.search(r"\b(people|persons?|bags?)\b", low):
+        return "returning_checkin"
     # Fallback: if there's a quantity + food unit + date label, treat as inventory_count
     if re.search(r"\b(cans?|boxes?|lbs?|pounds?|jars?|cases?)\b", low) and re.search(r"\b(best\s*by|use\s*by|sell\s*by|20\d{2})\b", low):
         return "inventory_count"
