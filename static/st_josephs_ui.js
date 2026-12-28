@@ -82,7 +82,6 @@
             <button type="button" id="sj-btn-neighbor" class="secondary">Neighbor Pickup</button>
             <button type="button" id="sj-btn-bags" class="secondary">General Bags Batch</button>
             <button type="button" id="sj-btn-contact" class="secondary">Org Contact</button>
-            <button type="button" id="sj-btn-ai" class="secondary">Camera Scan</button>
             <button type="button" id="sj-btn-report" class="secondary">Reconciled Report</button>
             <button type="button" id="sj-btn-print-needs" class="secondary">Print Needs List</button>
             <button type="button" id="sj-btn-print-proxy" class="secondary">Print Proxy Form</button>
@@ -99,7 +98,6 @@
     document.getElementById("sj-btn-bags")?.addEventListener("click", openBagsForm);
     document.getElementById("sj-btn-expense")?.addEventListener("click", openExpenseForm);
     document.getElementById("sj-btn-contact")?.addEventListener("click", openContactForm);
-    document.getElementById("sj-btn-ai")?.addEventListener("click", openAiDraftForm);
     document.getElementById("sj-btn-report")?.addEventListener("click", openReconciledReport);
     document.getElementById("sj-btn-print-needs")?.addEventListener("click", () => printNeedsList(needs.needs || []));
     document.getElementById("sj-btn-print-proxy")?.addEventListener("click", printNeighborProxyForm);
@@ -248,15 +246,10 @@
       "Receive Donated or Purchased Food",
       `<form id="sj-inv-form" style="display:grid;gap:10px">
         <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
-          <label style="flex:1;min-width:180px">Scan or Enter Barcode (optional)<input id="sj-barcode-input" placeholder="e.g., 0049000006346" autocomplete="off"></label>
+          <label style="flex:1;min-width:180px">Barcode (optional)<input id="sj-barcode-input" placeholder="e.g., 0049000006346" autocomplete="off"></label>
           <button type="button" class="secondary" id="sj-barcode-lookup-btn" style="min-height:44px">Lookup Barcode</button>
-          <button type="button" class="secondary" id="sj-barcode-cam-btn" style="min-height:44px">Scan with Camera</button>
         </div>
         <div id="sj-barcode-status" class="muted" style="font-size:13px" aria-live="polite"></div>
-        <div id="sj-barcode-cam-wrap" style="display:none;background:#0d1a16;border-radius:12px;overflow:hidden">
-          <video id="sj-barcode-video" autoplay playsinline muted style="width:100%;max-height:220px;object-fit:cover"></video>
-          <div style="padding:8px;text-align:center"><button type="button" class="secondary" id="sj-barcode-cam-stop" style="min-height:36px">Stop Camera</button></div>
-        </div>
         <label>Source <select name="source_type"><option value="donated">Donated</option><option value="purchased">Purchased</option><option value="other">Other</option></select></label>
         <label>Donor or Vendor <input name="donor_or_vendor" required></label>
         <label>Item Name <input name="item_name" required></label>
@@ -267,18 +260,10 @@
         <div style="display:flex;gap:8px"><button type="submit">Post to Inventory</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>`
     );
-    let bcStream = null;
-    const stopBcCam = () => {
-      if (bcStream) { bcStream.getTracks().forEach((t) => t.stop()); bcStream = null; }
-      const wrap = document.getElementById("sj-barcode-cam-wrap");
-      if (wrap) wrap.style.display = "none";
-    };
-    document.getElementById("modal")?.addEventListener("close", stopBcCam, { once: true });
-    document.getElementById("sj-barcode-cam-stop")?.addEventListener("click", stopBcCam);
     const runBarcodeLookup = async (code) => {
       const clean = String(code || "").trim();
       const st = document.getElementById("sj-barcode-status");
-      if (!clean) { if (st) st.textContent = "Enter or scan a barcode first."; return; }
+      if (!clean) { if (st) st.textContent = "Enter a barcode number first."; return; }
       if (st) st.textContent = "Looking up barcode…";
       try {
         const res = await sjFetch("/barcode/" + encodeURIComponent(clean));
@@ -296,45 +281,7 @@
     document.getElementById("sj-barcode-lookup-btn")?.addEventListener("click", () => {
       runBarcodeLookup(document.getElementById("sj-barcode-input")?.value);
     });
-    document.getElementById("sj-barcode-cam-btn")?.addEventListener("click", async () => {
-      const st = document.getElementById("sj-barcode-status");
-      const wrap = document.getElementById("sj-barcode-cam-wrap");
-      const vid = document.getElementById("sj-barcode-video");
-      if (!navigator.mediaDevices?.getUserMedia) {
-        if (st) st.textContent = "Camera unavailable — type the barcode number above.";
-        return;
-      }
-      try {
-        bcStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-        if (wrap) wrap.style.display = "block";
-        if (vid) { vid.srcObject = bcStream; await vid.play(); }
-        if ("BarcodeDetector" in window) {
-          const det = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
-          const scanLoop = async () => {
-            if (!bcStream || !vid) return;
-            try {
-              const found = await det.detect(vid);
-              if (found && found.length) {
-                const code = found[0].rawValue;
-                const inp = document.getElementById("sj-barcode-input");
-                if (inp) inp.value = code;
-                stopBcCam();
-                runBarcodeLookup(code);
-                return;
-              }
-            } catch (_) {}
-            requestAnimationFrame(scanLoop);
-          };
-          requestAnimationFrame(scanLoop);
-        } else if (st) {
-          st.textContent = "Camera open — enter barcode digits above if auto-detect is unsupported on this browser.";
-        }
-      } catch (_) {
-        stopBcCam();
-        if (st) st.textContent = "Camera blocked — enter barcode digits above.";
-      }
-    });
-    document.getElementById("sj-back")?.addEventListener("click", () => { stopBcCam(); openStJosephsHub(); });
+    document.getElementById("sj-back")?.addEventListener("click", openStJosephsHub);
     document.getElementById("sj-inv-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -853,164 +800,6 @@
     w.document.close();
   }
 
-  async function openAiDraftForm() {
-    let catalog = [];
-    try {
-      const catRes = await sjFetch("/ai/catalog");
-      catalog = catRes.catalog || [];
-    } catch (_) {}
-
-    const catalogRows = catalog.length
-      ? catalog.map((c) => `<tr><td>${c.item_name}</td><td><strong>${c.total_quantity}</strong> ${c.unit}</td><td>${c.capture_count}</td></tr>`).join("")
-      : `<tr><td colspan="3"><em>No items captured yet.</em></td></tr>`;
-
-    openModal(
-      "Scan Food with Camera",
-      `<div style="display:grid;gap:14px">
-        <div id="sj-cam-stage" style="position:relative;background:#11221d;border-radius:14px;overflow:hidden;min-height:240px;display:flex;align-items:center;justify-content:center">
-          <video id="sj-cam-video" autoplay playsinline muted style="width:100%;max-height:340px;object-fit:cover;display:none"></video>
-          <canvas id="sj-cam-canvas" style="display:none"></canvas>
-          <div id="sj-cam-status" style="color:#e9f2ee;padding:24px;text-align:center;font-size:15px">Starting camera… Allow camera access when prompted.</div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr;gap:12px">
-          <label>Optional Item Hint (helps if label is blurry)<input id="sj-cam-hint" type="text" placeholder="e.g., Canned Beans or Soup"></label>
-          <div class="actions" style="margin-top:0">
-            <button type="button" id="sj-cam-snap" style="min-height:48px;font-size:15.5px">Snap Photo &amp; Identify</button>
-            <label class="btn secondary" style="min-height:48px;margin:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">
-              Upload Photo Instead
-              <input id="sj-cam-file" type="file" accept="image/*" capture="environment" style="display:none">
-            </label>
-          </div>
-        </div>
-        <div id="sj-ai-review"></div>
-        <div>
-          <h3 style="margin:6px 0">Recently Scanned Items</h3>
-          <div class="table-wrap sj-table-wrap" tabindex="0">
-            <table>
-              <thead><tr><th>Item</th><th>Total Qty</th><th>Scans</th></tr></thead>
-              <tbody id="sj-catalog-body">${catalogRows}</tbody>
-            </table>
-          </div>
-        </div>
-      </div>`
-    );
-
-    let activeStream = null;
-    const stopCamera = () => {
-      if (activeStream) {
-        activeStream.getTracks().forEach((t) => t.stop());
-        activeStream = null;
-      }
-      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
-    };
-    const modalEl = document.getElementById("modal");
-    modalEl?.addEventListener("close", stopCamera, { once: true });
-
-    const videoEl = document.getElementById("sj-cam-video");
-    const statusEl = document.getElementById("sj-cam-status");
-    const snapBtn = document.getElementById("sj-cam-snap");
-
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
-        .then((stream) => {
-          activeStream = stream;
-          if (videoEl) {
-            videoEl.srcObject = stream;
-            videoEl.style.display = "block";
-          }
-          if (statusEl) statusEl.style.display = "none";
-        })
-        .catch(() => {
-          if (statusEl) statusEl.textContent = "Camera unavailable or blocked — tap 'Upload Photo Instead' below to take/pick a photo.";
-          if (snapBtn) snapBtn.disabled = true;
-        });
-    } else {
-      if (statusEl) statusEl.textContent = "Live camera not supported in this browser — tap 'Upload Photo Instead' below.";
-      if (snapBtn) snapBtn.disabled = true;
-    }
-
-    async function processCapturedImage(dataUrl, filename, mimeType) {
-      const reviewEl = document.getElementById("sj-ai-review");
-      const hint = String(document.getElementById("sj-cam-hint")?.value || "").trim();
-      if (reviewEl) reviewEl.innerHTML = `<div class="ui-state state-loading">Scanning items, counts, and expiration labels…</div>`;
-      try {
-        const data = await sjFetch("/ai/food-photo-upload", {
-          method: "POST",
-          body: JSON.stringify({ filename, mime_type: mimeType, image_base64: dataUrl, hint }),
-        });
-        const items = data.grouped_items && data.grouped_items.length
-          ? data.grouped_items
-          : [{ item_name: hint || "Food Item", category: "General", quantity: 1, unit: "units", date_label_type: "none", printed_date: "", safety: { badge: "Check Label", can_distribute: true, guidance: "Verify expiration date manually." } }];
-        if (reviewEl) {
-          reviewEl.innerHTML = `
-            <form id="sj-catalog-confirm" style="display:grid;gap:12px;padding:16px;border:1.5px solid #a7d0be;border-radius:14px;background:#f4f9f6">
-              <strong>Review &amp; Confirm Detected Items (Updates Main Inventory)</strong>
-              ${items.map((it, idx) => {
-                const sf = it.safety || {};
-                const badgeCls = sf.can_distribute === false ? "pill urgent" : (sf.safety_status === "past_best_by_ok" || sf.safety_status === "expiring_soon" ? "pill low-stock" : "pill fulfilled");
-                return `<div style="display:grid;gap:6px;padding:10px;background:#fff;border:1px solid #dce4df;border-radius:10px">
-                  <div style="display:flex;gap:8px;flex-wrap:wrap">
-                    <input name="name_${idx}" value="${it.item_name}" required style="flex:2;min-width:160px">
-                    <input name="qty_${idx}" type="number" min="1" step="1" value="${it.quantity}" required style="width:90px">
-                    <input name="unit_${idx}" value="${it.unit || "units"}" style="width:100px">
-                  </div>
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px">
-                    <span class="${badgeCls}">${sf.badge || "Check Label"}</span>
-                    <span class="muted">${it.printed_date ? `${(it.date_label_type || "date").replace("_", " ").toUpperCase()}: ${it.printed_date}` : "No printed date read"} · ${sf.guidance || ""}</span>
-                  </div>
-                </div>`;
-              }).join("")}
-              <div class="actions" style="margin-top:0">
-                <button type="submit">Confirm &amp; Add to Inventory</button>
-              </div>
-            </form>`;
-          document.getElementById("sj-catalog-confirm")?.addEventListener("submit", async (ce) => {
-            ce.preventDefault();
-            const cfd = new FormData(ce.target);
-            const confirmed = items.map((_, idx) => ({
-              item_name: String(cfd.get(`name_${idx}`) || "").trim(),
-              quantity: Number(cfd.get(`qty_${idx}`) || 0),
-              unit: String(cfd.get(`unit_${idx}`) || "units").trim(),
-            }));
-            const saved = await sjFetch("/ai/catalog/confirm", {
-              method: "POST",
-              body: JSON.stringify({ items: confirmed, image_ref: data.image_ref || "" }),
-            });
-            stopCamera();
-            closeModal();
-            showToast(`Added ${saved.items_added} scanned item(s) to Inventory!`);
-            if (typeof window.__hlRefreshView === "function") window.__hlRefreshView();
-          });
-        }
-      } catch (err) {
-        if (reviewEl) reviewEl.innerHTML = `<div class="ui-state state-error">${err.message}</div>`;
-        showToast(err.message);
-      }
-    }
-
-    snapBtn?.addEventListener("click", () => {
-      if (!videoEl || !videoEl.videoWidth) {
-        showToast("Camera is still starting — try again in a second.");
-        return;
-      }
-      const canvas = document.getElementById("sj-cam-canvas");
-      canvas.width = videoEl.videoWidth;
-      canvas.height = videoEl.videoHeight;
-      canvas.getContext("2d").drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
-      processCapturedImage(dataUrl, "camera-snap.jpg", "image/jpeg");
-    });
-
-    document.getElementById("sj-cam-file")?.addEventListener("change", (ev) => {
-      if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
-      const file = ev.target.files && ev.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => processCapturedImage(String(reader.result || ""), file.name || "upload.jpg", file.type || "image/jpeg");
-      reader.readAsDataURL(file);
-    });
-  }
-
   async function openReconciledReport() {
     try {
       const rep = await sjFetch("/reports/summary");
@@ -1037,7 +826,6 @@
   window.HarborlightStJosephsUI = {
     openStJosephsHub,
     openReconciledReport,
-    openAiDraftForm,
     openBagsForm,
     openDeliveryForm,
     openExpenseForm,

@@ -1250,30 +1250,11 @@ privacyNotice+
 '<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection;
 bindLargeTextToggles(content);
 if($("#scan-qr-card-btn"))$("#scan-qr-card-btn").onclick=()=>{
-openModal("Scan Household Pantry Card",
-'<p class="muted" style="margin-top:0">Scan or enter a privacy-safe Pantry Card code (<code>HLQ-…</code>). No phone numbers or addresses are stored on the card.</p>'+
-'<div style="margin-bottom:10px"><button type="button" class="secondary" id="qr-cam-start-btn" style="min-height:42px">Scan QR with Camera</button></div>'+
-'<div id="qr-cam-wrap" style="display:none;background:#0d1a16;border-radius:12px;overflow:hidden;margin-bottom:10px"><video id="qr-cam-video" autoplay playsinline muted style="width:100%;max-height:220px;object-fit:cover"></video><div style="padding:8px;text-align:center"><button type="button" class="secondary" id="qr-cam-stop-btn" style="min-height:34px">Stop Camera</button></div></div>'+
+openModal("Lookup Household Pantry Card",
+'<p class="muted" style="margin-top:0">Enter a privacy-safe Pantry Card code (<code>HLQ-…</code>). No phone numbers or addresses are stored on the card.</p>'+
 '<form id="qr-lookup-form" class="fields"><label class="wide">Pantry Card Code<input id="qr-token-input" name="qr_token" required placeholder="e.g., HLQ-1A2B3C4D" autocomplete="off"></label><div class="wide actions"><button type="submit">Find Family</button><button type="button" class="secondary" data-close-modal>Cancel</button></div></form><div id="qr-lookup-err" class="auth-error" role="alert"></div>',()=>{
-let qrStream=null;
-const stopQr=()=>{if(qrStream){qrStream.getTracks().forEach(t=>t.stop());qrStream=null}const w=$("#qr-cam-wrap");if(w)w.style.display="none"};
-$("#modal")?.addEventListener("close",stopQr,{once:true});
-$("#qr-cam-stop-btn")?.addEventListener("click",stopQr);
-$("#qr-cam-start-btn")?.addEventListener("click",async()=>{
-if(!navigator.mediaDevices?.getUserMedia){$("#qr-lookup-err").textContent="Camera unavailable — type the HLQ code below.";return}
-try{
-qrStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
-$("#qr-cam-wrap").style.display="block";
-const vid=$("#qr-cam-video");vid.srcObject=qrStream;await vid.play();
-if("BarcodeDetector" in window){
-const det=new window.BarcodeDetector({formats:["qr_code"]});
-const loop=async()=>{if(!qrStream)return;try{const hit=await det.detect(vid);if(hit&&hit.length){$("#qr-token-input").value=hit[0].rawValue;stopQr();$("#qr-lookup-form").requestSubmit();return}}catch(_){}requestAnimationFrame(loop)};
-requestAnimationFrame(loop);
-}
-}catch(_){stopQr();$("#qr-lookup-err").textContent="Camera blocked — type the HLQ code below."}
-});
 $("#qr-lookup-form").onsubmit=async ev=>{
-ev.preventDefault();stopQr();
+ev.preventDefault();
 const tok=new FormData(ev.target).get("qr_token");
 try{
 const found=await api("/requests/by-qr/"+encodeURIComponent(String(tok).trim()));
@@ -1753,7 +1734,6 @@ window.HarborlightWorkspace?.filterInventory();
 };
 $("#add").onclick=()=>{if(window.HarborlightSmart?.openSmartAddItemFlow){window.HarborlightSmart.openSmartAddItemFlow()}else{openForm("Add Food Item",field("name","Food item name")+field("category","Category")+field("quantity","Opening quantity","number")+field("unit","Unit (e.g., boxes, lbs, cans)")+field("reorder_at","Low-stock alert level","number"),d=>api("/inventory",{method:"POST",body:JSON.stringify({...d,quantity:+d.quantity,reorder_at:+d.reorder_at,location:"Pantry"})}))}};
 if($("#inv-paste-codes-btn"))$("#inv-paste-codes-btn").onclick=()=>window.HarborlightSmart?.openSmartPasteCodesFlow?.("Stater Bros.");
-if($("#inv-camera-btn"))$("#inv-camera-btn").onclick=()=>window.HarborlightStJosephsUI?.openAiDraftForm?.();
 if($("#inv-bags-btn"))$("#inv-bags-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-bags-top-btn"))$("#inv-bags-top-btn").onclick=()=>window.HarborlightStJosephsUI?.openBagsForm?.();
 if($("#inv-import-csv"))$("#inv-import-csv").onclick=()=>openCsvImportModal("inventory");
