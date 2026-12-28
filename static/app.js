@@ -1,7 +1,10 @@
 const $=s=>document.querySelector(s), content=$("#content");let view="home";
 const activeTabs={distribution:"give",inventory:"shelves",volunteers:"deliveries",reports:"report"};
 let _lastRenderedView="",_savedOpenDrawers=[],_renderSeq=0,authReady=false,authEpoch=0;
-/* Core view/date/workspace helpers are loaded from /static/js/core_utils.js (Phase 4 modularization). */
+/* Core date/a11y/i18n helpers are loaded from /static/js/core_utils.js (Phase 4 modularization). */
+const VIEW_ALIASES={overview:"home",requests:"households",donors:"inventory",people:"volunteers",privacy:"settings"};
+const VALID_VIEWS=new Set(["home","households","distribution","inventory","volunteers","reports","contacts","settings","messages","providers"]);
+function normalizeView(v){const mapped=VIEW_ALIASES[v]||v;return VALID_VIEWS.has(mapped)?mapped:"home"}
 if(typeof window!=="undefined")setInterval(()=>{const el=document.getElementById("topbar-date");if(el)el.textContent=shortReadableDate()},30000);
 function subpageBackBar(_sub="",rightActionHtml=""){const prof=getWorkspaceProfile(),hasHome=prof.views.includes("home"),back=hasHome?"home":prof.defaultView;const extra=!hasHome&&view!=="settings"?'<a class="account-settings-link" href="#settings">Settings</a>':"";return '<div class="subpage-back-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">'+(view===back?"":'<a class="home-return-link" href="#'+back+'" aria-label="'+(hasHome?"Back to Home":"Back to workspace")+'">&lt; '+(hasHome?"Home":"Back")+'</a>')+extra+(rightActionHtml||"")+'</div>'}
 if(typeof document!=="undefined")applyLargeTextMode(isLargeTextEnabled());
