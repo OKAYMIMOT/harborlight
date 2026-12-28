@@ -152,7 +152,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 2200, onListening, onLevels, onInterim, onFinal, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, onListening, onLevels, onInterim, onFinal, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -170,25 +170,29 @@
       let lastHeard = "";
       let heardAnySpeech = false;
       let endedWithError = false;
+      let speaking = false;
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
         clearTimeout(this._initTimer);
       };
 
-      // Generous 14s initial wait so mic warm-up / permission dialog / elderly pause never cuts off early
+      // Give volunteers time to start, and wait through natural pauses.
       this._initTimer = setTimeout(() => {
         if (this._active && !heardAnySpeech) {
           this.stop();
         }
-      }, 14000);
+      }, 20000);
 
       // Post-speech silence timer only starts AFTER user actually starts speaking
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
-        const waitMs = Math.max(1600, Math.min(6000, pauseToleranceMs || 2200));
+        // A sentence fragment or a trailing conjunction often signals more to come.
+        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um|uh|the|a|an)|[,;:])\s*$/i.test(lastHeard);
+        const base = Math.max(4000, Math.min(8000, pauseToleranceMs || 4000));
+        const waitMs = unfinished ? Math.max(base, 7500) : base;
         this._pauseTimer = setTimeout(() => {
-          if (this._active && heardAnySpeech) this.stop();
+          if (this._active && heardAnySpeech && !speaking) this.stop();
         }, waitMs);
       };
 
@@ -200,9 +204,15 @@
       };
 
       rec.onspeechstart = () => {
+        speaking = true;
         heardAnySpeech = true;
         clearTimeout(this._initTimer);
+        clearTimeout(this._pauseTimer);
         if (this._active && onListening) onListening();
+      };
+      rec.onspeechend = () => {
+        speaking = false;
+        scheduleSilenceStop();
       };
 
       rec.onresult = (ev) => {
@@ -224,7 +234,15 @@
           if (onInterim) onInterim(combined);
         }
         if (finalAccum && onFinal) onFinal(finalAccum);
-        scheduleSilenceStop();
+        // Final recognition is not the same as finishing the entire task.
+        // A deliberate "that's all" / "I'm done" is an optional early finish.
+        if (!interim && /[.!?,]?\s+(?:that's all|i'm done)[.!?]?$/i.test(finalAccum)) {
+          finalAccum = finalAccum.replace(/[.!?,]?\s+(?:that's all|i'm done)[.!?]?$/i, "").trim();
+          lastHeard = finalAccum;
+          this.stop();
+          return;
+        }
+        if (!speaking) scheduleSilenceStop();
       };
 
       rec.onerror = (ev) => {
@@ -254,7 +272,7 @@
         this._active = false;
         if (endedWithError) return;
         // Preserve interim speech if browser ended before marking final — NEVER discard what user said!
-        const captured = (finalAccum || lastHeard).trim();
+        const captured = (lastHeard || finalAccum).trim();
         onEnd && onEnd(captured);
       };
 
@@ -304,7 +322,7 @@
       language: "en-US",
       reduced_motion: false,
       voice_enabled: true,
-      pause_tolerance_ms: 2500,
+      pause_tolerance_ms: 4000,
       contextual_help_enabled: true,
       difficulty_prompts_enabled: true,
     },
@@ -434,34 +452,38 @@
       const processing = nextState === "processing";
       const saved = nextState === "saved";
       const hasDraft = Boolean(this.activeDraft || this.activeSession);
+      const restart = Boolean(this.activeDraft);
+      bar.dataset.restart = String(restart);
       const micBtn = bar.querySelector("[data-va-mic-btn]");
       const labelEl = bar.querySelector("[data-va-mic-label]");
       const subEl = bar.querySelector("[data-va-mic-sub]");
-      const badgeEl = bar.querySelector("[data-va-live-badge]");
+      const actionEl = bar.querySelector("[data-va-mic-action]");
       const msgEl = bar.querySelector("[data-va-status-msg]");
       const captionEl = bar.querySelector("[data-va-caption]");
 
       if (micBtn) {
         micBtn.setAttribute("aria-pressed", String(listening));
         micBtn.disabled = processing;
+        micBtn.setAttribute("aria-label", listening ? "Stop listening" : restart ? "Start over — discard unsaved draft" : "Speak to Harborlight");
       }
       if (labelEl) {
         labelEl.textContent = listening
           ? "Listening…"
           : processing
-            ? "Preparing review…"
+            ? "Checking your details…"
             : saved
               ? (message || "Done!")
-              : "Speak to Harborlight";
+              : restart ? "Start over" : "Speak to Harborlight";
       }
-      if (badgeEl) {
-        badgeEl.hidden = !listening;
+      if (actionEl) {
+        actionEl.textContent = listening ? "Tap to stop" : restart && !processing ? "Tap to speak again" : "";
+        actionEl.hidden = !actionEl.textContent;
       }
       if (!listening) {
-        bar.querySelectorAll(".hl-voice-wave i").forEach(el => { el.style.transform = ""; });
+        bar.querySelectorAll(".hl-voice-wave i").forEach(el => { el.style.transform = ""; el.style.animation = ""; el.style.opacity = ""; });
       }
-      if (msgEl && message !== undefined) {
-        msgEl.textContent = (listening || saved || nextState === "ready") ? "" : message;
+      if (msgEl) {
+        msgEl.textContent = listening || saved || nextState === "ready" || nextState === "review" ? "" : (message || "");
       }
       if (captionEl && nextState === "ready") {
         captionEl.textContent = "";
@@ -471,6 +493,7 @@
       const shouldExpand = Boolean(
         hasDraft ||
         listening ||
+        (processing && Boolean(captionEl?.textContent)) ||
         (nextState !== "ready" && nextState !== "saved" && nextState !== "processing" && message)
       );
       this.showPanel(shouldExpand);
@@ -540,7 +563,7 @@
           this.setState("clarification", draft.clarifications[0].question);
           this.speakIfAllowed(draft.clarifications[0].question, false);
         } else {
-          this.setState("review", "Review the fields below, then confirm to save.");
+          this.setState("review", "");
           this.speakIfAllowed(`Draft ready for ${draft.workflow_title}. Please review and confirm.`, false);
         }
         this.renderDraftReview();
@@ -640,10 +663,10 @@
           bodyHtml += `
             <div class="hl-voice-field">
               <label for="va-f-${esc(k)}">
-                <span>${esc(k.replace(/_/g, " "))}</span>
-                <span class="hl-voice-src-tag" data-src="${esc(st)}">${esc(stLabel)}</span>
+                <span>${esc(k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase()))}</span>
+                ${["missing","ambiguous"].includes(st) ? `<span class="hl-voice-src-tag" data-src="${esc(st)}">${esc(stLabel)}</span>` : ""}
               </label>
-              <input id="va-f-${esc(k)}" data-va-edit-field="${esc(k)}" value="${esc(displayVal)}">
+              <input id="va-f-${esc(k)}" data-va-edit-field="${esc(k)}" ${["quantity","amount","individuals_served","bag_quantity","household_size","prepared_qty"].includes(k) ? 'inputmode="decimal"' : ""} value="${esc(displayVal)}">
             </div>
           `;
         }
@@ -651,17 +674,18 @@
       }
 
       const canConfirm = d.workflow_id === "operational_help" || d.ready_to_confirm;
+      const heard = this.barEl?.querySelector("[data-va-caption]")?.textContent || "";
       host.innerHTML = `
         <div class="hl-voice-review" role="region" aria-label="Review voice draft">
           <div class="hl-voice-review-head">
-            <h3 class="hl-voice-review-title">${esc(d.workflow_title)}</h3>
-            <span class="hl-voice-src-tag" data-src="${canConfirm ? "verified_record" : "ambiguous"}">Not saved yet</span>
+            <div><h3 class="hl-voice-review-title">${esc(d.workflow_title)}</h3>
+              <p class="hl-voice-review-hint">Check the details. Tap any field to change it.</p></div>
           </div>
           ${bodyHtml}
+          ${heard ? `<details class="hl-voice-heard"><summary>What I heard</summary><p>${esc(heard)}</p></details>` : ""}
           <div class="hl-voice-review-actions">
-            <button type="button" class="hl-voice-confirm-btn" data-va-confirm-btn ${canConfirm ? "" : "disabled"}>${esc(d.confirm_label || "Confirm & Save")}</button>
-            <button type="button" class="hl-voice-secondary-btn" data-va-apply-edits-btn>Update Draft</button>
-            <button type="button" class="hl-voice-stop-btn" data-va-cancel-draft-btn>Cancel</button>
+            <button type="button" class="hl-voice-confirm-btn" data-va-confirm-btn ${canConfirm ? "" : "disabled"}>${esc(d.workflow_id === "operational_help" ? (d.confirm_label || "Continue") : "Save")}</button>
+            <button type="button" class="hl-voice-cancel-link" data-va-cancel-draft-btn>Cancel</button>
           </div>
         </div>
       `;
@@ -674,32 +698,73 @@
         };
       });
 
-      const updateBtn = host.querySelector("[data-va-apply-edits-btn]");
-      if (updateBtn) {
-        updateBtn.onclick = async () => {
-          const updates = {};
-          host.querySelectorAll("[data-va-edit-field]").forEach((inp) => {
-            const fk = inp.getAttribute("data-va-edit-field");
-            let v = inp.value.trim();
-            if (["individuals_served", "bag_quantity", "household_size", "prepared_qty", "household_id", "delivery_id"].includes(fk) && v !== "") {
-              v = Number(v);
-            } else if (["quantity", "amount"].includes(fk) && v !== "") {
-              v = Number(v);
-            } else if (fk === "items") {
-              v = v.split(",").map((s) => s.trim()).filter(Boolean);
-            }
-            if (v !== "") updates[fk] = v;
-          });
-          await this.patchDraft(updates);
-        };
-      }
-
       const confirmBtn = host.querySelector("[data-va-confirm-btn]");
       if (confirmBtn) {
-        confirmBtn.onclick = () => { if (!confirmBtn.disabled) this.confirmDraft(); };
-        host.querySelectorAll("[data-va-edit-field]").forEach((input) => {
-          input.addEventListener("input", () => { confirmBtn.disabled = true; });
-        });
+        const inputs = [...host.querySelectorAll("[data-va-edit-field]")];
+        const original = new Map(inputs.map(input => [input, input.value]));
+        const dirty = () => inputs.some(input => input.value !== original.get(input));
+        inputs.forEach(input => input.addEventListener("input", () => {
+          confirmBtn.disabled = !canConfirm && !dirty();
+        }));
+        confirmBtn.onclick = async () => {
+          if (confirmBtn.disabled || this.confirming || this.state === "processing") return;
+          const updates = {};
+          for (const input of inputs) {
+            if (input.value === original.get(input)) continue;
+            const key = input.dataset.vaEditField;
+            let value = input.value.trim();
+            if (["quantity","amount","individuals_served","bag_quantity","household_size","prepared_qty","household_id","delivery_id"].includes(key) && value !== "") {
+              value = Number(value);
+              if (!Number.isFinite(value)) {
+                this.setState("not_saved", "Please enter a valid number.");
+                input.focus();
+                return;
+              }
+            } else if (key === "items") {
+              value = value.split(",").map(x => x.trim()).filter(Boolean);
+            }
+            updates[key] = value;
+          }
+          if (Object.keys(updates).length) {
+            // One explicit Save click validates edits before committing the exact
+            // reviewed revision. If validation changes anything, review again.
+            const draftId = d.draft_id;
+            const epoch = this.requestEpoch;
+            const expected = Object.assign({}, d.fields, updates);
+            const previousWarnings = JSON.stringify(d.warnings || []);
+            inputs.forEach(input => input.disabled = true);
+            host.querySelectorAll("button").forEach(button => button.disabled = true);
+            this.setState("processing", "Checking your changes…");
+            try {
+              const updated = await voiceApi(`/draft/${draftId}`, {
+                method: "PATCH",
+                body: JSON.stringify({ revision: d.revision, field_updates: updates }),
+              });
+              if (epoch !== this.requestEpoch) return;
+              this.activeDraft = updated;
+              const unchanged = Object.keys(expected).every(key =>
+                JSON.stringify(expected[key]) === JSON.stringify(updated.fields?.[key])
+              ) && Object.keys(updated.fields || {}).every(key => key in expected);
+              const reviewed = updated.ready_to_confirm && unchanged &&
+                !(updated.clarifications || []).length &&
+                JSON.stringify(updated.warnings || []) === previousWarnings;
+              this.renderDraftReview();
+              this.setState(updated.ready_to_confirm ? "review" : "clarification",
+                updated.clarifications?.[0]?.question || "");
+              if (!reviewed) {
+                if (updated.ready_to_confirm) this.setState("not_saved", "Please check the updated details, then tap Save.");
+                return;
+              }
+            } catch (err) {
+              if (epoch !== this.requestEpoch) return;
+              inputs.forEach(input => input.disabled = false);
+              host.querySelectorAll("button").forEach(button => button.disabled = false);
+              this.setState("not_saved", err.message);
+              return;
+            }
+          }
+          await this.confirmDraft();
+        };
       }
 
       const cancelBtn = host.querySelector("[data-va-cancel-draft-btn]");
@@ -1031,17 +1096,23 @@
               <line x1="12" y1="17" x2="12" y2="22"/>
               <line x1="9" y1="22" x2="15" y2="22"/>
             </svg>
+            <svg class="hl-voice-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            <svg class="hl-voice-restart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg>
           </span>
           <span class="hl-voice-ribbon-copy">
             <span class="hl-voice-ribbon-title-row">
               <span data-va-mic-label>Speak to Harborlight</span>
-              <span class="hl-voice-live-pill" data-va-live-badge hidden><span class="hl-voice-live-dot" aria-hidden="true"></span>LIVE</span>
+              <span class="hl-voice-live-dot" aria-hidden="true"></span>
             </span>
           </span>
+          <span class="hl-voice-mic-action" data-va-mic-action hidden></span>
           <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,46,30,42,20,14,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
         </button>
         <div id="va-voice-panel" class="hl-voice-panel" data-va-panel hidden>
-          <p class="hl-voice-caption" data-va-caption aria-live="polite"></p>
+          <div class="hl-voice-transcript">
+            <span class="hl-voice-transcript-label">Your words</span>
+            <p class="hl-voice-caption" data-va-caption role="status" aria-live="polite" aria-atomic="true"></p>
+          </div>
           <p class="hl-voice-status" data-va-status-msg role="status" aria-live="polite"></p>
           <div data-va-review-host></div>
         </div>`;
@@ -1052,10 +1123,8 @@
 
       const start = () => {
         if (this.confirming || this.state === "processing") return;
-        // If a review card is open and user taps the mic again, cancel draft & listen fresh!
-        if (this.activeDraft) {
-          this.cancelDraft();
-        }
+        // The clearly labeled Start over action discards only the unsaved draft.
+        if (this.activeDraft) this.cancelDraft();
         if (this.state === "listening") {
           this.adapter.stop();
           return;
@@ -1066,14 +1135,14 @@
         }
         const epoch = ++this.captureEpoch;
         const valid = () => epoch === this.captureEpoch && this.barEl === bar;
-        if (caption) caption.textContent = "Listening… speak naturally whenever you're ready.";
+        if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
         this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 2200,
+          pauseToleranceMs: this.preferences.pause_tolerance_ms || 4000,
           onListening: () => {
             if (valid() && caption && !caption.dataset.hasWords) {
-              caption.textContent = "Listening…";
+              caption.textContent = "";
             }
           },
           onLevels: levels => {
@@ -1089,13 +1158,7 @@
           onInterim: txt => {
             if (valid() && caption) {
               caption.dataset.hasWords = "1";
-              caption.textContent = `“${txt}”`;
-            }
-          },
-          onFinal: txt => {
-            if (valid() && caption) {
-              caption.dataset.hasWords = "1";
-              caption.textContent = `“${txt}”`;
+              caption.textContent = txt;
             }
           },
           onError: (code, friendly) => {
@@ -1109,7 +1172,7 @@
             this.captureEpoch++;
             if (caption) delete caption.dataset.hasWords;
             if (capturedText && capturedText.trim()) {
-              if (caption) caption.textContent = `“${capturedText.trim()}”`;
+              if (caption) caption.textContent = capturedText.trim();
               this.submitTranscript(capturedText.trim(), view, "voice");
             } else {
               if (caption) caption.textContent = "";

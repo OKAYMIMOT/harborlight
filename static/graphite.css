@@ -378,22 +378,22 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
 }
 
 /* Sleek, restrained tactile button & select system (inspired by Pantry Report): crisp 2px bottom accent line, calm 500 weight, clean 8px corners. */
-:is(#content,#modal,.auth-card) :is(button:not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
  border-radius:8px!important;
  font-weight:500!important;
  font-size:15.5px!important;
  letter-spacing:0!important;
  transition:background .15s ease,border-color .15s ease!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
-:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
  border:1px solid #103229!important;
  box-shadow:inset 0 -2px 0 #dce9e2!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
  background:#103229!important;
 }
 /* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker): crisp light surface + high-contrast dark ink + sleek 2px pine bottom accent. */
@@ -493,4 +493,63 @@ input,select,textarea{font-size:max(16px,1rem)!important;max-width:100%;min-widt
  dialog#modal{width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;max-height:88dvh!important}
  #modal-content .receipt-preview-card{align-items:flex-start!important}
  #modal-content .receipt-preview-card button{width:100%}
+}
+
+
+/* Allow more horizontal breathing room on wide screens without affecting tablet or mobile. */
+@media (min-width:1024px) {
+  body.is-home-view main#content,
+  body.is-home-view #content.is-home-view {
+    width:min(920px,calc(100vw - 80px))!important;
+    max-width:920px!important;
+  }
+}
+
+/* Fill the desktop viewport, not its width. Open forms and short/mobile
+   displays retain natural document flow so nothing is clipped. */
+body.has-scenic-bg.is-home-view #content > .home-today-details {
+  background:var(--hl-glass-shell-bg)!important;
+  backdrop-filter:var(--hl-glass-shell-blur)!important;
+  -webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;
+  border:1px solid var(--hl-glass-shell-border)!important;
+  box-shadow:var(--hl-glass-shell-shadow)!important;
+}
+@media (min-width:781px) and (min-height:650px) {
+  body.is-home-view .bento-grid .bento-tile { min-height:138px!important; }
+  body.is-home-view .bento-grid .bento-tile--hero { min-height:170px!important; }
+  body.is-home-view .bento-grid .bento-tile--settings { min-height:66px!important; }
+
+  body.is-home-view main#content:has(>.bento-home):not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) {
+    box-sizing:border-box;
+    height:calc(100vh - 28px)!important;
+    height:calc(100dvh - 28px)!important;
+    flex:0 0 auto;
+    margin:auto!important;
+    min-height:min-content!important;
+    padding:10px 0!important;
+    display:grid!important;
+    grid-template-rows:minmax(min-content,1fr) auto;
+    grid-template-columns:minmax(0,1fr);
+    justify-content:stretch!important;
+    align-content:stretch;
+  }
+  body.is-home-view main#content:has(>.bento-home):not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) > .bento-home {
+    display:grid;
+    grid-template-rows:minmax(min-content,1fr);
+  }
+  body.is-home-view .bento-grid:has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory):not(:has(>.bento-tile--volunteers,>.bento-tile--reports,>.bento-tile--contacts)) > .bento-tile--inventory {
+    grid-column:1/-1!important;
+  }
+  body.is-home-view main#content:not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) .bento-grid:has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory) {
+    grid-template-rows:minmax(170px,1.06fr) minmax(138px,1fr) auto;
+  }
+  body.is-home-view main#content:not(:has(>.home-today-details[open],.hl-voice-panel:not([hidden]))) .bento-grid:has(>.hl-voice-home):has(>.bento-tile--hero):has(>.bento-tile--donation):has(>.bento-tile--distribution):has(>.bento-tile--inventory) {
+    grid-template-rows:auto minmax(170px,1.06fr) minmax(138px,1fr) auto;
+  }
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  body.has-scenic-bg.is-home-view #content > .home-today-details {
+    backdrop-filter:none!important;
+    -webkit-backdrop-filter:none!important;
+  }
 }
