@@ -22,7 +22,7 @@ jobs:
       id-token: write
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: restore-drill-only-password
