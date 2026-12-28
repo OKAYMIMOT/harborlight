@@ -973,6 +973,13 @@ const canVol=isViewAllowed("volunteers");
 const canRep=isViewAllowed("reports");
 const canContacts=isViewAllowed("contacts");
 const canHH=isViewAllowed("households");
+const activeAttnAlerts=(expiringCount>0&&canInv?1:0)+(receiptsCount>0&&canRep?1:0)+(lowStockItems.length>0&&canInv?1:0)+(deliveriesWaiting>0&&canDist?1:0);
+const bentoAttentionHtml=
+'<div class="bento-attention'+(activeAttnAlerts>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
+'<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
+'<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
+'</div>';
+
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
@@ -1004,10 +1011,6 @@ const bentoHomeHtml=
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
 '</a>':'')+
-'<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
-'<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
-'<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
-'</div>'+
 (isViewAllowed("settings")?'<a class="bento-tile bento-tile--settings" href="#settings" id="tile-settings">'+
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Settings</span></span>'+
@@ -1049,7 +1052,8 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
-const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Today\'s Numbers &amp; Volunteer Schedule</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+activityHtml+scheduleHtml+'</details>';
+const attnBadge=activeAttnAlerts>0?' <span class="home-glance-badge">'+activeAttnAlerts+' '+(activeAttnAlerts===1?'item needs attention':'items need attention')+'</span>':'';
+const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Today at a Glance'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml+'</details>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);

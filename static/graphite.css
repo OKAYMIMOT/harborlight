@@ -116,7 +116,9 @@ body.graphite-subpage:not(.is-home-view) [hidden]{display:none!important}
 /* Home corrections: identical colorful tiles; settings and attention span the same width; smooth frosted glass panes. */
 body.has-scenic-bg .bento-home{background:var(--hl-glass-shell-bg)!important;backdrop-filter:var(--hl-glass-shell-blur)!important;-webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;border:1px solid var(--hl-glass-shell-border)!important;box-shadow:var(--hl-glass-shell-shadow)!important;border-radius:22px!important}
 body.is-home-view .bento-grid .bento-tile--settings{grid-column:1/-1!important;order:9!important}
-body.is-home-view .bento-grid .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:16px 18px!important;justify-content:flex-start!important;background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:14px!important}
+body.is-home-view .bento-grid .bento-attention,body.is-home-view .home-today-details .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:16px 18px!important;justify-content:flex-start!important;background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:14px!important}
+body.is-home-view .home-today-details .bento-attention{margin:14px 0 16px!important}
+.home-glance-badge{display:inline-flex;align-items:center;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:700;background:#fffbeb;color:#92400e;border:1px solid #fde68a;vertical-align:middle}
 body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
 #content .bento-attention-head{margin-bottom:6px!important}
 #content .bento-attention-title{margin:0!important}

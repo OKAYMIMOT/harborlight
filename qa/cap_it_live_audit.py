@@ -85,12 +85,16 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
             _check_overflow(page, f"{vp_name} Home", failures)
             passed_checks.append(f"{vp_name}: Home loaded cleanly")
 
-            # 2. Needs your attention — NO 'waiting for food' / 'households to feed'
-            attn_text = (page.locator(".bento-attention").inner_text() if page.locator(".bento-attention").count() else "").lower()
+            # 2. Needs your attention (now at the top of 'Today at a Glance') — NO 'waiting for food'
+            details_el = page.locator(".home-today-details").first
+            if details_el.count() > 0:
+                attn_text = (details_el.locator(".bento-attention").text_content() or "").lower() if details_el.locator(".bento-attention").count() else ""
+            else:
+                attn_text = (page.locator(".bento-attention").text_content() or "").lower() if page.locator(".bento-attention").count() else ""
             if "waiting for food" in attn_text or "households to feed" in attn_text:
                 failures.append(f"[{vp_name}] Needs your attention shows forbidden household-waiting alert")
             else:
-                passed_checks.append(f"{vp_name}: Needs your attention clean")
+                passed_checks.append(f"{vp_name}: Today at a Glance + Needs your attention clean")
 
             # 3. Single Modern Microphone Ribbon checks (collapsed at rest, zero textarea clutter, instant draft review!)
             if page.locator(".hl-voice-bar").count() == 0:
