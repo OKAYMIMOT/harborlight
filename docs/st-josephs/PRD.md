@@ -3,8 +3,9 @@
 
 **Target Organization:** St. Joseph's Food Pantry (Big Bear, California)  
 **Repository:** `https://github.com/OKAYMIMOT/harborlight`  
-**Status:** Implemented (PR-00 through PR-23) · Awaiting St. Joseph's Policy Sign-Off  
-**Last Updated:** 2026-12-18
+**Live Production URL:** `https://harborlightpantry.com` (`build.commit_sha: 0345e53`, `v=20261228phase4`, `pilot_mode: true`)  
+**Status:** Engineering & Ops Complete (PR-00..PR-23, Codex Acceptance Fixes, Voice Continuity, 4-Phase Modularization PR #101–#104, Live RDS Migration, Live S3 Backup & Restore Drill) · Awaiting St. Joseph's Director, Partner & Legal Sign-Off  
+**Last Updated:** 2026-12-28
 
 ---
 
@@ -48,7 +49,23 @@ Harborlight is the simple, reliable daily operating system for St. Joseph's Food
 
 ---
 
-## 4. Release Gate & Open Organizational Decisions
-Before entering real beneficiary or donor personal information:
-1. Confirm St. Joseph's approved paper eligibility form, service-area rules, food-safety best-by policy, and partner report templates (see `docs/st-josephs/decisions-needed.md`).
-2. Complete St. Joseph's leadership pilot sign-off.
+## 4. Architecture & Modularization (Completed 2026-12-28)
+- **Phase 1 (PR #101):** `server/audit.py`, `server/crypto.py`, `server/build_info.py`, `server/models.py` behind backward-compatible `main.py` facade.
+- **Phase 2 (PR #102):** `st_josephs/rbac.py`, `st_josephs/schemas.py`, `st_josephs/idempotency.py` behind `st_josephs_ops.py` facade.
+- **Phase 3 (PR #103):** `voice_pkg/schemas.py` & `smart_workflows_pkg/schemas.py` behind `voice_accessibility.py` and `smart_workflows.py` facades.
+- **Phase 4 (PR #104):** `static/js/core_utils.js` extracted from `static/app.js`, cache-busters bumped to `v=20261228phase4` in `static/index.html` and `static/sw.js`.
+- **Voice Continuity & Accessibility:** Continuous listening preserved across speculative navigation (`#home` → `#households`), dynamic `barEl` binding, `5.2s` intake EOU patience, `tryStart(3)` subpage mic restart, and Chromium Playwright verification across 5 viewports.
+- **Live Production Verification & DR:**
+  - Encrypted S3 backup verified inside VPC (`harborlight-verified-backup:2`, `s3://harborlight-prod-backups-528965473467/harborlight/database/harborlight-20261228T210609780496Z-f28f2ad1.enc`).
+  - Controlled operational RDS schema migration & least-privilege runtime grants verified (`harborlight-db-init:5`, `exitCode: 0`).
+  - Live ECS `harborlight-prod` rolled out (`COMPLETED`, 1/1 healthy) serving `build.commit_sha: 0345e53` and `v=20261228phase4`.
+  - Isolated S3 encrypted restore drill passed end-to-end on PostgreSQL 17 (`GitHub Actions run 52388638649`).
+
+---
+
+## 5. Release Gate & Open Organizational Decisions
+Before switching off `PILOT MODE — Fictional Data Only` and entering real beneficiary or donor personal information:
+1. Confirm St. Joseph's approved paper eligibility form, service-area rules, food-safety best-by policy, browser speech consent policy, and partner report templates (see `docs/st-josephs/decisions-needed.md`) and provision a second active Administrator with MFA.
+2. Complete physical-device 10-minute fictional-data walkthrough with 55–80+ volunteers (`docs/st-josephs/ELDER_CONTINUITY_AND_FIELD_VALIDATION.md`).
+3. Configure live production SMTP/SMS credentials and off-host `audit_log` replication target on ECS if required for launch.
+4. Complete Feeding America / receiving food bank partner template certification (`partner_certified: false` until approved) and independent third-party security review.
