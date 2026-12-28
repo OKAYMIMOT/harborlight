@@ -81,6 +81,8 @@ def test_admin_volunteer_and_driver_privacy_isolation(tmp_path):
             headers={"X-CSRF-Token": admin_csrf},
         )
 
+        packed = client.post("/api/st-josephs/package-batches", json={"prepared_qty": 3}, headers={"X-CSRF-Token": admin_csrf})
+        assert packed.status_code == 200
         # Admin schedules two deliveries: one for driver1, one for driver2
         d1 = client.post(
             "/api/st-josephs/deliveries",

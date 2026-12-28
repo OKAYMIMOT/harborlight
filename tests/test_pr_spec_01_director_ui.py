@@ -76,7 +76,7 @@ def test_app_js_aliases_and_director_workflows():
         "Record Distribution",
         "Receive Donation",
         "Needs Attention",
-        "Today's Volunteer Schedule",
+        "/shifts",
     ]:
         assert marker in js, f"Missing Home dashboard element: {marker}"
 
@@ -93,7 +93,7 @@ def test_app_js_aliases_and_director_workflows():
         assert view_check in js, f"Missing view handler: {view_check}"
 
     # Admin-only guard on settings
-    assert 'if(view==="settings"&&currentUserRole!=="admin")' in js
+    assert "isViewAllowed" in js and 'getWorkspaceProfile' in js
 
     # Reports: distinct metrics and metric definitions
     for report_marker in [

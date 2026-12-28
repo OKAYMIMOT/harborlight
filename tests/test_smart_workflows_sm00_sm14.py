@@ -362,9 +362,13 @@ def test_rotating_4_week_bag_plans_and_stater_bros_code_paste():
     assert p2.json()["items"][0]["quantity"] == 8
 
 
-def test_weekly_general_bag_confirm_subtracts_from_inventory():
+def test_weekly_general_bag_confirm_subtracts_from_inventory(monkeypatch, tmp_path):
     import uuid
-    c = _client()
+    monkeypatch.setattr(main, "AUTH_DISABLED", True)
+    monkeypatch.setattr(main, "DB", tmp_path / "bag-plan.db")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    main.init()
+    c = TestClient(main.app)
     tag = uuid.uuid4().hex[:6]
     sp_name = f"Test Spaghetti {tag}"
     rc_name = f"Test Jasmine Rice {tag}"
@@ -398,7 +402,7 @@ def test_weekly_general_bag_confirm_subtracts_from_inventory():
         json={"bag_count": 3},
         headers={"X-StJosephs-Role": "inventory_staff"},
     )
-    assert bld.status_code == 200
+    assert bld.status_code == 200, bld.text
     body = bld.json()
     assert body["confirmed"] is True
     assert body["bag_count"] == 3

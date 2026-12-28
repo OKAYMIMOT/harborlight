@@ -6,10 +6,16 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: "Deploy main after the backup, schema migration and release approvals are recorded"
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
   contents: read
+  actions: read
 
 jobs:
   build-and-push:
@@ -24,12 +30,16 @@ jobs:
       TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Verify green CI gate for exact commit SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "Deploying verified commit SHA: ${TARGET_SHA}"
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             echo "CI Workflow Run ID: ${{ github.event.workflow_run.id }}"
             echo "CI Conclusion: ${{ github.event.workflow_run.conclusion }}"
           fi
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$TARGET_SHA&branch=main&event=push&status=success" --jq '.total_count')" -gt 0
 
       - name: Checkout exact CI-verified commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -60,7 +70,6 @@ jobs:
             --label org.opencontainers.image.revision=${TARGET_SHA} \
             --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
             -t $ECR_REGISTRY/$ECR_REPOSITORY:${TARGET_SHA} \
-            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
             -f Dockerfile .
 
       - name: Scan Harborlight image (Trivy)
@@ -75,16 +84,31 @@ jobs:
         if: vars.AWS_ROLE_TO_ASSUME != ''
         run: |
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:${TARGET_SHA}
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
-      - name: Record rollback metadata & roll out ECS service (if configured)
-        if: vars.AWS_ROLE_TO_ASSUME != '' && vars.HARBORLIGHT_ECS_CLUSTER != '' && vars.HARBORLIGHT_ECS_SERVICE != ''
-        run: |
-          PREV_TASK_DEF=$(aws ecs describe-services --cluster "${{ vars.HARBORLIGHT_ECS_CLUSTER }}" --services "${{ vars.HARBORLIGHT_ECS_SERVICE }}" --region "$AWS_REGION" --query 'services[0].taskDefinition' --output text || true)
-          echo "Previous ECS task definition (rollback target): ${PREV_TASK_DEF}"
-          echo "New verified image digest tag: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${TARGET_SHA}"
-          aws ecs update-service \
-            --cluster "${{ vars.HARBORLIGHT_ECS_CLUSTER }}" \
-            --service "${{ vars.HARBORLIGHT_ECS_SERVICE }}" \
-            --force-new-deployment \
-            --region "$AWS_REGION" > /dev/null
+  deploy-production:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_production && github.ref == 'refs/heads/main'
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: harborlight-production
+      cancel-in-progress: false
+    env:
+      AWS_REGION: us-west-2
+      ECR_REGISTRY: 528965473467.dkr.ecr.us-west-2.amazonaws.com
+      ECR_REPOSITORY: harborlight
+      ECS_CLUSTER: ${{ vars.HARBORLIGHT_ECS_CLUSTER }}
+      ECS_SERVICE: ${{ vars.HARBORLIGHT_ECS_SERVICE }}
+      TARGET_SHA: ${{ github.sha }}
+      PUBLIC_BASE_URL: https://harborlightpantry.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy and verify immutable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/deploy_verified_ecs_release.sh

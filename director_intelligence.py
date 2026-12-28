@@ -1474,7 +1474,9 @@ def delete_knowledge_doc(doc_id: int, request: Request):
 
 
 def _resolve_period(period: str, start_date: str, end_date: str) -> tuple[str, str, str]:
-    today = date.today()
+    from st_josephs_ops import _pantry_local_date
+
+    today = date.fromisoformat(_pantry_local_date())
     p = (period or "week").strip().lower()
     if p == "today":
         iso = today.isoformat()
@@ -1526,40 +1528,14 @@ def reports_summary(
         (org_id, p_start, p_end, p_start, p_end),
     )
     fulfilled = [r for r in reqs if r["status"] == "Fulfilled"]
-    # Prefer immutable distribution snapshots so later household size edits never corrupt historical totals
-    snaps = []
-    try:
-        snaps = m.query(
-            """SELECT request_id, household_name, household_size_at_distribution
-               FROM distribution_snapshots
-               WHERE org_id = ? AND voided_at IS NULL
-                 AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
-               ORDER BY id ASC""",
-            (org_id, p_start, p_end),
-        )
-    except Exception:
-        snaps = []
+    from st_josephs_ops import ensure_st_josephs_tables, service_report_totals
 
-    if snaps:
-        snap_hh: dict[int, int] = {}
-        for s in snaps:
-            rid_s = int(s["request_id"])
-            if rid_s not in snap_hh:
-                snap_hh[rid_s] = int(s["household_size_at_distribution"] or 1)
-        # Also include any legacy Fulfilled requests in period that predate snapshots
-        for r in fulfilled:
-            rid_r = int(r["id"])
-            if rid_r not in snap_hh:
-                snap_hh[rid_r] = int(r["household"] or 1)
-        households_served = len(snap_hh)
-        individuals_served = sum(snap_hh.values())
-        total_distributions = len(snaps) + sum(1 for r in fulfilled if int(r["id"]) not in {int(s["request_id"]) for s in snaps})
-        total_visits = max(total_distributions, len(reqs))
-    else:
-        households_served = len({str(r["name"] or "").strip().lower() for r in fulfilled if str(r["name"] or "").strip()})
-        individuals_served = sum(int(r["household"] or 1) for r in fulfilled)
-        total_visits = len(reqs)
-        total_distributions = len(fulfilled)
+    ensure_st_josephs_tables()
+    with m.connect() as c:
+        service_sizes, total_visits, _, packages_distributed = service_report_totals(c, org_id, p_start, p_end)
+    households_served = len(service_sizes)
+    individuals_served = sum(service_sizes.values())
+    total_distributions = total_visits
 
     all_open = m.query(
         "SELECT id, urgency FROM requests WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled')",
@@ -1722,6 +1698,7 @@ def reports_summary(
             "individuals_served": individuals_served,
             "total_visits": total_visits,
             "total_distributions": total_distributions,
+            "packages_distributed": packages_distributed,
             "open_requests": open_requests,
             "urgent_open_requests": urgent_open,
             "food_received": food_received,

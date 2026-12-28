@@ -130,7 +130,7 @@ try:
                 live_page.close()
 
         # Check public sign-in and registration without creating an extra tenant.
-        page.goto(url, wait_until="networkidle")
+        page.goto(url, wait_until="domcontentloaded")
         expect(page.locator("#hl-login-form")).to_be_visible()
         check_layout("sign-in")
         page.locator("#hl-switch-register").click()
@@ -140,7 +140,7 @@ try:
         expect(page.locator("#hl-login-form")).to_be_visible()
 
         # 1. Anonymous public intake
-        page.goto(url + "/intake/harborlight-default", wait_until="networkidle")
+        page.goto(url + "/intake/harborlight-default", wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name="Request assistance")).to_be_visible(timeout=10000)
         expect(page.locator("#public-intake-form")).to_be_visible(timeout=15000)
         check_layout("public-intake")
@@ -157,7 +157,7 @@ try:
         expect(page.locator("#reference-number")).to_contain_text("HL-")
 
         # 2. Staff sign-in -> Director Home Screen
-        page.goto(url, wait_until="networkidle")
+        page.goto(url, wait_until="domcontentloaded")
         page.locator("#hl-login-form").wait_for(timeout=10000)
         page.locator('#hl-login-form input[name="email"]').fill("browser-admin@test.local")
         page.locator('#hl-login-form input[name="password"]').fill("Browser-Test-Password-2026")

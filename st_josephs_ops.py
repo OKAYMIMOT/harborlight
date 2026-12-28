@@ -86,6 +86,13 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _pantry_local_date(stamp=None):
+    from zoneinfo import ZoneInfo
+
+    utc_time = datetime.fromisoformat(stamp) if stamp else datetime.now(timezone.utc)
+    return utc_time.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()
+
+
 def _org_id(request: Request) -> int:
     m = _m()
     org = m._current_org_id.get()
@@ -605,6 +612,16 @@ def ensure_st_josephs_tables() -> None:
             c.execute("ALTER TABLE sj_deliveries ADD COLUMN voided_at TEXT DEFAULT ''")
         if "correction_id" not in del_cols:
             c.execute("ALTER TABLE sj_deliveries ADD COLUMN correction_id INTEGER")
+        if "request_id" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN request_id BIGINT")
+        visit_cols = {col[0] for col in c.execute("SELECT * FROM sj_visits LIMIT 0").description}
+        if "request_id" not in visit_cols:
+            c.execute("ALTER TABLE sj_visits ADD COLUMN request_id BIGINT")
+        if "stock_allocation_json" not in del_cols:
+            c.execute("ALTER TABLE sj_deliveries ADD COLUMN stock_allocation_json TEXT")
+        close_cols = {col[0] for col in c.execute("SELECT * FROM sj_eod_closeouts LIMIT 0").description}
+        if "physical_counts_json" not in close_cols:
+            c.execute("ALTER TABLE sj_eod_closeouts ADD COLUMN physical_counts_json TEXT")
         hh_cols = {col[0] for col in c.execute("SELECT * FROM sj_households LIMIT 0").description}
         if "allergies" not in hh_cols:
             c.execute("ALTER TABLE sj_households ADD COLUMN allergies TEXT DEFAULT ''")
@@ -691,10 +708,12 @@ class NeighborPickupRequest(BaseModel):
     package_type: str = "Standard Household Bag"
     package_quantity: int = Field(default=1, ge=1)
     visit_date: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class DeliveryCreateRequest(BaseModel):
-    household_id: int
+    request_id: Optional[int] = Field(default=None, gt=0)
+    household_id: int = Field(default=0, ge=0)
     delivery_address: str
     delivery_instructions: str = ""
     assigned_volunteer: str = ""
@@ -812,7 +831,14 @@ class SafeguardSettingsUpdate(BaseModel):
     speech_third_party_consent_required: Optional[bool] = None
 
 
+class PhysicalStockCount(BaseModel):
+    item_id: int = Field(gt=0)
+    opening_quantity: int = Field(ge=0)
+    closing_quantity: int = Field(ge=0)
+
+
 class EodCloseoutIn(BaseModel):
+    counts: List[PhysicalStockCount]
     closeout_date: Optional[str] = None
     notes: str = Field(default="", max_length=1000)
 
@@ -862,6 +888,7 @@ def consume_safe_lots_fefo(
     now_s: str,
     *,
     fuzzy: bool = False,
+    allocations: Optional[list] = None,
 ) -> float:
     """Enforce food-safety lot checks (block expired/quarantined/recalled) and deduct FEFO.
 
@@ -904,7 +931,7 @@ def consume_safe_lots_fefo(
             safe_lots.append(dict(lot))
 
     safe_avail = sum(float(l["available_quantity"] or 0) for l in safe_lots)
-    if safe_avail < need and unsafe_reasons:
+    if safe_avail < need and (unsafe_reasons or allocations is not None):
         reasons_txt = ", ".join(sorted(unsafe_reasons))
         raise HTTPException(
             409,
@@ -929,6 +956,8 @@ def consume_safe_lots_fefo(
             "INSERT INTO sj_inventory_ledger (org_id, lot_id, delta, reason, destination, actor, created_at) VALUES (?, ?, ?, 'allocate', ?, ?, ?)",
             (org_id, lot["id"], -take, destination, actor, now_s),
         )
+        if allocations is not None:
+            allocations.append((lot["id"], take))
         rem -= take
         taken_total += take
     return taken_total
@@ -1119,12 +1148,15 @@ def create_visit(payload: VisitCreateRequest, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     m = _m()
+    now = _now_iso()
     with m.connect() as c:
+        if not m.DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
         hh = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
         if not hh:
             raise HTTPException(404, "Household not found.")
         individuals = payload.individuals_served if payload.individuals_served is not None else int(hh["household_size"])
-        vdate = payload.visit_date or date.today().isoformat()
+        vdate = payload.visit_date or _pantry_local_date(now)
         cur = c.execute(
             """
             INSERT INTO sj_visits
@@ -1141,24 +1173,19 @@ def create_visit(payload: VisitCreateRequest, request: Request):
                 payload.service_method,
                 payload.holiday_event_id,
                 actor,
-                _now_iso(),
+                now,
             ),
         )
         row = cur.fetchone()
         visit_id = row["id"] if row else getattr(cur, "lastrowid", None)
 
-        # Deduct prepared bag batch or active weekly bag recipe items from shelf inventory
-        bag_qty = max(0, int(payload.package_quantity or 0))
         taken_from_batches = 0
-        inventory_deductions: List[Dict[str, Any]] = []
-        if bag_qty > 0:
-            taken_from_batches, inventory_deductions = _deduct_bags_on_distribution(
-                c,
-                org_id,
-                bag_qty,
-                f"Checked in {hh['head_of_household'] if 'head_of_household' in hh.keys() else 'neighbor'} ({bag_qty} {payload.package_type})",
-                _now_iso(),
+        if payload.package_quantity:
+            allocation = _take_prepared_packages(
+                c, org_id, payload.package_type, payload.package_quantity, "Distributed",
+                f"Pantry visit #{visit_id}", actor, now,
             )
+            taken_from_batches = sum(quantity for _, quantity in allocation["batches"])
     return {
         "id": visit_id,
         "household_id": payload.household_id,
@@ -1168,7 +1195,7 @@ def create_visit(payload: VisitCreateRequest, request: Request):
         "package_quantity": payload.package_quantity,
         "service_method": payload.service_method,
         "taken_from_batches": taken_from_batches,
-        "inventory_deductions": inventory_deductions,
+        "inventory_deductions": [],
     }
 
 
@@ -1277,17 +1304,101 @@ def create_neighbor_auth(payload: NeighborAuthRequest, request: Request):
     return {"id": auth_id, "household_id": payload.household_id, "representative_name": payload.representative_name.strip()}
 
 
+def _package_movement(c, org_id, item_id, delta, reason, note, now):
+    c.execute("UPDATE inventory SET quantity=quantity+?, updated_at=? WHERE id=? AND org_id=?", (delta, now, item_id, org_id))
+    c.execute(
+        "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+        (item_id, delta, reason, note, now, org_id),
+    )
+
+
+def _package_inventory(c, org_id, package, lock=""):
+    return c.execute(
+        """SELECT id,name,quantity FROM inventory WHERE org_id=? AND
+           (lower(name)=lower(?) OR (lower(?) IN ('household bag','standard household bag','general household bag','standard_bag')
+           AND lower(name) IN ('household bag','standard household bag','general household bag','standard_bag')))
+           ORDER BY CASE WHEN lower(name)=lower(?) THEN 0 ELSE 1 END,id LIMIT 1""" + lock,
+        (org_id, package, package, package),
+    ).fetchone()
+def _take_prepared_packages(c, org_id, package, quantity, reason, note, actor, now):
+    lock = " FOR UPDATE" if _m().DATABASE_URL else ""
+    item = _package_inventory(c, org_id, package, lock)
+    if not item or int(item["quantity"]) < quantity:
+        raise HTTPException(409, f"Not enough '{package}' packages prepared for this handoff.")
+    lots = []
+    consume_safe_lots_fefo(c, org_id, item["name"], quantity, note, actor, now, allocations=lots)
+    batches = []
+    remaining = quantity
+    rows = c.execute(
+        """SELECT id,remaining_qty FROM sj_package_batches WHERE org_id=?
+           AND remaining_qty>0 AND (lower(package_type)=lower(?) OR
+               (lower(?) IN ('household bag','standard household bag','general household bag','standard_bag')
+                AND (lower(package_type) IN ('household bag','standard household bag','general household bag','standard_bag')
+                     OR lower(package_type) LIKE ?))) ORDER BY id""" + lock,
+        (org_id, item["name"], item["name"], "week % general bag"),
+    ).fetchall()
+    for batch in rows:
+        if not remaining:
+            break
+        taken = min(remaining, int(batch["remaining_qty"]))
+        c.execute(
+            "UPDATE sj_package_batches SET remaining_qty=remaining_qty-?, distributed_qty=distributed_qty+? WHERE id=? AND org_id=?",
+            (taken, taken, batch["id"], org_id),
+        )
+        batches.append((batch["id"], taken))
+        remaining -= taken
+    _package_movement(c, org_id, item["id"], -quantity, reason, note, now)
+    return {"item_id": item["id"], "quantity": quantity, "batches": batches, "lots": lots}
+
+
+def _return_delivery_stock(c, org_id, delivery, actor, now):
+    if not delivery["stock_allocation_json"]:
+        return 0
+    allocation = json.loads(delivery["stock_allocation_json"])
+    note = f"Delivery #{delivery['id']}"
+    today = date.today().isoformat()
+    lock = " FOR UPDATE" if _m().DATABASE_URL else ""
+    c.execute("SELECT id FROM inventory WHERE id=? AND org_id=?" + lock, (allocation["item_id"], org_id))
+    for lot_id, quantity in allocation["lots"]:
+        lot = c.execute(
+            "SELECT inspection_status,use_by_date FROM sj_inventory_lots WHERE id=? AND org_id=?" + lock,
+            (lot_id, org_id),
+        ).fetchone()
+        if not lot or lot["inspection_status"] != "accepted" or (lot["use_by_date"] and lot["use_by_date"] < today):
+            raise HTTPException(409, "A linked lot is no longer safe. Record the exception without returning it to available stock.")
+        c.execute("UPDATE sj_inventory_lots SET available_quantity=available_quantity+? WHERE id=? AND org_id=?", (quantity, lot_id, org_id))
+        c.execute(
+            """INSERT INTO sj_inventory_ledger(org_id,lot_id,delta,reason,destination,actor,created_at)
+               VALUES(?,?,?,'return',?,?,?)""",
+            (org_id, lot_id, quantity, note, actor, now),
+        )
+    for batch_id, quantity in allocation["batches"]:
+        c.execute(
+            "UPDATE sj_package_batches SET remaining_qty=remaining_qty+?, distributed_qty=distributed_qty-? WHERE id=? AND org_id=?",
+            (quantity, quantity, batch_id, org_id),
+        )
+    _package_movement(c, org_id, allocation["item_id"], allocation["quantity"], "Returned delivery bags", note, now)
+    c.execute("UPDATE sj_deliveries SET stock_allocation_json=NULL WHERE id=? AND org_id=?", (delivery["id"], org_id))
+    return allocation["quantity"]
+
+
 @router.post("/neighbor-pickups")
 def record_neighbor_pickup(payload: NeighborPickupRequest, request: Request):
     _require_permission(request, "neighbor:write")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
-    today = date.today().isoformat()
+    today = _pantry_local_date()
     m = _m()
+    now = _now_iso()
+    key = _extract_idem_key(request, payload.idempotency_key)
+    scope = f"neighbor_pickup:{payload.authorization_id}:{actor}"
     with m.connect() as c:
+        if not m.DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
+        lock = " FOR UPDATE" if m.DATABASE_URL else ""
         auth = c.execute(
-            "SELECT * FROM sj_neighbor_authorizations WHERE id=? AND org_id=? AND active=1",
+            "SELECT * FROM sj_neighbor_authorizations WHERE id=? AND org_id=? AND active=1" + lock,
             (payload.authorization_id, org_id),
         ).fetchone()
         if not auth:
@@ -1295,6 +1406,15 @@ def record_neighbor_pickup(payload: NeighborPickupRequest, request: Request):
         if auth["expires_on"] and auth["expires_on"] < today:
             raise HTTPException(409, "Neighbor pickup authorization has expired.")
         hh = c.execute("SELECT * FROM sj_households WHERE id=? AND org_id=?", (auth["household_id"], org_id)).fetchone()
+        if not hh:
+            raise HTTPException(404, "Household not found.")
+        cached = _check_idempotency(c, org_id, scope, key)
+        if cached is not None:
+            return cached
+        _take_prepared_packages(
+            c, org_id, payload.package_type, payload.package_quantity, "Proxy bag pickup",
+            f"Authorization #{payload.authorization_id}", actor, now,
+        )
         vdate = payload.visit_date or today
         # Representative is NOT counted as a recipient — only household_size is recorded.
         cur = c.execute(
@@ -1310,13 +1430,15 @@ def record_neighbor_pickup(payload: NeighborPickupRequest, request: Request):
         )
         row = cur.fetchone()
         pickup_visit_id = row["id"] if row else getattr(cur, "lastrowid", None)
-    return {
-        "visit_id": pickup_visit_id,
-        "household_id": auth["household_id"],
-        "representative_name": auth["representative_name"],
-        "individuals_served": int(hh["household_size"]),
-        "representative_counted_as_recipient": False,
-    }
+        result = {
+            "visit_id": pickup_visit_id,
+            "household_id": auth["household_id"],
+            "representative_name": auth["representative_name"],
+            "individuals_served": int(hh["household_size"]),
+            "representative_counted_as_recipient": False,
+        }
+        _save_idempotency(c, org_id, scope, key, result, now)
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -1391,21 +1513,28 @@ def create_delivery(payload: DeliveryCreateRequest, request: Request):
     driver_uid = None
     try:
         with m.connect() as c:
-            if payload.household_id and payload.household_id > 0:
+            request_id = payload.request_id
+            household_id = payload.household_id or 0
+            if request_id:
+                if not c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (request_id, org_id)).fetchone():
+                    raise HTTPException(404, "Household request not found.")
+                household_id = 0
+            elif payload.household_id and payload.household_id > 0:
                 hh = c.execute("SELECT id FROM sj_households WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
                 if not hh:
                     req_hh = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (payload.household_id, org_id)).fetchone()
                     if not req_hh:
                         raise HTTPException(404, "Household not found.")
+                    request_id, household_id = payload.household_id, 0
             driver_uid = _resolve_driver_user_id(c, org_id, assigned, payload.assigned_driver_user_id)
             cur = c.execute(
                 """
                 INSERT INTO sj_deliveries
-                (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                (org_id, household_id, request_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 (
-                    org_id, payload.household_id or 0, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
+                    org_id, household_id, request_id, payload.delivery_address.strip(), payload.delivery_instructions.strip(),
                     assigned, driver_uid, payload.package_type, payload.package_quantity, status, actor, now, now,
                 ),
             )
@@ -1500,7 +1629,7 @@ def list_deliveries(request: Request):
 @router.post("/deliveries/reset-week")
 def reset_weekly_deliveries(request: Request, payload: Optional[Dict[str, Any]] = None):
     """Reset delivered / unable-to-deliver recurring stops for the next weekly route."""
-    _require_permission(request, "deliveries:update")
+    _require_permission(request, "deliveries:assign")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
@@ -1509,20 +1638,21 @@ def reset_weekly_deliveries(request: Request, payload: Optional[Dict[str, Any]] 
     m = _m()
     reset_count = 0
     with m.connect() as c:
-        if target_id > 0:
-            rows = c.execute(
-                "SELECT id, assigned_volunteer FROM sj_deliveries WHERE org_id=? AND id=?",
-                (org_id, target_id),
-            ).fetchall()
-        else:
-            rows = c.execute(
-                "SELECT id, assigned_volunteer FROM sj_deliveries WHERE org_id=? AND status IN ('delivered','unable_to_deliver')",
-                (org_id,),
-            ).fetchall()
+        if not m.DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
+        lock = " FOR UPDATE" if m.DATABASE_URL else ""
+        scope = " AND id=?" if target_id > 0 else ""
+        args = (org_id, target_id) if target_id > 0 else (org_id,)
+        rows = c.execute(
+            """SELECT id, assigned_volunteer FROM sj_deliveries WHERE org_id=?
+               AND (status='delivered' OR (status='unable_to_deliver' AND stock_allocation_json IS NULL))"""
+            + scope + lock,
+            args,
+        ).fetchall()
         for r in rows:
             next_st = "assigned" if str(r["assigned_volunteer"] or "").strip() else "waiting_for_assignment"
             c.execute(
-                "UPDATE sj_deliveries SET status=?, visit_id=NULL, issue_note='', updated_at=? WHERE id=? AND org_id=?",
+                "UPDATE sj_deliveries SET status=?, visit_id=NULL, stock_allocation_json=NULL, issue_note='', updated_at=? WHERE id=? AND org_id=?",
                 (next_st, now_s, r["id"], org_id),
             )
             reset_count += 1
@@ -1546,11 +1676,10 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
     m = _m()
     try:
         with m.connect() as c:
-            if idem_key:
-                cached = _check_idempotency(c, org_id, f"delivery_status:{delivery_id}", idem_key)
-                if cached is not None:
-                    return cached
-            d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+            if not m.DATABASE_URL:
+                c.execute("BEGIN IMMEDIATE")
+            lock = " FOR UPDATE" if m.DATABASE_URL else ""
+            d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?" + lock, (delivery_id, org_id)).fetchone()
             if not d:
                 raise HTTPException(404, "Delivery not found.")
             if d["status"] == "voided":
@@ -1558,31 +1687,39 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
             if not is_admin:
                 if not _delivery_matches_driver(dict(d), user_id, actor):
                     raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
+            scope = f"delivery_status:{delivery_id}:{actor}"
+            cached = _check_idempotency(c, org_id, scope, idem_key)
+            if cached is not None:
+                return cached
             visit_id = d["visit_id"]
-            if payload.status == "delivered" and not visit_id:
-                hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=?", (d["household_id"],)).fetchone()
-                hh_size = int(hh["household_size"]) if hh else 1
-                cur = c.execute(
-                    """
-                    INSERT INTO sj_visits
-                    (org_id, household_id, visit_date, individuals_served, package_type, package_quantity, service_method, status, recorded_by, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'volunteer_delivery', 'completed', ?, ?) RETURNING id
-                    """,
-                    (org_id, d["household_id"], date.today().isoformat(), hh_size, d["package_type"], d["package_quantity"], actor, now_s),
+            if visit_id and payload.status != "delivered":
+                raise HTTPException(409, "Use a delivery exception or void to correct a completed delivery.")
+            if payload.status in ("out_for_delivery", "delivered") and not d["stock_allocation_json"] and not visit_id:
+                allocation = _take_prepared_packages(
+                    c, org_id, d["package_type"], d["package_quantity"], "Dispatched delivery bags",
+                    f"Delivery #{delivery_id}", actor, now_s,
                 )
-                row_v = cur.fetchone()
-                visit_id = row_v["id"] if row_v else getattr(cur, "lastrowid", None)
-                if hh and hh["primary_contact"]:
-                    req_row = c.execute(
-                        "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1",
-                        (org_id, hh["primary_contact"]),
-                    ).fetchone()
-                    if req_row:
-                        c.execute("UPDATE requests SET status='Fulfilled', updated_at=? WHERE id=?", (now_s, req_row["id"]))
-                        c.execute(
-                            "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
-                            (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']} via volunteer driver {d['assigned_volunteer'] or 'assigned volunteer'}.", actor, now_s, org_id),
-                        )
+                c.execute("UPDATE sj_deliveries SET stock_allocation_json=? WHERE id=? AND org_id=?",
+                          (json.dumps(allocation), delivery_id, org_id))
+            if payload.status == "returned":
+                _return_delivery_stock(c, org_id, d, actor, now_s)
+            if payload.status == "delivered" and not visit_id:
+                hh = c.execute("SELECT primary_contact, household_size FROM sj_households WHERE id=? AND org_id=?", (d["household_id"], org_id)).fetchone()
+                req_row = c.execute("SELECT id,household FROM requests WHERE id=? AND org_id=?", (d["request_id"], org_id)).fetchone() if d["request_id"] else None
+                hh_size = int(hh["household_size"]) if hh else int(req_row["household"]) if req_row else 1
+                cur = c.execute(
+                    """INSERT INTO sj_visits
+                       (org_id,household_id,request_id,visit_date,individuals_served,package_type,package_quantity,service_method,status,recorded_by,created_at)
+                       VALUES (?,?,?,?,?,?,?,'volunteer_delivery','completed',?,?) RETURNING id""",
+                    (org_id, d["household_id"], d["request_id"], _pantry_local_date(now_s), hh_size, d["package_type"], d["package_quantity"], actor, now_s),
+                )
+                visit_id = cur.fetchone()["id"]
+                if req_row:
+                    c.execute("UPDATE requests SET status='Fulfilled',updated_at=? WHERE id=? AND org_id=?", (now_s, req_row["id"], org_id))
+                    c.execute(
+                        "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                        (req_row["id"], "Home delivery completed", f"Delivered {d['package_quantity']} {d['package_type']}.", actor, now_s, org_id),
+                    )
             volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_volunteer"])
             driver_uid = (
                 _resolve_driver_user_id(c, org_id, volunteer or "", payload.assigned_driver_user_id)
@@ -1599,32 +1736,10 @@ def update_delivery_status(delivery_id: int, payload: DeliveryStatusUpdateReques
                 except Exception:
                     pass
             resp = {"id": delivery_id, "status": payload.status, "visit_id": visit_id, "assigned_driver_user_id": driver_uid, "courier_counted_as_recipient": False}
-            _save_idempotency(c, org_id, f"delivery_status:{delivery_id}", idem_key, resp, now_s)
+            _save_idempotency(c, org_id, scope, idem_key, resp, now_s)
         return resp
     except HTTPException:
         raise
-    except Exception:
-        with m.connect() as c:
-            d = c.execute("SELECT * FROM logistics_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
-            if not d:
-                raise HTTPException(404, "Delivery not found.")
-            if not is_admin:
-                if not _delivery_matches_driver(_logistics_row_to_sj(dict(d)), user_id, actor):
-                    raise HTTPException(403, "Drivers can only update deliveries personally assigned to them.")
-            volunteer = (payload.assigned_volunteer if (is_admin and payload.assigned_volunteer is not None) else d["assigned_to"])
-            meta = {}
-            try:
-                parsed = json.loads(d["manifest_json"] or "{}")
-                if isinstance(parsed, dict):
-                    meta = parsed
-            except Exception:
-                pass
-            meta["sj_status"] = payload.status
-            c.execute(
-                "UPDATE logistics_deliveries SET status=?, assigned_to=?, failure_reason=?, manifest_json=?, updated_at=? WHERE id=? AND org_id=?",
-                (_SJ_TO_LOGISTICS_STATUS.get(payload.status, "Scheduled"), volunteer or "", payload.issue_note or "", json.dumps(meta), now_s, delivery_id, org_id),
-            )
-        return {"id": delivery_id, "status": payload.status, "visit_id": None, "courier_counted_as_recipient": False}
 
 
 @router.post("/deliveries/{delivery_id}/void")
@@ -1653,11 +1768,12 @@ def void_delivery(delivery_id: int, payload: VoidRecordRequest, request: Request
             next_st = str(corr.get("status") or ("assigned" if (assigned or driver_uid) else "waiting_for_assignment"))
             cur = c.execute(
                 """INSERT INTO sj_deliveries
-                   (org_id, household_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                   (org_id, household_id, request_id, delivery_address, delivery_instructions, assigned_volunteer, assigned_driver_user_id, package_type, package_quantity, status, created_by, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (
                     org_id,
                     int(corr.get("household_id", d["household_id"]) or 0),
+                    d["request_id"],
                     str(corr.get("delivery_address", d["delivery_address"]) or "").strip(),
                     str(corr.get("delivery_instructions", d["delivery_instructions"]) or "").strip(),
                     assigned,
@@ -1696,7 +1812,7 @@ def receive_inventory(payload: InventoryReceiveRequest, request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
-    rdate = payload.received_date or date.today().isoformat()
+    rdate = payload.received_date or _pantry_local_date()
     today_str = date.today().isoformat()
     raw_status = str(payload.inspection_status or "accepted").strip().lower()
     is_accepted = raw_status in ("accepted", "inspected_safe")
@@ -2052,10 +2168,14 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
             )
         # Sync prepared bags atomically in the same transaction so partial writes are impossible
         pkg_name = payload.package_type.strip() or "Standard Household Bag"
-        existing = c.execute("SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)", (org_id, pkg_name)).fetchone()
+        lock = " FOR UPDATE" if m.DATABASE_URL else ""
+        existing = c.execute(
+            "SELECT id FROM inventory WHERE org_id=? AND lower(name)=lower(?) ORDER BY id LIMIT 1" + lock,
+            (org_id, pkg_name),
+        ).fetchone()
         if existing:
             inv_id = existing["id"]
-            c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (int(existing["quantity"] or 0) + int(payload.prepared_qty), now_s, inv_id))
+            c.execute("UPDATE inventory SET quantity=quantity+?,updated_at=? WHERE id=? AND org_id=?", (payload.prepared_qty, now_s, inv_id, org_id))
         else:
             inv_row = c.execute(
                 """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
@@ -2067,7 +2187,7 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
             "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
             (inv_id, int(payload.prepared_qty), "Prepared household bags", f"Prepared by {actor}", now_s, org_id),
         )
-    return {"id": batch_id or 1, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
+    return {"id": batch_id or 1, "inventory_id": inv_id, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
 
 
 @router.get("/package-batches")
@@ -2265,85 +2385,51 @@ def _parse_ts_utc(raw: str) -> Optional[datetime]:
         return None
 
 
-@router.get("/reports/summary")
-def get_reconciled_summary(
-    request: Request,
-    start_date: Optional[str] = Query(default=None),
-    end_date: Optional[str] = Query(default=None),
-    tz: str = Query(default="America/Los_Angeles"),
-):
-    _require_permission(request, "reports:read")
-    ensure_st_josephs_tables()
-    org_id = _org_id(request)
+def service_report_totals(c, org_id, start_date=None, end_date=None, tz="America/Los_Angeles"):
     start_utc, end_utc = _utc_bounds_for_local_dates(start_date, end_date, tz)
     m = _m()
-    with m.connect() as c:
-        visit_rows = [
-            dict(r)
-            for r in c.execute(
-                """
-                SELECT id, household_id, visit_date, individuals_served, package_quantity, service_method, status, created_at
-                FROM sj_visits WHERE org_id=? AND status != 'voided'
-                ORDER BY id ASC
-                """,
-                (org_id,),
-            ).fetchall()
-        ]
-        # Filter sj_visits by Pacific/local date bounds
-        filtered_visits = []
-        for vr in visit_rows:
-            if start_utc or end_utc:
-                ts = _parse_ts_utc(vr.get("created_at") or vr.get("visit_date") or "")
-                # If visit_date was explicitly backdated on a different calendar day than created_at, honor visit_date
-                vdate = str(vr.get("visit_date") or "")[:10]
-                if start_date and vdate and vdate < start_date[:10]:
-                    if not (ts and start_utc and ts >= start_utc):
-                        continue
-                elif end_date and vdate and vdate > end_date[:10]:
-                    if not (ts and end_utc and ts < end_utc):
-                        continue
-                elif ts is not None:
-                    if start_utc and ts < start_utc:
-                        continue
-                    if end_utc and ts >= end_utc:
-                        continue
-            filtered_visits.append(vr)
-
-        # Reconcile with core distribution_snapshots (excluding voided rows)
-        if m.DATABASE_URL:
-            snapshot_ready = c.execute("SELECT to_regclass('public.distribution_snapshots') IS NOT NULL AS ready").fetchone()["ready"]
-        else:
-            snapshot_ready = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='distribution_snapshots'").fetchone() is not None
-        filtered_snaps = []
-        if snapshot_ready:
-            raw_snaps = c.execute(
-                """SELECT id, request_id, household_name, household_size_at_distribution, quantity, created_at
-                   FROM distribution_snapshots
-                   WHERE org_id=? AND voided_at IS NULL
-                   ORDER BY id ASC""",
-                (org_id,),
-            ).fetchall()
-            for s in raw_snaps:
-                sd = dict(s)
-                if start_utc or end_utc:
-                    ts = _parse_ts_utc(sd.get("created_at") or "")
-                    if ts is None:
-                        continue
-                    if start_utc and ts < start_utc:
-                        continue
-                    if end_utc and ts >= end_utc:
-                        continue
-                filtered_snaps.append(sd)
-
-        inv = c.execute(
+    visit_rows = [
+        dict(r)
+        for r in c.execute(
             """
-            SELECT COALESCE(SUM(CASE WHEN source_type='donated' THEN quantity ELSE 0 END), 0) AS donated_qty,
-                   COALESCE(SUM(CASE WHEN source_type='purchased' THEN quantity ELSE 0 END), 0) AS purchased_qty,
-                   COALESCE(SUM(available_quantity), 0) AS current_available_qty
-            FROM sj_inventory_lots WHERE org_id=?
+            SELECT id, household_id, request_id, visit_date, individuals_served, package_quantity, service_method, status, created_at
+            FROM sj_visits WHERE org_id=? AND status='completed'
+            ORDER BY id ASC
             """,
             (org_id,),
-        ).fetchone()
+        ).fetchall()
+    ]
+    filtered_visits = [
+        visit for visit in visit_rows
+        if (not start_date or visit["visit_date"] >= start_date)
+        and (not end_date or visit["visit_date"] <= end_date)
+    ]
+
+    # Reconcile with core distribution_snapshots (excluding voided rows)
+    if m.DATABASE_URL:
+        snapshot_ready = c.execute("SELECT to_regclass('public.distribution_snapshots') IS NOT NULL AS ready").fetchone()["ready"]
+    else:
+        snapshot_ready = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='distribution_snapshots'").fetchone() is not None
+    filtered_snaps = []
+    if snapshot_ready:
+        raw_snaps = c.execute(
+            """SELECT id, request_id, household_name, household_size_at_distribution, quantity, created_at
+               FROM distribution_snapshots
+               WHERE org_id=? AND voided_at IS NULL
+               ORDER BY id ASC""",
+            (org_id,),
+        ).fetchall()
+        for s in raw_snaps:
+            sd = dict(s)
+            if start_utc or end_utc:
+                ts = _parse_ts_utc(sd.get("created_at") or "")
+                if ts is None:
+                    continue
+                if start_utc and ts < start_utc:
+                    continue
+                if end_utc and ts >= end_utc:
+                    continue
+            filtered_snaps.append(sd)
 
     # Strictly separate UNIQUE households & UNIQUE people from total visit-event counts!
     unique_hh_sizes: dict[str, int] = {}
@@ -2361,13 +2447,66 @@ def get_reconciled_summary(
         total_pkgs += max(1, int(s.get("quantity") or 1))
 
     for vr in filtered_visits:
-        hk = f"sj:{int(vr['household_id'])}"
+        if vr["request_id"]:
+            hk = f"req:{vr['request_id']}"
+        elif vr["household_id"]:
+            hk = f"sj:{vr['household_id']}"
+        else:
+            hk = f"visit:{vr['id']}"
         sz = max(1, int(vr.get("individuals_served") or 1))
         if hk not in unique_hh_sizes:
             unique_hh_sizes[hk] = sz
         total_visits += 1
         individuals_served_events += sz
         total_pkgs += max(1, int(vr.get("package_quantity") or 1))
+
+    snap_filter = (
+        "AND NOT EXISTS (SELECT 1 FROM distribution_snapshots ds WHERE ds.org_id=r.org_id AND ds.request_id=r.id)"
+        if snapshot_ready else ""
+    )
+    legacy_rows = c.execute(
+        """SELECT r.id,r.household,r.updated_at FROM requests r WHERE r.org_id=? AND r.status='Fulfilled'
+           AND NOT EXISTS (SELECT 1 FROM sj_visits v WHERE v.org_id=r.org_id AND v.request_id=r.id) """ + snap_filter,
+        (org_id,),
+    ).fetchall()
+    for row in legacy_rows:
+        ts = _parse_ts_utc(row["updated_at"])
+        if (start_utc or end_utc) and (not ts or (start_utc and ts < start_utc) or (end_utc and ts >= end_utc)):
+            continue
+        size = max(1, int(row["household"] or 1))
+        unique_hh_sizes[f"req:{row['id']}"] = size
+        total_visits += 1
+        individuals_served_events += size
+        total_pkgs += 1
+
+    return unique_hh_sizes, total_visits, individuals_served_events, total_pkgs
+
+
+@router.get("/reports/summary")
+def get_reconciled_summary(
+    request: Request,
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    tz: str = Query(default="America/Los_Angeles"),
+):
+    _require_permission(request, "reports:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        unique_hh_sizes, total_visits, individuals_served_events, total_pkgs = service_report_totals(
+            c, org_id, start_date, end_date, tz,
+        )
+        inv = c.execute(
+            """
+            SELECT COALESCE(SUM(CASE WHEN source_type='donated' AND received_date BETWEEN ? AND ? THEN quantity ELSE 0 END), 0) AS donated_qty,
+                   COALESCE(SUM(CASE WHEN source_type='purchased' AND received_date BETWEEN ? AND ? THEN quantity ELSE 0 END), 0) AS purchased_qty,
+                   COALESCE(SUM(available_quantity), 0) AS current_available_qty
+            FROM sj_inventory_lots WHERE org_id=?
+            """,
+            (start_date or "0001-01-01", end_date or "9999-12-31",
+             start_date or "0001-01-01", end_date or "9999-12-31", org_id),
+        ).fetchone()
 
     unique_hh = len(unique_hh_sizes)
     unique_people = sum(unique_hh_sizes.values())
@@ -3364,101 +3503,25 @@ def _deduct_bag_items_from_inventory(
     deductions: List[Dict[str, Any]] = []
     if bag_count <= 0:
         return deductions
-    for it in bag_items:
-        nm = str(it.get("item_name") or "").strip()
-        per_bag = max(1, int(round(float(it.get("quantity") or 1))))
-        needed = per_bag * bag_count
-        if not nm:
-            continue
-        inv_row = c.execute(
-            "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) = lower(?) LIMIT 1",
-            (org_id, nm),
+    lock = " FOR UPDATE" if _m().DATABASE_URL else ""
+    # Acquire ingredient locks in a stable order when several volunteers prepare bags.
+    for it in sorted(bag_items, key=lambda item: item["item_name"].lower()):
+        name = it["item_name"]
+        needed = it["quantity"] * bag_count
+        item = c.execute(
+            "SELECT id,name,quantity,unit FROM inventory WHERE org_id=? AND lower(name)=lower(?) ORDER BY id LIMIT 1" + lock,
+            (org_id, name),
         ).fetchone()
-        if not inv_row:
-            inv_row = c.execute(
-                "SELECT id, name, quantity, unit FROM inventory WHERE org_id = ? AND lower(name) LIKE lower(?) ORDER BY quantity DESC LIMIT 1",
-                (org_id, f"%{nm}%"),
-            ).fetchone()
-
-        subtracted = 0
-        remaining = None
-        matched_inventory = False
-        if inv_row:
-            matched_inventory = True
-            cur_qty = int(round(float(inv_row["quantity"] or 0)))
-            subtracted = min(cur_qty, needed)
-            remaining = max(0, cur_qty - subtracted)
-            c.execute(
-                "UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?",
-                (remaining, now_s, inv_row["id"]),
-            )
-            if subtracted > 0:
-                c.execute(
-                    "INSERT INTO movements(item_id, delta, reason, note, created_at, org_id) VALUES(?, ?, ?, ?, ?, ?)",
-                    (inv_row["id"], -subtracted, "Distributed", note_text, now_s, org_id),
-                )
-
-        # Enforce food-safety lot checks (blocks expired/quarantined/recalled lots) and deduct FEFO
-        consume_safe_lots_fefo(
-            c,
-            org_id,
-            inv_row["name"] if inv_row else nm,
-            float(needed),
-            note_text,
-            "system",
-            now_s,
-            fuzzy=True,
-        )
-
+        if not item or item["quantity"] < needed:
+            raise HTTPException(409, f"Not enough '{name}' in stock to prepare {bag_count} bags.")
+        consume_safe_lots_fefo(c, org_id, item["name"], needed, note_text, "system", now_s, allocations=[])
+        _package_movement(c, org_id, item["id"], -needed, "Packed bag ingredients", note_text, now_s)
         deductions.append({
-            "item_name": inv_row["name"] if inv_row else nm,
-            "per_bag": per_bag,
-            "total_needed": needed,
-            "subtracted": subtracted,
-            "remaining": remaining,
-            "remaining_in_inventory": remaining,
-            "matched_inventory": matched_inventory,
+            "item_name": name, "quantity_per_bag": it["quantity"], "required": needed,
+            "subtracted": needed, "remaining_in_inventory": item["quantity"] - needed,
+            "matched_inventory": True,
         })
     return deductions
-
-
-def _deduct_bags_on_distribution(
-    c,
-    org_id: int,
-    bag_quantity: int,
-    note_text: str,
-    now_s: str,
-) -> tuple[int, List[Dict[str, Any]]]:
-    """Take from pre-packed batches first; for any remaining bags, deduct this week's specific bag items from shelf inventory."""
-    taken_from_batches = 0
-    need_bags = max(0, int(bag_quantity))
-    batches = c.execute(
-        "SELECT id, distributed_qty, remaining_qty FROM sj_package_batches WHERE org_id=? AND remaining_qty > 0 ORDER BY id ASC",
-        (org_id,),
-    ).fetchall()
-    for batch in batches:
-        if need_bags <= 0:
-            break
-        take = min(int(batch["remaining_qty"]), need_bags)
-        c.execute(
-            "UPDATE sj_package_batches SET distributed_qty = distributed_qty + ?, remaining_qty = remaining_qty - ? WHERE id=?",
-            (take, take, batch["id"]),
-        )
-        taken_from_batches += take
-        need_bags -= take
-
-    inventory_deductions: List[Dict[str, Any]] = []
-    if need_bags > 0:
-        active_wk, bag_items = _get_effective_weekly_bag_items(c, org_id)
-        inventory_deductions = _deduct_bag_items_from_inventory(
-            c,
-            org_id,
-            bag_items,
-            need_bags,
-            f"{note_text} (Week {active_wk} General Bag)",
-            now_s,
-        )
-    return taken_from_batches, inventory_deductions
 
 
 @router.post("/give-general-bags")
@@ -3475,15 +3538,14 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
     m = _m()
 
     with m.connect() as c:
+        if not m.DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
+        lock = " FOR UPDATE" if m.DATABASE_URL else ""
+        bag_item = _package_inventory(c, org_id, "Standard Household Bag", lock)
         if idem_key:
             cached = _check_idempotency(c, org_id, "give_bags", idem_key)
             if cached is not None:
                 return cached
-        # 1. Verify enough General Household Bags are in inventory BEFORE checking in the household!
-        bag_item = c.execute(
-            "SELECT id, name, quantity FROM inventory WHERE org_id=? AND lower(name) IN ('standard household bag','general household bag') ORDER BY id ASC LIMIT 1",
-            (org_id,),
-        ).fetchone()
         avail_bags = int(bag_item["quantity"] or 0) if bag_item else 0
         if avail_bags < int(payload.bag_quantity):
             raise HTTPException(
@@ -3492,8 +3554,6 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             )
         bag_id = bag_item["id"]
         new_qty = avail_bags - int(payload.bag_quantity)
-        # Enforce food-safety lot checks on bag item if tracked in lots
-        consume_safe_lots_fefo(c, org_id, str(bag_item["name"]), float(payload.bag_quantity), f"give-bags:{payload.household_name}", actor, now_s)
 
         # 2. Resolve or create household request & enforce food allergy / dietary safety
         req_id = payload.request_id
@@ -3554,23 +3614,19 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             ).fetchone()
             req_id = created["id"] if created else 1
 
-        # 3. Deduct bag_quantity from General Household Bags inventory
-        c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (new_qty, now_s, bag_id))
-
+        note_txt = f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name} (family of {payload.household_size})"
+        if payload.representative_name.strip():
+            note_txt += f" · Picked up by neighbor: {payload.representative_name.strip()}"
+        if recorded_allergies:
+            note_txt += f" · Allergy/Dietary checked ({', '.join(recorded_allergies)})"
+        if payload.substitution_note.strip():
+            note_txt += f" · Substitution: {payload.substitution_note.strip()}"
+        if payload.note.strip():
+            note_txt += f" · {payload.note.strip()}"
+        allocation = _take_prepared_packages(
+            c, org_id, bag_item["name"], payload.bag_quantity, "Distributed", note_txt, actor, now_s,
+        )
         if bag_id:
-            note_txt = f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name} (family of {payload.household_size})"
-            if payload.representative_name.strip():
-                note_txt += f" · Picked up by neighbor: {payload.representative_name.strip()}"
-            if recorded_allergies:
-                note_txt += f" · Allergy/Dietary checked ({', '.join(recorded_allergies)})"
-            if payload.substitution_note.strip():
-                note_txt += f" · Substitution: {payload.substitution_note.strip()}"
-            if payload.note.strip():
-                note_txt += f" · {payload.note.strip()}"
-            c.execute(
-                "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
-                (bag_id, -int(payload.bag_quantity), "Distributed", note_txt, now_s, org_id),
-            )
             c.execute(
                 "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
                 (req_id, "General Household Bags given", note_txt, actor, now_s, org_id),
@@ -3581,23 +3637,14 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 (org_id, req_id, hh_name, int(payload.household_size or 1), bag_id, int(payload.bag_quantity or 1), actor, now_s),
             )
 
-        # 4. Update prepared batch remaining count; if fewer pre-packed bags exist than given,
-        # automatically subtract the active General Bag's specific items directly from shelf inventory (atomic with tx).
-        taken_from_batches, inventory_deductions = _deduct_bags_on_distribution(
-            c,
-            org_id,
-            int(payload.bag_quantity),
-            f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name}",
-            now_s,
-        )
-
         resp = {
             "ok": True,
             "request_id": req_id,
             "household_name": hh_name,
             "bag_quantity": payload.bag_quantity,
-            "taken_from_batches": taken_from_batches,
-            "inventory_deductions": inventory_deductions,
+            "inventory_id": bag_id,
+            "taken_from_batches": sum(quantity for _, quantity in allocation["batches"]),
+            "inventory_deductions": [],
             "remaining_bags_in_stock": new_qty,
             "allergy_status": "verified_with_restrictions" if recorded_allergies else "none_recorded",
             "recorded_allergies": recorded_allergies,
@@ -3809,6 +3856,10 @@ def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, 
 
     m = _m()
     with m.connect() as c:
+        if not m.DATABASE_URL:
+            c.execute("BEGIN IMMEDIATE")
+        bag_lock = " FOR UPDATE" if m.DATABASE_URL else ""
+        bag_item = _package_inventory(c, org_id, "Standard Household Bag", bag_lock)
         deductions = _deduct_bag_items_from_inventory(
             c,
             org_id,
@@ -3827,22 +3878,13 @@ def confirm_completed_weekly_bags(week_number: int, payload: BuildWeeklyBagsIn, 
             """,
             (org_id, f"Week {week_number} General Bag", bag_count, bag_count, today_str, actor, now),
         )
-        # Keep Standard Household Bag count in inventory table in sync
-        bag_item = c.execute(
-            "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)='standard household bag' ORDER BY id ASC LIMIT 1",
-            (org_id,),
-        ).fetchone()
-        if bag_item:
-            c.execute(
-                "UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
-                (bag_count, now, bag_item["id"]),
-            )
-        else:
-            c.execute(
+        if not bag_item:
+            bag_item = c.execute(
                 """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
-                   VALUES(?,?,?,?,?,?,?,?)""",
-                ("Standard Household Bag", "Prepared Bags", bag_count, "bags", 10, "Distribution Area", now, org_id),
-            )
+                   VALUES(?,?,?,?,?,?,?,?) RETURNING id""",
+                ("Standard Household Bag", "Prepared Bags", 0, "bags", 10, "Distribution Area", now, org_id),
+            ).fetchone()
+        _package_movement(c, org_id, bag_item["id"], bag_count, "Prepared household bags", f"Week {week_number} plan", now)
         _audit(
             c,
             org_id,
@@ -3984,35 +4026,54 @@ def update_org_safeguards(payload: SafeguardSettingsUpdate, request: Request):
     return get_org_safeguards(org_id)
 
 
-def _compute_eod_closeout(c, org_id: int, closeout_date: str) -> Dict[str, Any]:
-    """Compute unified End-of-Day Reconciliation: starting + donations/purchases - bag handoffs - deliveries = ending stock + expenses."""
-    ending_stock = int(c.execute("SELECT COALESCE(SUM(quantity), 0) AS s FROM inventory WHERE org_id=?", (org_id,)).fetchone()["s"] or 0)
-    movs = c.execute(
-        "SELECT delta, reason FROM movements WHERE org_id=? AND substr(created_at, 1, 10)=?",
+def _compute_eod_closeout(c, org_id: int, closeout_date: str, counts=None) -> Dict[str, Any]:
+    start_utc, end_utc = _utc_bounds_for_local_dates(closeout_date, closeout_date)
+    items = c.execute("SELECT id,name,unit,quantity FROM inventory WHERE org_id=? ORDER BY name,id", (org_id,)).fetchall()
+    submitted = {count.item_id: count for count in counts} if counts is not None else {}
+    if counts is not None and (len(submitted) != len(counts) or set(submitted) != {item["id"] for item in items}):
+        raise HTTPException(422, "Provide one opening and one closing physical count for each inventory item.")
+
+    changes = {}
+    inflows = bag_handoffs = other_outflows = 0
+    for movement in c.execute("SELECT item_id,delta,reason,created_at FROM movements WHERE org_id=?", (org_id,)).fetchall():
+        stamp = _parse_ts_utc(movement["created_at"])
+        if not stamp or not start_utc <= stamp < end_utc:
+            continue
+        item_id = movement["item_id"]
+        delta = int(movement["delta"])
+        changes[item_id] = changes.get(item_id, 0) + delta
+        if delta > 0:
+            inflows += delta
+        elif movement["reason"].lower() in {"proxy bag pickup", "dispatched delivery bags", "distributed"}:
+            bag_handoffs -= delta
+        else:
+            other_outflows -= delta
+
+    count_rows = []
+    current_day = closeout_date == _pantry_local_date()
+    for item in items:
+        result = {"item_id": item["id"], "name": item["name"], "unit": item["unit"], "system_quantity": item["quantity"]}
+        count = submitted.get(item["id"])
+        if count:
+            expected = count.opening_quantity + changes.get(item["id"], 0)
+            result.update(
+                opening_quantity=count.opening_quantity, closing_quantity=count.closing_quantity,
+                expected_closing_quantity=expected, variance=count.closing_quantity - expected,
+                book_variance=count.closing_quantity - item["quantity"] if current_day else None,
+            )
+        count_rows.append(result)
+    reconciled = counts is not None
+    starting_stock = sum(r["opening_quantity"] for r in count_rows) if reconciled else None
+    ending_stock = sum(r["closing_quantity"] for r in count_rows) if reconciled else None
+    reconciled_ending = sum(r["expected_closing_quantity"] for r in count_rows) if reconciled else None
+    variance_units = sum(
+        max(abs(r["variance"]), abs(r["book_variance"] or 0)) for r in count_rows
+    ) if reconciled else None
+    deliveries_units = int(c.execute(
+        """SELECT COALESCE(SUM(v.package_quantity),0) AS s FROM sj_visits v
+           WHERE v.org_id=? AND v.visit_date=? AND v.status='completed' AND v.service_method='volunteer_delivery'""",
         (org_id, closeout_date),
-    ).fetchall()
-    inflows = 0
-    bag_handoffs = 0
-    other_outflows = 0
-    for mv in movs:
-        d = int(mv["delta"] or 0)
-        rsn = str(mv["reason"] or "").lower()
-        if d > 0:
-            inflows += d
-        elif d < 0:
-            if "distributed" in rsn or "bag" in rsn or "fulfillment" in rsn:
-                bag_handoffs += abs(d)
-            else:
-                other_outflows += abs(d)
-    deliveries_units = int(
-        c.execute(
-            "SELECT COALESCE(SUM(package_quantity), 0) AS s FROM sj_deliveries WHERE org_id=? AND status='delivered' AND substr(updated_at, 1, 10)=?",
-            (org_id, closeout_date),
-        ).fetchone()["s"]
-        or 0
-    )
-    starting_stock = ending_stock - inflows + bag_handoffs + other_outflows
-    reconciled_ending = starting_stock + inflows - bag_handoffs - other_outflows
+    ).fetchone()["s"])
     exp_row = c.execute(
         """SELECT COALESCE(SUM(CASE WHEN review_status != 'voided' THEN amount ELSE 0 END), 0) AS total,
                   SUM(CASE WHEN review_status != 'voided' THEN 1 ELSE 0 END) AS active_cnt,
@@ -4043,7 +4104,9 @@ def _compute_eod_closeout(c, org_id: int, closeout_date: str) -> Dict[str, Any]:
         "delivery_units": deliveries_units,
         "ending_stock_units": ending_stock,
         "reconciled_ending_units": reconciled_ending,
-        "variance_units": ending_stock - reconciled_ending,
+        "variance_units": variance_units,
+        "reconciled": reconciled and variance_units == 0,
+        "item_counts": count_rows,
         "expenses_total": round(float(exp_row["total"] or 0.0), 2),
         "expenses_count": int(exp_row["active_cnt"] or 0),
         "voided_expenses_count": int(exp_row["voided_cnt"] or 0),
@@ -4057,7 +4120,7 @@ def get_eod_closeout(request: Request, closeout_date: Optional[str] = Query(defa
     _require_permission(request, "reports:read")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
-    target_date = (closeout_date or date.today().isoformat()).strip()[:10]
+    target_date = (closeout_date or _pantry_local_date()).strip()[:10]
     m = _m()
     with m.connect() as c:
         return _compute_eod_closeout(c, org_id, target_date)
@@ -4071,15 +4134,17 @@ def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
     org_id = _org_id(request)
     actor = _actor(request)
     now_s = _now_iso()
-    target_date = (payload.closeout_date or date.today().isoformat()).strip()[:10]
+    target_date = (payload.closeout_date or _pantry_local_date()).strip()[:10]
     m = _m()
     with m.connect() as c:
-        summary = _compute_eod_closeout(c, org_id, target_date)
+        summary = _compute_eod_closeout(c, org_id, target_date, payload.counts)
+        if summary["variance_units"] and not payload.notes.strip():
+            raise HTTPException(422, "Add an explanation for the inventory discrepancy.")
         cur = c.execute(
             """INSERT INTO sj_eod_closeouts
                (org_id, closeout_date, starting_stock_units, donations_and_purchases_units, bag_handoffs_units,
-                delivery_units, ending_stock_units, expenses_total, notes, closed_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                delivery_units, ending_stock_units, expenses_total, notes, closed_by, created_at, physical_counts_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (
                 org_id,
                 target_date,
@@ -4092,6 +4157,7 @@ def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
                 payload.notes.strip(),
                 actor,
                 now_s,
+                json.dumps(summary["item_counts"]),
             ),
         )
         r = cur.fetchone()
@@ -4103,7 +4169,7 @@ def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
             "eod_closeout_recorded",
             "sj_eod_closeouts",
             str(cid or ""),
-            f"date={target_date}; ending_stock={summary['ending_stock_units']}; expenses=${summary['expenses_total']:.2f}",
+            f"date={target_date}; ending_stock={summary['ending_stock_units']}; variance={summary['variance_units']}; expenses=${summary['expenses_total']:.2f}",
         )
     return {"ok": True, "closeout_id": cid, "closed_by": actor, "created_at": now_s, **summary}
 
@@ -4135,7 +4201,8 @@ def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionReques
     with m.connect() as c:
         if not getattr(m, "DATABASE_URL", ""):
             c.execute("BEGIN IMMEDIATE")
-        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+        lock = " FOR UPDATE" if m.DATABASE_URL else ""
+        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?" + lock, (delivery_id, org_id)).fetchone()
         if not d:
             raise HTTPException(404, "Delivery not found.")
         if d["status"] == "voided":
@@ -4143,19 +4210,7 @@ def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionReques
         if d["visit_id"]:
             c.execute("UPDATE sj_visits SET status='voided' WHERE id=? AND org_id=?", (d["visit_id"], org_id))
         if payload.return_bags_to_stock:
-            qty = max(1, int(d["package_quantity"] or 1))
-            pkg = str(d["package_type"] or "Standard Household Bag").strip()
-            inv = c.execute(
-                "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name) IN (lower(?), 'standard household bag', 'general household bag') ORDER BY id ASC LIMIT 1",
-                (org_id, pkg),
-            ).fetchone()
-            if inv:
-                c.execute("UPDATE inventory SET quantity=quantity+?, updated_at=? WHERE id=? AND org_id=?", (qty, now_s, inv["id"], org_id))
-                c.execute(
-                    "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
-                    (inv["id"], qty, "Returned delivery bags", f"Delivery #{delivery_id}: {reason}", now_s, org_id),
-                )
-                returned_qty = qty
+            returned_qty = _return_delivery_stock(c, org_id, d, actor, now_s)
         next_status = (
             ("assigned" if (d["assigned_volunteer"] or d["assigned_driver_user_id"]) else "waiting_for_assignment")
             if payload.reschedule
@@ -4166,8 +4221,8 @@ def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionReques
             "UPDATE sj_deliveries SET status=?, issue_note=?, delivery_instructions=?, visit_id=NULL, updated_at=? WHERE id=? AND org_id=?",
             (next_status, reason, new_instr, now_s, delivery_id, org_id),
         )
-        if payload.reopen_household_request and d["household_id"]:
-            req_row = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (d["household_id"], org_id)).fetchone()
+        if payload.reopen_household_request and d["request_id"]:
+            req_row = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (d["request_id"], org_id)).fetchone()
             if req_row:
                 reopened_request_id = int(req_row["id"])
                 c.execute("UPDATE requests SET status='Ready', updated_at=? WHERE id=? AND org_id=?", (now_s, reopened_request_id, org_id))

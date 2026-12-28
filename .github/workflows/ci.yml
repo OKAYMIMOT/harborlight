@@ -75,7 +75,7 @@ jobs:
       - name: Frontend syntax
         run: node --check static/app.js && node --check static/offline_sync.js && node --check static/public-intake.js && node --check static/pilot_ui.js && node qa/offline_replay_regression.cjs && node --check static/graphite.js && node --check static/st_josephs_ui.js && node qa/ui_workspace_regression.cjs
       - name: API regression suite
-        run: python -m pytest qa/ -q
+        run: python -m pytest qa/ tests/ qa/final_pantry_stress_test.py -q
       - name: Authentication and authorization integration
         run: python qa/auth_test.py
       - name: Privacy subject export and redaction integration

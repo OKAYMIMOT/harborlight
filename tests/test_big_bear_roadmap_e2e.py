@@ -9,14 +9,11 @@ Runs a complete fictional pantry day against `main:app`:
 """
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-
-os.environ["AUTH_DISABLED"] = "true"
 
 import main  # noqa: E402
 
@@ -35,8 +32,12 @@ def test_simplified_five_item_navigation_and_truthful_home() -> None:
     assert "Everything is ready for today's food pantry operations." not in app_js
 
 
-def test_simulated_pantry_day_end_to_end() -> None:
+def test_simulated_pantry_day_end_to_end(monkeypatch, tmp_path) -> None:
     """PR-01..PR-14: Full fictional pantry day with canonical ledger reconciliation."""
+    monkeypatch.setattr(main, "AUTH_DISABLED", True)
+    monkeypatch.setattr(main, "DB", tmp_path / "fictional-pantry.db")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    main.init()
     client = TestClient(main.app)
 
     # 1. PR-02: Receive, inspect, partially accept, and post an in-kind donation to canonical inventory
@@ -219,7 +220,7 @@ def test_simulated_pantry_day_end_to_end() -> None:
 def test_ui_workflows_print_and_backup_restore_drill(tmp_path: Path) -> None:
     """PR-11/PR-13/PR-14: Verify pantry_workflows.js wiring, print CSS, and SQLite backup/restore drill."""
     index_html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    assert "pantry_workflows.js" in index_html
+    assert "st_josephs_ui.js" in index_html
 
     workflows_js = (REPO_ROOT / "static" / "pantry_workflows.js").read_text(encoding="utf-8")
     for endpoint in (

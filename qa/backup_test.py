@@ -1,3 +1,4 @@
+from contextlib import closing
 """Encrypted backup/restore integration test using fictional local data only."""
 import os
 import shutil
@@ -43,7 +44,7 @@ def run(*args, environment=env, expect=0):
 
 try:
     run("-c", "import main")
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         original_inventory = conn.execute("SELECT COUNT(*) FROM inventory").fetchone()[0]
         original_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
@@ -59,23 +60,23 @@ try:
 
     # Restore into a new path, then verify database integrity and row counts.
     run(ROOT / "scripts/restore_db.py", "--input", backup, "--destination", restored)
-    with sqlite3.connect(restored) as conn:
+    with closing(sqlite3.connect(restored)) as conn, conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("SELECT COUNT(*) FROM inventory").fetchone()[0] == original_inventory
         assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == original_users
 
     # Existing destination requires explicit confirmation and retains rollback.
     existing = td / "existing.db"
-    with sqlite3.connect(existing) as conn:
+    with closing(sqlite3.connect(existing)) as conn, conn:
         conn.execute("CREATE TABLE preserve_me (value TEXT)")
         conn.execute("INSERT INTO preserve_me VALUES ('original database')")
     run("scripts/restore_db.py", "--input", backup, "--destination", existing, expect=2)
     run("scripts/restore_db.py", "--input", backup, "--destination", existing, "--confirm")
     rollback = existing.with_name(existing.name + ".pre-restore")
     assert rollback.exists()
-    with sqlite3.connect(rollback) as conn:
+    with closing(sqlite3.connect(rollback)) as conn, conn:
         assert conn.execute("SELECT value FROM preserve_me").fetchone()[0] == "original database"
-    with sqlite3.connect(existing) as conn:
+    with closing(sqlite3.connect(existing)) as conn, conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
     # Wrong key and damaged ciphertext must be rejected without creating output.

@@ -189,6 +189,8 @@ def test_va02_security_injection_revision_expiry_cancel_idempotency_and_revoked_
 
 def test_va03_returning_household_checkin_headcount_and_disambiguation():
     c = _client()
+    prep = c.post("/api/st-josephs/package-batches", json={"prepared_qty": 20}, headers=DIRECTOR)
+    assert prep.status_code == 200, prep.text
     # Seed a returning household (permanent size 3)
     h1 = c.post(
         "/api/st-josephs/households",

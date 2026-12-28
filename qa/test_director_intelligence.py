@@ -31,6 +31,7 @@ class DirectorIntelligenceTests(unittest.TestCase):
         self.prev_auth = main.AUTH_DISABLED
         self.prev_env = main.APP_ENV
         self.prev_mfa = main.MFA_REQUIRED_FOR_ADMINS
+        self.prev_seed = os.environ.get("SEED_DEMO_DATA")
         self.prev_ai_mode = os.environ.get("AI_MODE")
 
         main.DB = str(Path(self.tmpdir) / "test.db")
@@ -38,6 +39,7 @@ class DirectorIntelligenceTests(unittest.TestCase):
         main.APP_ENV = "development"
         main.MFA_REQUIRED_FOR_ADMINS = False
         os.environ["AI_MODE"] = "local"
+        os.environ["SEED_DEMO_DATA"] = "true"
         main.init()
 
         # Provision an admin and a staff user in default org, plus an admin in a second org
@@ -82,6 +84,10 @@ class DirectorIntelligenceTests(unittest.TestCase):
         main.AUTH_DISABLED = self.prev_auth
         main.APP_ENV = self.prev_env
         main.MFA_REQUIRED_FOR_ADMINS = self.prev_mfa
+        if self.prev_seed is None:
+            os.environ.pop("SEED_DEMO_DATA", None)
+        else:
+            os.environ["SEED_DEMO_DATA"] = self.prev_seed
         if self.prev_ai_mode is None:
             os.environ.pop("AI_MODE", None)
         else:

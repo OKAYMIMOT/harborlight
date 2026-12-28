@@ -1668,10 +1668,14 @@ def sm05_inventory_use_first(request: Request):
     with m.connect() as c:
         lots = _safe_rows(
             c,
-            "SELECT id, item_name, category, available_quantity, unit, storage_location, best_by_date, use_by_date, donor_or_vendor FROM sj_inventory_lots WHERE org_id = ? AND available_quantity > 0",
+            """SELECT l.id,l.item_name,l.category,l.available_quantity,l.unit,l.storage_location,
+                      l.best_by_date,l.use_by_date,l.inspection_status,
+                      l.quantity + COALESCE((SELECT SUM(e.delta) FROM sj_inventory_ledger e
+                          WHERE e.org_id=l.org_id AND e.lot_id=l.id AND e.reason IN ('allocate','return','write_off')),0) AS remaining_quantity
+               FROM sj_inventory_lots l WHERE l.org_id=? AND l.inspection_status!='written_off'""",
             (org_id,),
         )
-        core_inv = _safe_rows(c, "SELECT id, item_name, quantity, unit, location FROM inventory WHERE org_id = ?", (org_id,))
+        core_inv = _safe_rows(c, "SELECT id, name AS item_name, quantity, unit, location FROM inventory WHERE org_id = ?", (org_id,))
 
     pull_list = []
     expired_items = []
@@ -1681,23 +1685,27 @@ def sm05_inventory_use_first(request: Request):
     for lot in lots:
         loc = str(lot.get("storage_location") or "Shelf B").strip()
         locations.add(loc)
-        stock_by_item[str(lot["item_name"]).strip().lower()] += float(lot.get("available_quantity") or 0)
+        available = float(lot.get("available_quantity") or 0)
+        accepted = lot["inspection_status"] == "accepted"
+        if accepted and available > 0:
+            stock_by_item[str(lot["item_name"]).strip().lower()] += available
         exp = _parse_iso_date(lot.get("use_by_date") or lot.get("best_by_date"))
         if not exp:
             continue
         days_left = (exp - today).days
-        if days_left < 0:
+        if days_left < 0 and float(lot["remaining_quantity"]) > 0:
             expired_items.append({
                 "lot_id": lot["id"],
                 "item_name": lot["item_name"],
-                "available_quantity": lot["available_quantity"],
+                "available_quantity": 0,
+                "remaining_quantity": lot["remaining_quantity"],
                 "unit": lot.get("unit") or "units",
                 "expired_date": exp.isoformat(),
                 "storage_location": loc,
                 "write_off_reasons": ["Past use-by date", "Damaged package", "Spoiled / unsafe"],
                 "reason": f"Expired {abs(days_left)} day(s) ago — set aside and write off.",
             })
-        else:
+        elif days_left >= 0 and accepted and available > 0:
             put_out_qty = min(int(math.ceil(float(lot["available_quantity"]))), 12)
             pull_list.append({
                 "lot_id": lot["id"],
@@ -1711,10 +1719,12 @@ def sm05_inventory_use_first(request: Request):
                 "reason": f"Expires in {days_left} day(s) — put out {put_out_qty} {lot.get('unit') or 'units'} first.",
             })
 
+    core_stock: Dict[str, float] = defaultdict(float)
     for ci in core_inv:
-        stock_by_item[str(ci.get("item_name") or "").strip().lower()] += float(ci.get("quantity") or 0)
+        core_stock[str(ci.get("item_name") or "").strip().lower()] += float(ci.get("quantity") or 0)
         if ci.get("location"):
             locations.add(str(ci["location"]).strip())
+    stock_by_item.update(core_stock)
 
     pull_list.sort(key=lambda x: x["days_left"])
     sorted_locs = sorted(locations) or ["Shelf A1", "Shelf B2", "Walk-In Fridge", "Freezer 1"]

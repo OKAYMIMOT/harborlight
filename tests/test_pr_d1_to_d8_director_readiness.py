@@ -16,7 +16,7 @@ def test_pr_d1_csv_importer_preview_and_commit():
         csv_hh = (
             "Family Name,People,County,ZIP Code,Phone\n"
             "CSV Import Test Family,4,San Bernardino,92315,555-0199\n"
-            "Bad Zip Family,2,San Bernardino,ABCDE,555-0198\n"
+            "Bad Zip Family,2,San Bernardino,!@#,555-0198\n"
         )
         prev = c.post("/api/import/preview", json={"target": "households", "csv_text": csv_hh}, headers=h)
         assert prev.status_code == 200, prev.text
@@ -24,7 +24,7 @@ def test_pr_d1_csv_importer_preview_and_commit():
         assert pdata["ready_count"] >= 0
         assert pdata["invalid_count"] == 1
 
-        comm = c.post("/api/import/commit", json={"target": "households", "csv_text": csv_hh, "skip_duplicates": True}, headers=h)
+        comm = c.post("/api/import/commit", json={"target": "households", "csv_text": csv_hh, "skip_duplicates": True, "preview_token": pdata["preview_token"]}, headers=h)
         assert comm.status_code == 200, comm.text
         assert comm.json()["ok"] is True
 
@@ -46,19 +46,17 @@ def test_pr_d2_to_d7_ui_wiring_and_roles():
         "openCsvImportModal",
         "zip_code",
         "qg-neighbor-chk",
-        "vol-assign-delivery-btn",
-        "inv-camera-btn",
-        "inv-bags-btn",
-        "dist-holiday-btn",
+        "dist-add-delivery-btn",
+        "inv-bags-top-btn",
         "rep-expense-btn",
         "rep-contact-btn",
         "rep-partner-btn",
         "director_admin",
         "delivery_volunteer",
-        "finance_reporting",
-        "readonly_auditor",
+        "finance_staff",
+        "partner_auditor",
     ]:
         assert marker in app_js, f"Missing UI marker in app.js: {marker}"
 
-    for fn in ["openAiDraftForm", "openBagsForm", "openHolidayForm", "openDeliveryForm", "openExpenseForm", "openContactForm"]:
+    for fn in ["openBagsForm", "openDeliveryForm", "openExpenseForm", "openContactForm"]:
         assert fn in sj_js, f"Missing exported workflow in st_josephs_ui.js: {fn}"

@@ -475,6 +475,12 @@ def _verify_production_schema_and_role():
                 allowed=c.execute("SELECT has_table_privilege(current_user,%s,%s) AS allowed",(table,privilege)).fetchone()["allowed"]
                 if not allowed:
                     raise RuntimeError("Production runtime role is missing "+privilege+" privilege on "+table+". Run scripts/grant_runtime_permissions.py.")
+        try:
+            c.execute("SELECT request_id, stock_allocation_json FROM sj_deliveries LIMIT 0")
+            c.execute("SELECT request_id FROM sj_visits LIMIT 0")
+            c.execute("SELECT physical_counts_json FROM sj_eod_closeouts LIMIT 0")
+        except Exception as exc:
+            raise RuntimeError("Run the controlled operational schema migration before deploying this release.") from exc
         if not c.execute("""SELECT 1 FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
                 WHERE r.relname='audit_log' AND t.tgname='audit_log_no_mutation' AND NOT t.tgisinternal""").fetchone():
             raise RuntimeError("Production audit append-only trigger is missing; initialize schema with the migration role.")
@@ -1151,6 +1157,7 @@ def _build_metadata()->dict:
     return {
         "version":version,
         "commit_sha":short_sha,
+        "release_sha":sha or None,
         "pilot_mode":pilot_mode,
         "pilot_banner":"PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data.",
     }
@@ -2807,7 +2814,7 @@ def update_donation_acknowledgement(donation_id:int,payload:dict,request:Request
         (status,note,acknowledged,donation_id))
     return one("SELECT * FROM donations WHERE id=?",(donation_id,))
 @app.get("/api/reports/grant-pack")
-def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
+def get_regional_grant_pack(request:Request,template:str="intl_ngo",start_date:str="",end_date:str=""):
     """Deterministic, zero-PII regional grant compliance report scoped strictly to the active pantry."""
     if _request_pantry_role(request)=="delivery_volunteer":
         raise HTTPException(403,"Delivery drivers do not have access to grant reports.")
@@ -2826,28 +2833,15 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
         rows=query("SELECT id,name,household,children_count,adults_count,seniors_count,dietary_flags,status FROM requests WHERE org_id=?",(org_id,))
     except Exception:
         rows=query("SELECT id,name,household,status FROM requests WHERE org_id=?",(org_id,))
-    # Reconcile strictly with served households using immutable distribution snapshots when present
-    snaps=[]
-    try:
-        snaps=query("SELECT request_id,household_name,household_size_at_distribution FROM distribution_snapshots WHERE org_id=? AND voided_at IS NULL ORDER BY id ASC",(org_id,))
-    except Exception:
-        snaps=[]
-    req_by_id={int(r["id"]):r for r in rows}
-    if snaps:
-        seen_hh={}
-        for s in snaps:
-            rid_s=int(s["request_id"])
-            if rid_s not in seen_hh:
-                seen_hh[rid_s]=int(s["household_size_at_distribution"] or 1)
-        served_rows=[req_by_id[rid_s] for rid_s in seen_hh if rid_s in req_by_id]
-        total_hh=len(seen_hh)
-        fulfilled_hh=total_hh
-        total_ind=sum(seen_hh.values())
-    else:
-        served_rows=[r for r in rows if r.get("status")=="Fulfilled"]
-        total_hh=len(served_rows)
-        fulfilled_hh=total_hh
-        total_ind=sum(int(r.get("household") or 1) for r in served_rows)
+    from st_josephs_ops import ensure_st_josephs_tables, service_report_totals
+
+    ensure_st_josephs_tables()
+    with connect() as c:
+        service_sizes, _, _, units_distributed = service_report_totals(c, org_id, start_date, end_date)
+    served_ids = {int(key.split(":")[1]) for key in service_sizes if key.startswith("req:")}
+    served_rows = [row for row in rows if int(row["id"]) in served_ids]
+    total_hh = fulfilled_hh = len(service_sizes)
+    total_ind = sum(service_sizes.values())
     children=sum(int(r.get("children_count") or 0) for r in served_rows)
     adults=sum(int(r.get("adults_count") or 0) for r in served_rows)
     seniors=sum(int(r.get("seniors_count") or 0) for r in served_rows)
@@ -2859,8 +2853,6 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo"):
                 diet_counts[f]=diet_counts.get(f,0)+1
         except Exception:
             pass
-    movs=query("SELECT delta FROM movements WHERE org_id=?",(org_id,))
-    units_distributed=sum(abs(int(m["delta"])) for m in movs if int(m["delta"])<0)
     return {
         "template":tpl,
         "template_name":templates[tpl]["name"],

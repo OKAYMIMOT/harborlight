@@ -43,6 +43,8 @@ if repo_root not in sys.path:
 # Import performs the versioned schema bootstrap, legacy audit-chain backfill,
 # and append-only audit-trigger installation. It never prints the supplied password.
 import main  # noqa: E402
+from st_josephs_ops import ensure_st_josephs_tables
+ensure_st_josephs_tables()
 from smart_workflows import ensure_smart_workflow_tables
 ensure_smart_workflow_tables()
 from connectivity_resilience import ensure_idempotency_table

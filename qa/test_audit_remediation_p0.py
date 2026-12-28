@@ -177,10 +177,12 @@ def test_safeguards_v1_1_and_eod_closeout():
 
         # 6. Unified End-of-Day Closeout / Reconciliation
         eod = client.get("/api/st-josephs/eod-closeout", headers=h_admin).json()
-        assert eod["variance_units"] == 0
+        assert eod["variance_units"] is None and eod["reconciled"] is False
         assert eod["expenses_total"] == 45.00
         assert eod["voided_expenses_count"] == 1
-        rec = client.post("/api/st-josephs/eod-closeout", json={"notes": "All shelves counted"}, headers=h_admin)
+        counts = [{"item_id": item["item_id"], "opening_quantity": 0, "closing_quantity": 8} for item in eod["item_counts"]]
+        assert len(counts) == 1
+        rec = client.post("/api/st-josephs/eod-closeout", json={"counts": counts}, headers=h_admin)
         assert rec.status_code == 200 and rec.json()["ok"] is True
     finally:
         _cleanup(db_path)
@@ -297,6 +299,8 @@ def test_deliveries_get_has_no_side_effects_and_stable_driver_id():
         rst = client.post("/api/st-josephs/deliveries/reset-week", json={"delivery_id": del_id}, headers=h_admin)
         assert rst.status_code == 200 and rst.json()["reset_count"] == 1
 
+        prep = client.post("/api/st-josephs/package-batches", json={"prepared_qty": 1}, headers=h_admin)
+        assert prep.status_code == 200
         # Delivery status update idempotency
         u1 = client.patch(f"/api/st-josephs/deliveries/{del_id}", json={"status": "out_for_delivery", "idempotency_key": "idem-del-1"}, headers=h_admin)
         u2 = client.patch(f"/api/st-josephs/deliveries/{del_id}", json={"status": "out_for_delivery", "idempotency_key": "idem-del-1"}, headers=h_admin)

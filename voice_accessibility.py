@@ -1160,7 +1160,7 @@ def normalize_accent_and_asr(text: str) -> str:
         (rf"\b(?:sicks|seeks|half\s+a\s+dozen)\b{qty_ctx}", "6"),
         (rf"\b(?:ate|ait)\b{qty_ctx}", "8"),
         (rf"\b(?:tin)\b{qty_ctx}", "10"),
-        (rf"\b(?:twelv|a\s+dozen|dozen)\b{qty_ctx}", "12"),
+        (rf"\b(?:twelv)\b{qty_ctx}", "12"),
         (rf"\b(?:tirty|thurty|turdy)\b{qty_ctx}", "30"),
         (rf"\b(?:fourty|fawty|farty|fordy)\b{qty_ctx}", "40"),
         (rf"\b(?:fiddy|fifdy)\b{qty_ctx}", "50"),
@@ -1225,11 +1225,12 @@ def normalize_spoken_numbers_in_text(text: str) -> str:
     # Handle "two dozen", "three dozen", "a dozen", "half a dozen", "a couple of", "a pair of"
     s = re.sub(r"\bhalf\s+(?:a\s+)?dozen\b", "6", s, flags=re.I)
     s = re.sub(
-        r"\b(one|two|three|four|five|six|seven|eight|nine|ten|a)\s+dozen\b",
+        r"\b(one|two|three|four|five|six|seven|eight|nine|ten|a|\d{1,3})\s+dozen\b",
         lambda m: str(int((parse_spoken_number(m.group(1)) or 1) * 12)),
         s,
         flags=re.I,
     )
+    s = re.sub(r"\bdozen\b(?=\s+(?:cans?|boxes?|bags?|jars?|bottles?|packs?|eggs?)\b)", "12", s, flags=re.I)
     s = re.sub(r"\b(?:a\s+)?(?:couple|pair)(?:\s+of)?\b(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?|people|volunteers?))", "2", s, flags=re.I)
     s = re.sub(r"\b(?:just\s+a|a\s+single)\b(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:can|box|bag|lb|pound|jar|bottle|pack|person|volunteer))", "1", s, flags=re.I)
     # Compound tens + ones: "twenty five", "thirty-six"
@@ -4520,24 +4521,6 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
     use_db = _va_tables_ready()
     with m.connect() as c:
         _purge_expired_drafts(c, org_id)
-        if idem_key:
-            if use_db:
-                prev = c.execute(
-                    "SELECT * FROM va_voice_drafts WHERE org_id=? AND idempotency_key=? AND status='confirmed'",
-                    (org_id, idem_key),
-                ).fetchone()
-            else:
-                prev = next((d for d in _VA_MEM_DRAFTS.values() if int(d["org_id"]) == int(org_id) and d["idempotency_key"] == idem_key and d["status"] == "confirmed"), None)
-            if prev:
-                return {
-                    "ok": True,
-                    "idempotent_replay": True,
-                    "draft_id": prev["draft_id"],
-                    "workflow_id": prev["workflow_id"],
-                    "result": json.loads(prev["result_json"] or "{}"),
-                    "confirmed_at": prev["confirmed_at"],
-                }
-
         if use_db:
             row = c.execute(
                 "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
@@ -4548,6 +4531,8 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
             row = cand_row if (cand_row and int(cand_row["org_id"]) == int(org_id) and cand_row["user_email"].lower() == actor.lower()) else None
         if not row:
             raise HTTPException(404, "Voice draft not found.")
+        workflow_id = row["workflow_id"]
+        _require_workflow_permission(request, workflow_id)
         if row["status"] == "confirmed":
             return {
                 "ok": True,
@@ -4563,10 +4548,6 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
             raise HTTPException(410, "This draft expired. Please create a new draft.")
         if int(row["revision"]) != int(payload.revision):
             raise HTTPException(409, "Draft revision mismatch. Please review the latest draft before confirming.")
-
-        workflow_id = row["workflow_id"]
-        # Re-verify live role permission at commit time! (Handles revoked role mid-draft)
-        _require_workflow_permission(request, workflow_id)
 
         clarifications = json.loads(row["clarifications_json"] or "[]")
         if clarifications:

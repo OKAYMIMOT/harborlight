@@ -233,6 +233,8 @@ def test_p1_volunteer_lifecycle_delivery_exceptions_finance_alerts_and_continuit
             json={"household_id": req["id"], "delivery_address": "456 Summit Rd", "assigned_volunteer": "driver@pantry.org", "package_quantity": 2},
             headers=h,
         ).json()
+        dispatched = client.patch(f"/api/st-josephs/deliveries/{dlv['id']}", json={"status": "out_for_delivery"}, headers=h)
+        assert dispatched.status_code == 200, dispatched.text
         exc = client.post(
             f"/api/st-josephs/deliveries/{dlv['id']}/exception",
             json={"reason": "No one answered door", "return_bags_to_stock": True, "reschedule": False, "reopen_household_request": True},

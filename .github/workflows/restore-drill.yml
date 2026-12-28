@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   restore-drill:
-    if: ${{ vars.BACKUP_AUTOMATION_ENABLED == 'true' && inputs.confirm_ephemeral_restore == true }}
+    if: ${{ inputs.confirm_ephemeral_restore == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

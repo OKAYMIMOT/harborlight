@@ -948,16 +948,18 @@
         `<div style="display:grid;gap:12px">
           <div class="card" style="padding:12px 14px;display:grid;gap:6px">
             <div><strong>Date:</strong> ${esc(d.closeout_date)}</div>
-            <div><strong>Starting Stock:</strong> ${d.starting_stock_units} units</div>
-            <div><strong>+ Donations &amp; Purchases:</strong> +${d.donations_and_purchases_units} units</div>
-            <div><strong>− Bag Handoffs:</strong> −${d.bag_handoffs_units} units</div>
-            <div><strong>− Home Deliveries:</strong> ${d.delivery_units} bags delivered</div>
-            <div><strong>= Ending Stock:</strong> ${d.ending_stock_units} units (Variance: ${d.variance_units})</div>
+            <div>Enter the opening and closing shelf counts for each item.</div>
+            <div>Stock movements recorded for this day: +${d.donations_and_purchases_units} in, −${d.bag_handoffs_units + d.other_stock_adjustments_out} out</div>
             <hr>
             <div><strong>Today's Expenses:</strong> $${Number(d.expenses_total || 0).toFixed(2)} (${d.expenses_count} active, ${d.voided_expenses_count} voided, ${d.pending_expense_approvals} pending approvals)</div>
           </div>
           <form id="sj-eod-form" style="display:grid;gap:8px">
-            <label>Closeout Notes <input name="notes" placeholder="e.g., Physical shelf count verified by Director"></label>
+            ${d.item_counts.map(item => `<fieldset data-item-id="${Number(item.item_id)}">
+              <legend>${esc(item.name)} (${esc(item.unit)})</legend>
+              <label>Opening count <input name="opening-${Number(item.item_id)}" type="number" min="0" step="1" required></label>
+              <label>Closing count <input name="closing-${Number(item.item_id)}" type="number" min="0" step="1" required></label>
+            </fieldset>`).join("")}
+            <label>Closeout Notes <input name="notes" placeholder="Explain any count discrepancies"></label>
             <button type="submit" style="min-height:48px">Record Official End-of-Day Closeout</button>
           </form>
         </div>`
@@ -966,8 +968,16 @@
         e.preventDefault();
         const fd = new FormData(e.target);
         try {
-          await sjFetch("/eod-closeout", { method: "POST", body: JSON.stringify({ closeout_date: d.closeout_date, notes: fd.get("notes") || "" }) });
-          showToast("End-of-Day Closeout recorded and audited.");
+          const counts = d.item_counts.map(({item_id}) => ({
+            item_id,
+            opening_quantity: Number(fd.get("opening-" + item_id)),
+            closing_quantity: Number(fd.get("closing-" + item_id)),
+          }));
+          const result = await sjFetch("/eod-closeout", {
+            method: "POST",
+            body: JSON.stringify({closeout_date: d.closeout_date, notes: fd.get("notes") || "", counts}),
+          });
+          showToast(result.reconciled ? "Closeout recorded. All item counts match." : `Closeout recorded with ${result.variance_units} units of variance. Review the item counts.`);
           closeModal();
         } catch (err) {
           showToast(err.message);

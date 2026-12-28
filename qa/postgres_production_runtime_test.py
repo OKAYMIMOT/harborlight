@@ -158,6 +158,43 @@ confirm = new_client.post("/api/auth/mfa/confirm", headers=new_headers, json={"t
 assert confirm.status_code == 200
 assert new_client.get("/api/resilience/idempotency/" + retry_key).json()["action_state"] == "not_found"
 assert new_client.post(movement_path, headers={**new_headers,"Idempotency-Key":retry_key}, json=delta).status_code == 404
+# Reconcile a dispatched route using the candidate's restricted runtime identity.
+packages = new_client.post("/api/st-josephs/package-batches", headers=new_headers, json={"prepared_qty": 4})
+assert packages.status_code == 200, packages.text
+schedule = new_client.post(
+    "/api/st-josephs/deliveries", headers=new_headers,
+    json={"delivery_address": "987 Fictional Way", "assigned_volunteer": "courier@example.invalid", "package_quantity": 2},
+)
+assert schedule.status_code == 200, schedule.text
+delivery_url = f"/api/st-josephs/deliveries/{schedule.json()['id']}"
+
+
+def dispatch_fixture(_):
+    return new_client.patch(delivery_url, headers=new_headers, json={"status": "out_for_delivery", "idempotency_key": "pg-dispatch-fixture"})
+
+
+with ThreadPoolExecutor(max_workers=2) as pool:
+    dispatches = list(pool.map(dispatch_fixture, range(2)))
+assert [dispatch.status_code for dispatch in dispatches] == [200, 200], [dispatch.text for dispatch in dispatches]
+assert sum(bool(dispatch.json().get("idempotent_replay")) for dispatch in dispatches) == 1
+for returned in (2, 0):
+    failure = new_client.post(
+        delivery_url + "/exception", headers=new_headers,
+        json={"reason": "Fictional missed route", "return_bags_to_stock": True},
+    )
+    assert failure.status_code == 200 and failure.json()["returned_bags"] == returned, failure.text
+stock = new_client.get("/api/inventory").json()
+bag = next(item for item in stock if item["name"] == "Standard Household Bag")
+assert len(stock) == 1 and bag["quantity"] == 4, stock
+ledger = new_client.get(f"/api/inventory/{bag['id']}/movements").json()
+assert sorted(row["delta"] for row in ledger) == [-2, 2, 4], ledger
+reconciled = new_client.post(
+    "/api/st-josephs/eod-closeout", headers=new_headers,
+    json={"counts": [{"item_id": bag["id"], "opening_quantity": 0, "closing_quantity": 4}]},
+)
+assert reconciled.status_code == 200 and reconciled.json()["reconciled"], reconciled.text
+print("PASS PostgreSQL dispatch replay, single return credit, and physical closeout")
+
 old_brand = client.get("/api/pantry/branding").json()
 changed = new_client.patch("/api/pantry/branding", headers=new_headers, json={"primary_color":"#113355","org_id":main.DEFAULT_ORG_ID})
 assert changed.status_code == 200 and changed.json()["primary_color"] == "#113355"
@@ -285,18 +322,18 @@ assert bag_stock is None or bag_stock["quantity"] == 0, bag_stock
 blocked_bags = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
 assert blocked_bags.status_code == 409, blocked_bags.text
 assert not any(row["name"] == bag_payload["household_name"] for row in client.get("/api/requests").json())
-# Record two already-prepared fictional bags through the package batch workflow,
+# Record three already-prepared fictional bags for the walk-in, proxy, and delivery through the package batch workflow,
 # which creates both the prepared batch and its matching inventory stock.
 bag_added = client.post("/api/st-josephs/package-batches", headers=headers, json={
     "package_type": bag_stock["name"] if bag_stock else "Standard Household Bag",
-    "prepared_qty": 2,
+    "prepared_qty": 3,
 })
 assert bag_added.status_code == 200, bag_added.text
 bag_id = next(row["id"] for row in client.get("/api/inventory").json()
               if row["name"].lower() in ("standard household bag", "general household bag"))
 bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
 assert bags_resp.status_code == 200 and bags_resp.json()["taken_from_batches"] == 1, bags_resp.text
-assert next(row for row in client.get("/api/inventory").json() if row["id"] == bag_id)["quantity"] == 1
+assert next(row for row in client.get("/api/inventory").json() if row["id"] == bag_id)["quantity"] == 2
 assert client.get("/api/st-josephs/rotating-bag-plans").status_code == 200
 
 # 3. Household, Eligibility Review, Neighbor Authorization & Neighbor Proxy Pickup (all RETURNING id)

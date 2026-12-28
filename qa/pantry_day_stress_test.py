@@ -925,7 +925,12 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
             )
 
             # Eligibility & Neighbor Proxy Pickup
-            sj_hh_id = sj_h1.json().get("id")
+            proxy_household = admin_http.post(
+                "/api/st-josephs/households", headers=admin_hdrs,
+                json={"primary_contact": "Fictional Proxy Household", "county": "San Bernardino", "zip_code": "92315", "household_size": 4},
+            )
+            assert proxy_household.status_code == 200, proxy_household.text
+            sj_hh_id = proxy_household.json()["id"]
             if sj_hh_id:
                 elig_r = admin_http.post("/api/st-josephs/eligibility", headers=admin_hdrs, json={"household_id": sj_hh_id, "eligibility_status": "eligible", "basis": "Self-attestation / ZIP 92315"})
                 auth_r = admin_http.post("/api/st-josephs/neighbor-authorizations", headers=admin_hdrs, json={"household_id": sj_hh_id, "representative_name": "Neighbor Carla Gomez", "authorization_details": "Signed proxy note"})
@@ -953,6 +958,9 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
                 ("Lillian Bryant (Senior)", "742 Meadow Ln, Sugarloaf, CA 92386", 1, "Leave by garage door"),
                 ("Norman Boyd (Disabled)", "518 Fox Farm Rd, Big Bear Lake, CA 92315", 2, "No-contact dropoff"),
             ]
+            batch = admin_http.post("/api/st-josephs/package-batches", headers=admin_hdrs,
+                                    json={"package_type": "Senior / Homebound Box", "prepared_qty": 12})
+            assert batch.status_code == 200, batch.text
             del_ids = []
             for hname, addr, qty, instr in delivery_stops:
                 sj_del_hh = admin_http.post("/api/st-josephs/households", headers=admin_hdrs, json={"primary_contact": hname, "county": "San Bernardino", "zip_code": "92315", "household_size": 2, "notes": "Homebound delivery"})
@@ -990,20 +998,32 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
                 state.deliveries_done += 1
                 update_hud(page, state)
 
-            page.once("dialog", lambda d: d.accept("Nobody home after 2 knocks — returned box to pantry cooler"))
             page.locator('[data-next="unable_to_deliver"]').first.click()
+            page.locator("#modal textarea, #modal input[type=text]").first.fill("Nobody home after two knocks")
+            page.get_by_role("button", name="Save Status", exact=True).click()
+            expect(page.locator("#modal[open]")).to_have_count(0)
             page.wait_for_timeout(pause_ms + 150)
             page.screenshot(path=str(ARTIFACTS_DIR / "07_driver_route_view.png"))
             state.record(5, "Home Deliveries", "Track completed and missed/unsuccessful deliveries", "PASS", "2 stops Delivered, 1 stop Unable to Deliver with issue note")
 
             # Offline cellular dead-zone simulation
+            pending_delivery = page.locator('[data-next="delivered"]').first
+            offline_id = int(pending_delivery.get_attribute("data-del-status"))
             context.set_offline(True)
-            page.locator('[data-next="delivered"]').first.click()
+            pending_delivery.click()
             page.wait_for_timeout(700)
             toast_text = page.locator("#toast").inner_text() if page.locator("#toast").count() else ""
             context.set_offline(False)
-            page.wait_for_timeout(500)
-            state.record(5, "Home Deliveries", "Operate deliveries in poor internet / offline areas", "PASS" if ("queued" in toast_text.lower() or "offline" in toast_text.lower()) else "WARN", f"Offline toast: '{toast_text}'")
+            synced = False
+            for _ in range(30):
+                online_rows = admin_http.get("/api/st-josephs/deliveries").json()["deliveries"]
+                synced = any(row["id"] == offline_id and row["status"] == "delivered" for row in online_rows)
+                if synced:
+                    break
+                page.wait_for_timeout(500)
+            state.record(5, "Home Deliveries", "Operate deliveries in poor internet / offline areas",
+                         "PASS" if synced and "queued" in toast_text.lower() else "FAIL",
+                         f"Queued message: {toast_text}; server confirmed delivery: {synced}")
 
             # ==================================================================
             # PHASE 5 (11:30 AM - 12:00 PM): ADMIN NATIVE PDFs & RECONCILIATION
@@ -1041,9 +1061,19 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
             page.screenshot(path=str(ARTIFACTS_DIR / "08_admin_reports_today.png"))
 
             # 3-WAY REPORTING RECONCILIATION + HISTORICAL SNAPSHOT + ACCURATE SHIFT HOURS
+            route_rows = admin_http.get("/api/st-josephs/deliveries").json()["deliveries"]
+            status_by_id = {row["id"]: row["status"] for row in route_rows}
+            final_statuses = [status_by_id[delivery_id] for delivery_id in del_ids[:4]]
+            state.record(5, "Home Deliveries", "Persist expected final route statuses",
+                         "PASS" if sorted(final_statuses) == ["delivered", "delivered", "delivered", "unable_to_deliver"] else "FAIL",
+                         str(final_statuses))
+            # One separate four-person proxy household and three separate two-person delivered households.
+            expected_households = state.households_served + 4
+            expected_people = state.people_served + 10
             rep_core = admin_http.get("/api/reports/summary?period=today").json()
-            rep_sj = admin_http.get("/api/st-josephs/reports/summary").json()
-            rep_grant = admin_http.get("/api/reports/grant-pack?template=us_tefap").json()
+            dates = {"start_date": rep_core["period_start"], "end_date": rep_core["period_end"]}
+            rep_sj = admin_http.get("/api/st-josephs/reports/summary", params=dates).json()
+            rep_grant = admin_http.get("/api/reports/grant-pack", params={"template": "us_tefap", **dates}).json()
 
             core_m = rep_core["metrics"]
             core_hh, core_ind = core_m["households_served"], core_m["individuals_served"]
@@ -1052,29 +1082,29 @@ def run_stress_test(headless: bool, speed: str, keep_open_seconds: int = 0) -> i
             vol_hrs = core_m["estimated_volunteer_hours"]
 
             state.metrics["reporting_reconciliation"] = {
-                "ground_truth": {"households": state.households_served, "individuals": state.people_served},
+                "ground_truth": {"households": expected_households, "individuals": expected_people},
                 "core_reports_summary": {"households": core_hh, "individuals": core_ind, "volunteer_hours": vol_hrs},
                 "st_josephs_summary": {"households": sj_hh, "individuals": sj_ind},
                 "grant_pack_tefap": {"households": grant_hh, "individuals": grant_ind},
             }
 
             all_three_match = (
-                core_hh == sj_hh == grant_hh == state.households_served
-                and core_ind == sj_ind == grant_ind == state.people_served
+                core_hh == sj_hh == grant_hh == expected_households
+                and core_ind == sj_ind == grant_ind == expected_people
             )
             state.record(
                 8,
                 "Reporting & Accountability",
                 "3-way reporting reconciliation (Core = Ops = TEFAP Grant Pack = Ground Truth)",
                 "PASS" if all_three_match else "FAIL",
-                f"Truth={state.households_served}/{state.people_served} | Core={core_hh}/{core_ind} | Ops={sj_hh}/{sj_ind} | TEFAP={grant_hh}/{grant_ind}",
+                f"Truth={expected_households}/{expected_people} | Core={core_hh}/{core_ind} | Ops={sj_hh}/{sj_ind} | TEFAP={grant_hh}/{grant_ind}",
             )
             state.record(
                 8,
                 "Reporting & Accountability",
                 "Preserve historical accuracy when household size changes post-distribution",
-                "PASS" if core_ind == state.people_served else "FAIL",
-                f"Edited household size +{2} after distribution; reported individuals stayed {core_ind} (expected {state.people_served})",
+                "PASS" if core_ind == expected_people else "FAIL",
+                f"Edited household size +{2} after distribution; reported individuals stayed {core_ind} (expected {expected_people})",
             )
             state.record(
                 6,
