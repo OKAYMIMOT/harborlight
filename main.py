@@ -148,35 +148,7 @@ def _record_fulfillment_event(c,request_id,event_type,note,actor,org_id):
     c.execute("INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
               (request_id,event_type,note or "",actor or "",stamp(),org_id))
 
-def _audit_digest(user_id,action,detail,created_at,org_id,previous_hash):
-    record={"user_id":user_id,"action":action,"detail":detail,"created_at":created_at,"org_id":org_id,"previous_hash":previous_hash or ""}
-    encoded=json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-def _audit_lock(c,org_id):
-    if DATABASE_URL:
-        c.execute("SELECT pg_advisory_xact_lock(7310042, ?)",(int(org_id),))
-    else:
-        if not c.in_transaction:
-            c.execute("BEGIN IMMEDIATE")
-
-def append_audit_event(c,user_id,action,detail,created_at,org_id):
-    _audit_lock(c,org_id)
-    previous=c.execute("SELECT entry_hash FROM audit_log WHERE org_id=? ORDER BY id DESC LIMIT 1",(org_id,)).fetchone()
-    previous_hash=previous["entry_hash"] if previous else ""
-    digest=_audit_digest(user_id,action,detail,created_at,org_id,previous_hash)
-    c.execute("INSERT INTO audit_log(user_id,action,detail,created_at,org_id,previous_hash,entry_hash) VALUES(?,?,?,?,?,?,?)",
-              (user_id,action,detail,created_at,org_id,previous_hash,digest))
-
-def verify_audit_chain(org_id):
-    rows=query("SELECT id,user_id,action,detail,created_at,org_id,previous_hash,entry_hash FROM audit_log WHERE org_id=? ORDER BY id",(org_id,))
-    previous_hash=""
-    for index,row in enumerate(rows):
-        expected=_audit_digest(row["user_id"],row["action"],row["detail"],row["created_at"],row["org_id"],previous_hash)
-        if row["previous_hash"]!=previous_hash or not hmac.compare_digest(row["entry_hash"] or "",expected):
-            return {"valid":False,"checked":index,"failed_entry_id":row["id"]}
-        previous_hash=row["entry_hash"]
-    return {"valid":True,"checked":len(rows),"failed_entry_id":None}
+from server.audit import _audit_digest, _audit_lock, append_audit_event, verify_audit_chain  # noqa: E402,F401
 
 def init():
     with connect() as c:
@@ -509,14 +481,15 @@ else:
     _backfill_audit_chain()
     _install_audit_guards()
 
-def password_hash(password):
-    salt=secrets.token_bytes(16)
-    return salt.hex()+"$"+hashlib.pbkdf2_hmac("sha256",password.encode(),salt,310000).hex()
-def password_ok(password,encoded):
-    try:
-        salt,digest=encoded.split("$",1)
-        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(salt),310000).hex(),digest)
-    except Exception:return False
+from server.crypto import (  # noqa: E402,F401
+    _matching_totp_counter,
+    _new_totp_secret,
+    _recovery_hash,
+    _totp_code,
+    _verify_totp,
+    password_hash,
+    password_ok,
+)
 
 def _encrypt_mfa_secret(secret):
     if MFA_FERNET is None:raise HTTPException(503,"MFA_ENCRYPTION_KEY is not configured.")
@@ -525,32 +498,6 @@ def _encrypt_mfa_secret(secret):
 def _decrypt_mfa_secret(ciphertext):
     if MFA_FERNET is None:raise RuntimeError("MFA_ENCRYPTION_KEY is not configured.")
     return MFA_FERNET.decrypt(ciphertext.encode("ascii")).decode("ascii")
-
-def _new_totp_secret():
-    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
-
-def _totp_code(secret,at=None):
-    key=base64.b32decode(secret+"="*((8-len(secret)%8)%8),casefold=True)
-    counter=int((time.time() if at is None else at)//30)
-    digest=hmac.new(key,struct.pack(">Q",counter),hashlib.sha1).digest()
-    offset=digest[-1]&15
-    value=(struct.unpack(">I",digest[offset:offset+4])[0]&0x7fffffff)%1000000
-    return f"{value:06d}"
-
-def _matching_totp_counter(secret,code):
-    candidate=re.sub(r"[\s-]+","",str(code or ""))
-    if not candidate.isdigit() or len(candidate)!=6:return None
-    now=time.time()
-    for step in (-2,-1,0,1,2):
-        counter=int(now//30)+step
-        if hmac.compare_digest(_totp_code(secret,counter*30),candidate):return counter
-    return None
-
-def _verify_totp(secret,code):
-    return _matching_totp_counter(secret,code) is not None
-
-def _recovery_hash(code):
-    return hashlib.sha256(str(code).strip().replace("-","").upper().encode()).hexdigest()
 
 def _consume_mfa_code(user_id,org_id,secret,recovery_json,code):
     matched_counter=_matching_totp_counter(secret,code)
@@ -1130,37 +1077,7 @@ def get_public_branding_media(media_key:str):
         raise HTTPException(404,"Logo not found.")
     return Response(content=blob,media_type=ctype,headers={"Cache-Control":"public, max-age=3600"})
 
-def _build_metadata()->dict:
-    version="dev"
-    try:
-        vfile=Path(__file__).resolve().parent/"VERSION"
-        if vfile.exists():
-            version=vfile.read_text(encoding="utf-8").strip() or "dev"
-    except Exception:
-        pass
-    sha=os.getenv("HARBORLIGHT_BUILD_SHA","").strip()
-    if not sha:
-        try:
-            head=Path(__file__).resolve().parent/".git"/"HEAD"
-            if head.exists():
-                raw=head.read_text(encoding="utf-8").strip()
-                if raw.startswith("ref:"):
-                    ref_path=Path(__file__).resolve().parent/".git"/raw.split(" ",1)[1].strip()
-                    if ref_path.exists():
-                        sha=ref_path.read_text(encoding="utf-8").strip()
-                else:
-                    sha=raw
-        except Exception:
-            pass
-    short_sha=(sha[:7] if sha else "dev")
-    pilot_mode=os.getenv("PILOT_MODE","true").strip().lower()!="false"
-    return {
-        "version":version,
-        "commit_sha":short_sha,
-        "release_sha":sha or None,
-        "pilot_mode":pilot_mode,
-        "pilot_banner":"PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data.",
-    }
+from server.build_info import _build_metadata  # noqa: E402,F401
 
 @app.get("/api/auth/me")
 def auth_me(request:Request):
@@ -1609,45 +1526,16 @@ def admin_audit_verify(request:Request):
     return result
 
 
-class Intake(BaseModel):
-    name:str=Field(min_length=1,max_length=160); need:str=Field(min_length=1,max_length=200)
-    household:int=Field(default=1,ge=1,le=30); phone:str=""; email:str=""; urgency:str="Standard"; notes:str=""
-    children_count:int=Field(default=0,ge=0,le=30)
-    adults_count:int=Field(default=0,ge=0,le=30)
-    seniors_count:int=Field(default=0,ge=0,le=30)
-    dietary_flags:list[str]=Field(default_factory=list)
-    allow_duplicate:bool=False
-class PublicIntake(BaseModel):
-    name:str=Field(min_length=2,max_length=160)
-    need:str=Field(min_length=2,max_length=120)
-    household:int=Field(default=1,ge=1,le=30)
-    phone:str=Field(default="",max_length=40)
-    email:str=Field(default="",max_length=254)
-    urgency:str=Field(default="Standard",max_length=30)
-    notes:str=Field(default="",max_length=2000)
-    privacy_acknowledged:bool
-    website:str=Field(default="",max_length=200)
-
-class Donation(BaseModel):
-    donation_type:str=Field(default="Monetary",max_length=20)
-    amount:float=Field(default=0,ge=0,le=100000000)
-    currency:str=Field(default="USD",min_length=3,max_length=3)
-    payment_method:str=Field(default="Other",max_length=30)
-    received_at:str=Field(min_length=10,max_length=10)
-    restricted_purpose:str=Field(default="",max_length=200)
-    in_kind_description:str=Field(default="",max_length=1000)
-    notes:str=Field(default="",max_length=2000)
-
-class Item(BaseModel):
-    name:str; category:str; quantity:int=Field(ge=0); unit:str="items"; reorder_at:int=Field(default=10,ge=0); location:str="Pantry"
-class Movement(BaseModel):
-    delta:int; reason:str=Field(min_length=1,max_length=100); note:str=""
-class Person(BaseModel):
-    name:str; role:str; email:str=""; phone:str=""; availability:str=""; skills:str=""
-class Shift(BaseModel):
-    person_id:int|None=None; title:str; shift_date:str; start_time:str="09:00"; end_time:str="12:00"; location:str="Main pantry"; capacity:int=Field(default=1,ge=1,le=100); required_skills:str=Field(default="",max_length=300)
-class Draft(BaseModel):
-    kind:str="General"; recipient:str=""; subject:str=""; body:str=Field(min_length=1,max_length=10000)
+from server.models import (  # noqa: E402,F401
+    Donation,
+    Draft,
+    Intake,
+    Item,
+    Movement,
+    Person,
+    PublicIntake,
+    Shift,
+)
 
 @app.get("/")
 def home():
