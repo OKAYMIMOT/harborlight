@@ -73,7 +73,7 @@ def main():
                 overview = page.locator(".home-today-details").bounding_box()
                 assert 8 <= height - overview["y"] - overview["height"] <= 38, (width,height,shell,overview)
                 assert abs(shell["x"] - (width-shell["width"])/2) <= 2
-                assert abs(shell["width"]-920) <= 2
+                assert abs(shell["width"]-860) <= 2
                 assert overview["y"] >= shell["y"] + shell["height"]
                 assert page.evaluate("""() => {
                     const shell = getComputedStyle(document.querySelector('.bento-home'));

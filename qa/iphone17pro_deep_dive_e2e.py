@@ -239,7 +239,7 @@ def main():
                 expect(page.locator("#filter-low-toggle")).to_have_attribute("aria-pressed", "false")
 
             # Prepare General Bags modal + X close
-            page.locator("#inv-bags-btn").click()
+            page.locator("#inv-bags-top-btn").click()
             expect(page.locator("#modal")).to_be_visible(timeout=10000)
             audit_screen(page, "admin-prepare-bags-modal", measurements, accessibility, audit_errors)
             page.locator("#modal .close").click()
@@ -257,7 +257,7 @@ def main():
             assert updated0["quantity"] == item0["quantity"] + 3, updated0
 
             # All 3 inventory disclosures
-            for sum_text in ["Expiration dates & food lots", "Pantry needs", "Donors & donation history"]:
+            for sum_text in ["Food dates & expiration", "Pantry needs", "Donors & donation history"]:
                 page.locator("summary.hl-disclosure").filter(has_text=sum_text).click()
             page.locator("#add-donor-btn").click()
             expect(page.locator("#entry")).to_be_visible(timeout=10000)
@@ -367,16 +367,22 @@ def main():
             page.locator('#newTeamUser button[type="submit"]').click()
             expect(page.locator("#teamUserList")).to_contain_text("volunteer@test.local", timeout=15000)
 
-            # Create Delivery Driver
+            # Create Delivery Driver (Settings UI uses simplified 2-role dropdown; assign delivery_volunteer privilege via RBAC API)
             page.locator('#newTeamUser input[name="email"]').fill("driver@test.local")
             page.locator('#newTeamUser input[name="password"]').fill("Driver-Password-2026!")
-            page.locator('#newTeamUser select[name="sj_role"]').select_option("delivery_volunteer")
+            page.locator('#newTeamUser select[name="sj_role"]').select_option("intake_staff")
             page.locator('#newTeamUser button[type="submit"]').click()
             expect(page.locator("#teamUserList")).to_contain_text("driver@test.local", timeout=15000)
 
-            # Assign the delivery stop to driver@test.local via API (so driver has a stop to complete)
+            # Assign delivery_volunteer role & delivery stop to driver@test.local via API (so driver has a stop to complete)
             me = page.request.get(BASE + "/api/auth/me").json()
             csrf = me.get("csrf_token", "")
+            role_res = page.request.post(
+                f"{BASE}/api/st-josephs/roles",
+                headers={"X-CSRF-Token": csrf},
+                data={"user_email": "driver@test.local", "role": "delivery_volunteer"},
+            )
+            assert role_res.ok, (role_res.status, role_res.text())
             dels = page.request.get(BASE + "/api/st-josephs/deliveries").json().get("deliveries", [])
             assert dels, "Expected at least 1 delivery"
             patch_del = page.request.patch(

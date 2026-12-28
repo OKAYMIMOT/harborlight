@@ -90,7 +90,70 @@
   }
 
   // -------------------------------------------------------------------------
-  // SpeechAdapter Interface: Browser Web Speech API + Test Harness Adapter
+  // Pillar 1: Active Speaker Isolation, Adaptive Noise Floor & ASR Re-Ranking
+  // -------------------------------------------------------------------------
+
+  const DOMAIN_LEXICON_RE = /\b(check\s*in|sign\s*in|neighbor|household|family|people|person|bags?|boxes?|cans?|pounds?|lbs?|jars?|bottles?|packs?|cases?|counted|count|received|receive|donated|donation|donor|stock|inventory|shelf|minimum|threshold|low\s*stock|expir\w*|lot|write\s*off|remove|add|adjust|prepare\w*|packed|built|shift|volunteer|assign|schedule|clock|delivery|deliver\w*|driver|stop|route|reset|expense|spent|paid|bought|dollars?|bucks?|receipt|budget|needs?\s*list|report|grant|pdf|contact|invite|settings?|undo|void|edit|update|change|proxy|pickup|open|show|go\s*to|take\s*me|how\s+many|who|what|left|remaining|today|tomorrow|morning|afternoon)\b/gi;
+
+  const PURE_CHATTER_RE = /^(?:(?:um+|uh+|uhh+|er+|erm+|hmm+|oh+|ah+|well|hey|hi|hello|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|how's\s+it\s+going|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|you'?re\s+welcome|excuse\s+me|pardon\s+me|sorry|i'?m\s+sorry|hold\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|wait\s+a\s+(?:sec(?:ond)?|minute)|bless\s+you|have\s+a\s+(?:good|nice|great)\s+day|see\s+you(?:\s+later)?|bye|goodbye|okay|ok|alright|yeah|yes|no|nope|sure|right|here\s+you\s+go|over\s+here|come\s+on\s+in|step\s+right\s+up|please|ma'?am|sir|hon|honey|dear)[,!.\s]*)+$/i;
+
+  function isPureBackgroundChatter(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return true;
+    if (clean.length <= 2) return true;
+    if (/\d/.test(clean)) return false;
+    if (DOMAIN_LEXICON_RE.test(clean)) {
+      DOMAIN_LEXICON_RE.lastIndex = 0;
+      return false;
+    }
+    DOMAIN_LEXICON_RE.lastIndex = 0;
+    return PURE_CHATTER_RE.test(clean);
+  }
+
+  function scoreAsrAlternative(transcript, confidence, vocabHints) {
+    const text = String(transcript || "").trim();
+    if (!text) return -1;
+    // Browsers sometimes report 0 confidence on valid interim/desktop results; treat 0 as neutral 0.72.
+    const conf = typeof confidence === "number" && confidence > 0 ? confidence : 0.72;
+    let score = conf * 10;
+    const matches = text.match(DOMAIN_LEXICON_RE);
+    if (matches) score += Math.min(6, matches.length * 1.4);
+    if (/\d/.test(text)) score += 1.2;
+    if (Array.isArray(vocabHints) && vocabHints.length) {
+      const low = text.toLowerCase();
+      let hintHits = 0;
+      for (const h of vocabHints) {
+        if (h && h.length >= 3 && low.includes(h)) {
+          hintHits++;
+          if (hintHits >= 3) break;
+        }
+      }
+      score += hintHits * 2.2;
+    }
+    if (isPureBackgroundChatter(text)) score -= 8;
+    return score;
+  }
+
+  function pickBestResultAlternatives(resItem, vocabHints) {
+    const alts = [];
+    const len = Number(resItem?.length || 0);
+    for (let j = 0; j < Math.min(len, 5); j++) {
+      const a = resItem[j];
+      const t = String(a?.transcript || "").trim();
+      if (!t) continue;
+      const conf = typeof a?.confidence === "number" ? a.confidence : 0;
+      alts.push({
+        transcript: t,
+        confidence: conf,
+        score: scoreAsrAlternative(t, conf, vocabHints),
+      });
+    }
+    alts.sort((a, b) => b.score - a.score);
+    return alts;
+  }
+
+  // -------------------------------------------------------------------------
+  // SpeechAdapter Interface: Browser Web Speech API + Near-Field Noise Gate
   // -------------------------------------------------------------------------
 
   class WebSpeechAdapter {
@@ -102,6 +165,11 @@
       this._audioCtx = null;
       this._mediaStream = null;
       this._rafId = 0;
+      this._meterReady = false;
+      this._ambientFloor = 14;
+      this._lastNearFieldTs = 0;
+      this._peakSnr = 1;
+      this._calibratedFrames = 0;
     }
     isSupported() {
       return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -119,12 +187,35 @@
         try { this._audioCtx.close(); } catch (_) {}
         this._audioCtx = null;
       }
+      this._meterReady = false;
+    }
+    _isLikelyDistantNoise(confidence) {
+      // Never block when acoustic meter isn't active (e.g., stubbed tests or mic permission without WebAudio).
+      if (!this._meterReady) return false;
+      const msSinceNearField = Date.now() - this._lastNearFieldTs;
+      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.46;
+      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.30;
+      if (veryLowConf && msSinceNearField > 900) return true;
+      return lowConf && msSinceNearField > 1650 && this._peakSnr < 1.55;
     }
     _startMeter(onLevels) {
-      if (!onLevels || !navigator.mediaDevices?.getUserMedia) return;
+      if (!navigator.mediaDevices?.getUserMedia) return;
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+      this._meterReady = false;
+      this._ambientFloor = 14;
+      this._lastNearFieldTs = 0;
+      this._peakSnr = 1;
+      this._calibratedFrames = 0;
+      const audioConstraints = {
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      };
+      navigator.mediaDevices.getUserMedia(audioConstraints).catch(() => navigator.mediaDevices.getUserMedia({ audio: true })).then(stream => {
         if (!this._active) {
           stream.getTracks().forEach(t => t.stop());
           return;
@@ -134,25 +225,56 @@
         this._audioCtx = ctx;
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        analyser.smoothingTimeConstant = 0.65;
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.62;
         src.connect(analyser);
         const bins = new Uint8Array(analyser.frequencyBinCount);
+        const binHz = (ctx.sampleRate || 48000) / analyser.fftSize;
+        // Human voice fundamental + intelligibility formants: 300 Hz – 3400 Hz
+        const voiceMinBin = Math.max(1, Math.floor(300 / binHz));
+        const voiceMaxBin = Math.min(bins.length - 1, Math.ceil(3400 / binHz));
+        this._meterReady = true;
+
         const tick = () => {
           if (!this._active) return;
           analyser.getByteFrequencyData(bins);
-          const levels = [];
-          for (let i = 0; i < 10; i++) {
-            const v = bins[i + 1] || 0;
-            levels.push(Math.max(0.18, Math.min(1.0, (v / 190) + 0.14)));
+          let vocalSum = 0;
+          let vocalCount = 0;
+          for (let b = voiceMinBin; b <= voiceMaxBin; b++) {
+            vocalSum += bins[b] || 0;
+            vocalCount++;
           }
-          onLevels(levels);
+          const vocalAvg = vocalCount ? vocalSum / vocalCount : 0;
+          // Calibrate ambient noise floor over the first ~18 frames (~300ms), then adapt gently when quiet
+          if (this._calibratedFrames < 18) {
+            this._ambientFloor = this._calibratedFrames === 0
+              ? Math.max(8, vocalAvg)
+              : (this._ambientFloor * 0.8 + Math.max(8, vocalAvg) * 0.2);
+            this._calibratedFrames++;
+          } else if (vocalAvg < this._ambientFloor * 1.35) {
+            this._ambientFloor = this._ambientFloor * 0.96 + Math.max(8, vocalAvg) * 0.04;
+          }
+          const snr = vocalAvg / Math.max(10, this._ambientFloor);
+          if (snr >= 1.55 || vocalAvg >= 26) {
+            this._lastNearFieldTs = Date.now();
+            if (snr > this._peakSnr) this._peakSnr = snr;
+          }
+          if (onLevels) {
+            const levels = [];
+            const step = Math.max(1, Math.floor((voiceMaxBin - voiceMinBin) / 10));
+            for (let i = 0; i < 10; i++) {
+              const v = bins[voiceMinBin + i * step] || 0;
+              const gated = Math.max(0, v - this._ambientFloor * 0.65);
+              levels.push(Math.max(0.18, Math.min(1.0, (gated / 165) + 0.14)));
+            }
+            onLevels(levels);
+          }
           this._rafId = requestAnimationFrame(tick);
         };
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, onListening, onLevels, onInterim, onFinal, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -163,12 +285,14 @@
       rec.lang = lang || "en-US";
       rec.interimResults = true;
       rec.continuous = true;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 5;
       this._rec = rec;
       this._active = true;
       let finalAccum = "";
       let lastHeard = "";
+      let altBuckets = [];
       let heardAnySpeech = false;
+      let ignoredNoiseSegments = 0;
       let endedWithError = false;
       let speaking = false;
 
@@ -188,7 +312,7 @@
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
         // A sentence fragment or a trailing conjunction often signals more to come.
-        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um|uh|the|a|an)|[,;:])\s*$/i.test(lastHeard);
+        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um|uh|the|a|an|from|in)|[,;:])\s*$/i.test(lastHeard);
         const base = Math.max(4000, Math.min(8000, pauseToleranceMs || 4000));
         const waitMs = unfinished ? Math.max(base, 7500) : base;
         this._pauseTimer = setTimeout(() => {
@@ -216,16 +340,28 @@
       };
 
       rec.onresult = (ev) => {
-        heardAnySpeech = true;
         clearTimeout(this._initTimer);
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const text = String(ev.results[i][0]?.transcript || "").trim();
+          const alts = pickBestResultAlternatives(ev.results[i], vocabHints);
+          if (!alts.length) continue;
+          const best = alts[0];
+          const text = best.transcript;
           if (!text) continue;
           if (ev.results[i].isFinal) {
+            if (this._isLikelyDistantNoise(best.confidence) || (isPureBackgroundChatter(text) && !finalAccum)) {
+              ignoredNoiseSegments++;
+              if (onNoiseIgnored) onNoiseIgnored(text);
+              continue;
+            }
+            heardAnySpeech = true;
             finalAccum = (finalAccum ? finalAccum + " " : "") + text;
+            altBuckets.push(alts.slice(0, 3).map(a => a.transcript));
           } else {
-            interim = (interim ? interim + " " : "") + text;
+            if (!isPureBackgroundChatter(text) || finalAccum) {
+              heardAnySpeech = true;
+              interim = (interim ? interim + " " : "") + text;
+            }
           }
         }
         const combined = (finalAccum + (finalAccum && interim ? " " : "") + interim).trim();
@@ -236,13 +372,13 @@
         if (finalAccum && onFinal) onFinal(finalAccum);
         // Final recognition is not the same as finishing the entire task.
         // A deliberate "that's all" / "I'm done" is an optional early finish.
-        if (!interim && /[.!?,]?\s+(?:that's all|i'm done)[.!?]?$/i.test(finalAccum)) {
-          finalAccum = finalAccum.replace(/[.!?,]?\s+(?:that's all|i'm done)[.!?]?$/i, "").trim();
+        if (!interim && /[.!?,]?\s+(?:that's all|i'm done|all done|go ahead)[.!?]?$/i.test(finalAccum)) {
+          finalAccum = finalAccum.replace(/[.!?,]?\s+(?:that's all|i'm done|all done|go ahead)[.!?]?$/i, "").trim();
           lastHeard = finalAccum;
           this.stop();
           return;
         }
-        if (!speaking) scheduleSilenceStop();
+        if (!speaking && heardAnySpeech) scheduleSilenceStop();
       };
 
       rec.onerror = (ev) => {
@@ -273,7 +409,13 @@
         if (endedWithError) return;
         // Preserve interim speech if browser ended before marking final — NEVER discard what user said!
         const captured = (lastHeard || finalAccum).trim();
-        onEnd && onEnd(captured);
+        // Build up to 3 merged alternative transcripts for server-side entity re-ranking
+        const mergedAlts = [];
+        for (let k = 0; k < 3; k++) {
+          const joined = altBuckets.map(b => b[k] || b[0] || "").filter(Boolean).join(" ").trim();
+          if (joined && joined !== captured && !mergedAlts.includes(joined)) mergedAlts.push(joined);
+        }
+        onEnd && onEnd(captured, { alternatives: mergedAlts, ignoredNoiseSegments });
       };
 
       try {
@@ -508,7 +650,7 @@
       }
     },
 
-    async submitTranscript(transcript, viewName, sourceMode = "voice") {
+    async submitTranscript(transcript, viewName, sourceMode = "voice", alternatives = []) {
       if (this.state === "processing" || this.confirming || this.activeDraft) return;
       const requestEpoch = ++this.requestEpoch;
       const clean = String(transcript || "").trim();
@@ -544,21 +686,35 @@
       }
 
       try {
+        const bodyPayload = {
+          transcript: clean,
+          workflow_id: null, // Let server classify from allowlist (or use form context)
+          source_mode: sourceMode,
+          locale: this.preferences.language || "en-US",
+        };
+        if (Array.isArray(alternatives) && alternatives.length) {
+          bodyPayload.alternatives = alternatives.slice(0, 4);
+        }
         const draft = await voiceApi("/draft", {
           method: "POST",
-          body: JSON.stringify({
-            transcript: clean,
-            workflow_id: null, // Let server classify from allowlist (or use form context)
-            source_mode: sourceMode,
-            locale: this.preferences.language || "en-US",
-          }),
+          body: JSON.stringify(bodyPayload),
         });
         if (requestEpoch !== this.requestEpoch) {
           if (draft.draft_id) voiceApi(`/draft/${draft.draft_id}/cancel`, { method: "POST" }).catch(() => {});
           return;
         }
+        // Special direct launch for multi-item counting session
+        if (draft.workflow_id === "operational_help" && draft.ui_action?.open_modal === "start_counting_session") {
+          this.activeDraft = null;
+          this._stageUiNavigation(draft.ui_action);
+          await this.startCountingSession();
+          return;
+        }
         this.activeDraft = draft;
         this.errorCountInView = 0;
+        if (draft.ui_action) {
+          this._stageUiNavigation(draft.ui_action);
+        }
         if (draft.clarifications && draft.clarifications.length > 0) {
           this.setState("clarification", draft.clarifications[0].question);
           this.speakIfAllowed(draft.clarifications[0].question, false);
@@ -576,6 +732,120 @@
           if (tip) tip.hidden = false;
         }
       }
+    },
+
+    _stageUiNavigation(uiAction) {
+      if (!uiAction || typeof window.render !== "function") return;
+      this._pendingUiAction = uiAction;
+      const targetRoute = String(uiAction.route || "");
+      const curView = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+      const targetView = targetRoute.replace(/^#/, "").split("/")[0] || curView;
+      if (uiAction.auto_navigate && targetRoute.startsWith("#") && targetView !== curView) {
+        this._navigatingForDraft = true;
+        location.hash = targetRoute;
+        setTimeout(() => { this._navigatingForDraft = false; }, 600);
+      } else {
+        setTimeout(() => this._applyPendingUiAction(), 80);
+      }
+    },
+
+    _applyPendingUiAction() {
+      const act = this._pendingUiAction;
+      if (!act) return;
+      this._pendingUiAction = null;
+      const content = document.getElementById("content");
+      if (!content) return;
+      if (act.tab === "money") {
+        content.querySelector('[data-rtab="money"]')?.click();
+      } else if (act.tab === "report") {
+        content.querySelector('[data-rtab="report"]')?.click();
+      } else if (act.tab === "low_stock") {
+        const lowBtn = content.querySelector("#filter-low-toggle");
+        if (lowBtn && lowBtn.getAttribute("aria-pressed") !== "true") lowBtn.click();
+      }
+      if (act.report_period) {
+        content.querySelector(`[data-period="${act.report_period}"]`)?.click();
+      }
+      if (act.open_modal === "open_daily_overview") {
+        const det = content.querySelector(".home-today-details");
+        if (det) det.open = true;
+      } else if (act.open_modal === "open_bag_builder") {
+        window.HarborlightStJosephsUI?.openBagsForm?.();
+      } else if (act.open_modal === "open_expense_form") {
+        window.HarborlightStJosephsUI?.openExpenseForm?.();
+      } else if (act.open_modal === "open_preferences") {
+        this.openPreferencesModal();
+      }
+    },
+
+    startFollowUpVoice() {
+      const d = this.activeDraft;
+      if (!d || this.confirming || this.state === "processing") return;
+      if (!this.adapter.isSupported()) {
+        this.setState("not_saved", "Microphone is unavailable — tap any field above to edit.");
+        return;
+      }
+      if (this.state === "listening") {
+        this.adapter.stop();
+        return;
+      }
+      const epoch = ++this.captureEpoch;
+      const bar = this.barEl;
+      const caption = bar?.querySelector("[data-va-caption]");
+      const valid = () => epoch === this.captureEpoch && this.barEl === bar;
+      if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
+      this.setState("listening", "Speak the detail to add or change…");
+      this.adapter.start({
+        lang: this.preferences.language || "en-US",
+        pauseToleranceMs: Math.min(3500, this.preferences.pause_tolerance_ms || 3500),
+        vocabHints: this.config?.vocabulary_hints || [],
+        onInterim: txt => {
+          if (valid() && caption) {
+            caption.dataset.hasWords = "1";
+            caption.textContent = txt;
+          }
+        },
+        onError: (_code, friendly) => {
+          if (!valid()) return;
+          this.captureEpoch++;
+          this.setState("review", friendly);
+        },
+        onEnd: async capturedText => {
+          if (!valid()) return;
+          this.captureEpoch++;
+          const clean = String(capturedText || "").trim();
+          if (!clean) {
+            this.setState("review", "No change heard — tap any field or Save when ready.");
+            return;
+          }
+          if (/^(?:cancel|never\s*mind|stop|discard|start\s+over)[.!?]*$/i.test(clean)) {
+            await this.cancelDraft();
+            return;
+          }
+          const reqEpoch = this.requestEpoch;
+          this.setState("processing", "Updating your draft…");
+          try {
+            const updated = await voiceApi(`/draft/${d.draft_id}`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                revision: d.revision,
+                field_updates: {},
+                spoken_correction: clean,
+              }),
+            });
+            if (reqEpoch !== this.requestEpoch) return;
+            this.activeDraft = updated;
+            this.setState(
+              updated.ready_to_confirm ? "review" : "clarification",
+              updated.ready_to_confirm ? "" : (updated.clarifications?.[0]?.question || "Please complete missing fields.")
+            );
+            this.renderDraftReview();
+          } catch (err) {
+            if (reqEpoch !== this.requestEpoch) return;
+            this.setState("not_saved", err.message);
+          }
+        },
+      });
     },
 
     renderDraftReview() {
@@ -600,7 +870,7 @@
       if (d.workflow_id === "operational_help") {
         bodyHtml = `
           <div class="hl-voice-tip" style="margin:4px 0">
-            <span>${esc(fields.guidance || "Choose a pantry section below.")}</span>
+            <span>${esc(fields.live_answer || fields.guidance || "Choose a pantry section below.")}</span>
           </div>
         `;
       } else {
@@ -618,7 +888,14 @@
           bodyHtml += warnings.map((w) => `<div class="hl-voice-warning">${esc(w)}</div>`).join("");
         }
 
-        if (candidates.length > 0 && (!fields.household_id || d.workflow_id === "new_household" || d.workflow_id === "assigned_delivery" || d.workflow_id === "volunteer_shift")) {
+        const showCandidates = candidates.length > 0 && (
+          !fields.household_id ||
+          d.workflow_id === "new_household" ||
+          d.workflow_id === "assigned_delivery" ||
+          d.workflow_id === "volunteer_shift" ||
+          (clarifications.length > 0)
+        );
+        if (showCandidates) {
           bodyHtml += `<div class="hl-voice-candidates"><strong>Select matching record:</strong>`;
           bodyHtml += candidates.map((cand) => {
             if (cand.household_id) {
@@ -629,14 +906,50 @@
               </button>`;
             }
             if (cand.delivery_id) {
-              return `<button type="button" class="hl-voice-cand-btn" data-va-pick-field="delivery_id" data-va-pick-val="${esc(cand.delivery_id)}">
-                <span><strong>Stop #${esc(cand.delivery_id)}</strong> — ${esc(cand.package_quantity)}x ${esc(cand.package_type)} (${esc(cand.status)})</span>
+              const sel = Number(fields.delivery_id) === Number(cand.delivery_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="delivery_id" data-va-pick-val="${esc(cand.delivery_id)}">
+                <span><strong>${esc(cand.household_name || ("Stop #" + cand.delivery_id))}</strong> — ${esc(cand.package_quantity)}x ${esc(cand.package_type)} (${esc(cand.status)})</span>
                 <span>Select</span>
               </button>`;
             }
             if (cand.assignment_id) {
               return `<button type="button" class="hl-voice-cand-btn" data-va-pick-field="assignment_id" data-va-pick-val="${esc(cand.assignment_id)}">
                 <span><strong>${esc(cand.title)}</strong> — ${esc(cand.shift_date)} ${esc(cand.start_time)}</span>
+                <span>Select</span>
+              </button>`;
+            }
+            if (cand.shift_id) {
+              const sel = Number(fields.shift_id) === Number(cand.shift_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="shift_id" data-va-pick-val="${esc(cand.shift_id)}">
+                <span><strong>${esc(cand.title)}</strong> — ${esc(cand.shift_date)} ${esc(cand.start_time)}–${esc(cand.end_time)}</span>
+                <span>Select</span>
+              </button>`;
+            }
+            if (cand.person_id) {
+              const sel = Number(fields.person_id) === Number(cand.person_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="person_id" data-va-pick-val="${esc(cand.person_id)}">
+                <span><strong>${esc(cand.person_name)}</strong> — ${esc(cand.role)}</span>
+                <span>Select</span>
+              </button>`;
+            }
+            if (cand.item_id) {
+              const sel = Number(fields.item_id) === Number(cand.item_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="item_id" data-va-pick-val="${esc(cand.item_id)}">
+                <span><strong>${esc(cand.item_name)}</strong> — ${esc(cand.quantity)} ${esc(cand.unit)} on hand</span>
+                <span>Select</span>
+              </button>`;
+            }
+            if (cand.expense_id) {
+              const sel = Number(fields.expense_id) === Number(cand.expense_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="expense_id" data-va-pick-val="${esc(cand.expense_id)}">
+                <span><strong>${esc(cand.vendor)}</strong> — $${esc(Number(cand.amount || 0).toFixed(2))} (${esc(cand.purchase_date)})</span>
+                <span>Select</span>
+              </button>`;
+            }
+            if (cand.lot_id) {
+              const sel = Number(fields.lot_id) === Number(cand.lot_id) ? " is-selected" : "";
+              return `<button type="button" class="hl-voice-cand-btn${sel}" data-va-pick-field="lot_id" data-va-pick-val="${esc(cand.lot_id)}">
+                <span><strong>${esc(cand.item_name)}</strong> — ${esc(cand.available_quantity)} ${esc(cand.unit)} (${esc(cand.date)})</span>
                 <span>Select</span>
               </button>`;
             }
@@ -679,16 +992,19 @@
         <div class="hl-voice-review" role="region" aria-label="Review voice draft">
           <div class="hl-voice-review-head">
             <div><h3 class="hl-voice-review-title">${esc(d.workflow_title)}</h3>
-              <p class="hl-voice-review-hint">Check the details. Tap any field to change it.</p></div>
+              <p class="hl-voice-review-hint">Not saved yet — check the details, tap any field to change it, then tap Save.</p></div>
           </div>
           ${bodyHtml}
           ${heard ? `<details class="hl-voice-heard"><summary>What I heard</summary><p>${esc(heard)}</p></details>` : ""}
           <div class="hl-voice-review-actions">
             <button type="button" class="hl-voice-confirm-btn" data-va-confirm-btn ${canConfirm ? "" : "disabled"}>${esc(d.workflow_id === "operational_help" ? (d.confirm_label || "Continue") : "Save")}</button>
+            ${d.workflow_id !== "operational_help" ? '<button type="button" class="hl-voice-followup-btn" data-va-followup-btn>Speak to update</button>' : ""}
             <button type="button" class="hl-voice-cancel-link" data-va-cancel-draft-btn>Cancel</button>
           </div>
         </div>
       `;
+
+      host.querySelector("[data-va-followup-btn]")?.addEventListener("click", () => this.startFollowUpVoice());
 
       host.querySelectorAll("[data-va-pick-field]").forEach((btn) => {
         btn.onclick = async () => {
@@ -803,10 +1119,17 @@
       const epoch = this.requestEpoch;
       if (d.workflow_id === "operational_help") {
         const target = d.fields?.target_view || "#home";
+        const uiAct = d.ui_action || { route: target, auto_navigate: true };
         this.activeDraft = null;
         this.renderDraftReview();
-        this.setState("saved", "Navigating…");
-        if (target.startsWith("#")) location.hash = target;
+        this.setState("saved", "Done.");
+        if (target.startsWith("#") && location.hash !== target) {
+          this._pendingUiAction = uiAct;
+          location.hash = target;
+        } else {
+          this._pendingUiAction = uiAct;
+          this._applyPendingUiAction();
+        }
         return;
       }
       try {
@@ -1059,9 +1382,9 @@
         }
         return;
       }
-      if (!["home", "households", "distribution", "inventory", "volunteers", "reports"].includes(view)) return;
+      if (!["home", "households", "distribution", "inventory", "volunteers", "reports", "contacts"].includes(view)) return;
       const grid = view === "home" ? content.querySelector(".bento-home .bento-grid") : null;
-      const heading = view !== "home" ? content.querySelector(".simple-page-head, .graphite-heading, .subpage-back-row") : null;
+      const heading = view !== "home" ? (content.querySelector(".graphite-heading") || content.querySelector(".simple-page-head") || content.querySelector(".subpage-back-row")) : null;
       if (!grid && !heading) return; // wait for the real, authenticated workspace
       if (!this.config && !this.configLoading) {
         this.configLoading = true;
@@ -1140,6 +1463,7 @@
         this.adapter.start({
           lang: this.preferences.language || "en-US",
           pauseToleranceMs: this.preferences.pause_tolerance_ms || 4000,
+          vocabHints: this.config?.vocabulary_hints || [],
           onListening: () => {
             if (valid() && caption && !caption.dataset.hasWords) {
               caption.textContent = "";
@@ -1167,24 +1491,36 @@
             if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
             this.setState(code === "unsupported" ? "unavailable" : "stopped", friendly);
           },
-          onEnd: capturedText => {
+          onEnd: (capturedText, meta) => {
             if (!valid() || this.state !== "listening") return;
             this.captureEpoch++;
             if (caption) delete caption.dataset.hasWords;
             if (capturedText && capturedText.trim()) {
               if (caption) caption.textContent = capturedText.trim();
-              this.submitTranscript(capturedText.trim(), view, "voice");
+              this.submitTranscript(capturedText.trim(), view, "voice", meta?.alternatives || []);
             } else {
               if (caption) caption.textContent = "";
-              this.setState("stopped", "I didn't catch that — tap Speak to Harborlight and try again.");
+              const msg = meta?.ignoredNoiseSegments
+                ? "Ignored background chatter — tap Speak to Harborlight when ready."
+                : "I didn't catch that — tap Speak to Harborlight and try again.";
+              this.setState("stopped", msg);
             }
           },
         });
       };
       mic.onclick = start;
-      this.setState(this.activeDraft || this.activeSession ? "review" : "ready", this.activeDraft || this.activeSession ? "Review and tap Confirm to save." : "");
+      const preservedState = this.activeDraft
+        ? ((this.activeDraft.clarifications && this.activeDraft.clarifications.length) ? "clarification" : "review")
+        : (this.activeSession ? "review" : "ready");
+      const preservedMsg = this.activeDraft
+        ? ((this.activeDraft.clarifications && this.activeDraft.clarifications[0]?.question) || "")
+        : (this.activeSession ? "Review and tap Confirm to save." : "");
+      this.setState(preservedState, preservedMsg);
       if (this.activeDraft) this.renderDraftReview();
       else if (this.activeSession) this.renderCountingSession();
+      if (this._pendingUiAction) {
+        setTimeout(() => this._applyPendingUiAction(), 60);
+      }
       } finally {
         this._mounting = false;
       }
@@ -1194,7 +1530,7 @@
   // Lifecycle safety: cancel active capture on navigation, background tab, or logout
   window.addEventListener("hashchange", () => {
     controller.stopAllCapture();
-    if (!controller.confirming) controller.requestEpoch++;
+    if (!controller.confirming && !controller._navigatingForDraft) controller.requestEpoch++;
     controller.errorCountInView = 0;
     controller.mountIntoCurrentView();
   });
@@ -1224,12 +1560,11 @@
     },
   };
 
-  // Hydrate cached prefs & attach observer IMMEDIATELY (zero wait on DOMContentLoaded or /config!)
+  // Hydrate cached prefs & attach observer IMMEDIATELY (never fetch /api/voice/config before login!)
   controller.hydrateCachedConfig();
   function bootVoice() {
     initObserver();
     controller.mountIntoCurrentView();
-    controller.loadConfig(); // Non-blocking background refresh
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", bootVoice, { once: true });

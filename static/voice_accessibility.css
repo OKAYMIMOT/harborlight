@@ -705,8 +705,10 @@ html[data-va-reduced-motion="true"] *::after {
 #content .hl-voice-heard {margin:0;color:#42564f;font-size:15px}
 #content .hl-voice-heard summary {display:list-item!important;min-height:44px;cursor:pointer;padding:9px 0;color:#34584b;font-weight:600}
 #content .hl-voice-heard p {margin:0 0 8px;overflow-wrap:anywhere}
-#content .hl-voice-review-actions {border:0;padding:0;gap:12px;flex-wrap:nowrap}
-#content .hl-voice-review-actions .hl-voice-confirm-btn {flex:1 1 auto;min-width:0;min-height:50px!important;border-radius:10px!important;font-size:17px!important;box-shadow:none!important}
+#content .hl-voice-review-actions {border:0;padding:0;gap:10px;flex-wrap:wrap}
+#content .hl-voice-review-actions .hl-voice-confirm-btn {flex:1 1 180px;min-width:0;min-height:50px!important;border-radius:10px!important;font-size:17px!important;box-shadow:none!important}
+#content .hl-voice-review-actions .hl-voice-followup-btn {flex:0 1 auto;min-height:48px!important;padding:8px 16px!important;border-radius:10px!important;border:1.5px solid #2563eb!important;background:#eff6ff!important;color:#1d4ed8!important;font-size:15.5px!important;font-weight:600!important;cursor:pointer;box-shadow:none!important}
+#content .hl-voice-review-actions .hl-voice-followup-btn:hover {background:#dbeafe!important;border-color:#1d4ed8!important}
 #content .hl-voice-review-actions .hl-voice-cancel-link {flex:0 0 auto;min-height:48px!important;min-width:84px;padding:8px 12px!important;border:0!important;background:transparent!important;box-shadow:none!important;color:#34584b!important;font-size:16px!important;font-weight:600!important;text-decoration:underline;text-underline-offset:3px}
 #content .hl-voice-review-actions .hl-voice-cancel-link:hover {background:rgba(22,66,54,.06)!important}
 #content .hl-voice-panel .hl-voice-status {color:#34584b;font-weight:500}

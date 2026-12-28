@@ -81,12 +81,13 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                 passed_checks.append(f"{vp_name}: Voice bar mounted instantaneously ({voice_mount_ms}ms after Home)")
             time.sleep(0.4)
 
-            # 1. Home layout, Settings visibility in bento-grid & overflow check
+            # 1. Home layout, Settings visibility in bento-grid, PR #95 panel width & overflow check
             _check_overflow(page, f"{vp_name} Home", failures)
+            home_width = page.locator(".bento-home").first.bounding_box()["width"]
             if page.locator(".bento-home .bento-grid #tile-settings").count() == 0 or not page.locator(".bento-home .bento-grid #tile-settings").first.is_visible():
                 failures.append(f"[{vp_name}] Settings tile missing or hidden from Home bento grid")
             else:
-                passed_checks.append(f"{vp_name}: Home portrait pane & Settings tile visible cleanly")
+                passed_checks.append(f"{vp_name}: Home portrait pane ({round(home_width)}px) & Settings tile visible cleanly")
 
             # 2. Needs your attention (now at the top of 'Daily Overview') — NO 'waiting for food'
             details_el = page.locator(".home-today-details").first
@@ -126,6 +127,12 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                         failures.append("[Desktop] Voice panel did not collapse cleanly after Cancel")
                     else:
                         passed_checks.append("Desktop: Voice panel collapses cleanly back to single microphone button")
+
+                    # Return to #home after verifying Pillar 3 auto-navigation staged the draft on #inventory
+                    if page.evaluate("location.hash") != "#home":
+                        page.evaluate("location.hash = '#home'")
+                        page.wait_for_selector(".bento-home", timeout=10000)
+                        time.sleep(0.35)
 
                     # Today's Numbers & EVERY stat modal (zero KPI-vs-list contradictions!)
                     details_summary = page.locator(".home-today-details summary").first
@@ -168,7 +175,11 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                     failures.append(f"[{vp_name}] Subpage {route_hash} rendered empty/broken")
                 else:
                     _check_overflow(page, f"{vp_name} {route_hash}", failures)
-                    passed_checks.append(f"{vp_name}: {route_hash} OK ({len(body_txt)} chars)")
+                    sub_box = page.locator("main#content").first.bounding_box()
+                    if sub_box and abs(sub_box["width"] - home_width) > 4:
+                        failures.append(f"[{vp_name}] Panel width mismatch on {route_hash}: {round(sub_box['width'])}px vs Home {round(home_width)}px")
+                    else:
+                        passed_checks.append(f"{vp_name}: {route_hash} OK ({len(body_txt)} chars, width={round(sub_box['width']) if sub_box else 0}px)")
 
                 # On Desktop #inventory, test opening and cancelling Voice Counting Session
                 if vp_name == "Desktop" and route_hash == "#inventory":

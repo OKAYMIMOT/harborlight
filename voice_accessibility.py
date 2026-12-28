@@ -28,11 +28,17 @@ from ai_operations import detect_and_sanitize_injection, minimize_pii_for_provid
 from smart_workflows import CA_ZIP_LOOKUP
 from st_josephs_ops import (
     ROLE_PERMISSIONS,
+    BudgetUpdateRequest,
+    ContactCreateRequest,
+    DeliveryCreateRequest,
     DeliveryStatusUpdateRequest,
     ExpenseCreateRequest,
     GiveGeneralBagsRequest,
     HouseholdCreateRequest,
+    HouseholdUpdateRequest,
     InventoryReceiveRequest,
+    LotWriteOffRequest,
+    NeighborAuthRequest,
     NeighborPickupRequest,
     PackageBatchRequest,
     PantryNeedRequest,
@@ -45,16 +51,24 @@ from st_josephs_ops import (
     _org_id,
     _require_permission,
     _resolve_role,
+    confirm_expense_receipt,
+    create_contact,
+    create_delivery,
     create_expense,
     create_household,
+    create_neighbor_auth,
     create_package_batch,
     create_visit,
     ensure_st_josephs_tables,
     give_general_household_bags,
     receive_inventory,
     record_neighbor_pickup,
+    reset_weekly_deliveries,
+    set_expense_budget,
     update_delivery_status,
+    update_household,
     upsert_pantry_need,
+    write_off_inventory_lot,
 )
 
 router = APIRouter(prefix="/api/voice", tags=["voice-accessibility"])
@@ -283,11 +297,307 @@ WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "route": "#home",
         "required_permissions": ["home:read"],
         "required_fields": [],
-        "optional_fields": ["target_view", "topic"],
+        "optional_fields": ["target_view", "topic", "tab", "open_modal", "report_period", "search_query", "live_answer"],
         "sensitive_fields": [],
         "confirm_label": "Go There",
         "example_prompt": "Take me to donations.",
         "guided_steps": [],
+    },
+    # --- Expanded Volunteer & Admin Workflows (Complete Website Coverage) ---
+    "edit_household": {
+        "workflow_id": "edit_household",
+        "title": "Update Household Record",
+        "short_label": "Edit Household",
+        "route": "#households",
+        "required_permissions": ["households:write"],
+        "required_fields": ["household_id"],
+        "optional_fields": ["household_name", "household_size", "phone", "email", "urgency", "need", "notes"],
+        "sensitive_fields": ["household_name", "phone", "email"],
+        "confirm_label": "Save Household Update",
+        "example_prompt": "Update the Johnson family to 5 people.",
+        "guided_steps": [
+            {"field": "household_id", "prompt": "Which household would you like to update?"},
+        ],
+    },
+    "undo_checkin": {
+        "workflow_id": "undo_checkin",
+        "title": "Undo Today's Check-In",
+        "short_label": "Undo Check-In",
+        "route": "#households",
+        "required_permissions": ["visits:write"],
+        "required_fields": ["household_id"],
+        "optional_fields": ["household_name", "request_id", "reason"],
+        "sensitive_fields": ["household_name"],
+        "confirm_label": "Undo Check-In & Restore Stock",
+        "example_prompt": "Undo today's check-in for Arthur Alvarez.",
+        "guided_steps": [
+            {"field": "household_id", "prompt": "Which household's check-in should be undone?"},
+        ],
+    },
+    "neighbor_authorization": {
+        "workflow_id": "neighbor_authorization",
+        "title": "Authorize Neighbor Proxy Pickup",
+        "short_label": "Proxy Pickup Auth",
+        "route": "#households",
+        "required_permissions": ["neighbor:write"],
+        "required_fields": ["household_id", "representative_name"],
+        "optional_fields": ["household_name", "authorization_details", "expires_on"],
+        "sensitive_fields": ["household_name", "representative_name"],
+        "confirm_label": "Save Proxy Authorization",
+        "example_prompt": "Authorize Rosa Martinez to pick up for the Lopez family.",
+        "guided_steps": [
+            {"field": "household_id", "prompt": "Which household is granting permission?"},
+            {"field": "representative_name", "prompt": "Who is authorized to pick up on their behalf?"},
+        ],
+    },
+    "inventory_adjust": {
+        "workflow_id": "inventory_adjust",
+        "title": "Adjust Stock Quantity",
+        "short_label": "Adjust Stock",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["item_id", "delta"],
+        "optional_fields": ["item_name", "unit", "reason", "note", "reorder_at"],
+        "sensitive_fields": [],
+        "confirm_label": "Save Stock Adjustment",
+        "example_prompt": "Remove 5 dented cans of corn from inventory.",
+        "guided_steps": [
+            {"field": "item_id", "prompt": "Which food item are you adjusting?"},
+            {"field": "delta", "prompt": "How many should be added or removed?"},
+        ],
+    },
+    "inventory_threshold": {
+        "workflow_id": "inventory_threshold",
+        "title": "Set Low-Stock Minimum",
+        "short_label": "Set Minimum",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["item_id", "reorder_at"],
+        "optional_fields": ["item_name", "unit"],
+        "sensitive_fields": [],
+        "confirm_label": "Save Low-Stock Minimum",
+        "example_prompt": "Set the low stock minimum for rice to 20.",
+        "guided_steps": [
+            {"field": "item_id", "prompt": "Which inventory item?"},
+            {"field": "reorder_at", "prompt": "What should the low-stock minimum be?"},
+        ],
+    },
+    "add_inventory_item": {
+        "workflow_id": "add_inventory_item",
+        "title": "Add New Inventory Item",
+        "short_label": "New Food Item",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["item_name", "quantity", "unit"],
+        "optional_fields": ["category", "reorder_at", "storage_location"],
+        "sensitive_fields": [],
+        "confirm_label": "Add Food Item",
+        "example_prompt": "Add new item Oatmeal, 25 boxes, minimum 10.",
+        "guided_steps": [
+            {"field": "item_name", "prompt": "What is the food item's name?"},
+            {"field": "quantity", "prompt": "What is the opening quantity?"},
+            {"field": "unit", "prompt": "What unit (cans, boxes, pounds)?"},
+        ],
+    },
+    "lot_writeoff": {
+        "workflow_id": "lot_writeoff",
+        "title": "Remove Expired or Damaged Food Lot",
+        "short_label": "Remove Lot",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["lot_id", "reason"],
+        "optional_fields": ["item_name"],
+        "sensitive_fields": [],
+        "confirm_label": "Write Off Food Lot",
+        "example_prompt": "Write off the expired milk lot.",
+        "guided_steps": [
+            {"field": "lot_id", "prompt": "Select the food lot to remove."},
+            {"field": "reason", "prompt": "What is the reason (expired, damaged, quarantined)?"},
+        ],
+    },
+    "add_donor": {
+        "workflow_id": "add_donor",
+        "title": "Add New Donor",
+        "short_label": "Add Donor",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["name"],
+        "optional_fields": ["donor_type", "email", "phone", "contribution"],
+        "sensitive_fields": ["email", "phone"],
+        "confirm_label": "Save Donor",
+        "example_prompt": "Add donor Big Bear Bakery, local business.",
+        "guided_steps": [
+            {"field": "name", "prompt": "What is the donor's name?"},
+        ],
+    },
+    "schedule_delivery": {
+        "workflow_id": "schedule_delivery",
+        "title": "Schedule Home Delivery",
+        "short_label": "Add Delivery",
+        "route": "#distribution",
+        "required_permissions": ["deliveries:assign"],
+        "required_fields": ["household_id", "delivery_address"],
+        "optional_fields": ["household_name", "assigned_volunteer", "package_quantity", "package_type", "delivery_instructions"],
+        "sensitive_fields": ["household_name", "delivery_address"],
+        "confirm_label": "Schedule Delivery",
+        "example_prompt": "Schedule a home delivery for Arthur Alvarez at 412 Pine Lane, 2 bags, assign Marcus.",
+        "guided_steps": [
+            {"field": "household_id", "prompt": "Which household needs a home delivery?"},
+            {"field": "delivery_address", "prompt": "What is the delivery address?"},
+        ],
+    },
+    "assign_delivery_driver": {
+        "workflow_id": "assign_delivery_driver",
+        "title": "Assign Delivery Driver",
+        "short_label": "Assign Driver",
+        "route": "#distribution",
+        "required_permissions": ["deliveries:assign"],
+        "required_fields": ["assigned_volunteer"],
+        "optional_fields": ["delivery_id", "assign_all_unassigned", "household_name", "driver_name"],
+        "sensitive_fields": ["household_name"],
+        "confirm_label": "Assign Driver",
+        "example_prompt": "Assign Marcus to all unassigned deliveries.",
+        "guided_steps": [
+            {"field": "assigned_volunteer", "prompt": "Which driver should be assigned?"},
+            {"field": "delivery_id", "prompt": "Which delivery stop, or all unassigned stops?"},
+        ],
+    },
+    "reset_weekly_deliveries": {
+        "workflow_id": "reset_weekly_deliveries",
+        "title": "Start New Delivery Week",
+        "short_label": "Reset Week",
+        "route": "#distribution",
+        "required_permissions": ["deliveries:assign"],
+        "required_fields": [],
+        "optional_fields": ["delivery_id", "scope"],
+        "sensitive_fields": [],
+        "confirm_label": "Reset Weekly Deliveries",
+        "example_prompt": "Reset all regular weekly deliveries for next week.",
+        "guided_steps": [],
+    },
+    "create_shift": {
+        "workflow_id": "create_shift",
+        "title": "Create Volunteer Shift",
+        "short_label": "Create Shift",
+        "route": "#volunteers",
+        "required_permissions": ["holidays:write"],
+        "required_fields": ["title", "shift_date", "start_time", "end_time", "capacity"],
+        "optional_fields": ["person_id", "person_name", "location"],
+        "sensitive_fields": [],
+        "confirm_label": "Create Shift",
+        "example_prompt": "Create a bag packing shift tomorrow 9 to 12 for 4 volunteers.",
+        "guided_steps": [
+            {"field": "title", "prompt": "What should this shift be called?"},
+            {"field": "shift_date", "prompt": "What date is the shift?"},
+            {"field": "start_time", "prompt": "What time does it start and end?"},
+        ],
+    },
+    "manage_shift": {
+        "workflow_id": "manage_shift",
+        "title": "Edit or Cancel Shift",
+        "short_label": "Edit Shift",
+        "route": "#volunteers",
+        "required_permissions": ["holidays:write"],
+        "required_fields": ["shift_id"],
+        "optional_fields": ["shift_label", "title", "shift_date", "start_time", "end_time", "capacity", "status"],
+        "sensitive_fields": [],
+        "confirm_label": "Save Shift Changes",
+        "example_prompt": "Change tomorrow's morning shift to 4 volunteers.",
+        "guided_steps": [
+            {"field": "shift_id", "prompt": "Which shift would you like to edit or cancel?"},
+        ],
+    },
+    "assign_volunteer_shift": {
+        "workflow_id": "assign_volunteer_shift",
+        "title": "Assign or Check In Volunteer",
+        "short_label": "Shift Roster",
+        "route": "#volunteers",
+        "required_permissions": ["holidays:write"],
+        "required_fields": ["roster_action"],
+        "optional_fields": ["shift_id", "shift_label", "person_id", "person_name", "assignment_id"],
+        "sensitive_fields": [],
+        "confirm_label": "Confirm Roster Update",
+        "example_prompt": "Assign Marcus Chen to tomorrow's morning shift.",
+        "guided_steps": [
+            {"field": "person_id", "prompt": "Which volunteer?"},
+            {"field": "shift_id", "prompt": "Which shift?"},
+        ],
+    },
+    "manage_volunteer": {
+        "workflow_id": "manage_volunteer",
+        "title": "Add Volunteer to Directory",
+        "short_label": "Add Volunteer",
+        "route": "#volunteers",
+        "required_permissions": ["holidays:write"],
+        "required_fields": ["name"],
+        "optional_fields": ["role", "email", "phone", "availability"],
+        "sensitive_fields": ["email", "phone"],
+        "confirm_label": "Add Volunteer",
+        "example_prompt": "Add volunteer Susan Brooks, delivery driver, phone 909-555-0192.",
+        "guided_steps": [
+            {"field": "name", "prompt": "What is the volunteer's full name?"},
+        ],
+    },
+    "set_monthly_budget": {
+        "workflow_id": "set_monthly_budget",
+        "title": "Set Monthly Operating Budget",
+        "short_label": "Set Budget",
+        "route": "#reports",
+        "required_permissions": ["expenses:write"],
+        "required_fields": ["monthly_budget"],
+        "optional_fields": [],
+        "sensitive_fields": [],
+        "confirm_label": "Save Monthly Budget",
+        "example_prompt": "Set our monthly operating budget to 3000 dollars.",
+        "guided_steps": [
+            {"field": "monthly_budget", "prompt": "What should the monthly budget amount be?"},
+        ],
+    },
+    "confirm_receipt": {
+        "workflow_id": "confirm_receipt",
+        "title": "Confirm Pending Expense Receipt",
+        "short_label": "Confirm Receipt",
+        "route": "#reports",
+        "required_permissions": ["expenses:write"],
+        "required_fields": ["expense_id"],
+        "optional_fields": ["vendor", "amount"],
+        "sensitive_fields": [],
+        "confirm_label": "Confirm Receipt",
+        "example_prompt": "Confirm the pending receipt from Stater Bros.",
+        "guided_steps": [
+            {"field": "expense_id", "prompt": "Which pending receipt would you like to confirm?"},
+        ],
+    },
+    "add_contact": {
+        "workflow_id": "add_contact",
+        "title": "Add Organization Contact",
+        "short_label": "Add Contact",
+        "route": "#contacts",
+        "required_permissions": ["contacts:write"],
+        "required_fields": ["organization_name", "contact_name"],
+        "optional_fields": ["category", "phone", "email", "role", "notes"],
+        "sensitive_fields": ["phone", "email"],
+        "confirm_label": "Save Contact",
+        "example_prompt": "Add contact Feeding America Inland Empire, contact Sarah Miller, partner.",
+        "guided_steps": [
+            {"field": "organization_name", "prompt": "What is the organization name?"},
+            {"field": "contact_name", "prompt": "Who is the contact person?"},
+        ],
+    },
+    "invite_team_member": {
+        "workflow_id": "invite_team_member",
+        "title": "Invite Team Member",
+        "short_label": "Team Invite",
+        "route": "#settings",
+        "required_permissions": ["rbac:manage"],
+        "required_fields": ["email"],
+        "optional_fields": ["sj_role"],
+        "sensitive_fields": ["email"],
+        "confirm_label": "Generate Invite Link",
+        "example_prompt": "Invite mary@bigbear.org as a volunteer.",
+        "guided_steps": [
+            {"field": "email", "prompt": "What is the team member's email address?"},
+        ],
     },
 }
 
@@ -732,18 +1042,72 @@ def parse_spoken_number(token_str: str) -> Optional[float]:
     return total if matched_any else None
 
 
+_PURE_CHATTER_SERVER_RE = re.compile(
+    r"^(?:(?:um+|uh+|uhh+|er+|erm+|hmm+|oh+|ah+|well|hey|hi|hello|good\s+(?:morning|afternoon|evening)|"
+    r"how\s+are\s+you|how'?s\s+it\s+going|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|"
+    r"you'?re\s+welcome|excuse\s+me|pardon\s+me|sorry|i'?m\s+sorry|hold\s+on(?:\s+a\s+sec(?:ond)?)?|"
+    r"one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|wait\s+a\s+(?:sec(?:ond)?|minute)|"
+    r"bless\s+you|have\s+a\s+(?:good|nice|great)\s+day|see\s+you(?:\s+later)?|bye|goodbye|"
+    r"okay|ok|alright|yeah|yes|no|nope|sure|right|here\s+you\s+go|over\s+here|come\s+on\s+in|"
+    r"please|ma'?am|sir|hon|honey|dear)[,!.\s]*)+$",
+    re.I,
+)
+
+_DOMAIN_SIGNAL_RE = re.compile(
+    r"\b(check\s*in|sign\s*in|neighbor|household|family|people|person|bags?|boxes?|cans?|pounds?|lbs?|"
+    r"jars?|bottles?|packs?|cases?|counted|count|received|receive|donated|donation|donor|stock|"
+    r"inventory|shelf|minimum|threshold|low\s*stock|expir\w*|lot|write\s*off|remove|add|adjust|"
+    r"prepare\w*|packed|built|shift|volunteer|assign|schedule|clock|delivery|deliver\w*|driver|"
+    r"stop|route|reset|expense|spent|paid|bought|dollars?|bucks?|receipt|budget|needs?\s*list|"
+    r"report|grant|pdf|contact|invite|settings?|undo|void|edit|update|change|proxy|pickup|"
+    r"open|show|go\s*to|take\s*me|how\s+many|who|what|help|ayuda|lleg[oó]|gast[eé]|preparamos|necesitamos)\b",
+    re.I,
+)
+
+
+def is_background_noise_only(text: str) -> bool:
+    """Return True if transcript is pure ambient chatter / greetings with zero pantry intent."""
+    s = (text or "").strip()
+    if not s or len(s) <= 2:
+        return True
+    if re.search(r"\d", s):
+        return False
+    if _DOMAIN_SIGNAL_RE.search(s):
+        return False
+    return bool(_PURE_CHATTER_SERVER_RE.match(s))
+
+
 def normalize_accent_and_asr(text: str) -> str:
-    """Normalize conversational fillers, accent/ASR homophones, dialect variants, and Spanglish
-    so elderly volunteers and diverse speakers accomplish tasks with minimal friction.
+    """Normalize conversational fillers, mid-sentence chatter, accent/ASR homophones, dialect variants,
+    and Spanglish so elderly volunteers and diverse speakers accomplish tasks with minimal friction.
     Never invents missing quantities, dates, or names.
     """
     s = (text or "").strip()
     if not s:
         return ""
-    # 1. Strip conversational fillers & wake-like lead-ins (safe, non-semantic)
+    # 1. Strip wake-like lead-ins, polite conversational wrappers, and mid-sentence social asides
     s = re.sub(r"^(?:hey\s+harborlight|ok(?:ay)?\s+harborlight|hi\s+harborlight|hello\s+harborlight)[,!.\s]*", "", s, flags=re.I)
-    s = re.sub(r"\b(?:um+|uh+|uhh+|er+|erm+|hmm+|you\s+know|por\s+favor)\b[,.\s]*", " ", s, flags=re.I)
-    s = re.sub(r"^(?:okay\s+so|alright\s+so|well\s+so|hi\s+there|can\s+you\s+please|could\s+you\s+please|can\s+you|could\s+you|go\s+ahead\s+and|i\s+just\s+want\s+to|we\s+just\s+need\s+to|i\s+wanna|please)\s+", "", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:hold\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|"
+        r"let\s+me\s+see|oh\s+wait|excuse\s+me|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|"
+        r"if\s+you\s+don'?t\s+mind|real\s+quick|for\s+me|you\s+know|por\s+favor|um+|uh+|uhh+|er+|erm+|hmm+)\b[,.\s]*",
+        " ",
+        s,
+        flags=re.I,
+    )
+    # Strip leading conversational requests (may repeat once, e.g. "okay so can you please...")
+    for _ in range(2):
+        s = re.sub(
+            r"^(?:okay\s+so|alright\s+so|well\s+so|okay|alright|so|well|hi\s+there|hi|hello|hey|"
+            r"can\s+you\s+please|could\s+you\s+please|would\s+you\s+please|can\s+you|could\s+you|would\s+you|"
+            r"go\s+ahead\s+and|i\s+just\s+want(?:ed)?\s+to|we\s+just\s+need(?:ed)?\s+to|i\s+need\s+to|"
+            r"we\s+need\s+to|i\s+want\s+to|i\s+wanna|let'?s|please)\s+",
+            "",
+            s,
+            flags=re.I,
+        ).strip()
+    # Strip trailing pleasantries
+    s = re.sub(r"[,.\s]+(?:thanks|thank\s+you|please|hon|honey|dear|buddy|sweetie|that'?s\s+all|all\s+done)[.!?\s]*$", "", s, flags=re.I)
 
     # 2. Spanglish / Spanish pantry phrase normalization
     s = re.sub(r"\bla\s+familia\s+", "the ", s, flags=re.I)
@@ -756,9 +1120,10 @@ def normalize_accent_and_asr(text: str) -> str:
     s = re.sub(r"\b(?:donaron|trajeron)\s+", "received ", s, flags=re.I)
     s = re.sub(r"\bnecesitamos\s+", "add ", s, flags=re.I)
     s = re.sub(r"\ba\s+la\s+lista\s+de\s+necesidades\b", "to our needs list", s, flags=re.I)
+    s = re.sub(r"\b(?:give\s+'?em|hand\s+'?em|gave\s+'?em)\b", "give them", s, flags=re.I)
 
     # 3. Accent & ASR number homophones ONLY in unambiguous quantity-before-noun contexts
-    qty_ctx = r"(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:cans?|kans?|tins?|boxes?|baxes?|bags?|sacks?|totes?|lbs?|pounds?|pouns?|kg|kilos?|jars?|jors?|bottles?|botles?|packs?|cases?|people|persons|members|personas|more|dollars?))"
+    qty_ctx = r"(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+|dented\s+|expired\s+|damaged\s+)?(?:cans?|kans?|tins?|boxes?|baxes?|bags?|sacks?|totes?|lbs?|pounds?|pouns?|kg|kilos?|jars?|jors?|bottles?|botles?|packs?|cases?|people|persons|members|personas|volunteers?|more|dollars?|bucks?))"
     homophones = [
         (rf"\b(?:won|juan)\b{qty_ctx}", "1"),
         (rf"\b(?:to|too|tu)\b{qty_ctx}", "2"),
@@ -784,6 +1149,7 @@ def normalize_accent_and_asr(text: str) -> str:
         (r"\b(?:pouns?|pownds?|el\s+bees?)\b", "pounds"),
         (r"\b(?:botles?)\b", "bottles"),
         (r"\b(?:jors?)\b", "jars"),
+        (r"\bbucks\b", "dollars"),
     ]
     for pat, repl in unit_fixes:
         s = re.sub(pat, repl, s, flags=re.I)
@@ -795,7 +1161,35 @@ def normalize_accent_and_asr(text: str) -> str:
 def normalize_spoken_numbers_in_text(text: str) -> str:
     """Replace unambiguous number-word phrases with digits while preserving years & ZIPs."""
     s = normalize_accent_and_asr(text)
-    # Handle "two dozen", "three dozen", "a dozen", "half a dozen"
+    # Spoken currency: "forty-two fifty" / "forty two fifty" (dollars + cents) in expense contexts
+    tens_pat = "|".join(_TENS.keys())
+    ones_pat = "|".join(k for k in _ONES.keys() if k not in ("a", "an", "un", "una"))
+    # "a hundred and twenty", "two hundred fifty", "three thousand"
+    s = re.sub(
+        rf"\b(a|an|one|two|three|four|five|six|seven|eight|nine)\s+thousand(?:\s+(?:and\s+)?({ones_pat})\s+hundred)?\b",
+        lambda m: str(int((parse_spoken_number(m.group(1)) or 1) * 1000 + (parse_spoken_number(m.group(2)) or 0) * 100)),
+        s,
+        flags=re.I,
+    )
+    s = re.sub(
+        rf"\b(a|an|one|two|three|four|five|six|seven|eight|nine)\s+hundred(?:\s+(?:and\s+)?({tens_pat})(?:[\s-]+({ones_pat}))?|\s+(?:and\s+)?({ones_pat}))?\b",
+        lambda m: str(
+            int((parse_spoken_number(m.group(1)) or 1) * 100)
+            + (_TENS[m.group(2).lower()] if m.group(2) else 0)
+            + (_ONES[m.group(3).lower()] if m.group(3) else 0)
+            + (_ONES[m.group(4).lower()] if m.group(4) else 0)
+        ),
+        s,
+        flags=re.I,
+    )
+    # Spoken dollars + cents: "12 dollars and 50 cents" -> "$12.50"
+    s = re.sub(
+        rf"\b(spent|paid|cost|for)\s+({tens_pat})[\s-]+({ones_pat})\s+({tens_pat})(?:[\s-]+({ones_pat}))?\b",
+        lambda m: f"{m.group(1)} ${_TENS[m.group(2).lower()] + _ONES[m.group(3).lower()]}.{_TENS[m.group(4).lower()] + (_ONES[m.group(5).lower()] if m.group(5) else 0):02d}",
+        s,
+        flags=re.I,
+    )
+    # Handle "two dozen", "three dozen", "a dozen", "half a dozen", "a couple of", "a pair of"
     s = re.sub(r"\bhalf\s+(?:a\s+)?dozen\b", "6", s, flags=re.I)
     s = re.sub(
         r"\b(one|two|three|four|five|six|seven|eight|nine|ten|a)\s+dozen\b",
@@ -803,30 +1197,102 @@ def normalize_spoken_numbers_in_text(text: str) -> str:
         s,
         flags=re.I,
     )
+    s = re.sub(r"\b(?:a\s+)?(?:couple|pair)(?:\s+of)?\b(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?|people|volunteers?))", "2", s, flags=re.I)
+    s = re.sub(r"\b(?:just\s+a|a\s+single)\b(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:can|box|bag|lb|pound|jar|bottle|pack|person|volunteer))", "1", s, flags=re.I)
     # Compound tens + ones: "twenty five", "thirty-six"
-    tens_pat = "|".join(_TENS.keys())
-    ones_pat = "|".join(k for k in _ONES.keys() if k not in ("a", "an", "un", "una"))
     s = re.sub(
         rf"\b({tens_pat})[\s-]+({ones_pat})\b",
         lambda m: str(_TENS[m.group(1).lower()] + _ONES[m.group(2).lower()]),
         s,
         flags=re.I,
     )
-    # Standalone number words when followed by a unit/noun/date keyword or preceded by another/plus/not/actually
+    # Standalone number words when followed by a unit/noun/date keyword or preceded by another/plus/not/actually/to/at/spent/paid
     num_words = "|".join(list(_TENS.keys()) + [k for k in _ONES.keys() if k not in ("a", "an", "un", "una")])
     s = re.sub(
-        rf"\b({num_words})\b(?=\s+(?:cans?|boxes?|bags?|lbs?|pounds?|kg|kilos?|jars?|bottles?|packs?|cases?|crates?|people|persons|members|more|not|same|of|regular|general|standard|best|use|sell|latas?|cajas?|bolsas?|libras?|personas?))",
+        rf"\b({num_words})\b(?=\s+(?:cans?|boxes?|bags?|lbs?|pounds?|kg|kilos?|jars?|bottles?|packs?|cases?|crates?|people|persons|members|volunteers?|kids?|more|not|same|of|regular|general|standard|senior|dented|expired|damaged|best|use|sell|dollars?|cents?|latas?|cajas?|bolsas?|libras?|personas?))",
         lambda m: str(parse_spoken_number(m.group(1))),
         s,
         flags=re.I,
     )
     s = re.sub(
-        rf"\b(another|plus|not|actually)\s+({num_words})\b",
+        rf"\b(another|plus|not|actually|spent|paid|budget\s+to|minimum\s+to|to)\s+({num_words})\b",
         lambda m: f"{m.group(1)} {parse_spoken_number(m.group(2))}",
         s,
         flags=re.I,
     )
+    # Dollars and cents numeric join: "42 dollars and 50 cents" -> "$42.50"
+    s = re.sub(r"\b(\d+)\s+dollars?\s+(?:and\s+)?(\d{1,2})\s+cents?\b", lambda m: f"${int(m.group(1))}.{int(m.group(2)):02d}", s, flags=re.I)
     return s
+
+
+_WEEKDAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6}
+
+
+def parse_relative_date(text: str) -> Optional[str]:
+    """Parse 'today', 'tomorrow', 'next Tuesday', 'this Friday', or explicit YYYY-MM-DD."""
+    low = (text or "").lower()
+    today = date.today()
+    m_iso = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", low)
+    if m_iso:
+        return m_iso.group(1)
+    if re.search(r"\btomorrow\b", low):
+        return (today + timedelta(days=1)).isoformat()
+    if re.search(r"\btoday\b", low):
+        return today.isoformat()
+    for day_name, wd in _WEEKDAYS.items():
+        if re.search(rf"\b(?:next\s+|this\s+|on\s+)?{day_name}\b", low):
+            delta = (wd - today.weekday()) % 7
+            if delta == 0 and f"next {day_name}" in low:
+                delta = 7
+            elif delta == 0:
+                delta = 0
+            return (today + timedelta(days=delta)).isoformat()
+    return None
+
+
+def parse_spoken_time_range(text: str) -> Tuple[Optional[str], Optional[str]]:
+    """Parse spoken time ranges like '9 to 12', '1 to 4', '8:30 to 11:30', 'morning', 'afternoon', 'early prep'."""
+    low = (text or "").lower()
+    # Replace spoken 'noon' -> '12:00'
+    low_t = re.sub(r"\bnoon\b", "12:00", low)
+    m_rng = re.search(
+        r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|until|til|-|–)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",
+        low_t,
+    )
+    if m_rng:
+        h1, min1, ap1, h2, min2, ap2 = (
+            int(m_rng.group(1)),
+            int(m_rng.group(2) or 0),
+            (m_rng.group(3) or "").lower(),
+            int(m_rng.group(4)),
+            int(m_rng.group(5) or 0),
+            (m_rng.group(6) or "").lower(),
+        )
+        if ap1 == "pm" and h1 < 12:
+            h1 += 12
+        elif ap1 == "am" and h1 == 12:
+            h1 = 0
+        if ap2 == "pm" and h2 < 12:
+            h2 += 12
+        elif ap2 == "am" and h2 == 12:
+            h2 = 0
+        elif not ap1 and not ap2:
+            # Infer pantry business hours (e.g. 1 to 4 -> 13:00 to 16:00; 9 to 12 -> 09:00 to 12:00)
+            if 1 <= h1 <= 6:
+                h1 += 12
+            if 1 <= h2 <= 7:
+                h2 += 12
+            if h2 <= h1 and h2 < 12:
+                h2 += 12
+        if 0 <= h1 <= 23 and 0 <= h2 <= 23 and (h2, min2) > (h1, min1):
+            return f"{h1:02d}:{min1:02d}", f"{h2:02d}:{min2:02d}"
+    if re.search(r"\bearly\s*prep\b", low):
+        return "08:00", "09:30"
+    if re.search(r"\bafternoon\b", low):
+        return "13:00", "16:00"
+    if re.search(r"\bmorning\b", low):
+        return "09:00", "12:00"
+    return None, None
 
 
 def parse_date_label(text: str) -> Dict[str, Any]:
@@ -1051,48 +1517,258 @@ def _extract_multi_lots(text: str, base_item: str, base_unit: str, aliases: Dict
     return lots
 
 
-def classify_intent(text: str, explicit_workflow: Optional[str] = None) -> str:
-    """Deterministically classify a spoken pantry instruction into an allowlisted workflow_id."""
+def classify_intent_scored(
+    text: str,
+    explicit_workflow: Optional[str] = None,
+    conn=None,
+    org_id: Optional[int] = None,
+) -> Tuple[str, float]:
+    """Score all 32 allowlisted workflows using conversational idioms, command phrases,
+    and optional live tenant entity grounding. Returns (best_workflow_id, score).
+    """
     if explicit_workflow:
         wf = explicit_workflow.strip()
         if wf not in WORKFLOW_REGISTRY:
             raise HTTPException(400, f"Unknown workflow '{wf}'.")
-        return wf
+        return wf, 100.0
 
-    low = normalize_accent_and_asr(text).lower()
-    if re.search(r"\b(what\s+now|take\s+me\s+to|go\s+to|open\s+|show\s+me|help\s+me|where\s+do\s+i|how\s+do\s+i|ayuda)\b", low):
-        return "operational_help"
-    if re.search(r"\b(new\s+household|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|add\s+(?:a\s+)?new\s+(?:household|neighbor|family)|sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|nuevo\s+hogar)\b", low):
-        return "new_household"
-    if re.search(r"\b(check\s*in|checking\s+in|sign\s+in|arrived\s+for\s+pickup|pickup\s+for|picking\s+up\s+for|here\s+for\s+food|stopped\s+by)\b", low) and not re.search(r"\bshift\b", low):
-        return "returning_checkin"
-    if re.search(r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|clock\s*(?:me\s+)?(?:in|out)|starting\s+my\s+shift|finishing\s+my\s+shift|leaving\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|done\s+with\s+my\s+shift)\b", low):
-        return "volunteer_shift"
-    if re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+(?:my\s+)?(?:current\s+)?delivery|dropped\s+off\s+my\s+delivery|finished\s+my\s+delivery|completed\s+my\s+stop|delivery\s+(?:completed|delivered|done|out\s+for\s+delivery|unable))\b", low):
-        return "assigned_delivery"
-    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|bucks|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low):
-        return "admin_expense"
-    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|we\s+need(?:\s+more)?)\b", low):
-        return "pantry_needs"
-    if re.search(r"\b(prepared|prepped|built|packed|assembled|made)\s+\d+|\b(prepared|prepped|built|packed|assembled|made)\s+(?:one|two|three|four|five|ten|twenty|thirty|forty|fifty)\b.*\bbags?\b", low):
-        return "bag_preparation"
-    if re.search(r"\b(give|gave\s+out|handed\s+out|hand\s+out|pass\s+out|distribute|distributed)\b.*\bbags?\b", low):
-        return "inventory_distribute"
-    if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(r"\b(donated|donation)\b", low):
-        return "donation_record"
+    norm = normalize_spoken_numbers_in_text(text)
+    low = norm.lower()
+    scores: Dict[str, float] = {}
+
+    def bump(wf: str, pts: float) -> None:
+        scores[wf] = scores.get(wf, 0.0) + pts
+
+    # --- Read-Only Operational Lookups & Navigation ---
+    if re.search(
+        r"\b(what\s+now|take\s+me\s+to|go\s+to|bring\s+up|pull\s+up|open\s+(?:the\s+)?|show\s+(?:me\s+)?|"
+        r"switch\s+to|jump\s+to|head\s+to|help\s+me|where\s+do\s+i|how\s+do\s+i|ayuda|"
+        r"how\s+many|who\s+(?:is|are|'s)\s+(?:working|scheduled|on\s+shift|coming\s+in|assigned)|"
+        r"what(?:'s|\s+is)\s+(?:low|left|remaining|on\s+hand|our\s+budget|needing\s+attention|today)|"
+        r"what\s+(?:needs?\s+attention|are\s+we\s+(?:low|out)\s+on|do\s+we\s+have\s+left)|"
+        r"daily\s+overview|needs?\s+attention|grant\s+pack|board\s+pdf|weekly\s+brief|"
+        r"bigger\s+text|larger\s+text|voice\s+(?:settings?|preferences?)|start\s+(?:a\s+)?counting\s+session|"
+        r"count(?:ing)?\s+session|count\s+the\s+shelves|open\s+bag\s+builder|build\s+weekly\s+bags|"
+        r"receipt\s+photo|take\s+a\s+receipt)\b",
+        low,
+    ):
+        bump("operational_help", 12.0)
+
+    # --- Undo / Void Check-In ---
+    if re.search(r"\b(undo|void|reverse|cancel)\b.*\b(check[\s-]?in|visit|distribution|bags?)\b", low) or re.search(
+        r"\b(wrong\s+family|undo\s+(?:today'?s\s+)?(?:check[\s-]?in|visit)|void\s+(?:today'?s\s+)?(?:check[\s-]?in|distribution))\b",
+        low,
+    ):
+        bump("undo_checkin", 18.0)
+
+    # --- Neighbor Proxy Authorization ---
+    if re.search(r"\b(authorize|authorization|proxy\s+permission|let\s+[a-z]+\s+pick\s+up\s+for|allow\s+[a-z]+\s+to\s+pick\s+up\s+for)\b", low):
+        bump("neighbor_authorization", 18.0)
+
+    # --- Edit Existing Household ---
+    if re.search(
+        r"\b(update|edit|change|fix|correct)\b.*\b(household|family|neighbor|phone|number|email|size|people|urgent|priority|notes?)\b",
+        low,
+    ) and not re.search(r"\b(shift|delivery|budget|minimum|threshold|stock|inventory|needs?\s+list|volunteer)\b", low):
+        bump("edit_household", 14.5)
+
+    # --- New Household Registration ---
+    if re.search(
+        r"\b(new\s+(?:household|neighbor|family)|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"add\s+(?:a\s+)?new\s+(?:household|neighbor|family)|sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"first[\s-]?time\s+(?:neighbor|family|household|visitor)|nuevo\s+hogar)\b",
+        low,
+    ):
+        bump("new_household", 17.0)
+
+    # --- Returning Household Check-In ---
+    if re.search(
+        r"\b(check\s*in|checking\s+in|sign\s+in|arrived(?:\s+for\s+pickup)?|just\s+walked\s+in|walked\s+in|"
+        r"just\s+got\s+here|is\s+here\s+for\s+(?:food|pickup|bags?)|here\s+for\s+food|stopped\s+by|"
+        r"pickup\s+for|picking\s+up\s+for)\b",
+        low,
+    ) and not re.search(r"\bshift\b", low):
+        bump("returning_checkin", 14.0)
+    if re.search(r"\b(family|household)\b", low) and re.search(r"\b(people|persons?|kids?|bags?)\b", low) and not re.search(r"\b(new|register|update|edit|undo|void|delivery)\b", low):
+        bump("returning_checkin", 9.0)
+
+    # --- Volunteer Shifts: Self vs. Admin Create / Edit / Assign / Roster ---
+    if re.search(
+        r"\b(create|add|schedule|set\s+up|make|new)\s+(?:a\s+)?(?:new\s+)?(?:[a-z]+\s+){0,3}shift\b",
+        low,
+    ):
+        bump("create_shift", 17.5)
+    if re.search(
+        r"\b(cancel|reschedule|move|edit|change|update)\s+(?:the\s+|today'?s\s+|tomorrow'?s\s+)?(?:[a-z]+\s+){0,3}shift\b",
+        low,
+    ):
+        bump("manage_shift", 17.0)
+    if re.search(
+        r"\b(assign|put|add|schedule)\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:to|on|onto|for)\s+(?:the\s+|today'?s\s+|tomorrow'?s\s+)?(?:[a-z]+\s+){0,3}shift\b",
+        low,
+    ) or re.search(
+        r"\b(check\s*in|check\s*out|mark)\s+(?!my\b|me\b)[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:for|on|of|off|checked\s+(?:in|out)|from)\s+(?:their\s+|his\s+|her\s+|the\s+)?(?:[a-z]+\s+){0,2}shift\b",
+        low,
+    ) or re.search(r"\b(assign|put)\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:on|to)\s+(?:bag\s+packing|food\s+distribution|morning|afternoon|intake|inventory)\b", low):
+        bump("assign_volunteer_shift", 18.0)
+    if re.search(
+        r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|"
+        r"clock\s*(?:me\s+)?(?:in|out)|starting\s+my\s+shift|finishing\s+my\s+shift|"
+        r"leaving\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|"
+        r"done\s+with\s+my\s+shift|i'?m\s+here\s+for\s+(?:my\s+)?shift)\b",
+        low,
+    ):
+        bump("volunteer_shift", 16.5)
+
+    # --- Add Volunteer to Directory ---
+    if re.search(r"\b(add|register|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b", low) and not re.search(r"\bshift\b", low):
+        bump("manage_volunteer", 17.5)
+
+    # --- Deliveries: Reset Week, Schedule, Assign Driver, Driver Self-Update ---
+    if re.search(r"\b(reset|start\s+new\s+week|new\s+delivery\s+week|clear\s+last\s+week'?s?)\b.*\b(deliver(?:y|ies)|route|stops?|week)\b", low) or re.search(
+        r"\bstart\s+(?:a\s+)?new\s+week\b", low
+    ):
+        bump("reset_weekly_deliveries", 18.5)
+    if re.search(r"\b(schedule|add|create|set\s+up|new)\s+(?:a\s+)?(?:home\s+)?delivery\b", low):
+        bump("schedule_delivery", 17.5)
+    if re.search(
+        r"\b(assign|send|give|change\s+(?:the\s+)?driver|reassign|put)\b.*\b(deliver(?:y|ies)|stop|stops|unassigned|route)\b",
+        low,
+    ) and not re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+my|finished\s+my|dropped\s+off\s+my)\b", low):
+        bump("assign_delivery_driver", 17.5)
+    if re.search(
+        r"\b(my\s+(?:current\s+)?delivery|mark\s+(?:my\s+)?(?:current\s+)?delivery|"
+        r"dropped\s+off\s+my\s+delivery|finished\s+my\s+delivery|completed\s+my\s+(?:stop|delivery)|"
+        r"delivery\s+(?:completed|delivered|done|out\s+for\s+delivery|unable)|couldn'?t\s+deliver|no\s+one\s+home)\b",
+        low,
+    ):
+        bump("assigned_delivery", 16.5)
+
+    # --- Money: Monthly Budget, Confirm Receipt, Expense ---
+    if re.search(r"\b(set|update|change|make)\s+(?:the\s+|our\s+)?(?:monthly\s+)?(?:operating\s+)?budget\b", low) or re.search(
+        r"\bmonthly\s+budget\s+(?:is|to)\s+\$?\d+", low
+    ):
+        bump("set_monthly_budget", 19.0)
+    if re.search(r"\b(confirm|approve|verify)\s+(?:the\s+|pending\s+)?(?:[a-z0-9&'.\-\s]{0,30})\s*receipt\b", low):
+        bump("confirm_receipt", 18.5)
+    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low) and not re.search(r"\bbudget\b", low):
+        bump("admin_expense", 16.0)
+
+    # --- Inventory: Threshold, Lot Write-Off, Relative Adjust, New Item, Add Donor, Count, Receive, Donation, Needs, Bag Prep, Distribute ---
+    if re.search(r"\b(minimum|min\s+limit|threshold|reorder\s+(?:level|at|point)|low[\s-]?stock\s+(?:alert|limit|minimum|level))\b", low) and re.search(r"\d", low):
+        bump("inventory_threshold", 18.5)
+    if re.search(r"\b(write[\s-]?off|throw\s+(?:out|away)|discard|spoil(?:ed|age)|remove\s+(?:the\s+)?(?:expired|damaged|quarantined)\s+(?:[a-z]+\s+){0,2}lot|remove\s+lot)\b", low):
+        bump("lot_writeoff", 18.0)
+    if re.search(r"\b(add|create|new)\s+(?:a\s+)?(?:new\s+)?(?:food\s+|inventory\s+)?item\b", low):
+        bump("add_inventory_item", 19.5)
+    if re.search(r"\b(add|create|new)\s+(?:a\s+)?(?:new\s+)?donor\b", low):
+        bump("add_donor", 17.5)
+    if re.search(
+        r"\b(take\s+\d+|remove\s+\d+|subtract\s+\d+|deduct\s+\d+|pull\s+\d+|lost\s+\d+|dented|damaged|spoiled|adjust\s+(?:stock|inventory)|add\s+\d+\s+(?:more\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\s+(?:of|to))\b",
+        low,
+    ) and not re.search(r"\b(needs?\s+list|lot|donated|from\s+[a-z])\b", low):
+        bump("inventory_adjust", 15.5)
+
+    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|out\s+of\s+[a-z]|we\s+need(?:\s+more)?)\b", low) and not re.search(r"^(?:what|which|show|open)\b", low):
+        bump("pantry_needs", 15.0)
+    if re.search(r"\b(prepared|prepped|built|packed|assembled|made)\s+\d+", low) and re.search(r"\bbags?\b", low):
+        bump("bag_preparation", 16.5)
+    if re.search(r"\b(give|gave\s+out|handed\s+out|hand\s+out|pass\s+out|distribute|distributed)\b", low) and re.search(r"\bbags?\b", low):
+        # If there's a family/people mention + check-in flavor ("walked in", "people"), returning_checkin wins; otherwise inventory_distribute
+        if re.search(r"\b(walked\s+in|arrived|here\s+for|people|persons?|kids?)\b", low):
+            bump("returning_checkin", 15.5)
+        else:
+            bump("inventory_distribute", 15.5)
+    if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(
+        r"\b(donated|donation)\b", low
+    ):
+        bump("donation_record", 16.0)
     if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|brought\s+in|recib[ií])\b", low):
-        return "inventory_receive"
-    if re.search(r"\b(counted|count|stock\s+check|inventory\s+check|we\s+have|there\s+are|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low):
-        return "inventory_count"
+        bump("inventory_receive", 14.0)
+    if re.search(r"\b(counted|count|stock\s+check|inventory\s+check|we\s+have|there\s+are|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low) and not re.search(r"^(?:how\s+many|what)\b", low):
+        bump("inventory_count", 14.0)
     if re.search(r"\b(gave\s+out|distributed)\b", low):
-        return "inventory_distribute"
-    # Fallback: concise single-sentence household check-in ("Johnson family, 4 people, 2 bags")
-    if re.search(r"\b(family|household)\b", low) and re.search(r"\b(people|persons?|bags?)\b", low):
-        return "returning_checkin"
-    # Fallback: if there's a quantity + food unit + date label, treat as inventory_count
+        bump("inventory_distribute", 13.0)
+
+    # --- Contacts & Team Invites ---
+    if re.search(r"\b(add|create|new|save)\s+(?:a\s+)?(?:new\s+)?(?:organization\s+|partner\s+|vendor\s+|church\s+)?contact\b", low):
+        bump("add_contact", 18.0)
+    if re.search(r"\b(invite|send\s+(?:an\s+)?invite|generate\s+(?:an\s+)?invite)\b", low):
+        bump("invite_team_member", 18.0)
+
+    # --- Quantity + food unit + date fallback ---
     if re.search(r"\b(cans?|boxes?|lbs?|pounds?|jars?|cases?)\b", low) and re.search(r"\b(best\s*by|use\s*by|sell\s*by|20\d{2})\b", low):
-        return "inventory_count"
-    return "operational_help"
+        bump("inventory_count", 10.0)
+
+    # --- Live Tenant Entity Grounding Boost (when DB connection provided) ---
+    if conn is not None and org_id is not None:
+        try:
+            # Check if an existing household name is explicitly mentioned without an explicit verb
+            hh_rows = conn.execute("SELECT primary_contact FROM sj_households WHERE org_id = ? LIMIT 250", (org_id,)).fetchall()
+            for r in hh_rows:
+                nm = str(r["primary_contact"] or "").strip().lower()
+                if nm and len(nm) >= 4 and nm in low:
+                    if re.search(r"\b(undo|void|wrong)\b", low):
+                        bump("undo_checkin", 6.0)
+                    elif re.search(r"\b(deliver|address|driver|stop)\b", low):
+                        bump("schedule_delivery", 4.0)
+                    elif re.search(r"\b(phone|email|update|edit|change)\b", low):
+                        bump("edit_household", 5.0)
+                    elif re.search(r"\b(bags?|people|persons?|kids?|here|walked|came)\b", low):
+                        bump("returning_checkin", 6.0)
+                    break
+            # Check if an existing volunteer is mentioned alongside shift/delivery
+            vol_rows = conn.execute("SELECT name FROM people WHERE org_id = ? AND status = 'Active' LIMIT 100", (org_id,)).fetchall()
+            for r in vol_rows:
+                vname = str(r["name"] or "").strip().lower()
+                first = vname.split()[0] if vname else ""
+                if (vname and vname in low) or (first and len(first) >= 4 and re.search(rf"\b{re.escape(first)}\b", low)):
+                    if re.search(r"\b(deliver|stop|route|unassigned|driver)\b", low):
+                        bump("assign_delivery_driver", 6.0)
+                    elif re.search(r"\b(shift|morning|afternoon|bag\s+packing|distribution|check\s*in|check\s*out)\b", low):
+                        bump("assign_volunteer_shift", 6.0)
+                    break
+        except Exception:
+            pass
+
+    if not scores:
+        return "operational_help", 1.0
+    best_wf, best_score = max(scores.items(), key=lambda kv: kv[1])
+    return best_wf, best_score
+
+
+def classify_intent(text: str, explicit_workflow: Optional[str] = None, conn=None, org_id: Optional[int] = None) -> str:
+    """Deterministically classify a spoken pantry instruction into an allowlisted workflow_id."""
+    wf, _ = classify_intent_scored(text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+    return wf
+
+
+def select_best_transcript_alternative(
+    primary: str,
+    alternatives: Optional[List[str]],
+    explicit_workflow: Optional[str],
+    conn,
+    org_id: int,
+) -> Tuple[str, str]:
+    """Evaluate primary transcript + browser ASR alternatives against Harborlight's scored NLU
+    and tenant records, returning (chosen_transcript, chosen_workflow_id).
+    """
+    candidates = [primary.strip()]
+    for alt in (alternatives or [])[:4]:
+        a = str(alt or "").strip()
+        if a and a not in candidates and not is_background_noise_only(a):
+            candidates.append(a)
+    best_text = primary.strip()
+    best_wf, best_score = classify_intent_scored(best_text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+    # Slight prior preference (+1.5) for primary ASR transcript when scores tie
+    best_total = best_score + 1.5
+    for alt in candidates[1:]:
+        wf, sc = classify_intent_scored(alt, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+        if sc > best_total:
+            best_text = alt
+            best_wf = wf
+            best_total = sc
+    return best_text, best_wf
 
 
 def _phonetic_key(text: str) -> str:
@@ -1167,6 +1843,220 @@ def _search_households_authorized(conn, org_id: int, query: str) -> List[Dict[st
     return [item for _, item in scored[:8]]
 
 
+def _find_household_in_text(conn, org_id: int, norm: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """Extract a household name from command or conversational text and match against tenant records."""
+    patterns = [
+        r"(?:check\s*in|checking\s+in|sign\s+in|undo(?:\s+today'?s)?\s+(?:check[\s-]?in|visit|distribution)\s+for|void(?:\s+today'?s)?\s+(?:check[\s-]?in|distribution)\s+for|update|edit|change|delivery\s+for|pickup\s+for|picking\s+up\s+for|for)\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?",
+        r"^(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)\s+(?:family|household|just\s+walked\s+in|walked\s+in|just\s+got\s+here|arrived|is\s+here|stopped\s+by)",
+        r"\b(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)\s+(?:family|household)\b",
+    ]
+    stopwords = {"a", "an", "the", "my", "our", "this", "that", "today", "tomorrow", "food", "bags", "bag", "pickup", "delivery", "shift", "neighbor", "family", "household"}
+    spoken_name = ""
+    for pat in patterns:
+        m = re.search(pat, norm, re.I)
+        if m:
+            cand = m.group(1).strip()
+            toks = [t for t in cand.split() if t.lower() not in stopwords]
+            if toks:
+                spoken_name = " ".join(toks[:2])
+                break
+    if spoken_name:
+        matches = _search_households_authorized(conn, org_id, spoken_name)
+        if matches:
+            return spoken_name, matches
+    # Fallback: scan tenant household full names directly inside conversational text
+    low = norm.lower()
+    rows = conn.execute(
+        "SELECT id, primary_contact, county, zip_code, household_size FROM sj_households WHERE org_id = ? ORDER BY length(primary_contact) DESC",
+        (org_id,),
+    ).fetchall()
+    direct = []
+    for r in rows:
+        nm = str(r["primary_contact"] or "").strip()
+        if nm and len(nm) >= 4 and nm.lower() in low:
+            direct.append({
+                "household_id": r["id"],
+                "display_name": nm,
+                "household_size": int(r["household_size"] or 1),
+                "zip_prefix": str(r["zip_code"] or "")[:5],
+                "county": str(r["county"] or ""),
+                "match_score": 1.0,
+            })
+    if direct:
+        return direct[0]["display_name"], direct[:8]
+    return spoken_name, (_search_households_authorized(conn, org_id, spoken_name) if spoken_name else [])
+
+
+def _search_inventory_items(conn, org_id: int, query: str) -> List[Dict[str, Any]]:
+    q = (query or "").strip().lower()
+    rows = conn.execute("SELECT id, name, quantity, unit, reorder_at, category FROM inventory WHERE org_id = ? ORDER BY name ASC", (org_id,)).fetchall()
+    if not rows:
+        return []
+    scored = []
+    for r in rows:
+        nm = str(r["name"] or "").strip()
+        nl = nm.lower()
+        sc = 0.0
+        if q and nl == q:
+            sc = 1.0
+        elif q and (q in nl or nl in q):
+            sc = 0.92
+        elif q:
+            q_toks = [t for t in re.findall(r"[a-z]{3,}", q)]
+            n_toks = [t for t in re.findall(r"[a-z]{3,}", nl)]
+            if q_toks and n_toks:
+                overlap = sum(1 for t in n_toks if t in q_toks or any(difflib.SequenceMatcher(None, t, qt).ratio() >= 0.82 for qt in q_toks))
+                if overlap:
+                    sc = 0.72 + 0.2 * (overlap / max(1, len(n_toks)))
+        if sc >= 0.72:
+            scored.append((sc, {"item_id": r["id"], "item_name": nm, "quantity": int(r["quantity"] or 0), "unit": str(r["unit"] or "units"), "reorder_at": int(r["reorder_at"] or 0), "match_score": round(sc, 2)}))
+    scored.sort(key=lambda x: (-x[0], x[1]["item_name"]))
+    return [x[1] for x in scored[:6]]
+
+
+def _search_volunteers(conn, org_id: int, text: str) -> List[Dict[str, Any]]:
+    low = (text or "").lower()
+    rows = conn.execute("SELECT id, name, email, role, phone FROM people WHERE org_id = ? AND status = 'Active' ORDER BY name ASC", (org_id,)).fetchall()
+    scored = []
+    for r in rows:
+        nm = str(r["name"] or "").strip()
+        nl = nm.lower()
+        if not nl:
+            continue
+        parts = nl.split()
+        sc = 0.0
+        if nl in low:
+            sc = 1.0
+        elif parts and len(parts[0]) >= 3 and re.search(rf"\b{re.escape(parts[0])}\b", low):
+            sc = 0.9
+        elif len(parts) > 1 and len(parts[-1]) >= 4 and re.search(rf"\b{re.escape(parts[-1])}\b", low):
+            sc = 0.88
+        else:
+            p_key = _phonetic_key(parts[0]) if parts else ""
+            if p_key and len(p_key) >= 3:
+                for tok in re.findall(r"[a-z]{3,}", low):
+                    if _phonetic_key(tok) == p_key:
+                        sc = 0.84
+                        break
+        if sc > 0:
+            scored.append((sc, {"person_id": r["id"], "person_name": nm, "email": str(r["email"] or ""), "role": str(r["role"] or "Volunteer"), "match_score": round(sc, 2)}))
+    scored.sort(key=lambda x: (-x[0], x[1]["person_name"]))
+    return [x[1] for x in scored[:6]]
+
+
+def _search_shifts(conn, org_id: int, text: str, target_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    low = (text or "").lower()
+    rows = conn.execute(
+        "SELECT id, title, shift_date, start_time, end_time, capacity, status FROM shifts WHERE org_id = ? AND status = 'Scheduled' ORDER BY shift_date ASC, start_time ASC",
+        (org_id,),
+    ).fetchall()
+    scored = []
+    for r in rows:
+        title = str(r["title"] or "").strip()
+        tl = title.lower()
+        sc = 0.1
+        if target_date and r["shift_date"] == target_date:
+            sc += 0.4
+        if "morning" in low and str(r["start_time"] or "") < "12:00":
+            sc += 0.35
+        if "afternoon" in low and str(r["start_time"] or "") >= "12:00":
+            sc += 0.35
+        for tok in re.findall(r"[a-z]{4,}", tl):
+            if tok in low:
+                sc += 0.35
+        scored.append((sc, {"shift_id": r["id"], "title": title, "shift_date": r["shift_date"], "start_time": r["start_time"], "end_time": r["end_time"], "capacity": int(r["capacity"] or 1), "match_score": round(sc, 2)}))
+    scored.sort(key=lambda x: (-x[0], x[1]["shift_date"], x[1]["start_time"]))
+    return [x[1] for x in scored[:6]]
+
+
+def _search_open_deliveries(conn, org_id: int, text: str = "") -> List[Dict[str, Any]]:
+    low = (text or "").lower()
+    rows = conn.execute(
+        """
+        SELECT d.id, d.household_id, d.delivery_address, d.assigned_volunteer, d.status, d.package_type, d.package_quantity,
+               COALESCE(h.primary_contact, '') AS household_name
+        FROM sj_deliveries d
+        LEFT JOIN sj_households h ON h.id = d.household_id
+        WHERE d.org_id = ? AND d.status NOT IN ('delivered','cancelled')
+        ORDER BY d.id ASC
+        """,
+        (org_id,),
+    ).fetchall()
+    scored = []
+    for r in rows:
+        hname = str(r["household_name"] or "").strip()
+        addr = str(r["delivery_address"] or "").strip()
+        sc = 0.2
+        if hname and (hname.lower() in low or any(tok in low for tok in hname.lower().split() if len(tok) >= 4)):
+            sc += 0.75
+        if addr and any(tok in low for tok in re.findall(r"[a-z0-9]{4,}", addr.lower())):
+            sc += 0.4
+        if not r["assigned_volunteer"] or r["status"] == "waiting_for_assignment":
+            sc += 0.1
+        scored.append((sc, {
+            "delivery_id": r["id"],
+            "household_name": hname or f"Delivery #{r['id']}",
+            "delivery_address": addr,
+            "assigned_volunteer": str(r["assigned_volunteer"] or ""),
+            "status": str(r["status"] or "waiting_for_assignment"),
+            "package_quantity": int(r["package_quantity"] or 1),
+            "package_type": str(r["package_type"] or "Standard Household Bag"),
+            "match_score": round(sc, 2),
+        }))
+    scored.sort(key=lambda x: (-x[0], x[1]["delivery_id"]))
+    return [x[1] for x in scored[:8]]
+
+
+def _search_pending_expenses(conn, org_id: int, text: str = "") -> List[Dict[str, Any]]:
+    low = (text or "").lower()
+    rows = conn.execute(
+        "SELECT id, vendor, amount, category, purchase_date, review_status FROM sj_expenses WHERE org_id = ? AND review_status != 'confirmed' ORDER BY id DESC LIMIT 15",
+        (org_id,),
+    ).fetchall()
+    scored = []
+    for r in rows:
+        ven = str(r["vendor"] or "").strip()
+        sc = 0.2
+        if ven and (ven.lower() in low or any(tok in low for tok in re.findall(r"[a-z]{3,}", ven.lower()))):
+            sc += 0.75
+        scored.append((sc, {
+            "expense_id": r["id"],
+            "vendor": ven,
+            "amount": float(r["amount"] or 0),
+            "category": str(r["category"] or ""),
+            "purchase_date": str(r["purchase_date"] or ""),
+            "match_score": round(sc, 2),
+        }))
+    scored.sort(key=lambda x: (-x[0], -x[1]["expense_id"]))
+    return [x[1] for x in scored[:6]]
+
+
+def _search_active_lots(conn, org_id: int, text: str = "") -> List[Dict[str, Any]]:
+    low = (text or "").lower()
+    rows = conn.execute(
+        "SELECT id, item_name, available_quantity, unit, use_by_date, best_by_date, inspection_status FROM sj_inventory_lots WHERE org_id = ? AND inspection_status != 'written_off' ORDER BY id DESC LIMIT 30",
+        (org_id,),
+    ).fetchall()
+    scored = []
+    for r in rows:
+        nm = str(r["item_name"] or "").strip()
+        sc = 0.2
+        if nm and (nm.lower() in low or any(tok in low for tok in re.findall(r"[a-z]{3,}", nm.lower()))):
+            sc += 0.75
+        if "expired" in low and r["use_by_date"] and str(r["use_by_date"]) < date.today().isoformat():
+            sc += 0.3
+        scored.append((sc, {
+            "lot_id": r["id"],
+            "item_name": nm,
+            "available_quantity": float(r["available_quantity"] or 0),
+            "unit": str(r["unit"] or "units"),
+            "date": str(r["use_by_date"] or r["best_by_date"] or "No date"),
+            "match_score": round(sc, 2),
+        }))
+    scored.sort(key=lambda x: (-x[0], -x[1]["lot_id"]))
+    return [x[1] for x in scored[:6]]
+
+
 def _parse_workflow_fields(
     conn,
     org_id: int,
@@ -1175,6 +2065,7 @@ def _parse_workflow_fields(
     text: str,
     locale: str,
     aliases: Dict[str, Dict[str, Dict[str, Any]]],
+    role: str = "",
 ) -> Tuple[Dict[str, Any], Dict[str, str], List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
     """Parse transcript into constrained typed fields, field statuses, candidates, warnings, and clarifications."""
     norm = normalize_spoken_numbers_in_text(text)
@@ -1192,19 +2083,10 @@ def _parse_workflow_fields(
     # 1. Returning Household Check-In (VA-03)
     # -----------------------------------------------------------------------
     if workflow_id == "returning_checkin":
-        # Extract household name (supports check in, checking in, sign in, pickup for)
-        m_name = re.search(
-            r"(?:check\s*in|checking\s+in|sign\s+in|for|pickup\s+for)\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?",
-            norm,
-            re.I,
-        )
-        spoken_name = m_name.group(1).strip() if m_name else ""
-        if spoken_name.lower() in ("a", "the", "my", "our", "this", "today"):
-            spoken_name = ""
+        spoken_name, candidates = _find_household_in_text(conn, org_id, norm)
         if spoken_name:
             fields["household_name"] = spoken_name.title()
             statuses["household_name"] = "provided"
-            candidates = _search_households_authorized(conn, org_id, spoken_name)
             exact_matches = [c for c in candidates if c["match_score"] >= 0.96]
             if len(exact_matches) == 1:
                 cand = exact_matches[0]
@@ -1593,15 +2475,15 @@ def _parse_workflow_fields(
     # 8. Admin Expense (VA-08) — NO camera+voice!
     # -----------------------------------------------------------------------
     elif workflow_id == "admin_expense":
-        m_amt = re.search(r"\$\s*(\d+(?:\.\d{1,2})?)|\b(\d+(?:\.\d{1,2})?)\s+dollars?\b", low)
+        m_amt = re.search(r"\$\s*(\d+(?:\.\d{1,2})?)|\b(\d+(?:\.\d{1,2})?)\s+dollars?\b|\b(?:spent|paid|cost)\s+(\d+(?:\.\d{1,2})?)\b", low)
         if m_amt:
-            fields["amount"] = float(m_amt.group(1) or m_amt.group(2))
+            fields["amount"] = float(m_amt.group(1) or m_amt.group(2) or m_amt.group(3))
             statuses["amount"] = "provided"
         else:
             statuses["amount"] = "missing"
             clarifications.append({"field": "amount", "question": "What was the exact dollar amount?", "options": []})
 
-        m_cat = re.search(r"\bon\s+([A-Za-z][A-Za-z\s&'-]{2,40}?)(?:\s+at\s+|[.,;]|$)", norm, re.I)
+        m_cat = re.search(r"\b(?:on|for)\s+([A-Za-z][A-Za-z\s&'-]{2,40}?)(?:\s+(?:at|from|today|yesterday)\b|[.,;]|$)", norm, re.I)
         if m_cat:
             fields["category"] = m_cat.group(1).strip().title()
             statuses["category"] = "provided"
@@ -1609,7 +2491,7 @@ def _parse_workflow_fields(
             statuses["category"] = "missing"
             clarifications.append({"field": "category", "question": "What expense category is this (e.g. Food Purchase, Supplies)?", "options": []})
 
-        m_ven = re.search(r"\b(?:at|to|from)\s+([A-Za-z0-9&'.\-\s]{2,45}?)(?:[.,;]|$)", norm, re.I)
+        m_ven = re.search(r"\b(?:at|to|from)\s+([A-Za-z0-9&'.\-\s]{2,45}?)(?:\s+(?:for|on|today|yesterday)\b|[.,;]|$)", norm, re.I)
         if m_ven:
             fields["vendor"] = m_ven.group(1).strip().title()
             statuses["vendor"] = "provided"
@@ -1617,14 +2499,19 @@ def _parse_workflow_fields(
             statuses["vendor"] = "missing"
             clarifications.append({"field": "vendor", "question": "Which vendor or store was paid?", "options": []})
 
-        fields["purchase_date"] = date.today().isoformat()
+        fields["purchase_date"] = parse_relative_date(norm) or date.today().isoformat()
         statuses["purchase_date"] = "verified_record"
 
     # -----------------------------------------------------------------------
     # 9. Pantry Needs List (VA-08)
     # -----------------------------------------------------------------------
     elif workflow_id == "pantry_needs":
-        body = re.sub(r"^(?:please\s+)?(?:add|put)\s+", "", norm, flags=re.I)
+        body = re.sub(
+            r"^(?:please\s+)?(?:add|put|we(?:'re|\s+are)?\s+(?:running\s+low\s+on|almost\s+out\s+of|out\s+of)|we\s+need(?:\s+more)?|running\s+low\s+on|almost\s+out\s+of|out\s+of)\s+",
+            "",
+            norm,
+            flags=re.I,
+        )
         body = re.sub(r"\s+(?:to|on)\s+(?:our\s+|the\s+)?(?:pantry\s+)?needs?\s+list.*$", "", body, flags=re.I).strip()
         raw_items = [re.sub(r"[.,;!?]+$", "", x).strip() for x in re.split(r",|\band\b|\by\b", body, flags=re.I) if x.strip()]
         items = [_apply_product_alias(it, aliases) for it in raw_items if it]
@@ -1638,35 +2525,688 @@ def _parse_workflow_fields(
         fields["target_quantity"] = 20
 
     # -----------------------------------------------------------------------
-    # 10. Operational Help & Navigation (VA-08) — Read-only allowlisted
+    # 10. Operational Help, Site Navigation & Live Read-Only Q&A
     # -----------------------------------------------------------------------
     elif workflow_id == "operational_help":
-        nav_map = {
-            "donations": ("#inventory", "Open Inventory & Donations to receive or trace donations."),
-            "donation": ("#inventory", "Open Inventory & Donations to receive or trace donations."),
-            "inventory": ("#inventory", "Open Inventory & Donations to count stock or check expiration lots."),
-            "households": ("#households", "Open Households & Intake to check in neighbors or register a new household."),
-            "intake": ("#households", "Open Households & Intake to check in neighbors or register a new household."),
-            "check in": ("#households", "Open Households & Intake to check in a returning neighbor."),
-            "distribution": ("#distribution", "Open Distribution for bag station counts and pickups."),
-            "bags": ("#distribution", "Open Distribution for bag preparation and household bag hand-outs."),
-            "volunteers": ("#volunteers", "Open Volunteers for shift check-in and assigned deliveries."),
-            "shifts": ("#volunteers", "Open Volunteers to manage your shift."),
-            "deliveries": ("#volunteers", "Open Volunteers to view and update your assigned delivery stops."),
-            "reports": ("#reports", "Open Reports & Money for summaries, exports, and expense logs."),
-            "expenses": ("#reports", "Open Reports & Money to review or record pantry expenses."),
-            "settings": ("#settings", "Open Settings to adjust text size, voice guidance, and preferences."),
-        }
+        perms = ROLE_PERMISSIONS.get(role or "", set())
         target_view = "#home"
-        guidance = "Tap any large tile on Home, or tap 'Tap to speak' and say what you want to do (for example: 'Check in the Johnson family, four people and two bags')."
-        for kw, (route, msg) in nav_map.items():
-            if kw in low:
-                target_view = route
-                guidance = msg
-                break
+        guidance = "Tap any tile on Home, or speak a pantry task."
+        tab = ""
+        open_modal = ""
+        report_period = ""
+        live_answer = ""
+
+        # Special action/modal launchers (zero camera+voice coupling!)
+        if re.search(r"\b(count(?:ing)?\s+session|start\s+counting|count\s+the\s+shelves)\b", low):
+            target_view = "#inventory"
+            open_modal = "start_counting_session"
+            guidance = "Opening multi-item counting session on Inventory."
+        elif re.search(r"\b(bag\s+builder|build\s+(?:weekly\s+|general\s+)?bags|weekly\s+bag\s+recipe)\b", low):
+            target_view = "#inventory"
+            open_modal = "open_bag_builder"
+            guidance = "Opening the Weekly General Household Bag Builder."
+        elif re.search(r"\b(receipt\s+photo|take\s+a\s+receipt|upload\s+a?\s*receipt|open\s+expense\s+form)\b", low):
+            target_view = "#reports"
+            tab = "money"
+            open_modal = "open_expense_form"
+            guidance = "Opening Receipts & Expenses so you can log or attach a receipt photo."
+        elif re.search(r"\b(bigger\s+text|larger\s+text|voice\s+(?:settings?|preferences?)|comfort\s+(?:settings?|preferences?)|accessibility)\b", low):
+            target_view = "#settings"
+            open_modal = "open_preferences"
+            guidance = "Opening Voice & Comfort Preferences."
+        elif re.search(r"\b(daily\s+overview|needs?\s+attention|what\s+needs\s+attention)\b", low):
+            target_view = "#home"
+            open_modal = "open_daily_overview"
+            parts = []
+            if "inventory:read" in perms:
+                low_rows = conn.execute("SELECT name FROM inventory WHERE org_id=? AND quantity <= reorder_at", (org_id,)).fetchall()
+                if low_rows:
+                    parts.append(f"{len(low_rows)} low-stock item(s)")
+            if "deliveries:view_all" in perms or "deliveries:assign" in perms:
+                un_del = conn.execute("SELECT COUNT(*) AS n FROM sj_deliveries WHERE org_id=? AND (assigned_volunteer='' OR status='waiting_for_assignment')", (org_id,)).fetchone()["n"]
+                if un_del:
+                    parts.append(f"{un_del} delivery stop(s) waiting for a driver")
+            if "expenses:read" in perms:
+                pend_r = conn.execute("SELECT COUNT(*) AS n FROM sj_expenses WHERE org_id=? AND review_status!='confirmed'", (org_id,)).fetchone()["n"]
+                if pend_r:
+                    parts.append(f"{pend_r} receipt(s) to confirm")
+            live_answer = ("Needs attention: " + ", ".join(parts) + ".") if parts else "No urgent attention items right now."
+            guidance = live_answer
+        # Live Read-Only Operational Q&A
+        elif re.search(r"\b(how\s+many\s+(?:general\s+|household\s+)?bags|bags\s+(?:left|remaining|ready|on\s+hand))\b", low):
+            target_view = "#inventory"
+            if "inventory:read" in perms:
+                row = conn.execute("SELECT quantity FROM inventory WHERE org_id=? AND lower(name) IN ('general household bag','standard household bag','general household food bag') ORDER BY id ASC LIMIT 1", (org_id,)).fetchone()
+                cnt = int(row["quantity"] or 0) if row else 0
+                live_answer = f"{cnt} General Household {'Bag' if cnt == 1 else 'Bags'} ready to distribute."
+                guidance = live_answer
+        elif re.search(r"\b(how\s+many\s+(?:families|households|neighbors|people)|served\s+today|checked\s+in\s+today)\b", low):
+            target_view = "#households"
+            if "households:read" in perms:
+                today_s = date.today().isoformat()
+                vrow = conn.execute("SELECT COUNT(DISTINCT household_id) AS hh, COALESCE(SUM(individuals_served),0) AS ppl, COALESCE(SUM(package_quantity),0) AS bags FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today_s)).fetchone()
+                hh_n, ppl_n, bag_n = int(vrow["hh"] or 0), int(vrow["ppl"] or 0), int(vrow["bags"] or 0)
+                live_answer = f"Today: {hh_n} household(s) served, {ppl_n} total people, {bag_n} bag(s) given."
+                guidance = live_answer
+        elif re.search(r"\b(what(?:'s|\s+is)\s+low|low\s+(?:in\s+)?stock|running\s+low|show\s+low\s+stock)\b", low):
+            target_view = "#inventory"
+            tab = "low_stock"
+            if "inventory:read" in perms:
+                low_rows = conn.execute("SELECT name, quantity, unit FROM inventory WHERE org_id=? AND quantity <= reorder_at ORDER BY quantity ASC LIMIT 6", (org_id,)).fetchall()
+                if low_rows:
+                    summary = ", ".join(f"{r['name']} ({int(r['quantity'] or 0)} {r['unit']})" for r in low_rows)
+                    live_answer = f"{len(low_rows)} low-stock item(s): {summary}."
+                else:
+                    live_answer = "All inventory items are above their low-stock minimums."
+                guidance = live_answer
+        elif re.search(r"\b(who(?:'s|\s+is|\s+are)\s+(?:working|scheduled|on\s+shift|coming\s+in)|today'?s\s+shifts)\b", low):
+            target_view = "#volunteers"
+            today_s = date.today().isoformat()
+            srows = conn.execute("SELECT title, start_time, end_time FROM shifts WHERE org_id=? AND shift_date=? AND status='Scheduled' ORDER BY start_time ASC", (org_id, today_s)).fetchall()
+            if srows:
+                live_answer = "Today's shifts: " + "; ".join(f"{r['title']} ({r['start_time']}–{r['end_time']})" for r in srows) + "."
+            else:
+                live_answer = "No volunteer shifts scheduled for today."
+            guidance = live_answer
+        elif re.search(r"\b(how\s+many\s+deliveries|unassigned\s+deliveries|deliveries\s+(?:left|waiting))\b", low):
+            target_view = "#distribution"
+            if "deliveries:view_all" in perms or "deliveries:assign" in perms:
+                drows = conn.execute("SELECT status, assigned_volunteer FROM sj_deliveries WHERE org_id=?", (org_id,)).fetchall()
+                waiting = sum(1 for d in drows if not d["assigned_volunteer"] or d["status"] == "waiting_for_assignment")
+                out = sum(1 for d in drows if d["status"] == "out_for_delivery")
+                done = sum(1 for d in drows if d["status"] == "delivered")
+                live_answer = f"Deliveries: {waiting} waiting for driver, {out} out for delivery, {done} delivered."
+                guidance = live_answer
+        elif re.search(r"\b(budget|how\s+much\s+(?:have\s+we\s+spent|is\s+left)|spending)\b", low):
+            target_view = "#reports"
+            tab = "money"
+            if "expenses:read" in perms:
+                tot = float(conn.execute("SELECT COALESCE(SUM(amount),0) AS t FROM sj_expenses WHERE org_id=?", (org_id,)).fetchone()["t"] or 0)
+                live_answer = f"Total recorded expenses: ${tot:,.2f}. Opening Receipts & Expenses Library."
+                guidance = live_answer
+        else:
+            nav_map = [
+                ("donations", "#inventory", "", "Opening Inventory & Donations."),
+                ("donation", "#inventory", "", "Opening Inventory & Donations."),
+                ("donors", "#inventory", "", "Opening Inventory & Donations (Donors section)."),
+                ("inventory", "#inventory", "", "Opening Inventory & Donations."),
+                ("stock", "#inventory", "", "Opening Inventory & Donations."),
+                ("households", "#households", "", "Opening Households & Intake."),
+                ("intake", "#households", "", "Opening Households & Intake."),
+                ("neighbors", "#households", "", "Opening Households & Intake."),
+                ("check in", "#households", "", "Opening Households & Intake."),
+                ("distribution", "#distribution", "", "Opening Distribution & Home Deliveries."),
+                ("deliveries", "#distribution", "", "Opening Distribution & Home Deliveries."),
+                ("delivery", "#distribution", "", "Opening Distribution & Home Deliveries."),
+                ("bags", "#distribution", "", "Opening Distribution."),
+                ("volunteers", "#volunteers", "", "Opening Volunteers & Shifts."),
+                ("shifts", "#volunteers", "", "Opening Volunteers & Shifts."),
+                ("receipts", "#reports", "money", "Opening Receipts & Expenses Library."),
+                ("expenses", "#reports", "money", "Opening Receipts & Expenses Library."),
+                ("money", "#reports", "money", "Opening Receipts & Expenses Library."),
+                ("grant pack", "#reports", "report", "Opening Pantry Reports & Grant Packs."),
+                ("reports", "#reports", "report", "Opening Pantry Reports."),
+                ("report", "#reports", "report", "Opening Pantry Reports."),
+                ("contacts", "#contacts", "", "Opening Organization Contacts."),
+                ("settings", "#settings", "", "Opening Settings."),
+                ("home", "#home", "", "Returning to Home."),
+            ]
+            for kw, route, tname, msg in nav_map:
+                if kw in low:
+                    target_view = route
+                    tab = tname
+                    guidance = msg
+                    break
+            if target_view == "#reports":
+                if "today" in low:
+                    report_period = "today"
+                elif "week" in low:
+                    report_period = "week"
+                elif "month" in low:
+                    report_period = "month"
+                elif "year" in low:
+                    report_period = "year"
+
         fields["target_view"] = target_view
         fields["guidance"] = guidance
+        if tab:
+            fields["tab"] = tab
+        if open_modal:
+            fields["open_modal"] = open_modal
+        if report_period:
+            fields["report_period"] = report_period
+        if live_answer:
+            fields["live_answer"] = live_answer
         statuses["target_view"] = "verified_record"
+
+    # -----------------------------------------------------------------------
+    # 11. Edit Household Record
+    # -----------------------------------------------------------------------
+    elif workflow_id == "edit_household":
+        spoken_name, candidates = _find_household_in_text(conn, org_id, norm)
+        if len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
+            fields["household_id"] = candidates[0]["household_id"]
+            fields["household_name"] = candidates[0]["display_name"]
+            statuses["household_id"] = "verified_record"
+        elif len(candidates) > 1:
+            statuses["household_id"] = "ambiguous"
+            clarifications.append({"field": "household_id", "question": f"Select which '{spoken_name}' household to update:", "options": candidates})
+        else:
+            statuses["household_id"] = "missing"
+            clarifications.append({"field": "household_id", "question": "Which household would you like to update?", "options": []})
+        m_sz = re.search(r"\b(?:to\s+)?(\d{1,2})\s+(?:people|persons|members|personas)\b|(?:size|family|household)\s+(?:to|of)\s+(\d{1,2})\b", low)
+        if m_sz:
+            fields["household_size"] = int(m_sz.group(1) or m_sz.group(2))
+            statuses["household_size"] = "provided"
+        m_ph = re.search(r"\b(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})\b", norm)
+        if m_ph:
+            fields["phone"] = m_ph.group(1).strip()
+            statuses["phone"] = "provided"
+        m_em = re.search(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", norm)
+        if m_em:
+            fields["email"] = m_em.group(1).strip()
+            statuses["email"] = "provided"
+        if re.search(r"\burgent\b", low):
+            fields["urgency"] = "Urgent"
+            statuses["urgency"] = "provided"
+        elif re.search(r"\bstandard\b", low):
+            fields["urgency"] = "Standard"
+            statuses["urgency"] = "provided"
+        m_note = re.search(r"\bnote(?:s)?\s*(?:is|to|:)?\s+(.+)$", norm, re.I)
+        if m_note:
+            fields["notes"] = m_note.group(1).strip()[:300]
+            statuses["notes"] = "provided"
+
+    # -----------------------------------------------------------------------
+    # 12. Undo / Void Today's Check-In
+    # -----------------------------------------------------------------------
+    elif workflow_id == "undo_checkin":
+        spoken_name, candidates = _find_household_in_text(conn, org_id, norm)
+        if len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
+            fields["household_id"] = candidates[0]["household_id"]
+            fields["household_name"] = candidates[0]["display_name"]
+            statuses["household_id"] = "verified_record"
+            req_row = conn.execute("SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1", (org_id, fields["household_name"])).fetchone()
+            if req_row:
+                fields["request_id"] = req_row["id"]
+        elif len(candidates) > 1:
+            statuses["household_id"] = "ambiguous"
+            clarifications.append({"field": "household_id", "question": "Select which household's check-in to undo:", "options": candidates})
+        else:
+            statuses["household_id"] = "missing"
+            clarifications.append({"field": "household_id", "question": "Which household's check-in should be undone?", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 13. Neighbor Proxy Pickup Authorization
+    # -----------------------------------------------------------------------
+    elif workflow_id == "neighbor_authorization":
+        m_rep = re.search(r"\b(?:authorize|allow|let)\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)\s+(?:to\s+)?pick\s+up", norm, re.I)
+        if m_rep:
+            fields["representative_name"] = m_rep.group(1).strip().title()
+            statuses["representative_name"] = "provided"
+        else:
+            statuses["representative_name"] = "missing"
+            clarifications.append({"field": "representative_name", "question": "Who is authorized to pick up on their behalf?", "options": []})
+        m_for = re.search(r"\bpick\s+up\s+for\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?", norm, re.I)
+        hh_query = m_for.group(1).strip() if m_for else ""
+        candidates = _search_households_authorized(conn, org_id, hh_query) if hh_query else []
+        if len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
+            fields["household_id"] = candidates[0]["household_id"]
+            fields["household_name"] = candidates[0]["display_name"]
+            statuses["household_id"] = "verified_record"
+        elif len(candidates) > 1:
+            statuses["household_id"] = "ambiguous"
+            clarifications.append({"field": "household_id", "question": "Select which household is authorizing pickup:", "options": candidates})
+        else:
+            statuses["household_id"] = "missing"
+            clarifications.append({"field": "household_id", "question": "Which household is granting proxy pickup authorization?", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 14. Relative Stock Adjustment (+ Add / - Remove)
+    # -----------------------------------------------------------------------
+    elif workflow_id == "inventory_adjust":
+        is_remove = bool(re.search(r"\b(remove|take|subtract|deduct|pull|lost|dented|damaged|spoiled|expired|throw|minus)\b", low))
+        m_q = re.search(r"\b(\d+(?:\.\d+)?)\b", norm)
+        qty_val = int(round(float(m_q.group(1)))) if m_q else None
+        if qty_val and qty_val > 0:
+            fields["delta"] = -qty_val if is_remove else qty_val
+            statuses["delta"] = "provided"
+        else:
+            statuses["delta"] = "missing"
+            clarifications.append({"field": "delta", "question": "How many units should be added or removed?", "options": []})
+        parsed = _extract_item_qty_unit(norm, aliases)
+        matches = _search_inventory_items(conn, org_id, parsed.get("item_name") or norm)
+        candidates = matches
+        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.92):
+            fields["item_id"] = matches[0]["item_id"]
+            fields["item_name"] = matches[0]["item_name"]
+            fields["unit"] = matches[0]["unit"]
+            statuses["item_id"] = "verified_record"
+        elif len(matches) > 1:
+            statuses["item_id"] = "ambiguous"
+            clarifications.append({"field": "item_id", "question": "Select which inventory item to adjust:", "options": matches})
+        else:
+            statuses["item_id"] = "missing"
+            clarifications.append({"field": "item_id", "question": "Which inventory item are you adjusting?", "options": []})
+        if re.search(r"\b(dented|damaged|spoiled|expired)\b", low):
+            fields["reason"] = "Spoilage or expired"
+        elif is_remove:
+            fields["reason"] = "Distributed"
+        else:
+            fields["reason"] = "Restock"
+        statuses["reason"] = "provided"
+
+    # -----------------------------------------------------------------------
+    # 15. Set Low-Stock Minimum Threshold
+    # -----------------------------------------------------------------------
+    elif workflow_id == "inventory_threshold":
+        m_num = re.search(r"\b(?:to|at|is)\s+(\d{1,5})\b", low) or re.search(r"\b(\d{1,5})\b", low)
+        if m_num:
+            fields["reorder_at"] = int(m_num.group(1))
+            statuses["reorder_at"] = "provided"
+        else:
+            statuses["reorder_at"] = "missing"
+            clarifications.append({"field": "reorder_at", "question": "What should the low-stock minimum limit be?", "options": []})
+        # Extract item name after "for" or match directly against inventory
+        m_for = re.search(r"\bfor\s+([A-Za-z][A-Za-z\s'-]{2,35}?)(?:\s+(?:to|at|is)\b|[.,;]|$)", norm, re.I)
+        matches = _search_inventory_items(conn, org_id, m_for.group(1).strip() if m_for else norm)
+        candidates = matches
+        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.90):
+            fields["item_id"] = matches[0]["item_id"]
+            fields["item_name"] = matches[0]["item_name"]
+            fields["unit"] = matches[0]["unit"]
+            statuses["item_id"] = "verified_record"
+        elif len(matches) > 1:
+            statuses["item_id"] = "ambiguous"
+            clarifications.append({"field": "item_id", "question": "Select which item's minimum to update:", "options": matches})
+        else:
+            statuses["item_id"] = "missing"
+            clarifications.append({"field": "item_id", "question": "Which inventory item should have its minimum updated?", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 16. Add New Inventory Item
+    # -----------------------------------------------------------------------
+    elif workflow_id == "add_inventory_item":
+        body = re.sub(r"^(?:add|create|new)\s+(?:a\s+)?(?:new\s+)?(?:food\s+|inventory\s+)?item\s*", "", norm, flags=re.I).strip()
+        m_min = re.search(r"\b(?:minimum|min|reorder(?:\s+at)?)\s+(\d{1,5})\b", body, re.I)
+        if m_min:
+            fields["reorder_at"] = int(m_min.group(1))
+            statuses["reorder_at"] = "provided"
+            body = body[:m_min.start()] + " " + body[m_min.end():]
+        else:
+            fields["reorder_at"] = 5
+        parsed = _extract_item_qty_unit(body, aliases)
+        # Also support "<Item>, <qty> <unit>" order
+        m_comma = re.match(r"^([A-Za-z][A-Za-z\s'-]{1,40}?)[,;]\s*(\d+(?:\.\d+)?)\s+([A-Za-z]+)", body)
+        if m_comma:
+            fields["item_name"] = _apply_product_alias(m_comma.group(1).strip(), aliases)
+            fields["quantity"] = int(round(float(m_comma.group(2))))
+            fields["unit"] = _canonical_unit(m_comma.group(3), aliases)
+            statuses["item_name"] = statuses["quantity"] = statuses["unit"] = "provided"
+        else:
+            if parsed["item_name"]:
+                fields["item_name"] = parsed["item_name"]
+                statuses["item_name"] = "provided"
+            else:
+                statuses["item_name"] = "missing"
+                clarifications.append({"field": "item_name", "question": "What is the food item's name?", "options": []})
+            if parsed["quantity"] is not None and parsed["quantity"] > 0:
+                fields["quantity"] = int(round(float(parsed["quantity"])))
+                statuses["quantity"] = "provided"
+            else:
+                statuses["quantity"] = "missing"
+                clarifications.append({"field": "quantity", "question": "What is the opening quantity?", "options": []})
+            if parsed["unit"]:
+                fields["unit"] = parsed["unit"]
+                statuses["unit"] = "provided"
+            else:
+                statuses["unit"] = "missing"
+                clarifications.append({"field": "unit", "question": "What unit (cans, boxes, pounds)?", "options": []})
+        fields["category"] = "Food"
+
+    # -----------------------------------------------------------------------
+    # 17. Write Off Expired / Damaged Food Lot
+    # -----------------------------------------------------------------------
+    elif workflow_id == "lot_writeoff":
+        matches = _search_active_lots(conn, org_id, norm)
+        candidates = matches
+        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.90):
+            fields["lot_id"] = matches[0]["lot_id"]
+            fields["item_name"] = matches[0]["item_name"]
+            statuses["lot_id"] = "verified_record"
+        elif len(matches) > 1:
+            statuses["lot_id"] = "ambiguous"
+            clarifications.append({"field": "lot_id", "question": "Select which food lot to remove:", "options": matches})
+        else:
+            statuses["lot_id"] = "missing"
+            clarifications.append({"field": "lot_id", "question": "No matching active food lot was found.", "options": []})
+        if "expired" in low:
+            fields["reason"] = "Expired — removed from stock"
+        elif any(w in low for w in ("damaged", "dented", "quarantine", "spoiled")):
+            fields["reason"] = "Damaged or spoiled — removed from stock"
+        else:
+            fields["reason"] = "Removed from stock"
+        statuses["reason"] = "provided"
+
+    # -----------------------------------------------------------------------
+    # 18. Add Donor
+    # -----------------------------------------------------------------------
+    elif workflow_id == "add_donor":
+        body = re.sub(r"^(?:add|create|new)\s+(?:a\s+)?(?:new\s+)?donor\s*", "", norm, flags=re.I).strip()
+        parts = [p.strip() for p in re.split(r"[,;]", body) if p.strip()]
+        if parts:
+            fields["name"] = parts[0].title()
+            statuses["name"] = "provided"
+        else:
+            statuses["name"] = "missing"
+            clarifications.append({"field": "name", "question": "What is the donor's name?", "options": []})
+        dtype = "Community Donor"
+        if any(w in low for w in ("grocery", "market", "store", "vons", "stater")):
+            dtype = "Grocery Partner"
+        elif any(w in low for w in ("church", "parish", "faith")):
+            dtype = "Church / Faith Group"
+        elif any(w in low for w in ("business", "bakery", "company", "restaurant")):
+            dtype = "Local Business"
+        elif len(parts) > 1 and not re.search(r"@|\d{3}", parts[1]):
+            dtype = parts[1].title()
+        fields["donor_type"] = dtype
+        statuses["donor_type"] = "provided"
+        m_ph = re.search(r"\b(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})\b", norm)
+        if m_ph:
+            fields["phone"] = m_ph.group(1).strip()
+        m_em = re.search(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", norm)
+        if m_em:
+            fields["email"] = m_em.group(1).strip()
+
+    # -----------------------------------------------------------------------
+    # 19. Schedule Home Delivery
+    # -----------------------------------------------------------------------
+    elif workflow_id == "schedule_delivery":
+        spoken_name, candidates = _find_household_in_text(conn, org_id, norm)
+        if len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
+            fields["household_id"] = candidates[0]["household_id"]
+            fields["household_name"] = candidates[0]["display_name"]
+            statuses["household_id"] = "verified_record"
+        elif len(candidates) > 1:
+            statuses["household_id"] = "ambiguous"
+            clarifications.append({"field": "household_id", "question": "Select which household for home delivery:", "options": candidates})
+        else:
+            statuses["household_id"] = "missing"
+            clarifications.append({"field": "household_id", "question": "Which household needs this delivery?", "options": []})
+        m_addr = re.search(r"\b(?:at|to|address(?:\s+is)?)\s+(\d{1,6}\s+[A-Za-z0-9.\-\s]{3,60}?)(?:[,;]|$|\s+(?:assign|with|\d+\s+bags?))", norm, re.I)
+        if m_addr:
+            fields["delivery_address"] = m_addr.group(1).strip()
+            statuses["delivery_address"] = "provided"
+        else:
+            statuses["delivery_address"] = "missing"
+            clarifications.append({"field": "delivery_address", "question": "What is the delivery street address?", "options": []})
+        m_bags = re.search(r"\b(\d{1,2})\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?bags?\b", low)
+        fields["package_quantity"] = int(m_bags.group(1)) if m_bags else 1
+        fields["package_type"] = "Senior Bag" if "senior" in low else "Standard Household Bag"
+        vols = _search_volunteers(conn, org_id, norm)
+        if vols:
+            fields["assigned_volunteer"] = vols[0]["email"] or vols[0]["person_name"]
+            statuses["assigned_volunteer"] = "verified_record"
+
+    # -----------------------------------------------------------------------
+    # 20. Assign Delivery Driver (Single Stop or All Unassigned)
+    # -----------------------------------------------------------------------
+    elif workflow_id == "assign_delivery_driver":
+        vols = _search_volunteers(conn, org_id, norm)
+        if len(vols) >= 1 and (len(vols) == 1 or vols[0]["match_score"] >= 0.90):
+            fields["assigned_volunteer"] = vols[0]["email"] or vols[0]["person_name"]
+            fields["driver_name"] = vols[0]["person_name"]
+            statuses["assigned_volunteer"] = "verified_record"
+        else:
+            statuses["assigned_volunteer"] = "missing"
+            clarifications.append({"field": "assigned_volunteer", "question": "Which delivery driver should be assigned?", "options": vols})
+
+        if re.search(r"\b(all\s+unassigned|all\s+open|every\s+unassigned|remaining\s+deliveries)\b", low):
+            fields["assign_all_unassigned"] = True
+            statuses["assign_all_unassigned"] = "provided"
+        else:
+            dels = _search_open_deliveries(conn, org_id, norm)
+            candidates = dels
+            if len(dels) >= 1 and (len(dels) == 1 or dels[0]["match_score"] >= 0.85):
+                fields["delivery_id"] = dels[0]["delivery_id"]
+                fields["household_name"] = dels[0]["household_name"]
+                statuses["delivery_id"] = "verified_record"
+            elif len(dels) > 1:
+                statuses["delivery_id"] = "ambiguous"
+                clarifications.append({"field": "delivery_id", "question": "Select which delivery stop to assign:", "options": dels})
+            else:
+                warnings.append("No open deliveries found to assign.")
+
+    # -----------------------------------------------------------------------
+    # 21. Reset Weekly Deliveries
+    # -----------------------------------------------------------------------
+    elif workflow_id == "reset_weekly_deliveries":
+        fields["scope"] = "all_completed_weekly_stops"
+        statuses["scope"] = "provided"
+
+    # -----------------------------------------------------------------------
+    # 22. Create Volunteer Shift
+    # -----------------------------------------------------------------------
+    elif workflow_id == "create_shift":
+        s_date = parse_relative_date(norm) or date.today().isoformat()
+        t_start, t_end = parse_spoken_time_range(norm)
+        fields["shift_date"] = s_date
+        statuses["shift_date"] = "provided"
+        fields["start_time"] = t_start or "09:00"
+        fields["end_time"] = t_end or "12:00"
+        statuses["start_time"] = "provided" if t_start else "verified_record"
+        statuses["end_time"] = "provided" if t_end else "verified_record"
+        m_cap = re.search(r"\bfor\s+(\d{1,2})\s+(?:people|persons|volunteers?)\b|\b(\d{1,2})\s+(?:volunteers?|spots?|people)\b", low)
+        fields["capacity"] = int(m_cap.group(1) or m_cap.group(2)) if m_cap else 3
+        statuses["capacity"] = "provided" if m_cap else "verified_record"
+        title = "Food Distribution"
+        if re.search(r"\bbag\s*pack", low):
+            title = "Bag Packing"
+        elif re.search(r"\bdeliver", low):
+            title = "Home Deliveries"
+        elif re.search(r"\binventory|stock|warehouse\b", low):
+            title = "Inventory & Stock"
+        elif re.search(r"\bintake|check[\s-]?in\b", low):
+            title = "Neighbor Check-In & Intake"
+        fields["title"] = title
+        statuses["title"] = "provided"
+        vols = _search_volunteers(conn, org_id, norm)
+        if vols:
+            fields["person_id"] = vols[0]["person_id"]
+            fields["person_name"] = vols[0]["person_name"]
+            statuses["person_id"] = "verified_record"
+
+    # -----------------------------------------------------------------------
+    # 23. Edit or Cancel Shift
+    # -----------------------------------------------------------------------
+    elif workflow_id == "manage_shift":
+        target_date = parse_relative_date(norm)
+        shifts = _search_shifts(conn, org_id, norm, target_date=target_date)
+        candidates = shifts
+        if len(shifts) >= 1 and (len(shifts) == 1 or shifts[0]["match_score"] >= 0.45):
+            fields["shift_id"] = shifts[0]["shift_id"]
+            fields["shift_label"] = f"{shifts[0]['title']} ({shifts[0]['shift_date']} {shifts[0]['start_time']})"
+            statuses["shift_id"] = "verified_record"
+        elif len(shifts) > 1:
+            statuses["shift_id"] = "ambiguous"
+            clarifications.append({"field": "shift_id", "question": "Select which shift to update:", "options": shifts})
+        else:
+            statuses["shift_id"] = "missing"
+            clarifications.append({"field": "shift_id", "question": "No scheduled shift matched. Select a shift to edit:", "options": []})
+        if re.search(r"\bcancel\b", low):
+            fields["status"] = "Cancelled"
+            statuses["status"] = "provided"
+        t_start, t_end = parse_spoken_time_range(norm)
+        if t_start and t_end:
+            fields["start_time"] = t_start
+            fields["end_time"] = t_end
+            statuses["start_time"] = statuses["end_time"] = "provided"
+        m_cap = re.search(r"\b(?:to|for)\s+(\d{1,2})\s+(?:people|volunteers?|spots?)\b", low)
+        if m_cap:
+            fields["capacity"] = int(m_cap.group(1))
+            statuses["capacity"] = "provided"
+
+    # -----------------------------------------------------------------------
+    # 24. Assign / Check In / Check Out Volunteer on a Shift (Admin/Coordinator)
+    # -----------------------------------------------------------------------
+    elif workflow_id == "assign_volunteer_shift":
+        if re.search(r"\b(check\s*out|checked\s+out|sign\s+out)\b", low):
+            fields["roster_action"] = "Completed"
+        elif re.search(r"\b(check\s*in|checked\s+in)\b", low):
+            fields["roster_action"] = "Checked in"
+        elif re.search(r"\b(remove|unassign|take\s+off)\b", low):
+            fields["roster_action"] = "Cancelled"
+        else:
+            fields["roster_action"] = "assign"
+        statuses["roster_action"] = "provided"
+
+        vols = _search_volunteers(conn, org_id, norm)
+        if len(vols) >= 1 and (len(vols) == 1 or vols[0]["match_score"] >= 0.85):
+            fields["person_id"] = vols[0]["person_id"]
+            fields["person_name"] = vols[0]["person_name"]
+            statuses["person_id"] = "verified_record"
+        else:
+            statuses["person_id"] = "missing"
+            clarifications.append({"field": "person_id", "question": "Which volunteer?", "options": vols})
+
+        target_date = parse_relative_date(norm)
+        shifts = _search_shifts(conn, org_id, norm, target_date=target_date)
+        if fields["roster_action"] in ("Checked in", "Completed", "Cancelled") and fields.get("person_id"):
+            arow = conn.execute(
+                """
+                SELECT a.id AS assignment_id, s.id AS shift_id, s.title, s.shift_date, s.start_time
+                FROM volunteer_shift_assignments a JOIN shifts s ON s.id = a.shift_id
+                WHERE a.org_id=? AND a.person_id=? AND a.status NOT IN ('Cancelled','No-show','Completed')
+                ORDER BY s.shift_date ASC, s.start_time ASC LIMIT 1
+                """,
+                (org_id, fields["person_id"]),
+            ).fetchone()
+            if arow:
+                fields["assignment_id"] = arow["assignment_id"]
+                fields["shift_id"] = arow["shift_id"]
+                fields["shift_label"] = f"{arow['title']} ({arow['shift_date']} {arow['start_time']})"
+                statuses["shift_id"] = "verified_record"
+            else:
+                warnings.append("No active shift assignment found for that volunteer.")
+        else:
+            candidates = shifts
+            if len(shifts) >= 1 and (len(shifts) == 1 or shifts[0]["match_score"] >= 0.45):
+                fields["shift_id"] = shifts[0]["shift_id"]
+                fields["shift_label"] = f"{shifts[0]['title']} ({shifts[0]['shift_date']} {shifts[0]['start_time']})"
+                statuses["shift_id"] = "verified_record"
+            elif len(shifts) > 1:
+                statuses["shift_id"] = "ambiguous"
+                clarifications.append({"field": "shift_id", "question": "Select which shift to assign them to:", "options": shifts})
+            else:
+                statuses["shift_id"] = "missing"
+                clarifications.append({"field": "shift_id", "question": "No scheduled shift found. Create a shift first or select one:", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 25. Add Volunteer to Directory
+    # -----------------------------------------------------------------------
+    elif workflow_id == "manage_volunteer":
+        body = re.sub(r"^(?:add|register|new)\s+(?:a\s+)?(?:new\s+)?volunteer\s*", "", norm, flags=re.I).strip()
+        m_name = re.match(r"^([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)", body)
+        if m_name:
+            fields["name"] = m_name.group(1).strip().title()
+            statuses["name"] = "provided"
+        else:
+            statuses["name"] = "missing"
+            clarifications.append({"field": "name", "question": "What is the volunteer's full name?", "options": []})
+        if re.search(r"\bdriver|deliver", low):
+            fields["role"] = "Delivery Driver"
+        elif re.search(r"\bwarehouse|inventory|stock\b", low):
+            fields["role"] = "Warehouse / Inventory Volunteer"
+        elif re.search(r"\bintake|check[\s-]?in\b", low):
+            fields["role"] = "Intake Volunteer"
+        else:
+            fields["role"] = "Food Distribution Volunteer"
+        statuses["role"] = "provided"
+        m_ph = re.search(r"\b(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})\b", norm)
+        if m_ph:
+            fields["phone"] = m_ph.group(1).strip()
+        m_em = re.search(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", norm)
+        if m_em:
+            fields["email"] = m_em.group(1).strip()
+
+    # -----------------------------------------------------------------------
+    # 26. Set Monthly Operating Budget
+    # -----------------------------------------------------------------------
+    elif workflow_id == "set_monthly_budget":
+        m_amt = re.search(r"\$\s*(\d+(?:\.\d{1,2})?)|\b(?:to|is)\s+(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s+dollars?\b", low)
+        if m_amt:
+            fields["monthly_budget"] = float(m_amt.group(1) or m_amt.group(2) or m_amt.group(3))
+            statuses["monthly_budget"] = "provided"
+        else:
+            statuses["monthly_budget"] = "missing"
+            clarifications.append({"field": "monthly_budget", "question": "What should the monthly operating budget be?", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 27. Confirm Pending Expense Receipt
+    # -----------------------------------------------------------------------
+    elif workflow_id == "confirm_receipt":
+        pend = _search_pending_expenses(conn, org_id, norm)
+        candidates = pend
+        if len(pend) >= 1 and (len(pend) == 1 or pend[0]["match_score"] >= 0.85):
+            fields["expense_id"] = pend[0]["expense_id"]
+            fields["vendor"] = pend[0]["vendor"]
+            fields["amount"] = pend[0]["amount"]
+            statuses["expense_id"] = "verified_record"
+        elif len(pend) > 1:
+            statuses["expense_id"] = "ambiguous"
+            clarifications.append({"field": "expense_id", "question": "Select which pending receipt to confirm:", "options": pend})
+        else:
+            statuses["expense_id"] = "missing"
+            clarifications.append({"field": "expense_id", "question": "No unconfirmed receipts matched.", "options": []})
+
+    # -----------------------------------------------------------------------
+    # 28. Add Organization Contact
+    # -----------------------------------------------------------------------
+    elif workflow_id == "add_contact":
+        body = re.sub(r"^(?:add|create|new|save)\s+(?:a\s+)?(?:new\s+)?(?:organization\s+|partner\s+|vendor\s+|church\s+)?contact\s*", "", norm, flags=re.I).strip()
+        m_cp = re.search(r"\bcontact(?:\s+person)?\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)", body, re.I)
+        if m_cp:
+            fields["contact_name"] = m_cp.group(1).strip().title()
+            statuses["contact_name"] = "provided"
+            org_part = body[:m_cp.start()].strip(" ,;-")
+            if org_part:
+                fields["organization_name"] = org_part.title()
+                statuses["organization_name"] = "provided"
+        else:
+            parts = [p.strip() for p in re.split(r"[,;]", body) if p.strip()]
+            if len(parts) >= 1:
+                fields["organization_name"] = parts[0].title()
+                statuses["organization_name"] = "provided"
+            if len(parts) >= 2:
+                fields["contact_name"] = parts[1].title()
+                statuses["contact_name"] = "provided"
+        if not fields.get("organization_name"):
+            statuses["organization_name"] = "missing"
+            clarifications.append({"field": "organization_name", "question": "What is the organization name?", "options": []})
+        if not fields.get("contact_name"):
+            statuses["contact_name"] = "missing"
+            clarifications.append({"field": "contact_name", "question": "Who is the contact person?", "options": []})
+        fields["category"] = "church" if "church" in low else ("vendor" if "vendor" in low else ("donor" if "donor" in low else "partner"))
+        m_ph = re.search(r"\b(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})\b", norm)
+        if m_ph:
+            fields["phone"] = m_ph.group(1).strip()
+        m_em = re.search(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", norm)
+        if m_em:
+            fields["email"] = m_em.group(1).strip()
+
+    # -----------------------------------------------------------------------
+    # 29. Invite Team Member (Admin Only)
+    # -----------------------------------------------------------------------
+    elif workflow_id == "invite_team_member":
+        m_em = re.search(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", norm)
+        if m_em:
+            fields["email"] = m_em.group(1).strip().lower()
+            statuses["email"] = "provided"
+        else:
+            statuses["email"] = "missing"
+            clarifications.append({"field": "email", "question": "What is the team member's email address?", "options": []})
+        fields["sj_role"] = "director_admin" if re.search(r"\b(admin|director)\b", low) else "intake_staff"
+        statuses["sj_role"] = "provided"
 
     return fields, statuses, candidates, warnings, clarifications
 
@@ -1700,6 +3240,7 @@ class VoicePreferencesUpdateRequest(BaseModel):
 
 class VoiceDraftCreateRequest(BaseModel):
     transcript: str = Field(..., min_length=1, max_length=1200)
+    alternatives: List[str] = Field(default_factory=list, max_length=5)
     workflow_id: Optional[str] = None
     source_mode: str = "voice"
     locale: str = "en-US"
@@ -1771,6 +3312,23 @@ def get_voice_config(request: Request):
         flags = _get_org_flags(c, org_id)
         prefs = _get_user_prefs(c, org_id, actor)
         aliases = _load_org_aliases(c, org_id)
+        # Non-PII operational vocabulary hints for browser ASR alternative re-ranking (zero beneficiary PII!)
+        vocab_hints: List[str] = []
+        try:
+            for r in c.execute("SELECT name FROM inventory WHERE org_id=? ORDER BY id DESC LIMIT 20", (org_id,)).fetchall():
+                nm = str(r["name"] or "").strip().lower()
+                if nm and nm not in vocab_hints:
+                    vocab_hints.append(nm)
+            for r in c.execute("SELECT name FROM donors WHERE org_id=? ORDER BY id DESC LIMIT 10", (org_id,)).fetchall():
+                nm = str(r["name"] or "").strip().lower()
+                if nm and nm not in vocab_hints:
+                    vocab_hints.append(nm)
+            for r in c.execute("SELECT title FROM shifts WHERE org_id=? AND status='Scheduled' ORDER BY shift_date ASC LIMIT 10", (org_id,)).fetchall():
+                nm = str(r["title"] or "").strip().lower()
+                if nm and nm not in vocab_hints:
+                    vocab_hints.append(nm)
+        except Exception:
+            pass
 
     authorized_workflows = [
         {
@@ -1794,6 +3352,7 @@ def get_voice_config(request: Request):
         "preferences": prefs,
         "supported_locales": SUPPORTED_LOCALES,
         "workflows": authorized_workflows,
+        "vocabulary_hints": vocab_hints[:40],
         "alias_counts": {k: len(v) for k, v in aliases.items()},
         "camera_voice_combined_supported": False,
     }
@@ -1955,15 +3514,36 @@ def update_voice_preferences(payload: VoicePreferencesUpdateRequest, request: Re
 # Endpoints: Voice-to-Form Draft Engine (VA-02, VA-03, VA-04, VA-05, VA-08)
 # ---------------------------------------------------------------------------
 
+def _build_ui_action(workflow_id: str, wf: Dict[str, Any], fields: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute site-wide navigation & staging metadata so Harborlight brings up the right screen/tab
+    and pre-fills context for human review & sign-off.
+    """
+    route = fields.get("target_view") if workflow_id == "operational_help" else wf.get("route", "#home")
+    tab = str(fields.get("tab") or "")
+    if not tab and workflow_id in ("admin_expense", "set_monthly_budget", "confirm_receipt"):
+        tab = "money"
+    return {
+        "route": route or "#home",
+        "auto_navigate": bool(route and route != "#home") or bool(fields.get("open_modal")),
+        "tab": tab,
+        "open_modal": str(fields.get("open_modal") or ""),
+        "report_period": str(fields.get("report_period") or ""),
+        "search_query": str(fields.get("household_name") or fields.get("item_name") or ""),
+        "live_answer": str(fields.get("live_answer") or ""),
+    }
+
+
 def _serialize_draft(row: Any) -> Dict[str, Any]:
     wf = WORKFLOW_REGISTRY.get(row["workflow_id"], {})
     fields = json.loads(row["fields_json"] or "{}")
     clarifications = json.loads(row["clarifications_json"] or "[]")
+    ui_action = _build_ui_action(row["workflow_id"], wf, fields)
     return {
         "draft_id": row["draft_id"],
         "workflow_id": row["workflow_id"],
         "workflow_title": wf.get("title", row["workflow_id"]),
-        "route": wf.get("route", "#home"),
+        "route": ui_action["route"],
+        "ui_action": ui_action,
         "confirm_label": wf.get("confirm_label", "Confirm & Save"),
         "schema_version": row["schema_version"],
         "operation": row["operation"],
@@ -2003,20 +3583,33 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
             "Spoken input contained disallowed instruction-override patterns and was blocked. Please describe the pantry task in plain language.",
         )
 
+    if is_background_noise_only(inj.sanitized_text) and not payload.workflow_id:
+        # Check if any browser ASR alternative captured real pantry speech
+        valid_alts = [a for a in (payload.alternatives or []) if a and not is_background_noise_only(a)]
+        if not valid_alts:
+            raise HTTPException(
+                422,
+                "Heard background noise or conversation without a pantry task. Tap Speak to Harborlight when ready.",
+            )
+        raw_text = valid_alts[0]
+        inj = detect_and_sanitize_injection(raw_text)
+
     with m.connect() as c:
         _purge_expired_drafts(c, org_id)
         flags = _get_org_flags(c, org_id)
         if not flags["voice_enabled"] and payload.source_mode == "voice":
             raise HTTPException(403, "Voice input is currently turned off for this pantry. Use manual touch or keyboard entry.")
 
-        workflow_id = classify_intent(inj.sanitized_text, payload.workflow_id)
+        chosen_text, workflow_id = select_best_transcript_alternative(
+            inj.sanitized_text, payload.alternatives, payload.workflow_id, c, org_id
+        )
         if workflow_id not in flags["allowed_workflows"]:
             raise HTTPException(403, f"Voice workflow '{workflow_id}' is disabled by pantry settings. Use manual entry.")
 
-        _require_workflow_permission(request, workflow_id)
+        role = _require_workflow_permission(request, workflow_id)
         aliases = _load_org_aliases(c, org_id)
         fields, field_status, candidates, warnings, clarifications = _parse_workflow_fields(
-            c, org_id, actor, workflow_id, inj.sanitized_text, payload.locale, aliases
+            c, org_id, actor, workflow_id, chosen_text, payload.locale, aliases, role=role
         )
 
         draft_id = "vad_" + secrets.token_urlsafe(12)
@@ -2137,7 +3730,7 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                 raise HTTPException(400, f"Field '{k}' is not allowed for workflow '{workflow_id}'.")
             fields[k] = v
             field_status[k] = "provided"
-            # If user selected a household candidate, populate verified record details
+            # Populate verified record details when user selects any candidate record
             if k == "household_id" and v:
                 hrow = c.execute(
                     "SELECT id, primary_contact, household_size FROM sj_households WHERE org_id=? AND id=?",
@@ -2148,6 +3741,33 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                 fields["household_name"] = hrow["primary_contact"]
                 fields["permanent_household_size"] = int(hrow["household_size"] or 1)
                 field_status["household_id"] = "verified_record"
+            elif k == "item_id" and v:
+                irow = c.execute("SELECT id, name, unit FROM inventory WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
+                if irow:
+                    fields["item_name"] = irow["name"]
+                    fields["unit"] = irow["unit"]
+                    field_status["item_id"] = "verified_record"
+            elif k == "shift_id" and v:
+                srow = c.execute("SELECT id, title, shift_date, start_time FROM shifts WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
+                if srow:
+                    fields["shift_label"] = f"{srow['title']} ({srow['shift_date']} {srow['start_time']})"
+                    field_status["shift_id"] = "verified_record"
+            elif k == "person_id" and v:
+                prow = c.execute("SELECT id, name FROM people WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
+                if prow:
+                    fields["person_name"] = prow["name"]
+                    field_status["person_id"] = "verified_record"
+            elif k == "expense_id" and v:
+                erow = c.execute("SELECT id, vendor, amount FROM sj_expenses WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
+                if erow:
+                    fields["vendor"] = erow["vendor"]
+                    fields["amount"] = float(erow["amount"] or 0)
+                    field_status["expense_id"] = "verified_record"
+            elif k == "lot_id" and v:
+                lrow = c.execute("SELECT id, item_name FROM sj_inventory_lots WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
+                if lrow:
+                    fields["item_name"] = lrow["item_name"]
+                    field_status["lot_id"] = "verified_record"
 
         # Recompute remaining clarifications based on required fields
         clarifications: List[Dict[str, Any]] = []
@@ -2435,7 +4055,249 @@ def _commit_canonical_workflow(workflow_id: str, fields: Dict[str, Any], request
         return {"canonical_action": "pantry_needs_added", "needs": created}
 
     if workflow_id == "operational_help":
-        return {"canonical_action": "navigation_help", "target_view": fields.get("target_view", "#home"), "guidance": fields.get("guidance", "")}
+        return {
+            "canonical_action": "navigation_help",
+            "target_view": fields.get("target_view", "#home"),
+            "guidance": fields.get("guidance", ""),
+            "tab": fields.get("tab", ""),
+            "open_modal": fields.get("open_modal", ""),
+            "report_period": fields.get("report_period", ""),
+            "live_answer": fields.get("live_answer", ""),
+        }
+
+    # --- Expanded Canonical Commit Handlers (Complete Volunteer & Admin Coverage) ---
+    if workflow_id == "edit_household":
+        hh_id = int(fields["household_id"])
+        upd_kwargs: Dict[str, Any] = {}
+        if fields.get("household_size"):
+            upd_kwargs["household_size"] = int(fields["household_size"])
+        if fields.get("phone"):
+            upd_kwargs["contact_info"] = str(fields["phone"]).strip()
+        if fields.get("notes"):
+            upd_kwargs["notes"] = str(fields["notes"]).strip()
+        res = update_household(hh_id, HouseholdUpdateRequest(**upd_kwargs), request) if upd_kwargs else {"household_id": hh_id}
+        # Mirror updates into core requests table when matching record exists
+        with m.connect() as c:
+            hrow = c.execute("SELECT primary_contact FROM sj_households WHERE id=? AND org_id=?", (hh_id, org_id)).fetchone()
+            if hrow:
+                rrow = c.execute("SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1", (org_id, hrow["primary_contact"])).fetchone()
+                if rrow:
+                    req_patch: Dict[str, Any] = {}
+                    if fields.get("household_size"):
+                        req_patch["household"] = int(fields["household_size"])
+                    if fields.get("phone"):
+                        req_patch["phone"] = str(fields["phone"]).strip()
+                    if fields.get("email"):
+                        req_patch["email"] = str(fields["email"]).strip()
+                    if fields.get("urgency"):
+                        req_patch["urgency"] = str(fields["urgency"]).strip()
+                    if fields.get("notes"):
+                        req_patch["notes"] = str(fields["notes"]).strip()
+                    if req_patch:
+                        m.update_request(rrow["id"], req_patch, request)
+        return {"canonical_action": "household_updated", "household": res}
+
+    if workflow_id == "undo_checkin":
+        req_id = fields.get("request_id")
+        if not req_id and fields.get("household_id"):
+            with m.connect() as c:
+                hrow = c.execute("SELECT primary_contact FROM sj_households WHERE id=? AND org_id=?", (int(fields["household_id"]), org_id)).fetchone()
+                if hrow:
+                    rrow = c.execute("SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1", (org_id, hrow["primary_contact"])).fetchone()
+                    if rrow:
+                        req_id = rrow["id"]
+        if not req_id:
+            raise HTTPException(404, "No checked-in request record found to undo for this household.")
+        res = m.void_last_distribution(int(req_id), request)
+        return {"canonical_action": "checkin_undone", "void_result": res}
+
+    if workflow_id == "neighbor_authorization":
+        res = create_neighbor_auth(
+            NeighborAuthRequest(
+                household_id=int(fields["household_id"]),
+                representative_name=str(fields["representative_name"]).strip(),
+                authorization_details=str(fields.get("authorization_details") or "Recorded via voice authorization draft"),
+                expires_on=str(fields.get("expires_on") or ""),
+            ),
+            request,
+        )
+        return {"canonical_action": "neighbor_authorization_created", "authorization": res}
+
+    if workflow_id == "inventory_adjust":
+        iid = int(fields["item_id"])
+        delta = int(round(float(fields["delta"])))
+        res = m.post_movement(
+            iid,
+            m.Movement(delta=delta, reason=str(fields.get("reason") or "Count correction"), note=str(fields.get("note") or "Confirmed via voice stock adjustment")),
+            request,
+        )
+        if fields.get("reorder_at") is not None:
+            m.update_inventory_threshold(iid, {"reorder_at": int(fields["reorder_at"])}, request)
+        return {"canonical_action": "inventory_adjusted", "item": res}
+
+    if workflow_id == "inventory_threshold":
+        res = m.update_inventory_threshold(int(fields["item_id"]), {"reorder_at": int(fields["reorder_at"])}, request)
+        return {"canonical_action": "inventory_threshold_updated", "item": res}
+
+    if workflow_id == "add_inventory_item":
+        now_s = _now_iso()
+        with m.connect() as c:
+            row_new = c.execute(
+                "INSERT INTO inventory(name, category, quantity, unit, reorder_at, location, updated_at, org_id) VALUES(?,?,?,?,?,?,?,?) RETURNING id",
+                (
+                    str(fields["item_name"]).strip(),
+                    str(fields.get("category") or "Food"),
+                    int(round(float(fields["quantity"]))),
+                    str(fields.get("unit") or "units"),
+                    int(fields.get("reorder_at") or 5),
+                    str(fields.get("storage_location") or "Main Pantry"),
+                    now_s,
+                    org_id,
+                ),
+            ).fetchone()
+            iid = row_new["id"] if row_new else None
+        return {"canonical_action": "inventory_item_added", "item_id": iid, "item_name": fields["item_name"]}
+
+    if workflow_id == "lot_writeoff":
+        res = write_off_inventory_lot(int(fields["lot_id"]), LotWriteOffRequest(reason=str(fields.get("reason") or "Removed from stock")), request)
+        return {"canonical_action": "lot_written_off", "lot": res}
+
+    if workflow_id == "add_donor":
+        res = m.add_donor({
+            "name": str(fields["name"]).strip(),
+            "donor_type": str(fields.get("donor_type") or "Community Donor"),
+            "email": str(fields.get("email") or ""),
+            "phone": str(fields.get("phone") or ""),
+            "contribution": str(fields.get("contribution") or ""),
+            "amount": 0,
+            "last_gift": date.today().isoformat(),
+            "notes": "",
+        })
+        return {"canonical_action": "donor_added", "donor": res}
+
+    if workflow_id == "schedule_delivery":
+        res = create_delivery(
+            DeliveryCreateRequest(
+                household_id=int(fields["household_id"]),
+                delivery_address=str(fields["delivery_address"]).strip(),
+                delivery_instructions=str(fields.get("delivery_instructions") or ""),
+                assigned_volunteer=str(fields.get("assigned_volunteer") or ""),
+                package_type=str(fields.get("package_type") or "Standard Household Bag"),
+                package_quantity=int(fields.get("package_quantity") or 1),
+            ),
+            request,
+        )
+        return {"canonical_action": "delivery_scheduled", "delivery": res}
+
+    if workflow_id == "assign_delivery_driver":
+        driver = str(fields["assigned_volunteer"]).strip()
+        if fields.get("assign_all_unassigned"):
+            with m.connect() as c:
+                unassigned = c.execute(
+                    "SELECT id FROM sj_deliveries WHERE org_id=? AND (assigned_volunteer='' OR status='waiting_for_assignment')",
+                    (org_id,),
+                ).fetchall()
+            updated = []
+            for u in unassigned:
+                updated.append(
+                    update_delivery_status(
+                        int(u["id"]),
+                        DeliveryStatusUpdateRequest(status="assigned", assigned_volunteer=driver),
+                        request,
+                    )
+                )
+            return {"canonical_action": "deliveries_batch_assigned", "assigned_count": len(updated), "driver": driver}
+        did = int(fields["delivery_id"])
+        res = update_delivery_status(did, DeliveryStatusUpdateRequest(status="assigned", assigned_volunteer=driver), request)
+        return {"canonical_action": "delivery_driver_assigned", "delivery": res}
+
+    if workflow_id == "reset_weekly_deliveries":
+        payload_arg = {"delivery_id": int(fields["delivery_id"])} if fields.get("delivery_id") else {}
+        res = reset_weekly_deliveries(request, payload_arg)
+        return {"canonical_action": "weekly_deliveries_reset", "result": res}
+
+    if workflow_id == "create_shift":
+        shift_obj = m.Shift(
+            title=str(fields["title"]).strip(),
+            shift_date=str(fields["shift_date"]),
+            start_time=str(fields["start_time"])[:5],
+            end_time=str(fields["end_time"])[:5],
+            capacity=int(fields.get("capacity") or 3),
+            location=str(fields.get("location") or "Main Pantry"),
+            required_skills=str(fields["title"]).strip(),
+            person_id=None,
+        )
+        created = m.add_shift(shift_obj, request)
+        if fields.get("person_id") and created and created.get("id"):
+            try:
+                m.assign_volunteer(int(created["id"]), {"person_id": int(fields["person_id"])}, request)
+            except Exception:
+                pass
+        return {"canonical_action": "shift_created", "shift": created}
+
+    if workflow_id == "manage_shift":
+        sid = int(fields["shift_id"])
+        patch_body: Dict[str, Any] = {}
+        for k in ("title", "shift_date", "start_time", "end_time", "capacity", "status"):
+            if fields.get(k) is not None and fields.get(k) != "":
+                patch_body[k] = int(fields[k]) if k == "capacity" else fields[k]
+        res = m.update_shift(sid, patch_body)
+        return {"canonical_action": "shift_updated", "shift": res}
+
+    if workflow_id == "assign_volunteer_shift":
+        r_act = str(fields.get("roster_action") or "assign")
+        if r_act == "assign":
+            res = m.assign_volunteer(int(fields["shift_id"]), {"person_id": int(fields["person_id"])}, request)
+            return {"canonical_action": "volunteer_assigned_to_shift", "assignment": res}
+        aid = fields.get("assignment_id")
+        if not aid:
+            raise HTTPException(404, "No active shift assignment found for that volunteer.")
+        res = m.update_shift_assignment(int(aid), {"status": r_act})
+        return {"canonical_action": "shift_attendance_updated", "assignment": res}
+
+    if workflow_id == "manage_volunteer":
+        res = m.add_person(
+            m.Person(
+                name=str(fields["name"]).strip(),
+                role=str(fields.get("role") or "Food Distribution Volunteer"),
+                email=str(fields.get("email") or ""),
+                phone=str(fields.get("phone") or ""),
+                availability=str(fields.get("availability") or ""),
+                skills=str(fields.get("role") or "Food Distribution Volunteer"),
+            ),
+            request,
+        )
+        return {"canonical_action": "volunteer_added", "person": res}
+
+    if workflow_id == "set_monthly_budget":
+        res = set_expense_budget(BudgetUpdateRequest(monthly_budget=float(fields["monthly_budget"])), request)
+        return {"canonical_action": "monthly_budget_updated", "budget": res}
+
+    if workflow_id == "confirm_receipt":
+        res = confirm_expense_receipt(int(fields["expense_id"]), request)
+        return {"canonical_action": "receipt_confirmed", "expense": res}
+
+    if workflow_id == "add_contact":
+        res = create_contact(
+            ContactCreateRequest(
+                organization_name=str(fields["organization_name"]).strip(),
+                contact_name=str(fields["contact_name"]).strip(),
+                role=str(fields.get("role") or ""),
+                email=str(fields.get("email") or ""),
+                phone=str(fields.get("phone") or ""),
+                category=str(fields.get("category") or "partner"),
+                notes=str(fields.get("notes") or ""),
+            ),
+            request,
+        )
+        return {"canonical_action": "contact_added", "contact": res}
+
+    if workflow_id == "invite_team_member":
+        res = m.admin_create_invite(
+            {"email": str(fields["email"]).strip().lower(), "sj_role": str(fields.get("sj_role") or "intake_staff")},
+            request,
+        )
+        return {"canonical_action": "team_invite_created", "invite": res}
 
     raise HTTPException(400, f"Unsupported workflow '{workflow_id}'.")
 

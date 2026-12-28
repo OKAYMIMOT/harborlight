@@ -16,6 +16,7 @@
  function decorate(page,profile){
    const isSubpage=page!=="home"&&!!content.querySelector(".simple-page-head");
    document.body.classList.toggle("graphite-subpage",isSubpage);
+   document.body.dataset.view=page||"home";
    if(!isSubpage){
      return;
    }
@@ -37,7 +38,8 @@
    if(count)title.textContent=count[1];
    if(nav.childElementCount)heading.append(nav);
    head.before(heading);heading.append(head);
-   if(actions.childElementCount)heading.after(actions);
+   const voiceAfterHead=heading.nextElementSibling?.classList?.contains("hl-voice-bar")?heading.nextElementSibling:null;
+   if(actions.childElementCount)(voiceAfterHead||heading).after(actions);
    if(page==="contacts"&&count){
      const p=document.createElement("p");p.className="graphite-record-count";p.textContent=count[2]+" contacts";
      (actions.childElementCount?actions:heading).after(p);

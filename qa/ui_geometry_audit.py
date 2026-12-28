@@ -210,7 +210,7 @@ def run_profile(browser, profile, viewport, is_mobile, findings):
     expect(page.locator("#inventory-search")).to_be_visible(timeout=15000)
     audit(page, profile, "inventory", findings)
 
-    page.locator("#inv-bags-btn").click()
+    page.locator("#inv-bags-top-btn").click()
     expect(page.locator("#modal")).to_be_visible(timeout=10000)
     audit(page, profile, "modal-weekly-bag-builder", findings)
     page.locator("#modal .close").click()

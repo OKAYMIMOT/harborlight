@@ -264,7 +264,7 @@ function isExpressCheckinEnabled(){try{return localStorage.getItem("hl_express_c
 function setExpressCheckinEnabled(on){try{localStorage.setItem("hl_express_checkin",on?"1":"0")}catch(_){}}
 let _refocusReqSearchAfterRender=false;
 function toast(t,opts={}){const e=$("#toast");if(!e)return;clearTimeout(e._hlToastTimer);e.replaceChildren();const span=document.createElement("span");span.textContent=t;e.appendChild(span);if(opts&&typeof opts.onUndo==="function"){e.style.pointerEvents="auto";e.style.zIndex="10000";const btn=document.createElement("button");btn.type="button";btn.id="toast-undo-btn";btn.textContent=opts.undoLabel||"Undo";btn.style.cssText="margin-left:12px;padding:4px 12px;min-height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.16);color:#fff;font-weight:700;cursor:pointer;pointer-events:auto";btn.onclick=async()=>{btn.disabled=true;clearTimeout(e._hlToastTimer);try{await opts.onUndo();e.className=""}catch(err){toast(err.message||"Could not undo.")}};e.appendChild(btn)}else{e.style.pointerEvents="";e.style.zIndex=""}e.className="toast show";e._hlToastTimer=setTimeout(()=>{e.className=""},Number(opts?.duration)||3800)}
-function pill(v){const s=String(v??""),slug=s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");return '<span class="pill '+slug+'">'+esc(s)+'</span>'}
+function pill(v){const s=String(v??""),low=s.toLowerCase(),slug=low.replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");let tone="pill--neutral";if(/^(confirmed|checked in|fulfilled|completed|active|in stock|ready to hand out|delivered|saved|approved|published|full\b)/.test(low))tone="pill--success";else if(/(of \d+ filled|low stock|waiting for|receipt to confirm|pending|in review|within 14 days|inspection pending)/.test(low))tone="pill--warning";else if(/^(assigned|scheduled|out for delivery|recorded|ready)$/.test(low))tone="pill--info";else if(/(urgent|out of stock|expired|quarantined|unable to deliver|cancelled|no-show|disabled|within 3 days)/.test(low))tone="pill--danger";return '<span class="pill '+slug+' '+tone+'">'+esc(s)+'</span>'}
 function table(headers,rows){return '<div class="table-wrap" tabindex="0"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'}
 function panel(title,body,action=""){return '<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'}
 function metric(label,value,sub=""){return '<div class="card"><div class="label">'+label+'</div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></div>'}
@@ -1517,7 +1517,7 @@ const quickAssignBar=waitingCount>0&&sortedDrivers.length>0
 ?'<section class="panel" style="padding:14px 16px;margin-bottom:16px;background:#f4f8f6;border:1.5px solid #b9cfc4">'+
 '<div style="font-weight:700;margin-bottom:8px;color:#123529">Quick Batch Assign ('+waitingCount+' waiting for driver)</div>'+
 '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
-'<select id="dist-batch-driver" style="flex:1;min-width:190px;min-height:44px">'+driverOptsHtml+'</select>'+
+'<select id="dist-batch-driver" aria-label="Choose driver for batch assignment" style="flex:1;min-width:190px;min-height:44px">'+driverOptsHtml+'</select>'+
 '<button type="button" id="dist-assign-all-btn" style="min-height:44px">Assign All Unassigned ('+waitingCount+')</button>'+
 '<button type="button" class="secondary" id="dist-assign-selected-btn" style="min-height:44px">Assign Selected</button>'+
 '</div>'+
@@ -1555,7 +1555,7 @@ if(d.status==="delivered"||d.status==="unable_to_deliver"){
 btns+=' <button type="button" class="secondary" data-reset-del="'+d.id+'">Reset for Next Week</button>';
 }
 }
-const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
+const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" aria-label="Select delivery stop for '+esc(recipientName)+'" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
 return '<div class="simple-row-card del-stop-card"><div class="simple-row-main">'+
 '<div style="display:flex;align-items:center">'+selectBox+'<div class="simple-row-title">'+esc(recipientName)+'</div></div>'+
 '<div class="simple-row-meta" style="margin-top:4px"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+'</div>'+
@@ -1848,18 +1848,23 @@ const isScheduled=x.status==="Scheduled";
 const spotPill=isScheduled?(openSpots===0?pill("Full ("+filled+"/"+cap+")"):pill(filled+" of "+cap+" filled")):pill(x.status);
 const rosterInline=asgns.length?'<div class="shift-roster-inline">'+asgns.map(a=>{
 let quickBtn='';
-if(isScheduled&&(a.status==="Assigned"||a.status==="Confirmed"))quickBtn='<button type="button" class="secondary" data-inline-asgn="'+a.id+'" data-inline-next="Checked in" data-inline-name="'+esc(a.person_name)+'">Check In</button>';
-else if(isScheduled&&a.status==="Checked in")quickBtn='<button type="button" class="secondary" data-inline-asgn="'+a.id+'" data-inline-next="Completed" data-inline-name="'+esc(a.person_name)+'">Check Out</button>';
+if(isScheduled&&(a.status==="Assigned"||a.status==="Confirmed"))quickBtn='<button type="button" class="secondary hl-btn-checkin" data-inline-asgn="'+a.id+'" data-inline-next="Checked in" data-inline-name="'+esc(a.person_name)+'">Check In</button>';
+else if(isScheduled&&a.status==="Checked in")quickBtn='<button type="button" class="secondary hl-btn-checkout" data-inline-asgn="'+a.id+'" data-inline-next="Completed" data-inline-name="'+esc(a.person_name)+'">Check Out</button>';
 return '<div class="shift-roster-chip"><span><strong>'+esc(a.person_name)+'</strong> '+pill(a.status)+'</span>'+quickBtn+'</div>';
-}).join("")+'</div>':(x.person_name?'<div class="simple-row-meta" style="margin-top:4px">Lead: <strong>'+esc(x.person_name)+'</strong></div>':'<div class="simple-row-meta" style="margin-top:4px">No volunteers assigned yet</div>');
+}).join("")+'</div>':(x.person_name?'<div class="simple-row-meta" style="margin-top:6px">Lead: <strong>'+esc(x.person_name)+'</strong></div>':'<div class="simple-row-meta" style="margin-top:6px">No volunteers assigned yet</div>');
 const cardBtns=isScheduled
-?'<button type="button"'+(openSpots===0?' class="secondary"':'')+' data-shift-roster="'+x.id+'">'+(openSpots>0?'+ Assign Volunteer':'Attendance')+'</button><button type="button" class="secondary" data-edit-shift="'+x.id+'">Edit Shift</button>'
+?'<button type="button" class="hl-btn-assign'+(openSpots===0?' is-full':'')+'" data-shift-roster="'+x.id+'">'+(openSpots>0?'+ Assign Volunteer':'Attendance')+'</button><button type="button" class="secondary hl-btn-edit-shift" data-edit-shift="'+x.id+'">Edit Shift</button>'
 :'';
-return '<div class="simple-row-card" data-shift-card="'+x.id+'"><div class="simple-row-main">'+
-'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="simple-row-title">'+esc(x.title)+'</div>'+spotPill+'</div>'+
+return '<div class="simple-row-card shift-card" data-shift-card="'+x.id+'">'+
+'<div class="shift-card-header">'+
+'<div class="shift-card-info">'+
+'<div class="shift-card-title-row"><div class="simple-row-title">'+esc(x.title)+'</div>'+spotPill+'</div>'+
 '<div class="simple-row-meta">'+esc(fmtShiftDate(x.shift_date))+' · '+esc(fmtTime12(x.start_time))+' – '+esc(fmtTime12(x.end_time))+'</div>'+
+'</div>'+
+(cardBtns?'<div class="shift-card-actions">'+cardBtns+'</div>':'')+
+'</div>'+
 rosterInline+
-'</div><div class="simple-row-actions">'+cardBtns+'</div></div>';
+'</div>';
 }).join("")||'<div class="ui-state state-empty">No shifts created yet. Tap <strong>+ Create Shift</strong> to set up a shift and assign volunteers.</div>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("Create shifts, adjust times and spots needed, and assign volunteers in one tap.")+
@@ -2094,7 +2099,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("P
 '<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
 '<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
 '<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
-'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for Feeding America, TEFAP, and regional funders.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
+'<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for Feeding America, TEFAP, and regional funders.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" aria-label="Regional grant report template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Custom dates, weekly brief &amp; metric definitions</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
 '<div class="actions" style="margin-bottom:14px"><button type="button" class="secondary" id="weeklyBriefButton">Generate Weekly Brief</button><button type="button" class="secondary" id="open-assistant-from-reports">Ask Pantry Assistant</button></div><div id="weeklyBriefText" style="margin-bottom:14px" aria-live="polite"></div>'+
