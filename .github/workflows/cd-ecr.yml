@@ -70,6 +70,7 @@ jobs:
             --label org.opencontainers.image.revision=${TARGET_SHA} \
             --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
             -t $ECR_REGISTRY/$ECR_REPOSITORY:${TARGET_SHA} \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
             -f Dockerfile .
 
       - name: Scan Harborlight image (Trivy)
@@ -84,6 +85,19 @@ jobs:
         if: vars.AWS_ROLE_TO_ASSUME != ''
         run: |
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:${TARGET_SHA}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Roll out ECS service and record rollback metadata
+        if: vars.AWS_ROLE_TO_ASSUME != '' && vars.HARBORLIGHT_ECS_CLUSTER != '' && vars.HARBORLIGHT_ECS_SERVICE != ''
+        run: |
+          PREV_TASK_DEF=$(aws ecs describe-services --cluster "${{ vars.HARBORLIGHT_ECS_CLUSTER }}" --services "${{ vars.HARBORLIGHT_ECS_SERVICE }}" --region "$AWS_REGION" --query 'services[0].taskDefinition' --output text || true)
+          echo "Rollback task definition: ${PREV_TASK_DEF}"
+          echo "Rolling out CI-verified image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${TARGET_SHA}"
+          aws ecs update-service \
+            --cluster "${{ vars.HARBORLIGHT_ECS_CLUSTER }}" \
+            --service "${{ vars.HARBORLIGHT_ECS_SERVICE }}" \
+            --force-new-deployment \
+            --region "$AWS_REGION" > /dev/null
 
   deploy-production:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_production && github.ref == 'refs/heads/main'
