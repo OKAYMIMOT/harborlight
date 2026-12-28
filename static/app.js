@@ -1668,15 +1668,15 @@ const bagsReadyCount=generalBagItem?Number(generalBagItem.available_quantity??ge
 const bagsLowThreshold=generalBagItem?Number(generalBagItem.reorder_at??10):10;
 const bagsTone=bagsReadyCount<=0?'border:2px solid #dc2626;background:#fef2f2':(bagsReadyCount<=bagsLowThreshold?'border:2px solid #d97706;background:#fffbeb':'border:2px solid #15803d;background:#f0fdf4');
 const bagsStatusPill=bagsReadyCount<=0?pill("Out of stock — Build Bags"):(bagsReadyCount<=bagsLowThreshold?pill("Low stock"):pill("Ready to hand out"));
-const weekBagStrip=bagPlansList.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+bagPlansList.map(p=>'<span class="pill" style="background:'+(p.week_number===activeBagWeek?'#dcfce7':'#f4f7f5')+';color:#11221d;border:1px solid rgba(22,66,54,.16)">Week '+p.week_number+(p.week_number===activeBagWeek?' (Active)':'')+': <strong>'+Number(p.bags_on_hand||0)+'</strong></span>').join("")+'</div>':'';
+const weekBagStrip=bagPlansList.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+bagPlansList.map(p=>'<span class="pill" style="display:inline-flex;align-items:center;gap:5px;background:'+(p.week_number===activeBagWeek?'#e8f3ec':'#f4f7f5')+';color:#11221d;font-weight:400;font-size:14px;border:1px solid rgba(22,66,54,.15)"><span>Week '+p.week_number+(p.week_number===activeBagWeek?' · Active':'')+':</span><span style="font-weight:600;font-variant-numeric:tabular-nums">'+Number(p.bags_on_hand||0)+'</span></span>').join("")+'</div>':'';
 const generalBagsTopCard=
 '<section id="inventory-general-bags-card" class="panel" style="padding:18px 20px;margin-bottom:18px;'+bagsTone+'">'+
 '<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">'+
 '<div>'+
-'<div style="font-size:12.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#14532d;margin-bottom:4px">General Household Bags (Ready to Distribute)</div>'+
-'<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span id="general-bags-count" style="font-size:2.1rem;font-weight:900;line-height:1.1;color:#0f2920">'+bagsReadyCount+'</span><span style="font-size:15.5px;font-weight:600;color:#334155">'+(bagsReadyCount===1?'bag':'bags')+' left</span>'+bagsStatusPill+'</div>'+
+'<div style="font-size:16px;font-weight:600;letter-spacing:-.01em;color:#164236;margin-bottom:4px">General Household Bags</div>'+
+'<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span id="general-bags-count" style="font-size:28px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15;color:#11221d">'+bagsReadyCount+'</span><span style="font-size:15px;font-weight:500;color:#42564f">'+(bagsReadyCount===1?'bag':'bags')+' ready to distribute</span>'+bagsStatusPill+'</div>'+
 weekBagStrip+
-'<div class="muted" style="font-size:13.5px;margin-top:6px">'+(bagsReadyCount<=0?'Build General Household Bags below to deduct pantry items and enable household check-ins.':'Building bags deducts each item from inventory; checking in households deducts from this bag count.')+'</div>'+
+'<div class="muted" style="font-size:14px;font-weight:400;margin-top:8px">'+(bagsReadyCount<=0?'Build General Household Bags to deduct pantry items and enable household check-ins.':'Building bags deducts each item from inventory; checking in households deducts from this bag count.')+'</div>'+
 '</div>'+
 '<div class="simple-row-actions"><button type="button" id="inv-bags-top-btn">+ Build General Bags</button>'+(generalBagItem?'<button type="button" class="secondary" data-adjust="'+generalBagItem.id+'">+ / &minus; Adjust</button>':'')+'</div>'+
 '</div>'+
