@@ -1773,12 +1773,12 @@ def public_pantry_manifest(org_slug:str):
         "display":"standalone",
         "background_color":"#f4f7f5",
         "theme_color":b["primary_color"],
-        "icons":[{"src":b["logo_data"] or "/static/favicon-mountain.svg","sizes":"any","type":"image/svg+xml"}],
+        "icons":[{"src":b["logo_data"] or "/static/favicon-512.png","sizes":"512x512","type":"image/png"}],
     })
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
-    return FileResponse("static/favicon-mountain.svg", media_type="image/svg+xml")
+    return FileResponse("static/favicon.ico", media_type="image/x-icon")
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV}
 @app.get("/api/health/ready")
