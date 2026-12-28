@@ -285,20 +285,17 @@ assert bag_stock is None or bag_stock["quantity"] == 0, bag_stock
 blocked_bags = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
 assert blocked_bags.status_code == 409, blocked_bags.text
 assert not any(row["name"] == bag_payload["household_name"] for row in client.get("/api/requests").json())
-# Record two already-prepared fictional bags through the ordinary counted-stock workflow.
-if bag_stock:
-    bag_added = client.post(f"/api/inventory/{bag_stock['id']}/movement", headers=headers,
-                            json={"delta": 2, "reason": "Fictional pre-packed bags received"})
-    bag_id = bag_stock["id"]
-else:
-    bag_added = client.post("/api/inventory", headers=headers, json={
-        "name": "Standard Household Bag", "category": "Prepared Bags", "quantity": 2, "unit": "bags",
-    })
-    assert bag_added.status_code == 200, bag_added.text
-    bag_id = bag_added.json()["id"]
+# Record two already-prepared fictional bags through the package batch workflow,
+# which creates both the prepared batch and its matching inventory stock.
+bag_added = client.post("/api/st-josephs/package-batches", headers=headers, json={
+    "package_type": bag_stock["name"] if bag_stock else "Standard Household Bag",
+    "prepared_qty": 2,
+})
 assert bag_added.status_code == 200, bag_added.text
+bag_id = next(row["id"] for row in client.get("/api/inventory").json()
+              if row["name"].lower() in ("standard household bag", "general household bag"))
 bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
-assert bags_resp.status_code == 200, bags_resp.text
+assert bags_resp.status_code == 200 and bags_resp.json()["taken_from_batches"] == 1, bags_resp.text
 assert next(row for row in client.get("/api/inventory").json() if row["id"] == bag_id)["quantity"] == 1
 assert client.get("/api/st-josephs/rotating-bag-plans").status_code == 200
 
