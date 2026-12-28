@@ -113,12 +113,12 @@ body.graphite-subpage:not(.is-home-view) [hidden]{display:none!important}
  body.graphite-subpage:not(.is-home-view) #modal-content h2#modal-title{margin:0 -14px 16px!important;padding-left:14px!important}
 }
 @media(prefers-reduced-motion:reduce){body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::before,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-/* Home portrait-style full-pane dashboard: sleek 2-column portrait bento filling the viewport cleanly. */
+/* Home portrait-style full-pane dashboard: unified width matching Today at a Glance across Desktop, Tablet, and Mobile. */
 body.is-home-view main#content{
-  width:min(660px,calc(100vw - 24px))!important;
-  max-width:660px!important;
-  min-height:calc(100dvh - 32px)!important;
-  margin:16px auto!important;
+  width:min(860px,calc(100vw - 40px))!important;
+  max-width:860px!important;
+  min-height:calc(100dvh - 36px)!important;
+  margin:18px auto!important;
   padding:0!important;
   display:flex!important;
   flex-direction:column!important;
@@ -131,24 +131,26 @@ body.has-scenic-bg .bento-home{
   border:1px solid var(--hl-glass-shell-border)!important;
   box-shadow:var(--hl-glass-shell-shadow)!important;
   border-radius:22px!important;
+  width:100%!important;
+  box-sizing:border-box!important;
   flex:1 1 auto!important;
   display:flex!important;
   flex-direction:column!important;
-  padding:18px!important;
-  margin:0 0 12px 0!important;
+  padding:20px!important;
+  margin:0 0 14px 0!important;
 }
 body.is-home-view .bento-home .bento-grid{
   display:grid!important;
   grid-template-columns:repeat(2,minmax(0,1fr))!important;
   grid-template-rows:auto!important;
   grid-auto-rows:minmax(108px,1fr)!important;
-  gap:13px!important;
+  gap:14px!important;
   flex:1 1 auto!important;
 }
 body.is-home-view .bento-grid .bento-tile{
   height:100%!important;
   min-height:108px!important;
-  padding:18px 18px!important;
+  padding:18px 20px!important;
   display:flex!important;
   flex-direction:column!important;
   justify-content:space-between!important;
@@ -156,7 +158,7 @@ body.is-home-view .bento-grid .bento-tile{
 body.is-home-view .bento-grid .bento-tile--hero{
   grid-column:1/-1!important;
   min-height:132px!important;
-  padding:20px 20px!important;
+  padding:20px 22px!important;
 }
 body.is-home-view .bento-grid .bento-tile--settings{
   grid-column:1/-1!important;
@@ -167,15 +169,19 @@ body.is-home-view .bento-grid .bento-tile--settings{
   gap:12px!important;
   min-height:64px!important;
   height:auto!important;
-  padding:14px 18px!important;
+  padding:14px 20px!important;
 }
 body.is-home-view .bento-grid .bento-attention,body.is-home-view .home-today-details .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:16px 18px!important;justify-content:flex-start!important;background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:14px!important}
 body.is-home-view .home-today-details .bento-attention{margin:14px 0 16px!important}
-body.is-home-view .home-today-details{margin:0!important;padding:4px 18px!important;flex:0 0 auto!important}
+body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box!important;margin:0!important;padding:4px 20px!important;flex:0 0 auto!important}
 .home-glance-badge{display:inline-flex;align-items:center;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:700;background:#fffbeb;color:#92400e;border:1px solid #fde68a;vertical-align:middle}
+@media(max-width:900px){
+  body.is-home-view main#content{width:min(720px,calc(100vw - 28px))!important;max-width:720px!important}
+}
 @media(max-width:640px){
   body.is-home-view main#content{width:calc(100vw - 20px)!important;margin:10px auto!important;min-height:calc(100dvh - 20px)!important}
   body.has-scenic-bg .bento-home{padding:12px!important;border-radius:18px!important}
+  body.is-home-view .home-today-details{padding:4px 14px!important}
   body.is-home-view .bento-home .bento-grid{gap:10px!important;grid-auto-rows:minmax(94px,1fr)!important}
   body.is-home-view .bento-grid .bento-tile{min-height:94px!important;padding:14px!important}
   body.is-home-view .bento-grid .bento-tile--hero{min-height:112px!important;padding:16px!important}
