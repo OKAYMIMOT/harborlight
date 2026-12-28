@@ -309,13 +309,31 @@
         }
       }, 20000);
 
-      // Post-speech silence timer only starts AFTER user actually starts speaking
+      // Smart Semantic End-of-Utterance (EOU) silence timer:
+      // - Trailing filler/conjunction/open clause -> wait patiently (never cut off elders mid-thought!)
+      // - Complete, unambiguous command -> finish crisply (~1.4s) so execution feels instant
+      // - Standard multi-word utterance -> balanced (~2.2s)
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
-        // A sentence fragment or a trailing conjunction often signals more to come.
-        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um|uh|the|a|an|from|in)|[,;:])\s*$/i.test(lastHeard);
-        const base = Math.max(4000, Math.min(8000, pauseToleranceMs || 4000));
-        const waitMs = unfinished ? Math.max(base, 7500) : base;
+        const trimmed = String(lastHeard || "").trim();
+        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|named|called|plus|also|then)|[,;:])\s*$/i.test(trimmed);
+        const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
+        const looksCompleteCommand = !unfinished && (
+          /^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(trimmed) ||
+          /^(?:clock\s+me\s+(?:in|out)|i'?m\s+here\s+for\s+my\s+shift|mark\s+my\s+delivery\s+delivered)$/i.test(trimmed) ||
+          /^(?:how\s+many|what'?s|who\s+is|are\s+we\s+low).{4,}$/i.test(trimmed) ||
+          (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons|members)\b/i.test(trimmed)) ||
+          (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
+        );
+        const userPrefBase = Math.max(2200, Math.min(6500, pauseToleranceMs || 3500));
+        let waitMs;
+        if (unfinished) {
+          waitMs = Math.max(userPrefBase, 5200);
+        } else if (looksCompleteCommand) {
+          waitMs = 1400;
+        } else {
+          waitMs = Math.min(userPrefBase, 2300);
+        }
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
         }, waitMs);
@@ -636,7 +654,7 @@
               : restart ? "Start over" : "Speak to Harborlight";
       }
       if (actionEl) {
-        actionEl.textContent = listening ? "Tap to stop" : restart && !processing ? "Tap to speak again" : "";
+        actionEl.textContent = listening ? "Tap to stop" : "";
         actionEl.hidden = !actionEl.textContent;
       }
       if (!listening) {
@@ -748,6 +766,40 @@
         if (this.errorCountInView >= 2 && this.preferences.difficulty_prompts_enabled) {
           const tip = this.barEl?.querySelector("[data-va-help-offer]");
           if (tip) tip.hidden = false;
+        }
+      }
+    },
+
+    _speculativePrepare(interimText) {
+      if (this.state !== "listening" || this.activeDraft) return;
+      const t = String(interimText || "").trim().toLowerCase();
+      if (t.length < 7) return;
+      const rules = [
+        { re: /\b(?:new\s+household|household\s+intake|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|add\s+(?:a\s+)?new\s+neighbor)\b/, route: "#households", api: "/api/households", label: "Preparing Register New Household…" },
+        { re: /\b(?:check\s*in|sign\s*in|give\s+.*bags?\s+to)\b/, route: "#households", api: "/api/households", label: "Searching Households & Intake…" },
+        { re: /\b(?:receive\s+donation|donated|received\s+\d+|inventory|counted\s+\d+|low\s+stock|build\s+.*bags?|prepared\s+\d+|needs?\s+list)\b/, route: "#inventory", api: "/api/inventory", label: "Preparing Inventory & Donations…" },
+        { re: /\b(?:delivery|deliveries|driver|out\s+for\s+delivery|marked?\s+delivered|reset\s+deliveries)\b/, route: "#distribution", api: "/api/st-josephs/deliveries", label: "Preparing Distribution & Deliveries…" },
+        { re: /\b(?:shift|volunteer|assign\s+volunteer|clock\s+me)\b/, route: "#volunteers", api: "/api/shifts", label: "Preparing Volunteers & Shifts…" },
+        { re: /\b(?:expense|spent|receipt|grant\s+pack|board\s+report|budget|reports?\s+and\s+money)\b/, route: "#reports", api: "/api/reports/summary", label: "Preparing Reports & Money…" },
+        { re: /\b(?:contact|organization\s+contact|donor\s+contact)\b/, route: "#contacts", api: "/api/contacts", label: "Preparing Contacts…" },
+      ];
+      const hit = rules.find(r => r.re.test(t));
+      if (!hit) return;
+      const msgEl = this.barEl?.querySelector("[data-va-status-msg]");
+      if (msgEl && msgEl.textContent !== hit.label) {
+        msgEl.textContent = hit.label;
+      }
+      if (this._specPrefetchedRoute !== hit.route) {
+        this._specPrefetchedRoute = hit.route;
+        if (typeof window.__hlCachedGet === "function" && hit.api) {
+          window.__hlCachedGet(hit.api).catch(() => {});
+        }
+        const curView = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+        const targetView = hit.route.replace(/^#/, "");
+        if (targetView && targetView !== curView && typeof window.render === "function") {
+          this._preservingLiveMic = true;
+          location.hash = hit.route;
+          setTimeout(() => { this._preservingLiveMic = false; }, 800);
         }
       }
     },
@@ -1477,8 +1529,10 @@
       const existing = content.querySelector(".hl-voice-bar");
       if (existing && existing.dataset.view === view) return;
       existing?.remove();
-      // Preserve in-progress UI on same-view data refresh; never start recording on mount.
-      if (this.barEl?.dataset.view === view) {
+      // Preserve in-progress UI on same-view data refresh OR live speculative mic navigation; never interrupt speech!
+      if (this.barEl && (this.barEl.dataset.view === view || (this._preservingLiveMic && this.state === "listening"))) {
+        this.barEl.dataset.view = view;
+        this.barEl.className = "hl-voice-bar" + (grid ? " hl-voice-home" : " hl-voice-subpage");
         if (grid) grid.prepend(this.barEl);
         else heading.after(this.barEl);
         return;
@@ -1540,11 +1594,12 @@
         }
         const epoch = ++this.captureEpoch;
         const valid = () => epoch === this.captureEpoch && this.barEl === bar;
+        this._specPrefetchedRoute = null;
         if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
         this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 4000,
+          pauseToleranceMs: this.preferences.pause_tolerance_ms || 3500,
           vocabHints: this.config?.vocabulary_hints || [],
           onListening: () => {
             if (valid() && caption && !caption.dataset.hasWords) {
@@ -1565,6 +1620,7 @@
             if (valid() && caption) {
               caption.dataset.hasWords = "1";
               caption.textContent = txt;
+              this._speculativePrepare(txt);
             }
           },
           onError: (code, friendly) => {

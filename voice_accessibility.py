@@ -1085,29 +1085,44 @@ def normalize_accent_and_asr(text: str) -> str:
     s = (text or "").strip()
     if not s:
         return ""
-    # 1. Strip wake-like lead-ins, polite conversational wrappers, and mid-sentence social asides
+    # 1. Strip wake-like lead-ins, elongated hesitations ("ummmm", "uhhhh"), polite wrappers,
+    # mid-sentence social asides, and stuttered duplicate words
     s = re.sub(r"^(?:hey\s+harborlight|ok(?:ay)?\s+harborlight|hi\s+harborlight|hello\s+harborlight)[,!.\s]*", "", s, flags=re.I)
     s = re.sub(
-        r"\b(?:hold\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|"
-        r"let\s+me\s+see|oh\s+wait|excuse\s+me|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|"
-        r"if\s+you\s+don'?t\s+mind|real\s+quick|for\s+me|you\s+know|por\s+favor|um+|uh+|uhh+|er+|erm+|hmm+)\b[,.\s]*",
+        r"\b(?:hold\s+on(?:\s+a\s+sec(?:ond)?)?|hang\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|"
+        r"just\s+a\s+(?:sec(?:ond)?|moment|minute)|wait\s+a\s+(?:sec(?:ond)?|moment|minute)|"
+        r"let\s+me\s+see|let'?s\s+see|oh\s+wait|excuse\s+me|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|"
+        r"if\s+you\s+don'?t\s+mind|if\s+you\s+could|real\s+quick|for\s+me|you\s+know|i\s+mean|i\s+guess|"
+        r"so\s+basically|basically|kind\s+of|sort\s+of|por\s+favor|"
+        r"u+m+h*|u+h+m*|e+r+m+|h+m+m*|a+h+h*|o+h+h*)\b[,.\s]*",
         " ",
         s,
         flags=re.I,
     )
-    # Strip leading conversational requests (may repeat once, e.g. "okay so can you please...")
-    for _ in range(2):
+    # Strip conversational filler "like" when followed by a number, article, or pantry keyword
+    s = re.sub(r"\blike[,.\s]+(?=(?:\d|a\b|an\b|the\b|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|check|add|new|give|receive|count|spent|zip|for\b|around\b|about\b))", "", s, flags=re.I)
+    # Collapse stuttered repeated words ("the the" -> "the", "for for" -> "for", "new new" -> "new")
+    s = re.sub(r"\b(the|a|an|for|to|in|my|our|we|i|check|add|new|give|put|zip|and)\s+\1\b", r"\1", s, flags=re.I)
+    # Resolve mid-sentence self-corrections: "3, no wait, 4" / "92314 sorry 92315" / "two actually three"
+    s = re.sub(
+        r"\b(?:\d{1,5}|one|two|three|four|five|six|seven|eight|nine|ten)\s*[,;.]?\s*(?:no\s+wait|no\s+sorry|sorry|wait\s+no|actually(?:\s+make\s+that)?|i\s+mean|make\s+that|not\s+\w+\s+but)[,;.\s]+(?=\d|one|two|three|four|five|six|seven|eight|nine|ten)",
+        "",
+        s,
+        flags=re.I,
+    )
+    # Strip leading conversational requests (may repeat twice, e.g. "okay so can you please...")
+    for _ in range(3):
         s = re.sub(
             r"^(?:okay\s+so|alright\s+so|well\s+so|okay|alright|so|well|hi\s+there|hi|hello|hey|"
             r"can\s+you\s+please|could\s+you\s+please|would\s+you\s+please|can\s+you|could\s+you|would\s+you|"
             r"go\s+ahead\s+and|i\s+just\s+want(?:ed)?\s+to|we\s+just\s+need(?:ed)?\s+to|i\s+need\s+to|"
-            r"we\s+need\s+to|i\s+want\s+to|i\s+wanna|let'?s|please)\s+",
+            r"we\s+need\s+to|i\s+want\s+to|i\s+wanna|we\s+gotta|i\s+gotta|let'?s|please)\s+",
             "",
             s,
             flags=re.I,
         ).strip()
     # Strip trailing pleasantries
-    s = re.sub(r"[,.\s]+(?:thanks|thank\s+you|please|hon|honey|dear|buddy|sweetie|that'?s\s+all|all\s+done)[.!?\s]*$", "", s, flags=re.I)
+    s = re.sub(r"[,.\s]+(?:thanks|thank\s+you|please|hon|honey|dear|buddy|sweetie|that'?s\s+all|all\s+done|go\s+ahead)[.!?\s]*$", "", s, flags=re.I)
 
     # 2. Spanglish / Spanish pantry phrase normalization
     s = re.sub(r"\bla\s+familia\s+", "the ", s, flags=re.I)
@@ -1126,30 +1141,36 @@ def normalize_accent_and_asr(text: str) -> str:
     qty_ctx = r"(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+|dented\s+|expired\s+|damaged\s+)?(?:cans?|kans?|tins?|boxes?|baxes?|bags?|sacks?|totes?|lbs?|pounds?|pouns?|kg|kilos?|jars?|jors?|bottles?|botles?|packs?|cases?|people|persons|members|personas|volunteers?|more|dollars?|bucks?))"
     homophones = [
         (rf"\b(?:won|juan)\b{qty_ctx}", "1"),
-        (rf"\b(?:to|too|tu)\b{qty_ctx}", "2"),
+        (rf"\b(?:to|too|tu|coupla|(?:a\s+)?couple\s+of)\b{qty_ctx}", "2"),
         (rf"\b(?:tree|free)\b{qty_ctx}", "3"),
         (rf"\b(?:for|fore|fo)\b{qty_ctx}", "4"),
         (rf"\b(?:fife|faiv)\b{qty_ctx}", "5"),
-        (rf"\b(?:sicks|seeks)\b{qty_ctx}", "6"),
+        (rf"\b(?:sicks|seeks|half\s+a\s+dozen)\b{qty_ctx}", "6"),
         (rf"\b(?:ate|ait)\b{qty_ctx}", "8"),
         (rf"\b(?:tin)\b{qty_ctx}", "10"),
-        (rf"\b(?:twelv)\b{qty_ctx}", "12"),
-        (rf"\b(?:tirty|thurty)\b{qty_ctx}", "30"),
-        (rf"\b(?:fourty|fawty)\b{qty_ctx}", "40"),
+        (rf"\b(?:twelv|a\s+dozen|dozen)\b{qty_ctx}", "12"),
+        (rf"\b(?:tirty|thurty|turdy)\b{qty_ctx}", "30"),
+        (rf"\b(?:fourty|fawty|farty|fordy)\b{qty_ctx}", "40"),
         (rf"\b(?:fiddy|fifdy)\b{qty_ctx}", "50"),
+        (rf"\b(?:hunnert|hunred)\b{qty_ctx}", "100"),
     ]
     for pat, repl in homophones:
         s = re.sub(pat, repl, s, flags=re.I)
 
-    # 4. Accent & ASR unit variants
+    # 4. Accent & ASR unit & pantry vocabulary variants
     unit_fixes = [
-        (r"\b(?:kans?|canns?|tins?)\b", "cans"),
+        (r"\b(?:kans?|canns?|canz|tins?)\b", "cans"),
         (r"\b(?:baxes|boxs)\b", "boxes"),
-        (r"\b(?:sacks?|totes?)\b", "bags"),
-        (r"\b(?:pouns?|pownds?|el\s+bees?)\b", "pounds"),
+        (r"\b(?:sacks?|totes?|baks|bagz)\b", "bags"),
+        (r"\b(?:pouns?|pownds?|pownz|el\s+bees?)\b", "pounds"),
         (r"\b(?:botles?)\b", "bottles"),
         (r"\b(?:jors?)\b", "jars"),
         (r"\bbucks\b", "dollars"),
+        (r"\b(?:houshold|howshold)\b", "household"),
+        (r"\b(?:volinteer|volenteer)\b", "volunteer"),
+        (r"\b(?:delivry|delivary)\b", "delivery"),
+        (r"\b(?:donashun)\b", "donation"),
+        (r"\b(?:inventry)\b", "inventory"),
     ]
     for pat, repl in unit_fixes:
         s = re.sub(pat, repl, s, flags=re.I)
