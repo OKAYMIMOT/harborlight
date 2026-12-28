@@ -310,6 +310,16 @@ html[data-va-reduced-motion="true"] *::after {
   color: #11221d;
 }
 
+.hl-voice-field.is-missing input {
+  border: 2px solid #d97706 !important;
+  background: #fffbeb !important;
+}
+
+.hl-voice-field.is-missing input:focus {
+  border-color: #164236 !important;
+  background: #ffffff !important;
+}
+
 .hl-voice-src-tag {
   font-size: 12px;
   font-weight: 700;

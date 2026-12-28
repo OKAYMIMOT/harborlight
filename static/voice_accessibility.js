@@ -799,6 +799,16 @@
         lang: this.preferences.language || "en-US",
         pauseToleranceMs: Math.min(3500, this.preferences.pause_tolerance_ms || 3500),
         vocabHints: this.config?.vocabulary_hints || [],
+        onLevels: levels => {
+          if (!valid()) return;
+          const bars = bar.querySelectorAll(".hl-voice-wave i");
+          bars.forEach((b, idx) => {
+            const lv = levels[idx % levels.length] || 0.25;
+            b.style.animation = "none";
+            b.style.transform = `scaleY(${(0.3 + lv * 1.15).toFixed(2)})`;
+            b.style.opacity = String(Math.min(1, 0.55 + lv * 0.5).toFixed(2));
+          });
+        },
         onInterim: txt => {
           if (valid() && caption) {
             caption.dataset.hasWords = "1";
@@ -863,7 +873,40 @@
       const clarifications = d.clarifications || [];
       const candidates = d.candidates || [];
 
-      const fieldEntries = Object.entries(fields).filter(([k]) => !k.startsWith("_") && k !== "lots");
+      const FIELD_LABELS = {
+        primary_contact: "Neighbor's full name",
+        zip_code: "ZIP code",
+        household_size: "Household size",
+        individuals_served: "People served",
+        bag_quantity: "Bags",
+        item_name: "Item name",
+        shift_date: "Shift date",
+        start_time: "Start time",
+        end_time: "End time",
+        donor_name: "Donor name",
+      };
+      const CANDIDATE_ID_FIELDS = new Set(["household_id", "delivery_id", "shift_id", "person_id", "item_id", "expense_id", "lot_id", "assignment_id"]);
+      const HIDDEN_FIELDS = new Set(["guidance", "target_view", "operation", "update_permanent_size", "lots"]);
+
+      // Include missing required fields FIRST so the user always has an input box to type into!
+      const orderedKeys = [];
+      const seenKeys = new Set();
+      const missingKeys = [
+        ...clarifications.map(c => c.field).filter(Boolean),
+        ...Object.entries(fStatus).filter(([, st]) => st === "missing").map(([k]) => k),
+      ];
+      for (const mk of missingKeys) {
+        if (seenKeys.has(mk) || mk.startsWith("_") || HIDDEN_FIELDS.has(mk)) continue;
+        if (CANDIDATE_ID_FIELDS.has(mk) && candidates.length > 0) continue;
+        seenKeys.add(mk);
+        orderedKeys.push(mk);
+      }
+      for (const k of Object.keys(fields)) {
+        if (seenKeys.has(k) || k.startsWith("_") || HIDDEN_FIELDS.has(k)) continue;
+        seenKeys.add(k);
+        orderedKeys.push(k);
+      }
+      const fieldEntries = orderedKeys.map(k => [k, fields[k] ?? ""]);
       const firstClar = clarifications[0];
 
       let bodyHtml = "";
@@ -969,17 +1012,19 @@
 
         bodyHtml += `<div class="hl-voice-field-grid">`;
         for (const [k, val] of fieldEntries) {
-          if (k === "guidance" || k === "target_view" || k === "operation" || k === "update_permanent_size") continue;
-          const st = fStatus[k] || "provided";
-          const stLabel = { provided: "From speech", verified_record: "Verified record", missing: "Missing", ambiguous: "Needs review" }[st] || st;
+          const st = fStatus[k] || (val === "" || val === null || val === undefined ? "missing" : "provided");
+          const isMissing = st === "missing" || (val === "" && clarifications.some(c => c.field === k));
+          const stLabel = { provided: "From speech", verified_record: "Verified record", missing: "Required", ambiguous: "Needs review" }[st] || st;
           const displayVal = Array.isArray(val) ? val.join(", ") : String(val ?? "");
+          const niceLabel = FIELD_LABELS[k] || k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+          const placeholder = isMissing ? `Type or speak ${niceLabel.toLowerCase()}…` : "";
           bodyHtml += `
-            <div class="hl-voice-field">
+            <div class="hl-voice-field${isMissing ? " is-missing" : ""}">
               <label for="va-f-${esc(k)}">
-                <span>${esc(k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase()))}</span>
+                <span>${esc(niceLabel)}</span>
                 ${["missing","ambiguous"].includes(st) ? `<span class="hl-voice-src-tag" data-src="${esc(st)}">${esc(stLabel)}</span>` : ""}
               </label>
-              <input id="va-f-${esc(k)}" data-va-edit-field="${esc(k)}" ${["quantity","amount","individuals_served","bag_quantity","household_size","prepared_qty"].includes(k) ? 'inputmode="decimal"' : ""} value="${esc(displayVal)}">
+              <input id="va-f-${esc(k)}" data-va-edit-field="${esc(k)}" ${["quantity","amount","individuals_served","bag_quantity","household_size","prepared_qty"].includes(k) ? 'inputmode="decimal"' : ""} placeholder="${esc(placeholder)}" value="${esc(displayVal)}">
             </div>
           `;
         }
@@ -1446,12 +1491,14 @@
 
       const start = () => {
         if (this.confirming || this.state === "processing") return;
-        // The clearly labeled Start over action discards only the unsaved draft.
-        if (this.activeDraft) this.cancelDraft();
+        // If actively listening (including during "Speak to update"), stop cleanly
+        // and apply the spoken update WITHOUT cancelling the active draft!
         if (this.state === "listening") {
           this.adapter.stop();
           return;
         }
+        // The clearly labeled Start over action discards only the unsaved draft.
+        if (this.activeDraft) this.cancelDraft();
         if (!this.adapter.isSupported()) {
           this.setState("unavailable", "Microphone speech is not supported in this browser. Use the pantry buttons below.");
           return;

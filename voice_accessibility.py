@@ -2057,6 +2057,78 @@ def _search_active_lots(conn, org_id: int, text: str = "") -> List[Dict[str, Any
     return [x[1] for x in scored[:6]]
 
 
+_NAME_STOP_WORDS = {
+    "that", "this", "it", "its", "it's", "there", "they", "their", "them",
+    "who", "with", "has", "have", "had", "is", "are", "was", "were", "be",
+    "zip", "postal", "code", "county", "city", "phone", "number", "people",
+    "persons", "members", "person", "member", "and", "or", "in", "at", "from",
+    "of", "for", "to", "a", "an", "the", "new", "intake", "household",
+    "neighbor", "register", "add", "create", "do", "start", "open", "please",
+    "just", "actually", "change", "update", "set", "make", "put",
+}
+
+
+def _clean_extracted_name(raw: str) -> Optional[str]:
+    if not raw:
+        return None
+    # Stop at punctuation or any digit/field-keyword boundary
+    s = re.split(
+        r"[,.;!?]|\b(?:that|who|with|has|have|is|are|zip|postal|county|city|phone|number|people|persons|members|family\s+of|household\s+of|in\s+the\s+household)\b|\d",
+        raw,
+        maxsplit=1,
+        flags=re.I,
+    )[0]
+    tokens = [t.strip(".,;:!?\"'") for t in s.strip().split() if t.strip(".,;:!?\"'")]
+    while tokens and tokens[0].lower() in _NAME_STOP_WORDS:
+        tokens.pop(0)
+    while tokens and tokens[-1].lower() in _NAME_STOP_WORDS:
+        tokens.pop()
+    if not tokens or len(tokens) > 4:
+        return None
+    if not any(re.search(r"[A-Za-z]{2,}", t) for t in tokens):
+        return None
+    if all(t.lower() in _NAME_STOP_WORDS or t.lower() == "family" for t in tokens):
+        return None
+    return " ".join(tokens).title()
+
+
+def _extract_new_household_name(norm: str) -> Optional[str]:
+    """Extract a neighbor or family name from natural English/Spanish intake phrases."""
+    if not norm:
+        return None
+    patterns = [
+        # Explicit name introducers: "name is Maria Lopez", "named John Doe", "called the Smith family", "spelled M-a-r-y"
+        r"\b(?:(?:their|his|her|the|last|full)?\s*name\s+is|named|called|spelled|spell\s+name|under\s+the\s+name)\s+([A-Za-z][A-Za-z\s'-]{1,50})",
+        # Family phrasing: "for the Smith family", "the Garcia family", "Martinez family"
+        r"\b(?:for\s+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?\s+family)\b",
+        # After intake/household trigger (with optional "intake", "for", "of"):
+        # e.g. "new household intake for Maria Lopez", "register new household John Doe", "add new neighbor Elena Perez"
+        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|nuevo\s+hogar)\s+(?:for\s+|named\s+|called\s+|under\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+        # General "for <First> <Last>" anywhere in the sentence (e.g. "intake for Maria Lopez")
+        r"\bfor\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){1,2})\b",
+    ]
+    for pat in patterns:
+        m = re.search(pat, norm, re.I)
+        if m:
+            cleaned = _clean_extracted_name(m.group(1))
+            if cleaned:
+                return cleaned
+    return None
+
+
+def _extract_direct_name_answer(corr: str) -> Optional[str]:
+    """Extract a name when the user replies directly to 'What is the neighbor's full name?'."""
+    if not corr:
+        return None
+    s = re.sub(
+        r"^(?:it(?:'s|\s+is)|the\s+name\s+is|their\s+name\s+is|name\s+is|they\s+are|it\s+is\s+for|for|just|the)\s+",
+        "",
+        corr.strip(),
+        flags=re.I,
+    )
+    return _clean_extracted_name(s)
+
+
 def _parse_workflow_fields(
     conn,
     org_id: int,
@@ -2182,16 +2254,12 @@ def _parse_workflow_fields(
         fields["package_type"] = "Standard Household Bag"
 
     # -----------------------------------------------------------------------
+    # -----------------------------------------------------------------------
     # 2. New Household Registration (VA-04)
     # -----------------------------------------------------------------------
     elif workflow_id == "new_household":
-        m_name = re.search(
-            r"(?:new\s+household|register(?:\s+new)?\s+(?:household|neighbor|family)|add\s+new\s+(?:household|neighbor)|nuevo\s+hogar)\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})",
-            norm,
-            re.I,
-        )
-        if m_name:
-            name_val = m_name.group(1).strip().title()
+        name_val = _extract_new_household_name(norm)
+        if name_val:
             fields["primary_contact"] = name_val
             statuses["primary_contact"] = "provided"
         else:
@@ -3704,25 +3772,49 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
         candidates = json.loads(row["candidates_json"] or "[]")
         warnings = json.loads(row["warnings_json"] or "[]")
 
-        # Optional spoken correction (e.g. spelling a name or changing one field without erasing others)
+        # Optional spoken correction (e.g. answering a missing field, spelling a name,
+        # or re-stating the whole prompt without ever erasing previously captured fields)
         if payload.spoken_correction:
             inj = detect_and_sanitize_injection(payload.spoken_correction)
             if inj.detected:
                 raise HTTPException(400, "Correction contained disallowed patterns.")
             corr = inj.sanitized_text.strip()
-            # Selective name spelling correction: "spell name M-a-r-y A-n-d-e-r-s-o-n" or "name is Mary Andersen"
-            m_spell = re.search(r"\b(?:name\s+is|spelled|spell\s+name)\s+([A-Za-z][A-Za-z\s'-]{1,50})", corr, re.I)
-            if m_spell and workflow_id == "new_household":
-                fields["primary_contact"] = m_spell.group(1).strip().title()
-                field_status["primary_contact"] = "provided"
-            else:
-                # Re-parse only fields explicitly mentioned in the correction
-                aliases = _load_org_aliases(c, org_id)
-                new_f, new_s, _, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
-                for k, v in new_f.items():
-                    if k in allowed_fields and new_s.get(k) == "provided" and v not in (None, "", []):
-                        fields[k] = v
-                        field_status[k] = "provided"
+            missing_req = [
+                req_f for req_f in wf["required_fields"]
+                if fields.get(req_f) in (None, "", [])
+            ]
+
+            # 1. Re-parse any fields explicitly mentioned in the spoken update and merge
+            aliases = _load_org_aliases(c, org_id)
+            new_f, new_s, _, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
+            for k, v in new_f.items():
+                if k in allowed_fields and new_s.get(k) in ("provided", "verified_record") and v not in (None, "", []):
+                    fields[k] = v
+                    field_status[k] = new_s.get(k, "provided")
+
+            # 2. Explicit name / spelling phrasing or direct answer for missing household name
+            if workflow_id == "new_household":
+                explicit_name = _extract_new_household_name(corr)
+                if explicit_name:
+                    fields["primary_contact"] = explicit_name
+                    field_status["primary_contact"] = "provided"
+                elif "primary_contact" in missing_req and not fields.get("primary_contact"):
+                    direct_name = _extract_direct_name_answer(corr)
+                    if direct_name:
+                        fields["primary_contact"] = direct_name
+                        field_status["primary_contact"] = "provided"
+            elif len(missing_req) == 1 and missing_req[0] in ("name", "title", "item_name", "vendor", "donor_name", "notes"):
+                target_f = missing_req[0]
+                if not fields.get(target_f):
+                    cleaned_direct = re.sub(
+                        r"^(?:it(?:'s|\s+is)|the\s+(?:name|title|item|vendor)\s+is|for|called|named)\s+",
+                        "",
+                        corr,
+                        flags=re.I,
+                    ).strip(" .,!?")
+                    if cleaned_direct and len(cleaned_direct.split()) <= 6:
+                        fields[target_f] = cleaned_direct.title() if target_f in ("name", "vendor", "donor_name") else cleaned_direct
+                        field_status[target_f] = "provided"
 
         # Apply explicit field updates (reject unknown fields!)
         for k, v in payload.field_updates.items():
