@@ -1169,7 +1169,24 @@ def normalize_accent_and_asr(text: str) -> str:
     for pat, repl in homophones:
         s = re.sub(pat, repl, s, flags=re.I)
 
-    # 4. Accent & ASR unit & pantry vocabulary variants
+    # 4. Accent & ASR unit, action-verb & pantry vocabulary variants
+    # Predictive action-verb repair: browsers frequently mishear "add" as "out"/"at"/"ad"/"had"/"ed"
+    # before pantry entities (e.g. "out a volunteer", "out volunteer John", "at a new household").
+    add_targets = (
+        r"(?:a\s+|an\s+)?(?:new\s+)?(?:"
+        r"volunteer|volunteers|household|neighbor|family|donor|contact|shift|"
+        r"home\s+delivery|delivery|(?:food\s+|inventory\s+)?item|"
+        r"[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:in\s+)?as\s+(?:a\s+)?(?:new\s+)?(?:volunteer|household|neighbor|family)"
+        r")\b"
+    )
+    s = re.sub(rf"(?:^|(?<=[\s,.;]))(?:out|at|ad|had|ed)\s+(?={add_targets})", "add ", s, flags=re.I)
+    s = re.sub(r"^(?:out|at|ad|had)\s+(?=[a-z][a-z\s]{1,35}\s+to\s+(?:the\s+|our\s+)?needs?\s+list\b)", "add ", s, flags=re.I)
+    s = re.sub(r"^(?:out|at|ad|had)\s+(?=\d+\s+(?:more\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\b)", "add ", s, flags=re.I)
+    s = re.sub(r"\b(?:chicken|check\s+on)\s+(?=(?:the\s+)?[A-Za-z][A-Za-z'\-]+(?:\s+[A-Za-z][A-Za-z'\-]+)?(?:\s+(?:family|household|for|with|\d))|\b(?:my|our)\s+shift\b)", "check in ", s, flags=re.I)
+    s = re.sub(r"\b(?:and\s+do|on\s+do)\s+(?=(?:today'?s\s+)?(?:check[\s-]?in|visit|distribution)\b)", "undo ", s, flags=re.I)
+    s = re.sub(r"\b(?:accounted)\s+(?=\d+\s+(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\b)", "counted ", s, flags=re.I)
+    s = re.sub(r"\b(?:receipt)\s+(?=\d+\s+(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\b)", "received ", s, flags=re.I)
+
     unit_fixes = [
         (r"\b(?:kans?|canns?|canz|tins?)\b", "cans"),
         (r"\b(?:baxes|boxs)\b", "boxes"),
@@ -1178,9 +1195,11 @@ def normalize_accent_and_asr(text: str) -> str:
         (r"\b(?:botles?)\b", "bottles"),
         (r"\b(?:jors?)\b", "jars"),
         (r"\bbucks\b", "dollars"),
-        (r"\b(?:houshold|howshold)\b", "household"),
-        (r"\b(?:volinteer|volenteer)\b", "volunteer"),
-        (r"\b(?:delivry|delivary)\b", "delivery"),
+        (r"\b(?:houshold|howshold|house\s+hold|house\s+old)\b", "household"),
+        (r"\b(?:in[\s\-]take|in\s+tech|entake|antake)\b", "intake"),
+        (r"\b(?:volinteer|volenteer|valenteer|wall\s+and\s+tear)\b", "volunteer"),
+        (r"\b(?:doner|donner)\b", "donor"),
+        (r"\b(?:delivry|delivary|the\s+livery)\b", "delivery"),
         (r"\b(?:donashun)\b", "donation"),
         (r"\b(?:inventry)\b", "inventory"),
     ]
@@ -1551,11 +1570,23 @@ def _extract_multi_lots(text: str, base_item: str, base_unit: str, aliases: Dict
     return lots
 
 
+VIEW_EXPECTED_WORKFLOWS: Dict[str, set] = {
+    "households": {"returning_checkin", "new_household", "edit_household", "undo_checkin", "neighbor_authorization"},
+    "volunteers": {"manage_volunteer", "volunteer_shift", "assign_volunteer_shift", "create_shift", "manage_shift", "assigned_delivery"},
+    "inventory": {"inventory_count", "inventory_receive", "donation_record", "inventory_adjust", "inventory_threshold", "add_inventory_item", "lot_writeoff", "add_donor", "pantry_needs"},
+    "distribution": {"inventory_distribute", "bag_preparation", "schedule_delivery", "assign_delivery_driver", "reset_weekly_deliveries"},
+    "reports": {"admin_expense", "set_monthly_budget", "confirm_receipt"},
+    "contacts": {"add_contact"},
+    "settings": {"invite_team_member"},
+}
+
+
 def classify_intent_scored(
     text: str,
     explicit_workflow: Optional[str] = None,
     conn=None,
     org_id: Optional[int] = None,
+    current_view: Optional[str] = None,
 ) -> Tuple[str, float]:
     """Score all 32 allowlisted workflows using conversational idioms, command phrases,
     and optional live tenant entity grounding. Returns (best_workflow_id, score).
@@ -1779,15 +1810,29 @@ def classify_intent_scored(
         except Exception:
             pass
 
+    # --- Predictive Slot-Signature & View Context Expectation ---
+    # Even if ASR drops or mangles an opening verb ("add"), infer expected workflow from strong slot signatures
+    if re.search(r"\b\d{5}\b", low) and re.search(r"\b\d{1,2}\s+(?:people|persons|members|personas)\b", low) and not scores.get("new_household"):
+        bump("new_household", 14.5)
+    if re.search(r"\bvolunteer\b", low) and not re.search(r"\bshift\b", low) and not re.search(r"^(?:who|how\s+many|show|open|take\s+me|go\s+to)\b", low):
+        bump("manage_volunteer", 10.0)
+
+    view_key = (current_view or "").strip().lower().lstrip("#").split("/")[0]
+    expected_wfs = VIEW_EXPECTED_WORKFLOWS.get(view_key, set())
+    if expected_wfs:
+        for wf_id in list(scores.keys()):
+            if wf_id in expected_wfs:
+                scores[wf_id] += 2.5
+
     if not scores:
         return "operational_help", 1.0
     best_wf, best_score = max(scores.items(), key=lambda kv: kv[1])
     return best_wf, best_score
 
 
-def classify_intent(text: str, explicit_workflow: Optional[str] = None, conn=None, org_id: Optional[int] = None) -> str:
+def classify_intent(text: str, explicit_workflow: Optional[str] = None, conn=None, org_id: Optional[int] = None, current_view: Optional[str] = None) -> str:
     """Deterministically classify a spoken pantry instruction into an allowlisted workflow_id."""
-    wf, _ = classify_intent_scored(text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+    wf, _ = classify_intent_scored(text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id, current_view=current_view)
     return wf
 
 
@@ -1797,6 +1842,7 @@ def select_best_transcript_alternative(
     explicit_workflow: Optional[str],
     conn,
     org_id: int,
+    current_view: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Evaluate primary transcript + browser ASR alternatives against Harborlight's scored NLU
     and tenant records, returning (chosen_transcript, chosen_workflow_id).
@@ -1807,11 +1853,11 @@ def select_best_transcript_alternative(
         if a and a not in candidates and not is_background_noise_only(a):
             candidates.append(a)
     best_text = primary.strip()
-    best_wf, best_score = classify_intent_scored(best_text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+    best_wf, best_score = classify_intent_scored(best_text, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id, current_view=current_view)
     # Slight prior preference (+1.5) for primary ASR transcript when scores tie
     best_total = best_score + 1.5
     for alt in candidates[1:]:
-        wf, sc = classify_intent_scored(alt, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id)
+        wf, sc = classify_intent_scored(alt, explicit_workflow=explicit_workflow, conn=conn, org_id=org_id, current_view=current_view)
         if sc > best_total:
             best_text = alt
             best_wf = wf
@@ -3884,7 +3930,7 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
             raise HTTPException(403, "Voice input is currently turned off for this pantry. Use manual touch or keyboard entry.")
 
         chosen_text, workflow_id = select_best_transcript_alternative(
-            inj.sanitized_text, payload.alternatives, payload.workflow_id, c, org_id
+            inj.sanitized_text, payload.alternatives, payload.workflow_id, c, org_id, current_view=payload.current_view
         )
         if workflow_id not in flags["allowed_workflows"]:
             raise HTTPException(403, f"Voice workflow '{workflow_id}' is disabled by pantry settings. Use manual entry.")

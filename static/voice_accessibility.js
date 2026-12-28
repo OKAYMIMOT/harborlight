@@ -93,7 +93,19 @@
   // Pillar 1: Active Speaker Isolation, Adaptive Noise Floor & ASR Re-Ranking
   // -------------------------------------------------------------------------
 
-  const DOMAIN_LEXICON_RE = /\b(check\s*in|sign\s*in|neighbor|household|family|people|person|bags?|boxes?|cans?|pounds?|lbs?|jars?|bottles?|packs?|cases?|counted|count|received|receive|donated|donation|donor|stock|inventory|shelf|minimum|threshold|low\s*stock|expir\w*|lot|write\s*off|remove|add|adjust|prepare\w*|packed|built|shift|volunteer|assign|schedule|clock|delivery|deliver\w*|driver|stop|route|reset|expense|spent|paid|bought|dollars?|bucks?|receipt|budget|needs?\s*list|report|grant|pdf|contact|invite|settings?|undo|void|edit|update|change|proxy|pickup|open|show|go\s*to|take\s*me|how\s+many|who|what|left|remaining|today|tomorrow|morning|afternoon)\b/gi;
+  const DOMAIN_LEXICON_RE = /\b(check\s*in|sign\s*in|intake|register|neighbor|household|family|people|person|bags?|boxes?|cans?|pounds?|lbs?|jars?|bottles?|packs?|cases?|counted|count|received|receive|donated|donation|donor|stock|inventory|shelf|minimum|threshold|low\s*stock|expir\w*|lot|write\s*off|remove|add|adjust|prepare\w*|packed|built|shift|volunteer|assign|schedule|clock|delivery|deliver\w*|driver|stop|route|reset|expense|spent|paid|bought|dollars?|bucks?|receipt|budget|needs?\s*list|report|grant|pdf|contact|invite|settings?|undo|void|edit|update|change|proxy|pickup|open|show|go\s*to|take\s*me|how\s+many|who|what|left|remaining|today|tomorrow|morning|afternoon)\b/gi;
+
+  // Predictive action expectations per view so local ASR re-ranking prefers expected verbs
+  // (e.g. "add volunteer" over "out volunteer", "check in" over "chicken", "intake" over "in tech").
+  const VIEW_EXPECTED_WORDS = {
+    households: ["add", "new", "intake", "register", "household", "neighbor", "family", "check in", "bags", "people", "zip", "county", "update", "undo", "proxy"],
+    volunteers: ["add", "new", "volunteer", "register", "driver", "warehouse", "intake", "shift", "assign", "clock in", "clock out", "delivery", "phone", "email"],
+    inventory: ["add", "counted", "count", "received", "donated", "donation", "donor", "cans", "boxes", "pounds", "bags", "best by", "use by", "minimum", "needs list", "remove", "lot"],
+    distribution: ["give", "bags", "prepared", "delivery", "schedule", "assign", "driver", "reset", "family", "household"],
+    reports: ["spent", "paid", "expense", "dollars", "receipt", "confirm", "budget", "monthly", "grant", "report"],
+    contacts: ["add", "new", "contact", "organization", "partner", "church", "vendor", "donor", "phone", "email"],
+    home: ["add", "new", "intake", "check in", "volunteer", "household", "counted", "received", "donated", "spent", "give", "bags", "shift", "delivery"],
+  };
 
   const PURE_CHATTER_RE = /^(?:(?:um+|uh+|uhh+|er+|erm+|hmm+|oh+|ah+|well|hey|hi|hello|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|how's\s+it\s+going|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|you'?re\s+welcome|excuse\s+me|pardon\s+me|sorry|i'?m\s+sorry|hold\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|wait\s+a\s+(?:sec(?:ond)?|minute)|bless\s+you|have\s+a\s+(?:good|nice|great)\s+day|see\s+you(?:\s+later)?|bye|goodbye|okay|ok|alright|yeah|yes|no|nope|sure|right|here\s+you\s+go|over\s+here|come\s+on\s+in|step\s+right\s+up|please|ma'?am|sir|hon|honey|dear)[,!.\s]*)+$/i;
 
@@ -110,17 +122,33 @@
     return PURE_CHATTER_RE.test(clean);
   }
 
-  function scoreAsrAlternative(transcript, confidence, vocabHints) {
+  function scoreAsrAlternative(transcript, confidence, vocabHints, currentView = "") {
     const text = String(transcript || "").trim();
     if (!text) return -1;
     // Browsers sometimes report 0 confidence on valid interim/desktop results; treat 0 as neutral 0.72.
     const conf = typeof confidence === "number" && confidence > 0 ? confidence : 0.72;
     let score = conf * 10;
+    const low = text.toLowerCase();
     const matches = text.match(DOMAIN_LEXICON_RE);
     if (matches) score += Math.min(6, matches.length * 1.4);
     if (/\d/.test(text)) score += 1.2;
+    // Boost alternatives containing action verbs/nouns expected on the current workflow view
+    const expectedWords = VIEW_EXPECTED_WORDS[currentView] || VIEW_EXPECTED_WORDS.home;
+    let viewHits = 0;
+    for (const w of expectedWords) {
+      if (low.includes(w)) {
+        viewHits++;
+        if (viewHits >= 3) break;
+      }
+    }
+    score += viewHits * 1.6;
+    // Strongly prefer "add <entity>" over commonly misheard "out/at/had <entity>"
+    if (/\badd\s+(?:a\s+|an\s+)?(?:new\s+)?(?:volunteer|household|neighbor|family|donor|contact|shift|item|delivery)\b/i.test(text)) {
+      score += 3.5;
+    } else if (/^(?:out|at|ad|had)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:volunteer|household|neighbor|family|donor|contact|shift|item|delivery)\b/i.test(text)) {
+      score -= 2.5;
+    }
     if (Array.isArray(vocabHints) && vocabHints.length) {
-      const low = text.toLowerCase();
       let hintHits = 0;
       for (const h of vocabHints) {
         if (h && h.length >= 3 && low.includes(h)) {
@@ -134,7 +162,7 @@
     return score;
   }
 
-  function pickBestResultAlternatives(resItem, vocabHints) {
+  function pickBestResultAlternatives(resItem, vocabHints, currentView = "") {
     const alts = [];
     const len = Number(resItem?.length || 0);
     for (let j = 0; j < Math.min(len, 5); j++) {
@@ -145,7 +173,7 @@
       alts.push({
         transcript: t,
         confidence: conf,
-        score: scoreAsrAlternative(t, conf, vocabHints),
+        score: scoreAsrAlternative(t, conf, vocabHints, currentView),
       });
     }
     alts.sort((a, b) => b.score - a.score);
@@ -275,7 +303,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], allowShortAnswer = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], currentView = "", allowShortAnswer = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -384,7 +412,7 @@
         if (!isCurrent()) return;
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const alts = pickBestResultAlternatives(ev.results[i], vocabHints);
+          const alts = pickBestResultAlternatives(ev.results[i], vocabHints, currentView);
           if (!alts.length) continue;
           const best = alts[0];
           const text = best.transcript;
@@ -783,6 +811,7 @@
         const bodyPayload = {
           transcript: clean,
           workflow_id: null, // Let server classify from allowlist (or use form context)
+          current_view: viewName || "home",
           source_mode: sourceMode,
           locale: this.preferences.language || "en-US",
         };
@@ -820,19 +849,12 @@
             this.speakIfAllowed(q, false);
           }
         } else {
-          const confirmPrompt = draft.workflow_id === "operational_help"
-            ? ""
-            : "Ready to save — say 'Save' to confirm, 'Cancel' to discard, or speak any change.";
-          this.setState("review", confirmPrompt);
+          // Task fields are complete — DO NOT auto-relisten! Wait for user to review/Save or tap Speak again.
+          this._handsFreeActive = false;
+          clearTimeout(this._handsFreeTimer);
+          this.setState("review", "");
           this.renderDraftReview();
-          if (this._handsFreeActive && draft.ready_to_confirm) {
-            this._scheduleHandsFreeFollowUp({
-              awaitingConfirm: true,
-              promptText: `Ready to save ${draft.workflow_title}. Say save to confirm, cancel to discard, or speak any change.`,
-            });
-          } else {
-            this.speakIfAllowed(`Draft ready for ${draft.workflow_title}. Please review and confirm.`, false);
-          }
+          this.speakIfAllowed(`Draft ready for ${draft.workflow_title}. Please review and confirm.`, false);
         }
       } catch (err) {
         if (requestEpoch !== this.requestEpoch) return;
@@ -956,6 +978,7 @@
         lang: this.preferences.language || "en-US",
         pauseToleranceMs: Math.min(4000, this.preferences.pause_tolerance_ms || 4000),
         vocabHints: this.config?.vocabulary_hints || [],
+        currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home",
         allowShortAnswer: true,
         onLevels: levels => {
           if (!valid()) return;
@@ -1018,21 +1041,18 @@
             if (reqEpoch !== this.requestEpoch) return;
             this.activeDraft = updated;
             const nextQ = updated.clarifications?.[0]?.question || "";
-            this.setState(
-              updated.ready_to_confirm ? "review" : "clarification",
-              updated.ready_to_confirm
-                ? "Ready to save — say 'Save' to confirm, 'Cancel' to discard, or speak any change."
-                : (nextQ || "Please complete missing fields.")
-            );
-            this.renderDraftReview();
-            if (this._handsFreeActive) {
-              if (!updated.ready_to_confirm && nextQ) {
+            if (updated.ready_to_confirm) {
+              // Task is complete — stop listening and wait for user to tap Save or Speak again.
+              this._handsFreeActive = false;
+              clearTimeout(this._handsFreeTimer);
+              this.setState("review", "");
+              this.renderDraftReview();
+              this.speakIfAllowed(`Updated. Draft ready for ${updated.workflow_title}. Please review and confirm.`, false);
+            } else {
+              this.setState("clarification", nextQ || "Please complete missing fields.");
+              this.renderDraftReview();
+              if (this._handsFreeActive && nextQ) {
                 this._scheduleHandsFreeFollowUp({ awaitingConfirm: false, promptText: nextQ });
-              } else if (updated.ready_to_confirm) {
-                this._scheduleHandsFreeFollowUp({
-                  awaitingConfirm: true,
-                  promptText: `Updated. Ready to save ${updated.workflow_title}. Say save to confirm, cancel to discard, or speak any change.`,
-                });
               }
             }
           } catch (err) {
@@ -1363,6 +1383,9 @@
     async confirmDraft() {
       const d = this.activeDraft;
       if (!d || this.confirming || this.state === "processing") return;
+      this._handsFreeActive = false;
+      clearTimeout(this._handsFreeTimer);
+      this.stopAllCapture(true);
       const epoch = this.requestEpoch;
       if (d.workflow_id === "operational_help") {
         const target = d.fields?.target_view || "#home";
@@ -1418,6 +1441,9 @@
 
     async cancelDraft() {
       if (this.confirming) return;
+      this._handsFreeActive = false;
+      clearTimeout(this._handsFreeTimer);
+      this.stopAllCapture(true);
       this.requestEpoch++;
       const d = this.activeDraft;
       this.activeDraft = null;
@@ -1724,8 +1750,9 @@
         this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 3800,
+          pauseToleranceMs: this.preferences.pause_tolerance_ms || 4000,
           vocabHints: this.config?.vocabulary_hints || [],
+          currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || view,
           onListening: () => {
             const cap = getCaption();
             if (valid() && cap && !cap.dataset.hasWords) {

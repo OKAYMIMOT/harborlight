@@ -31,6 +31,7 @@ class VoiceDraftCreateRequest(BaseModel):
     transcript: str = Field(..., min_length=1, max_length=1200)
     alternatives: List[str] = Field(default_factory=list, max_length=5)
     workflow_id: Optional[str] = None
+    current_view: Optional[str] = None
     source_mode: str = "voice"
     locale: str = "en-US"
 
