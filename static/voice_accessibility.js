@@ -316,7 +316,7 @@
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
         const trimmed = String(lastHeard || "").trim();
-        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|named|called|plus|also|then)|[,;:])\s*$/i.test(trimmed);
+        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|zipcode|postal|named?|called|plus|also|then|household|households|family|families|intaking|intake|new|register|adding|check\s+in)|[,;:])\s*$/i.test(trimmed);
         const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
         const looksCompleteCommand = !unfinished && (
           /^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(trimmed) ||
@@ -325,14 +325,14 @@
           (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons|members)\b/i.test(trimmed)) ||
           (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
         );
-        const userPrefBase = Math.max(2200, Math.min(6500, pauseToleranceMs || 3500));
+        const userPrefBase = Math.max(2500, Math.min(6500, pauseToleranceMs || 3800));
         let waitMs;
-        if (unfinished) {
+        if (unfinished || wordCount <= 2) {
           waitMs = Math.max(userPrefBase, 5200);
         } else if (looksCompleteCommand) {
-          waitMs = 1400;
+          waitMs = 1500;
         } else {
-          waitMs = Math.min(userPrefBase, 2300);
+          waitMs = Math.min(userPrefBase, 2600);
         }
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
@@ -451,7 +451,7 @@
           if (retryLeft > 0 && isCurrent() && this._active) {
             setTimeout(() => {
               if (isCurrent() && this._active) tryStart(retryLeft - 1);
-            }, 200);
+            }, 140);
             return true;
           }
           clearTimers();
@@ -461,7 +461,7 @@
           return false;
         }
       };
-      return tryStart(1);
+      return tryStart(3);
     }
     stop() {
       clearTimeout(this._pauseTimer);
@@ -589,7 +589,10 @@
       } catch (_) {}
     },
 
-    stopAllCapture() {
+    stopAllCapture(force = false) {
+      if (!force && this._preservingLiveMic) return;
+      this._preservingLiveMic = false;
+      this._liveTranscript = "";
       this.captureEpoch++;
       this.adapter.cancel();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -601,7 +604,7 @@
     },
 
     clearSensitiveStateOnLogout() {
-      this.stopAllCapture();
+      this.stopAllCapture(true);
       this.requestEpoch++;
       this.activeDraft = null;
       this.activeSession = null;
@@ -798,8 +801,9 @@
         const targetView = hit.route.replace(/^#/, "");
         if (targetView && targetView !== curView && typeof window.render === "function") {
           this._preservingLiveMic = true;
+          clearTimeout(this._preserveTimer);
           location.hash = hit.route;
-          setTimeout(() => { this._preservingLiveMic = false; }, 800);
+          this._preserveTimer = setTimeout(() => { this._preservingLiveMic = false; }, 1600);
         }
       }
     },
@@ -1516,7 +1520,7 @@
       }
       if (!["home", "households", "distribution", "inventory", "volunteers", "reports", "contacts"].includes(view)) return;
       const grid = view === "home" ? content.querySelector(".bento-home .bento-grid") : null;
-      const heading = view !== "home" ? (content.querySelector(".graphite-heading") || content.querySelector(".simple-page-head") || content.querySelector(".subpage-back-row")) : null;
+      const heading = view !== "home" ? (content.querySelector(".graphite-heading") || content.querySelector(".simple-page-head") || content.querySelector(".subpage-back-row") || content.querySelector("h1")) : null;
       if (!grid && !heading) return; // wait for the real, authenticated workspace
       if (!this.config && !this.configLoading) {
         this.configLoading = true;
@@ -1537,7 +1541,10 @@
         else heading.after(this.barEl);
         return;
       }
-      this.stopAllCapture();
+      const keepLiveMic = Boolean(this._preservingLiveMic && this.state === "listening" && this.adapter._active);
+      if (!keepLiveMic) {
+        this.stopAllCapture();
+      }
       const bar = document.createElement("section");
       bar.className = "hl-voice-bar" + (grid ? " hl-voice-home" : " hl-voice-subpage");
       bar.dataset.view = view;
@@ -1583,8 +1590,12 @@
         // If actively listening (including during "Speak to update"), stop cleanly
         // and apply the spoken update WITHOUT cancelling the active draft!
         if (this.state === "listening") {
-          this.adapter.stop();
-          return;
+          if (this.adapter._active) {
+            this.adapter.stop();
+            return;
+          }
+          // Recover cleanly if UI state was stuck in listening after a view swap
+          this.setState("ready", "");
         }
         // The clearly labeled Start over action discards only the unsaved draft.
         if (this.activeDraft) this.cancelDraft();
@@ -1593,22 +1604,26 @@
           return;
         }
         const epoch = ++this.captureEpoch;
-        const valid = () => epoch === this.captureEpoch && this.barEl === bar;
+        const valid = () => epoch === this.captureEpoch;
+        const getCaption = () => this.barEl?.querySelector("[data-va-caption]") || null;
         this._specPrefetchedRoute = null;
-        if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
+        this._liveTranscript = "";
+        const initCap = getCaption();
+        if (initCap) { delete initCap.dataset.hasWords; initCap.textContent = ""; }
         this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 3500,
+          pauseToleranceMs: this.preferences.pause_tolerance_ms || 3800,
           vocabHints: this.config?.vocabulary_hints || [],
           onListening: () => {
-            if (valid() && caption && !caption.dataset.hasWords) {
-              caption.textContent = "";
+            const cap = getCaption();
+            if (valid() && cap && !cap.dataset.hasWords) {
+              cap.textContent = this._liveTranscript || "";
             }
           },
           onLevels: levels => {
-            if (!valid()) return;
-            const bars = bar.querySelectorAll(".hl-voice-wave i");
+            if (!valid() || !this.barEl) return;
+            const bars = this.barEl.querySelectorAll(".hl-voice-wave i");
             bars.forEach((b, idx) => {
               const lv = levels[idx % levels.length] || 0.25;
               b.style.animation = "none";
@@ -1617,27 +1632,38 @@
             });
           },
           onInterim: txt => {
-            if (valid() && caption) {
-              caption.dataset.hasWords = "1";
-              caption.textContent = txt;
-              this._speculativePrepare(txt);
+            if (!valid()) return;
+            this._liveTranscript = txt;
+            const cap = getCaption();
+            if (cap) {
+              cap.dataset.hasWords = "1";
+              cap.textContent = txt;
             }
+            this._speculativePrepare(txt);
           },
           onError: (code, friendly) => {
             if (!valid()) return;
+            this._preservingLiveMic = false;
+            this._liveTranscript = "";
             this.captureEpoch++;
-            if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
+            const cap = getCaption();
+            if (cap) { delete cap.dataset.hasWords; cap.textContent = ""; }
             this.setState(code === "unsupported" ? "unavailable" : "stopped", friendly);
           },
           onEnd: (capturedText, meta) => {
             if (!valid() || this.state !== "listening") return;
+            this._preservingLiveMic = false;
             this.captureEpoch++;
-            if (caption) delete caption.dataset.hasWords;
+            const cap = getCaption();
+            if (cap) delete cap.dataset.hasWords;
+            const currentView = (location.hash || "#home").replace(/^#/, "").split("/")[0] || view;
             if (capturedText && capturedText.trim()) {
-              if (caption) caption.textContent = capturedText.trim();
-              this.submitTranscript(capturedText.trim(), view, "voice", meta?.alternatives || []);
+              if (cap) cap.textContent = capturedText.trim();
+              this._liveTranscript = "";
+              this.submitTranscript(capturedText.trim(), currentView, "voice", meta?.alternatives || []);
             } else {
-              if (caption) caption.textContent = "";
+              if (cap) cap.textContent = "";
+              this._liveTranscript = "";
               const msg = meta?.ignoredNoiseSegments
                 ? "Ignored background chatter — tap Speak to Harborlight when ready."
                 : "I didn't catch that — tap Speak to Harborlight and try again.";
@@ -1647,13 +1673,24 @@
         });
       };
       mic.onclick = start;
-      const preservedState = this.activeDraft
-        ? ((this.activeDraft.clarifications && this.activeDraft.clarifications.length) ? "clarification" : "review")
-        : (this.activeSession ? "review" : "ready");
-      const preservedMsg = this.activeDraft
-        ? ((this.activeDraft.clarifications && this.activeDraft.clarifications[0]?.question) || "")
-        : (this.activeSession ? "Review and tap Confirm to save." : "");
+      const preservedState = keepLiveMic
+        ? "listening"
+        : (this.activeDraft
+          ? ((this.activeDraft.clarifications && this.activeDraft.clarifications.length) ? "clarification" : "review")
+          : (this.activeSession ? "review" : "ready"));
+      const preservedMsg = keepLiveMic
+        ? "Listening — keep speaking, tap when finished."
+        : (this.activeDraft
+          ? ((this.activeDraft.clarifications && this.activeDraft.clarifications[0]?.question) || "")
+          : (this.activeSession ? "Review and tap Confirm to save." : ""));
       this.setState(preservedState, preservedMsg);
+      if (keepLiveMic && this._liveTranscript) {
+        const cap = bar.querySelector("[data-va-caption]");
+        if (cap) {
+          cap.dataset.hasWords = "1";
+          cap.textContent = this._liveTranscript;
+        }
+      }
       if (this.activeDraft) this.renderDraftReview();
       else if (this.activeSession) this.renderCountingSession();
       if (this._pendingUiAction) {
@@ -1665,15 +1702,18 @@
     },
   };
 
-  // Lifecycle safety: cancel active capture on navigation, background tab, or logout
+  // Lifecycle safety: cancel active capture on user navigation, background tab, or logout
+  // (preserve live capture when speculative voice pre-navigation swaps views!)
   window.addEventListener("hashchange", () => {
-    controller.stopAllCapture();
-    if (!controller.confirming && !controller._navigatingForDraft) controller.requestEpoch++;
+    if (!controller._preservingLiveMic) {
+      controller.stopAllCapture();
+      if (!controller.confirming && !controller._navigatingForDraft) controller.requestEpoch++;
+    }
     controller.errorCountInView = 0;
     controller.mountIntoCurrentView();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) controller.stopAllCapture();
+    if (document.hidden) controller.stopAllCapture(true);
   });
 
   // Observe main#content re-renders from app.js and mount synchronously (0ms delay!)

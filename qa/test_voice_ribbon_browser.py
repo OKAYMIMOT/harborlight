@@ -135,6 +135,39 @@ def main():
             page.evaluate("document.querySelector('#content').innerHTML=document.querySelector('#content').innerHTML.replace(/<section class=\"hl-voice-bar[\\s\\S]*?<\\/section>/,'')")
             page.locator("[data-va-mic-btn]").wait_for()
             assert page.locator(".bento-grid > .hl-voice-home").count()==1
+            # Continuous listening across speculative pre-navigation (#home -> #households) + subpage mic restart!
+            page.evaluate("""() => {
+                window.__hlVoiceController.adapter.isSupported = () => true;
+                window.__hlVoiceController.setState('ready', '');
+                window.render = () => {
+                    document.querySelector('#content').innerHTML = '<div class="subpage-back-row"></div><h1 class="graphite-heading">Households &amp; Intake</h1>';
+                };
+            }""")
+            page.locator("[data-va-mic-btn]").click()
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
+            page.evaluate("""() => {
+                const r1 = [{transcript:'new household'}]; r1.isFinal = false;
+                rec.onresult?.({resultIndex:0, results:[r1]});
+                // Simulate app.js rendering the new #households view on hashchange
+                window.render();
+                window.dispatchEvent(new HashChangeEvent('hashchange'));
+            }""")
+            # Mic MUST remain actively listening after speculative nav to #households!
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
+            page.evaluate("""() => {
+                const r2 = [{transcript:'we are intaking a new family name Miles Slaughter family of 4 zipcode 92315'}]; r2.isFinal = true;
+                rec.onresult?.({resultIndex:0, results:[r2]});
+                rec.onend?.();
+            }""")
+            page.locator("[data-va-confirm-btn]").wait_for()
+            last_draft_body = page.evaluate("JSON.parse(calls.filter(c=>c[0].endsWith('/draft')).slice(-1)[0][2])")
+            assert "Miles Slaughter" in last_draft_body.get("transcript", "")
+            assert "92315" in last_draft_body.get("transcript", "")
+            page.locator("[data-va-cancel-draft-btn]").click()
+            # Tapping Speak to Harborlight again on #households MUST start listening immediately!
+            page.locator("[data-va-mic-btn]").click()
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
+            page.evaluate("window.__hlVoiceController.stopAllCapture(true)")
             # Settings placement, including personal comfort preferences.
             page.evaluate("location.hash='settings'; document.querySelector('#content').innerHTML='<section class=\"settings-account-actions\">Account</section>'")
             page.locator("[data-va-settings-panel] button").wait_for()
