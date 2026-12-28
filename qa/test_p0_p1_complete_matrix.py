@@ -201,8 +201,9 @@ def test_p0_database_migration_integrity_all_tables_in_runtime_privileges():
     import runtime_privileges as rp
     import st_josephs_ops as sj
 
+    all_privs = {**rp.TABLE_PRIVILEGES, **rp.OPTIONAL_TABLE_PRIVILEGES}
     for tbl in sj.SJ_TENANT_TABLES:
-        assert tbl in rp.TABLE_PRIVILEGES, f"Table {tbl} missing from runtime_privileges.TABLE_PRIVILEGES"
+        assert tbl in all_privs, f"Table {tbl} missing from runtime_privileges"
 
 
 def test_p1_volunteer_lifecycle_delivery_exceptions_finance_alerts_and_continuity():

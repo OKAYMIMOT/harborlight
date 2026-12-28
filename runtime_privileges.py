@@ -53,12 +53,6 @@ TABLE_PRIVILEGES={
     "sj_partner_exports":("SELECT","INSERT"),
     "sj_camera_catalog":("SELECT","INSERT","UPDATE"),
     "sj_rotating_bag_plans":("SELECT","INSERT","UPDATE","DELETE"),
-    "org_safeguard_settings":("SELECT","INSERT","UPDATE"),
-    "sj_idempotency_keys":("SELECT","INSERT"),
-    "sj_void_corrections":("SELECT","INSERT"),
-    "sj_expense_change_requests":("SELECT","INSERT","UPDATE"),
-    "sj_eod_closeouts":("SELECT","INSERT"),
-    "csv_import_batches":("SELECT","INSERT","UPDATE"),
     "assist_rule_config":("SELECT","INSERT","UPDATE"),
     "assist_suggestion":("SELECT","INSERT","UPDATE"),
     "assist_event":("SELECT","INSERT"),
@@ -70,4 +64,15 @@ TABLE_PRIVILEGES={
     "vendor_category_map":("SELECT","INSERT","UPDATE","DELETE"),
     "flow_telemetry":("SELECT","INSERT"),
     "smart_undo_log":("SELECT","INSERT","UPDATE"),
+}
+
+# Additive tables created by newer migrations; granted automatically when present
+# without blocking read-only production startup on pre-migration RDS instances.
+OPTIONAL_TABLE_PRIVILEGES={
+    "org_safeguard_settings":("SELECT","INSERT","UPDATE"),
+    "sj_idempotency_keys":("SELECT","INSERT"),
+    "sj_void_corrections":("SELECT","INSERT"),
+    "sj_expense_change_requests":("SELECT","INSERT","UPDATE"),
+    "sj_eod_closeouts":("SELECT","INSERT"),
+    "csv_import_batches":("SELECT","INSERT","UPDATE"),
 }

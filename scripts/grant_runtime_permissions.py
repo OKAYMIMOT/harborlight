@@ -23,7 +23,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from runtime_privileges import TABLE_PRIVILEGES
+from runtime_privileges import OPTIONAL_TABLE_PRIVILEGES, TABLE_PRIVILEGES
 
 
 with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
@@ -67,6 +67,12 @@ with psycopg.connect(DATABASE_URL,row_factory=dict_row) as db:
         db.execute(sql.SQL("GRANT {} ON TABLE {}.{} TO {}").format(
             sql.SQL(", ").join(sql.SQL(p) for p in privileges),
             sql.Identifier(schema["schema"]),sql.Identifier(table),sql.Identifier(RUNTIME_ROLE)))
+    for table,privileges in OPTIONAL_TABLE_PRIVILEGES.items():
+        exists=db.execute("SELECT to_regclass(%s) IS NOT NULL AS ready",(schema["schema"]+"."+table,)).fetchone()["ready"]
+        if exists:
+            db.execute(sql.SQL("GRANT {} ON TABLE {}.{} TO {}").format(
+                sql.SQL(", ").join(sql.SQL(p) for p in privileges),
+                sql.Identifier(schema["schema"]),sql.Identifier(table),sql.Identifier(RUNTIME_ROLE)))
     db.execute(sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(
         sql.Identifier(schema["schema"]),sql.Identifier(RUNTIME_ROLE)))
     owned_sequences=db.execute("""SELECT c.relname FROM pg_class c
