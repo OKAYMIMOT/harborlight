@@ -274,7 +274,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], allowShortAnswer = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -288,6 +288,7 @@
       rec.maxAlternatives = 5;
       this._rec = rec;
       this._active = true;
+      const isCurrent = () => this._rec === rec;
       let finalAccum = "";
       let lastHeard = "";
       let altBuckets = [];
@@ -321,13 +322,14 @@
       };
 
       rec.onaudiostart = () => {
-        if (this._active) {
+        if (isCurrent() && this._active) {
           if (onListening) onListening();
           this._startMeter(onLevels);
         }
       };
 
       rec.onspeechstart = () => {
+        if (!isCurrent()) return;
         speaking = true;
         heardAnySpeech = true;
         clearTimeout(this._initTimer);
@@ -335,11 +337,13 @@
         if (this._active && onListening) onListening();
       };
       rec.onspeechend = () => {
+        if (!isCurrent()) return;
         speaking = false;
         scheduleSilenceStop();
       };
 
       rec.onresult = (ev) => {
+        if (!isCurrent()) return;
         clearTimeout(this._initTimer);
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -349,7 +353,7 @@
           const text = best.transcript;
           if (!text) continue;
           if (ev.results[i].isFinal) {
-            if (this._isLikelyDistantNoise(best.confidence) || (isPureBackgroundChatter(text) && !finalAccum)) {
+            if (!allowShortAnswer && (this._isLikelyDistantNoise(best.confidence) || (isPureBackgroundChatter(text) && !finalAccum))) {
               ignoredNoiseSegments++;
               if (onNoiseIgnored) onNoiseIgnored(text);
               continue;
@@ -358,7 +362,7 @@
             finalAccum = (finalAccum ? finalAccum + " " : "") + text;
             altBuckets.push(alts.slice(0, 3).map(a => a.transcript));
           } else {
-            if (!isPureBackgroundChatter(text) || finalAccum) {
+            if (allowShortAnswer || !isPureBackgroundChatter(text) || finalAccum) {
               heardAnySpeech = true;
               interim = (interim ? interim + " " : "") + text;
             }
@@ -382,6 +386,7 @@
       };
 
       rec.onerror = (ev) => {
+        if (!isCurrent()) return;
         clearTimers();
         this._stopMeter();
         this._active = false;
@@ -403,9 +408,11 @@
       };
 
       rec.onend = () => {
+        if (!isCurrent()) return;
         clearTimers();
         this._stopMeter();
         this._active = false;
+        this._rec = null;
         if (endedWithError) return;
         // Preserve interim speech if browser ended before marking final — NEVER discard what user said!
         const captured = (lastHeard || finalAccum).trim();
@@ -418,15 +425,25 @@
         onEnd && onEnd(captured, { alternatives: mergedAlts, ignoredNoiseSegments });
       };
 
-      try {
-        rec.start();
-        return true;
-      } catch (_) {
-        clearTimers();
-        this._active = false;
-        onError && onError("start_failed", "Could not start the microphone. Tap again to retry.");
-        return false;
-      }
+      const tryStart = (retryLeft) => {
+        try {
+          rec.start();
+          return true;
+        } catch (_) {
+          if (retryLeft > 0 && isCurrent() && this._active) {
+            setTimeout(() => {
+              if (isCurrent() && this._active) tryStart(retryLeft - 1);
+            }, 200);
+            return true;
+          }
+          clearTimers();
+          this._active = false;
+          if (isCurrent()) this._rec = null;
+          onError && onError("start_failed", "Could not start the microphone. Tap again to retry.");
+          return false;
+        }
+      };
+      return tryStart(1);
     }
     stop() {
       clearTimeout(this._pauseTimer);
@@ -435,7 +452,6 @@
       this._active = false;
       if (this._rec) {
         try { this._rec.stop(); } catch (_) {}
-        this._rec = null;
       }
     }
     cancel() {
@@ -444,8 +460,10 @@
       this._stopMeter();
       this._active = false;
       if (this._rec) {
-        try { this._rec.abort(); } catch (_) {}
+        const old = this._rec;
         this._rec = null;
+        old.onaudiostart = old.onspeechstart = old.onspeechend = old.onresult = old.onerror = old.onend = null;
+        try { old.abort(); } catch (_) {}
       }
     }
   }
@@ -625,7 +643,7 @@
         bar.querySelectorAll(".hl-voice-wave i").forEach(el => { el.style.transform = ""; el.style.animation = ""; el.style.opacity = ""; });
       }
       if (msgEl) {
-        msgEl.textContent = listening || saved || nextState === "ready" || nextState === "review" ? "" : (message || "");
+        msgEl.textContent = listening || saved || nextState === "ready" ? "" : (message || "");
       }
       if (captionEl && nextState === "ready") {
         captionEl.textContent = "";
@@ -792,13 +810,20 @@
       const epoch = ++this.captureEpoch;
       const bar = this.barEl;
       const caption = bar?.querySelector("[data-va-caption]");
+      const followupBtn = bar?.querySelector("[data-va-followup-btn]");
       const valid = () => epoch === this.captureEpoch && this.barEl === bar;
+      const resetFollowupBtn = () => {
+        const btn = this.barEl?.querySelector("[data-va-followup-btn]");
+        if (btn) btn.textContent = "Speak to update";
+      };
       if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
+      if (followupBtn) followupBtn.textContent = "Stop & apply";
       this.setState("listening", "Speak the detail to add or change…");
       this.adapter.start({
         lang: this.preferences.language || "en-US",
         pauseToleranceMs: Math.min(3500, this.preferences.pause_tolerance_ms || 3500),
         vocabHints: this.config?.vocabulary_hints || [],
+        allowShortAnswer: true,
         onLevels: levels => {
           if (!valid()) return;
           const bars = bar.querySelectorAll(".hl-voice-wave i");
@@ -818,14 +843,16 @@
         onError: (_code, friendly) => {
           if (!valid()) return;
           this.captureEpoch++;
-          this.setState("review", friendly);
+          resetFollowupBtn();
+          this.setState(d.ready_to_confirm ? "review" : "clarification", friendly);
         },
         onEnd: async capturedText => {
           if (!valid()) return;
           this.captureEpoch++;
+          resetFollowupBtn();
           const clean = String(capturedText || "").trim();
           if (!clean) {
-            this.setState("review", "No change heard — tap any field or Save when ready.");
+            this.setState(d.ready_to_confirm ? "review" : "clarification", "No change heard — tap Speak to update again or type in any box.");
             return;
           }
           if (/^(?:cancel|never\s*mind|stop|discard|start\s+over)[.!?]*$/i.test(clean)) {
