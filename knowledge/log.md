@@ -11,6 +11,20 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-27 (Evening) - OKF Summary: Unified Frosted Glass Polish, Live Nonprofit Demo Replica, Receipts-Only Camera, Weekly Recurring Deliveries, Editable Low-Stock Minimums & Studio-Grade Logo (`299e71a` → `ba628ed`)
+
+* **Accomplished**:
+  * **Unified Frosted Glass, Speed, Studio Logo & Zero Native Popups (`299e71a` → `baacdff`)**:
+    * Unified opaque frosted glass (`rgba(255,255,255,0.66)`, `blur(18px)`) across Sign-In, Home, Subpages, and Modals with sleek `2px` inset bottom button accents, calm `500` Segoe UI typography, fixed `.sm-choice-card` contrast, and seamless modal headers.
+    * Eliminated panel lag (removed nested `backdrop-filter` GPU compositing, removed blocking `noCache:true` Home fetch, added post-login prefetch & cached modal loads).
+    * Replaced all native browser `prompt()`/`confirm()`/`alert()` dialogs (`0` remaining) with frosted glass Harborlight modals & in-card Forgot Password, and shipped `1024px`-sourced studio-grade logo PNGs + multi-size `favicon.ico`.
+  * **Isolated Live Nonprofit Demo Replica & PostgreSQL Fixes (`299e71a`, `ca4e2ac`, `81d11d6`, `08fac5e`)**:
+    * Enabled **Preview live nonprofit demo** on `https://harborlightpantry.com` (`DEMO_PREVIEW_ENABLED=true`, isolated tenant `st-josephs-demo-pantry`, idempotent zero-duplicate 200-household seeder `st_josephs_demo_seed.py`) and fixed PostgreSQL restricted-role DDL 500s on 1-Tap Check-In, bag handouts, undo, and expenses summary.
+  * **Receipts-Only Camera, Inventory Simplicity, First-Click Donors & Weekly Deliveries (`c130b73`, `fb2bfc9`, `bf14fe7`, `7755327`, `03f0799`, `ba628ed`)**:
+    * Removed Gemini receipt OCR, inventory Camera Scan / AI food photo recognition, barcode camera scanning, and QR camera scanning so the camera is used strictly to take & save plain receipt photos (native mobile camera + anti-zoom reset + 2.5s `Saved · Confirmed` → `View / Download / Saved`).
+    * Removed expiration-lots section, Pantry Needs priority badges, and duplicate `Prepare General Bags`; added per-week General Bag counts (`Week 1..4`) and editable low-stock minimum (`PATCH /api/inventory/{iid}/threshold`) driving Low Stock & Pantry Needs; synced live donations into Donor History + fixed first-click Recent Donors; added automatic Monday ISO-week delivery resets + right-aligned delivery actions.
+* **Current State**: Live and ready for director walkthroughs at `https://harborlightpantry.com` (`ba628ed`, `v=20261227y`, CD run `52199720308`, ECS `harborlight-prod` stable).
+
 ## 2026-12-27 (Afternoon) - OKF Summary: 200-Household Pilot Stress Test, 7 Critical Fixes, Express 1-Tap & Smart Search, 2-Role Simplification, General Bags Loop & Visual Modal Polish (`f8cff45` → `b2280aa`)
 
 * **Accomplished**:
