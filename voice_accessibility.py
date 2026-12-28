@@ -2064,8 +2064,18 @@ _NAME_STOP_WORDS = {
     "persons", "members", "person", "member", "and", "or", "in", "at", "from",
     "of", "for", "to", "a", "an", "the", "new", "intake", "household",
     "neighbor", "register", "add", "create", "do", "start", "open", "please",
-    "just", "actually", "change", "update", "set", "make", "put",
+    "just", "actually", "change", "update", "set", "make", "put", "sign",
+    "up", "enter", "enroll", "here", "today", "we", "i", "need", "want",
+    "can", "you", "would", "like", "got", "one", "two", "three", "four",
+    "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    "um", "uh", "uhh", "well", "so", "yes", "yeah", "okay", "ok", "as",
+    "living", "lives", "live", "big", "bear", "lake", "san", "bernardino",
+    "california", "ca", "first", "last", "full", "name", "named", "called",
+    "head", "client", "beneficiary", "applicant", "guest", "visitor",
+    "nuevo", "hogar", "familia", "personas", "para", "con", "de", "la", "el",
 }
+
+_NAME_PARTICLES = {"de", "la", "del", "van", "von", "mc", "mac", "st", "san", "da", "di"}
 
 
 def _clean_extracted_name(raw: str) -> Optional[str]:
@@ -2073,7 +2083,7 @@ def _clean_extracted_name(raw: str) -> Optional[str]:
         return None
     # Stop at punctuation or any digit/field-keyword boundary
     s = re.split(
-        r"[,.;!?]|\b(?:that|who|with|has|have|is|are|zip|postal|county|city|phone|number|people|persons|members|family\s+of|household\s+of|in\s+the\s+household)\b|\d",
+        r"[,.;!?]|\b(?:that|who|with|has|have|is|are|was|were|zip|postal|county|city|phone|number|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a)\b|\d",
         raw,
         maxsplit=1,
         flags=re.I,
@@ -2081,7 +2091,7 @@ def _clean_extracted_name(raw: str) -> Optional[str]:
     tokens = [t.strip(".,;:!?\"'") for t in s.strip().split() if t.strip(".,;:!?\"'")]
     while tokens and tokens[0].lower() in _NAME_STOP_WORDS:
         tokens.pop(0)
-    while tokens and tokens[-1].lower() in _NAME_STOP_WORDS:
+    while tokens and tokens[-1].lower() in _NAME_STOP_WORDS and tokens[-1].lower() != "family":
         tokens.pop()
     if not tokens or len(tokens) > 4:
         return None
@@ -2093,26 +2103,94 @@ def _clean_extracted_name(raw: str) -> Optional[str]:
 
 
 def _extract_new_household_name(norm: str) -> Optional[str]:
-    """Extract a neighbor or family name from natural English/Spanish intake phrases."""
+    """3-pass extractor for neighbor/family names in natural English/Spanish intake phrases."""
     if not norm:
         return None
-    patterns = [
-        # Explicit name introducers: "name is Maria Lopez", "named John Doe", "called the Smith family", "spelled M-a-r-y"
-        r"\b(?:(?:their|his|her|the|last|full)?\s*name\s+is|named|called|spelled|spell\s+name|under\s+the\s+name)\s+([A-Za-z][A-Za-z\s'-]{1,50})",
-        # Family phrasing: "for the Smith family", "the Garcia family", "Martinez family"
+
+    # Pass 0: "first name John last name Smith"
+    m_fl = re.search(
+        r"\bfirst\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b.*?\blast\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b",
+        norm,
+        re.I,
+    )
+    if m_fl:
+        cleaned = _clean_extracted_name(f"{m_fl.group(1)} {m_fl.group(2)}")
+        if cleaned:
+            return cleaned
+
+    # Pass 1: Explicit name introducers & family phrasing
+    explicit_patterns = [
+        # "name is Maria Lopez", "their last name is Smith", "family's name is Garcia", "head of household is John Doe"
+        r"\b(?:(?:their|his|her|the|client(?:'s)?|neighbor(?:'s)?|family(?:'s)?|household(?:'s)?)\s+)?(?:(?:full|first|last|family|household)\s+)?(?:name|head\s+of\s+household)(?:'s|\s+is|\s+are)?\s+([A-Za-z][A-Za-z\s'-]{1,50})",
+        r"\b(?:named|called|spelled|spell\s+name|under\s+the\s+name|under)\s+([A-Za-z][A-Za-z\s'-]{1,50})",
+        # "for the Smith family", "the Garcia family", "Martinez family"
         r"\b(?:for\s+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?\s+family)\b",
-        # After intake/household trigger (with optional "intake", "for", "of"):
-        # e.g. "new household intake for Maria Lopez", "register new household John Doe", "add new neighbor Elena Perez"
-        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|nuevo\s+hogar)\s+(?:for\s+|named\s+|called\s+|under\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
-        # General "for <First> <Last>" anywhere in the sentence (e.g. "intake for Maria Lopez")
-        r"\bfor\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){1,2})\b",
+        # "register John Smith as a new household", "add Maria Lopez as a new neighbor"
+        r"\b(?:register|add|sign\s+up|enroll|enter|create|intake)\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\s+(?:as\s+(?:a\s+)?)?(?:new\s+)?(?:household|neighbor|family|intake)\b",
     ]
-    for pat in patterns:
+    for pat in explicit_patterns:
         m = re.search(pat, norm, re.I)
         if m:
             cleaned = _clean_extracted_name(m.group(1))
             if cleaned:
                 return cleaned
+
+    # Pass 2: Trigger-followed phrasing ("new household intake for Maria Lopez", "new household John Doe", "for Maria Lopez")
+    trigger_patterns = [
+        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|new\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|create(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|nuevo\s+hogar)\s+(?:for\s+|named\s+|called\s+|under\s+|with\s+|it(?:'s|\s+is)\s+|is\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+        r"\bfor\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\b",
+    ]
+    for pat in trigger_patterns:
+        m = re.search(pat, norm, re.I)
+        if m:
+            cleaned = _clean_extracted_name(m.group(1))
+            if cleaned:
+                return cleaned
+
+    # Pass 3: Residual Slot-Elimination — strip all known command boilerplate,
+    # ZIP codes, cities/counties, phone numbers, and household sizes; whatever
+    # clean 1–3 alphabetic word name remains is the household name!
+    rem = " " + norm + " "
+    # Remove phone numbers & ZIP codes
+    rem = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " , ", rem)
+    rem = re.sub(r"\b(?:zip(?:\s+code)?|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+)?[A-Za-z0-9\-]{4,10}\b", " , ", rem, flags=re.I)
+    rem = re.sub(r"\b\d{5}(?:-\d{4})?\b", " , ", rem)
+    # Remove known cities & counties
+    rem = re.sub(r"\b[A-Za-z][A-Za-z\s]{1,24}?\s+county\b", " , ", rem, flags=re.I)
+    for zinfo in CA_ZIP_LOOKUP.values():
+        city_l = zinfo.get("city", "")
+        if city_l:
+            rem = re.sub(r"\b" + re.escape(city_l) + r"\b", " , ", rem, flags=re.I)
+    # Remove household size phrases
+    rem = re.sub(r"\b(?:family|household)\s+of\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", " , ", rem, flags=re.I)
+    rem = re.sub(r"\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:people|persons|members|in\s+the\s+household|personas)\b", " , ", rem, flags=re.I)
+    # Remove intake command boilerplate
+    rem = re.sub(
+        r"\b(?:can\s+you|could\s+you|please|i\s+(?:want|need)\s+to|we\s+(?:have|need\s+to)|do\s+(?:a\s+)?|start\s+(?:a\s+)?|make\s+(?:a\s+)?|put\s+in\s+(?:a\s+)?|register\s+(?:a\s+)?|add\s+(?:a\s+)?|create\s+(?:a\s+)?|sign\s+up\s+(?:a\s+)?|new\s+household\s+intake|household\s+intake|new\s+household|new\s+neighbor|new\s+family|new\s+intake|nuevo\s+hogar|that\s+it\s+is|and\s+the\s+zip\s+is|the\s+zip\s+is|zip\s+code\s+is|zip\s+is|there\s+are|there\s+is|they\s+have|they\s+are|it\s+is|it's)\b",
+        " , ",
+        rem,
+        flags=re.I,
+    )
+    # Scan comma-separated residual chunks for a valid 1–3 word name
+    for chunk in re.split(r"[,.;!?]+", rem):
+        cand_tokens = []
+        for tok in chunk.strip().split():
+            tl = tok.strip(".,;:!?\"'").lower()
+            if not tl or not re.match(r"^[a-z][a-z'-]*$", tl):
+                if cand_tokens:
+                    break
+                continue
+            if tl in _NAME_STOP_WORDS and not (cand_tokens and tl in _NAME_PARTICLES):
+                if cand_tokens:
+                    break
+                continue
+            cand_tokens.append(tok.strip(".,;:!?\"'"))
+            if len(cand_tokens) >= 3:
+                break
+        if cand_tokens and any(len(t) >= 2 for t in cand_tokens):
+            if not all(t.lower() in _NAME_STOP_WORDS or t.lower() == "family" for t in cand_tokens):
+                return " ".join(cand_tokens).title()
+
     return None
 
 
@@ -2121,12 +2199,12 @@ def _extract_direct_name_answer(corr: str) -> Optional[str]:
     if not corr:
         return None
     s = re.sub(
-        r"^(?:it(?:'s|\s+is)|the\s+name\s+is|their\s+name\s+is|name\s+is|they\s+are|it\s+is\s+for|for|just|the)\s+",
+        r"^(?:it(?:'s|\s+is)|the\s+name\s+is|their\s+(?:full\s+|last\s+)?name\s+is|name\s+is|they\s+are|it\s+is\s+for|for|just|the)\s+",
         "",
         corr.strip(),
         flags=re.I,
     )
-    return _clean_extracted_name(s)
+    return _clean_extracted_name(s) or _extract_new_household_name(corr)
 
 
 def _parse_workflow_fields(

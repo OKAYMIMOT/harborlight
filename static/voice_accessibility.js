@@ -1037,16 +1037,24 @@
           `).join("") + `</div>`;
         }
 
+        const FULL_ROW_FIELDS = new Set(["primary_contact", "name", "title", "item_name", "vendor", "donor_name", "notes"]);
+        const PLACEHOLDERS = {
+          primary_contact: "Full name (e.g., Maria Lopez)",
+          zip_code: "e.g., 92315",
+          household_size: "Number of people",
+          phone: "Optional phone number",
+        };
         bodyHtml += `<div class="hl-voice-field-grid">`;
         for (const [k, val] of fieldEntries) {
           const st = fStatus[k] || (val === "" || val === null || val === undefined ? "missing" : "provided");
           const isMissing = st === "missing" || (val === "" && clarifications.some(c => c.field === k));
+          const isFullRow = FULL_ROW_FIELDS.has(k) || isMissing;
           const stLabel = { provided: "From speech", verified_record: "Verified record", missing: "Required", ambiguous: "Needs review" }[st] || st;
           const displayVal = Array.isArray(val) ? val.join(", ") : String(val ?? "");
           const niceLabel = FIELD_LABELS[k] || k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
-          const placeholder = isMissing ? `Type or speak ${niceLabel.toLowerCase()}…` : "";
+          const placeholder = PLACEHOLDERS[k] || (isMissing ? `Enter ${niceLabel.toLowerCase()}` : "");
           bodyHtml += `
-            <div class="hl-voice-field${isMissing ? " is-missing" : ""}">
+            <div class="hl-voice-field${isMissing ? " is-missing" : ""}${isFullRow ? " is-full-row" : ""}">
               <label for="va-f-${esc(k)}">
                 <span>${esc(niceLabel)}</span>
                 ${["missing","ambiguous"].includes(st) ? `<span class="hl-voice-src-tag" data-src="${esc(st)}">${esc(stLabel)}</span>` : ""}

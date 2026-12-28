@@ -655,15 +655,7 @@ body.graphite-subpage:not(.is-home-view) #content .panel .panel-head {
 }
 
 /* Harmonized Earthy Mountain + Soft Sage Tint accents for key workflow actions */
-body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn {
-  background:#9a3412!important;
-  color:#ffffff!important;
-  border:1px solid #9a3412!important;
-  border-radius:10px!important;
-  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
-}
-body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn:hover { background:#7c2d12!important; border-color:#7c2d12!important; }
-
+body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn,
 body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn,
 body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn) {
   background:#164236!important;
@@ -672,6 +664,7 @@ body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#g
   border-radius:10px!important;
   box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
 }
+body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn:hover,
 body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn:hover,
 body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn):hover { background:#0f3128!important; border-color:#0f3128!important; }
 
