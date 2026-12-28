@@ -7,7 +7,7 @@ are not asserted as visible; assistant functionality is tested via Reports.
 Runs desktop and iPhone 17 Pro portrait/landscape touch emulations.
 All mutations use a fresh fictional local SQLite database per profile.
 """
-import os, sys, tempfile, subprocess, time, urllib.request, shutil
+import os, sys, tempfile, subprocess, time, urllib.request, shutil, socket
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -48,16 +48,20 @@ env.update(
         "SEED_DEMO_DATA": "true",
     }
 )
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+server_log = (td / "uvicorn.log").open("w", encoding="utf-8")
 proc = subprocess.Popen(
-    [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8765"],
+    [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(port)],
     cwd=ROOT,
     env=env,
-    stdout=subprocess.PIPE,
+    stdout=server_log,
     stderr=subprocess.STDOUT,
     text=True,
 )
 try:
-    url = "http://127.0.0.1:8765"
+    url = f"http://127.0.0.1:{port}"
     for _ in range(60):
         try:
             urllib.request.urlopen(url + "/api/health", timeout=1)
@@ -292,4 +296,5 @@ finally:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         proc.kill()
+    server_log.close()
     shutil.rmtree(td, ignore_errors=True)

@@ -13,10 +13,7 @@ Covers:
 
 from __future__ import annotations
 
-import importlib
 from itertools import count
-import os
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,28 +23,15 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture()
 def client_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    db_file = tmp_path / "harborlight_case_workflow.db"
-    monkeypatch.setenv("HARBORLIGHT_DB", str(db_file))
-    monkeypatch.setenv("AUTH_DISABLED", "true")
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import main as m
 
-    saved_main = sys.modules.pop("main", None)
-    saved_wf = sys.modules.pop("assessment_case_workflow", None)
-    try:
-        import main as m
-
-        importlib.reload(m)
-        client = TestClient(m.app)
+    monkeypatch.setattr(m, "DB", tmp_path / "harborlight_case_workflow.db")
+    monkeypatch.setattr(m, "AUTH_DISABLED", True)
+    monkeypatch.setattr(m, "DATABASE_URL", "")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    m.init()
+    with TestClient(m.app) as client:
         yield client, m
-    finally:
-        if saved_main is not None:
-            sys.modules["main"] = saved_main
-        else:
-            sys.modules.pop("main", None)
-        if saved_wf is not None:
-            sys.modules["assessment_case_workflow"] = saved_wf
-        else:
-            sys.modules.pop("assessment_case_workflow", None)
 
 
 # Each new case must have its own synthetic contact under the duplicate-phone guard.
