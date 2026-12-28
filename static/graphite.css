@@ -281,9 +281,9 @@ html,body{font-weight:400;letter-spacing:normal}
 #content :is(button:not(.bento-tile):not(.card):not(.simple-tab),.btn),#modal :is(button:not(.card):not(.simple-tab):not(.close),.btn){border-radius:10px!important;min-height:48px}
 #content :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea),#modal :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){font-size:16px;line-height:1.4}
 #content .bento-grid .bento-tile{border-radius:16px!important;box-shadow:0 2px 5px rgba(17,34,29,.11)!important;gap:8px}
-#content .bento-grid .bento-tile-title{font-family:inherit;font-size:17px!important;font-weight:600!important;letter-spacing:normal!important;line-height:1.25;overflow-wrap:normal}
+#content .bento-grid .bento-tile-title{font-family:inherit;font-size:20px!important;font-weight:650!important;letter-spacing:normal!important;line-height:1.25;overflow-wrap:normal}
 #content .bento-grid .bento-tile--hero .bento-tile-title{font-size:20px!important;font-weight:650!important}
-#content .bento-grid .bento-tile-icon svg{width:27px;height:27px}
+#content .bento-grid .bento-tile-icon svg{width:30px!important;height:30px!important}
 #content .bento-grid .bento-tile-text{margin-top:4px}
 #content .bento-grid .bento-tile--settings .bento-tile-text{margin-top:0}
 #content .bento-grid .bento-attention{border-radius:8px}
@@ -296,6 +296,8 @@ body.graphite-subpage:not(.is-home-view) #content .intake-search label{font-weig
 body.graphite-subpage:not(.is-home-view) .graphite-overview strong{font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 @media(max-width:650px){
  #content .bento-grid .bento-tile{padding:14px 12px!important;min-height:92px!important}
+ #content .bento-grid .bento-tile-title,#content .bento-grid .bento-tile--hero .bento-tile-title{font-size:17px!important;font-weight:650!important}
+ #content .bento-grid .bento-tile-icon svg{width:26px!important;height:26px!important}
  #content .bento-grid .bento-tile--hero{min-height:112px!important;padding:16px 14px!important}
  #content .bento-grid .bento-tile--settings{min-height:58px!important}
 }
