@@ -11,6 +11,17 @@ generated:
 
 # Harborlight Session Log
 
+## 2026-12-27 (Late Evening) - OKF Summary: Voice-First Adaptive Accessibility (VA-00..VA-11), Single Modern Microphone UX, Accent/Spanglish NLU, KPI/Modal Parity & "CAP IT" Recurring Baseline (`5502465` → `3e62805`)
+
+* **Accomplished**:
+  * **Voice-First Adaptive Accessibility Engine (`voice_accessibility.py`, `router_registry.py`, `docs/VOICE_ACCESSIBILITY_AUDIT.md`)**:
+    * Shipped 13 allowlisted canonical `/api/voice/*` workflows with safe-by-default tenant flags (`external_speech_provider_enabled=False`, `external_llm_enabled=False`), Director kill switch, permanent Section 11 camera+voice exclusion (`400`), prompt-injection defense, zero unconfirmed writes, live commit-time role re-verification, production PostgreSQL DDL guard with tenant-scoped fallback, and broad accent/dialect/Spanglish/phonetic NLU (`normalize_accent_and_asr`, `_phonetic_key`).
+  * **Single Modern Microphone Ribbon & 0ms Instant Mount (`static/voice_accessibility.js`, `static/voice_accessibility.css`, `static/index.html`)**:
+    * Shipped one compact **Speak to Harborlight** microphone ribbon (collapsed at rest, zero textarea clutter, unmistakable `LIVE` pulsing orb + animated waveform + live caption while listening, instant Review & Confirm card, sub-second save + auto-collapse), fixed continuous capture & interim speech preservation (`rec.continuous = true`, 14s initial window, `finalAccum || lastHeard`), and eliminated load lag via synchronous `sessionStorage` hydration & synchronous `MutationObserver` mounting.
+  * **Logical Consistency, Demo Parity & "CAP IT" Recurring Baseline (`8f52882`, `97621b3`, `3e62805`)**:
+    * Removed `"households waiting for food"` from **Needs your attention**, fixed `Donations Recorded Today` KPI/modal parity (`"Logged donations today"` + full donation list from `/api/reports/summary` `details`), eliminated PST-vs-UTC modal mismatches, mirrored all 200 demo households into `sj_households`, and saved **"CAP IT"** (`tests/test_cap_it_baseline.py`, `tests/test_voice_accents_and_e2e.py`, `tests/test_voice_accessibility_va00_va11.py` — **31/31 passed**; `qa/cap_it_live_audit.py --live` — **40/40 passed** across Desktop, Tablet, and Mobile on `https://harborlightpantry.com`).
+* **Current State**: Live at `https://harborlightpantry.com` (`3e62805`, `v=20261227mic1`, CD run `52216669337`, ECS `harborlight-prod` stable). Physical-device audio matrix & in-person fictional-data volunteer pilot + privacy sign-off remain required before real beneficiary PII voice capture.
+
 ## 2026-12-27 (Evening) - OKF Summary: Unified Frosted Glass Polish, Live Nonprofit Demo Replica, Receipts-Only Camera, Weekly Recurring Deliveries, Editable Low-Stock Minimums & Studio-Grade Logo (`299e71a` → `ba628ed`)
 
 * **Accomplished**:
