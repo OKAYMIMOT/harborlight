@@ -728,7 +728,7 @@
       if (micBtn) {
         micBtn.setAttribute("aria-pressed", String(listening));
         micBtn.disabled = processing;
-        micBtn.setAttribute("aria-label", listening ? "Stop listening" : restart ? "Start over — discard unsaved draft" : "Speak to Harborlight");
+        micBtn.setAttribute("aria-label", listening ? "Stop listening" : restart ? "Try again — discard unsaved draft" : "Harborlight Assistant");
       }
       if (labelEl) {
         labelEl.textContent = listening
@@ -737,7 +737,7 @@
             ? "Checking your details…"
             : saved
               ? (message || "Done!")
-              : restart ? "Start over" : "Speak to Harborlight";
+              : restart ? "Try again" : "Harborlight Assistant";
       }
       if (actionEl) {
         actionEl.textContent = listening ? "Tap to stop" : "";
@@ -1700,11 +1700,11 @@
               <line x1="9" y1="22" x2="15" y2="22"/>
             </svg>
             <svg class="hl-voice-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-            <svg class="hl-voice-restart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg>
+            <svg class="hl-voice-restart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </span>
           <span class="hl-voice-ribbon-copy">
             <span class="hl-voice-ribbon-title-row">
-              <span data-va-mic-label>Speak to Harborlight</span>
+              <span data-va-mic-label>Harborlight Assistant</span>
               <span class="hl-voice-live-dot" aria-hidden="true"></span>
             </span>
           </span>
@@ -1807,8 +1807,8 @@
               const msg = meta?.timedOutNoInstruction
                 ? "Stopped listening after 2.5 seconds of no instructions."
                 : (meta?.ignoredNoiseSegments
-                  ? "Ignored background chatter — tap Speak to Harborlight when ready."
-                  : "I didn't catch that — tap Speak to Harborlight and try again.");
+                  ? "Ignored background chatter — tap Harborlight Assistant when ready."
+                  : "I didn't catch that — tap Harborlight Assistant and try again.");
               this.setState("stopped", msg);
             }
           },

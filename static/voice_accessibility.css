@@ -756,16 +756,25 @@ html[data-va-reduced-motion="true"] *::after {
   #content .hl-voice-review-title {font-size:18px!important}
 }
 
-/* Voice as one conversational surface, with an unmistakable whole-bar toggle. */
+/* Voice as one conversational surface, with an unmistakable light Sunset Terracotta gradient toggle. */
 #content .hl-voice-bar button.hl-voice-ribbon.bento-tile {
   gap:12px!important;
-  background:#2c2520!important;
+  background:linear-gradient(118deg,#b45309 0%,#e66a0c 44%,#fbbf24 100%)!important;
+  color:#ffffff!important;
+  border:1px solid rgba(180,83,9,.28)!important;
+  box-shadow:0 8px 22px rgba(217,119,6,.26)!important;
+}
+#content .hl-voice-bar button.hl-voice-ribbon.bento-tile:hover {
+  background:linear-gradient(118deg,#9a3412 0%,#d45a08 44%,#f59e0b 100%)!important;
+  box-shadow:0 10px 26px rgba(180,83,9,.32)!important;
 }
 #content .hl-voice-orb {
-  width:42px;
-  height:42px;
-  border-radius:50%;
-  background:rgba(245,158,11,.22);
+  width:28px;
+  height:28px;
+  border-radius:0;
+  background:transparent;
+  border:0;
+  color:#ffffff;
   box-shadow:none;
 }
 #content .hl-voice-orb svg {width:24px;height:24px}
@@ -773,27 +782,33 @@ html[data-va-reduced-motion="true"] *::after {
 #content .hl-voice-orb .hl-voice-restart-icon,
 #content .hl-voice-ribbon .hl-voice-live-dot {display:none}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb {
-  background:rgba(245,158,11,.32);
-  color:#fef3c7;
+  width:36px;
+  height:36px;
+  border-radius:50%;
+  background:rgba(255,255,255,.26);
+  border:1px solid rgba(255,255,255,.45);
+  color:#ffffff;
   animation:none;
-  box-shadow:none;
+  box-shadow:0 0 0 4px rgba(255,255,255,.16);
 }
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb svg:not(.hl-voice-stop-icon) {display:none}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb .hl-voice-stop-icon {display:block}
-#content .hl-voice-bar[data-state="listening"] .hl-voice-ribbon .hl-voice-live-dot {display:inline-block;background:#fcd34d;animation:hlLiveDot 1.8s ease-in-out infinite}
+#content .hl-voice-bar[data-state="listening"] .hl-voice-ribbon .hl-voice-live-dot {display:inline-block;background:#fef3c7;animation:hlLiveDot 1.8s ease-in-out infinite}
 #content .hl-voice-bar[data-restart="true"]:not([data-state="processing"]) .hl-voice-orb svg:not(.hl-voice-restart-icon) {display:none}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="processing"]) .hl-voice-orb .hl-voice-restart-icon {display:block;width:16px;height:16px}
+#content .hl-voice-bar[data-restart="true"]:not([data-state="processing"]) .hl-voice-orb .hl-voice-restart-icon {display:block;width:17px;height:17px}
 #content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) button.hl-voice-ribbon.bento-tile {
   min-height:44px!important;
   padding:8px 14px!important;
   gap:10px!important;
-  background:#2c2520!important;
+  background:linear-gradient(135deg,#b45309 0%,#d97706 100%)!important;
 }
 #content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) .hl-voice-orb {
-  width:28px!important;
-  height:28px!important;
-  border-radius:8px!important;
-  background:rgba(245,158,11,.22)!important;
+  width:32px!important;
+  height:32px!important;
+  border-radius:50%!important;
+  background:rgba(255,255,255,.2)!important;
+  border:1px solid rgba(255,255,255,.32)!important;
+  color:#ffffff!important;
 }
 #content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) [data-va-mic-label] {
   font-size:14.5px!important;
@@ -802,10 +817,13 @@ html[data-va-reduced-motion="true"] *::after {
 #content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) .hl-voice-wave {
   display:none!important;
 }
-#content .hl-voice-mic-action {font-size:15px;font-weight:500;color:#fde68a;text-align:right;white-space:normal;flex:0 1 auto}
+#content .hl-voice-wave i {
+  background:rgba(255,255,255,.78)!important;
+}
+#content .hl-voice-mic-action {font-size:15px;font-weight:600;color:#fef3c7;text-align:right;white-space:normal;flex:0 1 auto}
 #content .hl-voice-bar[data-state="listening"] button.hl-voice-ribbon.bento-tile {
-  background:#2c2520!important;
-  box-shadow:0 0 0 2px rgba(252,211,77,.72)!important;
+  background:linear-gradient(135deg,#9a3412 0%,#c2410c 100%)!important;
+  box-shadow:0 0 0 3px rgba(251,191,36,.62),0 10px 26px rgba(154,52,18,.34)!important;
 }
 #content .hl-voice-bar:has(.hl-voice-panel:not([hidden])) button.hl-voice-ribbon.bento-tile {border-radius:16px 16px 0 0!important}
 #content .hl-voice-bar .hl-voice-panel {

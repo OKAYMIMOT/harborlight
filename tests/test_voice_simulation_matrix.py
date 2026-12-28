@@ -222,6 +222,48 @@ def test_layer1_e2e_hands_free_new_household_persists_in_raw_api():
     assert int(req_match[0]["household"]) == 4
 
 
+@pytest.mark.parametrize(
+    "zip_spoken,expected_zip",
+    [
+        ("92314", "92314"),
+        ("zip code 92314", "92314"),
+        ("9 2 3 1 4", "92314"),
+        ("92 314", "92314"),
+        ("nine two three one four", "92314"),
+        ("zip code nine two three one five", "92315"),
+        ("ninety two three fourteen", "92314"),
+        ("add zip code 92315", "92315"),
+    ],
+)
+def test_layer1_speak_to_update_zip_preserves_name_and_size(zip_spoken, expected_zip):
+    """Initial speech captures name + size only; Speak to update adds ZIP without losing name/size."""
+    c = _client()
+    r1 = c.post(
+        "/api/voice/draft",
+        json={"transcript": "New household Elena Vance, 3 people", "current_view": "households", "source_mode": "voice"},
+        headers=DIRECTOR,
+    )
+    assert r1.status_code == 200, r1.text
+    d1 = r1.json()
+    assert d1["workflow_id"] == "new_household"
+    assert d1["fields"]["primary_contact"] == "Elena Vance"
+    assert d1["fields"]["household_size"] == 3
+    assert not d1["fields"].get("zip_code")
+
+    r2 = c.patch(
+        f"/api/voice/draft/{d1['draft_id']}",
+        json={"revision": d1["revision"], "field_updates": {}, "spoken_correction": zip_spoken},
+        headers=DIRECTOR,
+    )
+    assert r2.status_code == 200, r2.text
+    d2 = r2.json()
+    assert d2["fields"]["zip_code"] == expected_zip, f"Failed for {zip_spoken!r}: {d2['fields']}"
+    assert d2["fields"]["county"] == "San Bernardino"
+    assert d2["fields"]["primary_contact"] == "Elena Vance", "ZIP update clobbered primary_contact!"
+    assert d2["fields"]["household_size"] == 3, "ZIP update clobbered household_size!"
+    assert d2["ready_to_confirm"] is True
+
+
 # ===========================================================================
 # LAYER 2: Real Browser (Playwright/Chromium) Timing & State-Machine Tests
 # ===========================================================================

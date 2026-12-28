@@ -2186,6 +2186,9 @@ _NAME_STOP_WORDS = {
     "can", "you", "would", "like", "got", "one", "two", "three", "four",
     "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
     "um", "uh", "uhh", "well", "so", "yes", "yeah", "okay", "ok", "as",
+    "zero", "oh", "hundred", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
+    "fifty", "sixty", "seventy", "eighty", "ninety", "zipcode",
     "living", "lives", "live", "big", "bear", "lake", "san", "bernardino",
     "california", "ca", "first", "last", "full", "name", "named", "called",
     "head", "client", "beneficiary", "applicant", "guest", "visitor",
@@ -2445,6 +2448,88 @@ def _extract_volunteer_name(norm: str) -> Optional[str]:
     return None
 
 
+_SPOKEN_ZIP_TOKENS: Dict[str, str] = {
+    "zero": "0", "oh": "0", "o": "0", "cero": "0",
+    "one": "1", "uno": "1", "two": "2", "dos": "2", "three": "3", "tres": "3",
+    "four": "4", "cuatro": "4", "five": "5", "cinco": "5", "six": "6", "seis": "6",
+    "seven": "7", "siete": "7", "eight": "8", "ocho": "8", "nine": "9", "nueve": "9",
+    "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+    "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19",
+    "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50",
+    "sixty": "60", "seventy": "70", "eighty": "80", "ninety": "90",
+}
+
+
+def _extract_zip_code(text: str) -> Optional[str]:
+    """Extract a 5-digit (or ZIP+4) postal code from digits, spaced digits, or spoken number words.
+    Handles: '92314', '92314-1234', '9 2 3 1 4', '92 314', '923-14', 'zip code 92314',
+    'nine two three one four', 'ninety two three fourteen', 'oh two one three four'.
+    """
+    if not text:
+        return None
+    # Strip phone numbers first so we never mistake the first 5 digits of a phone for a ZIP
+    cleaned = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " ", text)
+
+    # 1. Explicit ZIP/postal label with optional spaces/hyphens inside the digits
+    m_lbl = re.search(
+        r"\b(?:zip(?:\s+code)?|zipcode|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+|to\s+)?(\d[\d\s\-]{3,11}\d)\b",
+        cleaned,
+        re.I,
+    )
+    if m_lbl:
+        raw_z = m_lbl.group(1).strip()
+        digits = re.sub(r"[\s\-]", "", raw_z)
+        if len(digits) == 9 and "-" in raw_z:
+            return f"{digits[:5]}-{digits[5:]}"
+        if len(digits) == 5:
+            return digits
+
+    # 2. Direct 5-digit or ZIP+4 token anywhere in text
+    m_direct = re.search(r"\b(\d{5}(?:-\d{4})?)\b", cleaned)
+    if m_direct:
+        return m_direct.group(1)
+
+    # 3. Spaced/hyphenated 5 digits (e.g., "9 2 3 1 4", "92 314", "923 14", "923-14")
+    m_spaced = re.search(r"(?<!\d)(\d[\s\-]?\d[\s\-]?\d[\s\-]?\d[\s\-]?\d)(?!\d)", cleaned)
+    if m_spaced:
+        digits = re.sub(r"[\s\-]", "", m_spaced.group(1))
+        if len(digits) == 5:
+            return digits
+
+    # 4. Spoken number words (e.g., "nine two three one four", "ninety two three fourteen")
+    toks = re.findall(r"[a-z]+|\d+", cleaned.lower())
+    digit_buf: List[str] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t.isdigit():
+            digit_buf.append(t)
+        elif t in ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"):
+            base = int(_SPOKEN_ZIP_TOKENS[t])
+            if i + 1 < len(toks) and toks[i + 1] in ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine"):
+                digit_buf.append(str(base + int(_SPOKEN_ZIP_TOKENS[toks[i + 1]])))
+                i += 1
+            else:
+                digit_buf.append(str(base))
+        elif t in _SPOKEN_ZIP_TOKENS:
+            digit_buf.append(_SPOKEN_ZIP_TOKENS[t])
+        elif t == "hundred" and digit_buf:
+            pass  # e.g. "three hundred fourteen" -> "3" + "14" = "314"
+        else:
+            joined = "".join(digit_buf)
+            if len(joined) == 5:
+                return joined
+            digit_buf = []
+        joined = "".join(digit_buf)
+        if len(joined) == 5:
+            return joined
+        i += 1
+    joined = "".join(digit_buf)
+    if len(joined) == 5:
+        return joined
+    return None
+
+
 def _extract_direct_name_answer(corr: str, extra_stops: Optional[set] = None) -> Optional[str]:
     """Extract a name when the user replies directly to a name prompt (e.g. 'Mary Anderson', 'her name is Susan Brooks', or spelled letters)."""
     if not corr:
@@ -2596,12 +2681,9 @@ def _parse_workflow_fields(
             statuses["primary_contact"] = "missing"
             clarifications.append({"field": "primary_contact", "question": "What is the neighbor's full name?", "options": []})
 
-        # ZIP code (preserve leading zeros!)
-        m_zip = re.search(r"\b(?:zip(?:\s+code)?|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+)?([A-Za-z0-9][A-Za-z0-9\-\s]{3,9}?)(?:[,.;]|$|\s+(?:three|four|five|\d+\s+people))", norm, re.I)
-        if not m_zip:
-            m_zip = re.search(r"\b(\d{5}(?:-\d{4})?)\b", norm)
-        if m_zip:
-            z = m_zip.group(1).strip()
+        # ZIP code (preserve leading zeros! supports digits, spaced digits, and spoken digit words)
+        z = _extract_zip_code(norm) or _extract_zip_code(text)
+        if z:
             fields["zip_code"] = z
             statuses["zip_code"] = "provided"
             if z[:5] in CA_ZIP_LOOKUP:
@@ -4048,47 +4130,50 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
             # 1. Re-parse any fields explicitly mentioned in the spoken update and merge
             aliases = _load_org_aliases(c, org_id)
             new_f, new_s, new_cands, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
+            has_explicit_name_intent = bool(re.search(r"\b(?:name|named|called|spelled|first\s+name|last\s+name|change\s+name)\b", corr, re.I))
             for k, v in new_f.items():
                 if k in allowed_fields and new_s.get(k) in ("provided", "verified_record") and v not in (None, "", []):
                     # Don't overwrite an already-captured volunteer role with the default role on a name-only follow-up
                     if workflow_id == "manage_volunteer" and k == "role" and fields.get("role") and not re.search(r"\b(driver|deliver|warehouse|inventory|stock|intake|distribution)\b", corr, re.I):
+                        continue
+                    # Don't accidentally overwrite an already-captured household name on a ZIP/size/county-only follow-up
+                    if workflow_id == "new_household" and k == "primary_contact" and fields.get("primary_contact") and not has_explicit_name_intent:
                         continue
                     fields[k] = v
                     field_status[k] = new_s.get(k, "provided")
             if new_cands:
                 candidates = new_cands
 
-            # 2. Explicit name / spelling phrasing or direct answer for missing names & candidate selection
+            # 2. Explicit name / spelling phrasing or direct answer for missing names, ZIP, size & candidate selection
             if workflow_id == "new_household":
-                explicit_name = _extract_new_household_name(corr)
-                if explicit_name:
-                    fields["primary_contact"] = explicit_name
-                    field_status["primary_contact"] = "provided"
-                elif "primary_contact" in missing_req and not fields.get("primary_contact"):
-                    direct_name = _extract_direct_name_answer(corr)
-                    if direct_name:
-                        fields["primary_contact"] = direct_name
+                # Always support adding or updating ZIP code (digits, spaced digits, or spoken digit words)
+                z_upd = _extract_zip_code(corr)
+                if z_upd:
+                    fields["zip_code"] = z_upd
+                    field_status["zip_code"] = "provided"
+                    if z_upd[:5] in CA_ZIP_LOOKUP:
+                        fields["city"] = CA_ZIP_LOOKUP[z_upd[:5]]["city"]
+                        field_status["city"] = "verified_record"
+                        fields["county"] = CA_ZIP_LOOKUP[z_upd[:5]]["county"]
+                        field_status["county"] = "verified_record"
+                if has_explicit_name_intent or not fields.get("primary_contact"):
+                    explicit_name = _extract_new_household_name(corr)
+                    if explicit_name:
+                        fields["primary_contact"] = explicit_name
                         field_status["primary_contact"] = "provided"
-                # Direct numeric answer for household_size or zip_code when asked in hands-free mode
+                    elif "primary_contact" in missing_req and not fields.get("primary_contact") and not z_upd:
+                        direct_name = _extract_direct_name_answer(corr)
+                        if direct_name:
+                            fields["primary_contact"] = direct_name
+                            field_status["primary_contact"] = "provided"
+                # Direct numeric answer for household_size when asked in hands-free mode
                 if "household_size" in missing_req and not fields.get("household_size"):
                     norm_corr = normalize_spoken_numbers_in_text(corr)
                     m_only_num = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+)?(\d{1,2})\s*(?:people|persons|members|total|of\s+us)?\s*[.!?]*", norm_corr, re.I)
                     if m_only_num:
                         fields["household_size"] = int(m_only_num.group(1))
                         field_status["household_size"] = "provided"
-                if "zip_code" in missing_req and not fields.get("zip_code"):
-                    digits_only = re.sub(r"[\s\-]", "", normalize_spoken_numbers_in_text(corr))
-                    m_z5 = re.search(r"(\d{5})", digits_only)
-                    if m_z5:
-                        z = m_z5.group(1)
-                        fields["zip_code"] = z
-                        field_status["zip_code"] = "provided"
-                        if z in CA_ZIP_LOOKUP:
-                            fields["city"] = CA_ZIP_LOOKUP[z]["city"]
-                            field_status["city"] = "verified_record"
-                            fields["county"] = CA_ZIP_LOOKUP[z]["county"]
-                            field_status["county"] = "verified_record"
-                if "county" in missing_req and not fields.get("county"):
+                if "county" in missing_req and not fields.get("county") and not z_upd:
                     c_clean = re.sub(r"^(?:it(?:'s|\s+is)|in|the\s+county\s+is|county\s+is)\s+", "", corr.strip(), flags=re.I)
                     c_clean = re.sub(r"\s+county\s*[.!?]*$", "", c_clean, flags=re.I).strip(" .,!?")
                     if c_clean and re.match(r"^[A-Za-z][A-Za-z\s'-]{1,32}$", c_clean) and len(c_clean.split()) <= 3:

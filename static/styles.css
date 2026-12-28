@@ -1538,35 +1538,35 @@ body.elderly-large-text textarea {
 }
 
 .bento-tile--donation {
-  background: #9a3412;
-}
-
-.bento-tile--donation:hover {
-  background: #7c2d12;
-}
-
-.bento-tile--distribution {
   background: #1d4ed8;
 }
 
-.bento-tile--distribution:hover {
+.bento-tile--donation:hover {
   background: #1e40af;
 }
 
+.bento-tile--distribution {
+  background: #8f3414;
+}
+
+.bento-tile--distribution:hover {
+  background: #73280e;
+}
+
 .bento-tile--inventory {
-  background: #0f766e;
-}
-
-.bento-tile--inventory:hover {
-  background: #115e59;
-}
-
-.bento-tile--volunteers {
   background: #6d28d9;
 }
 
-.bento-tile--volunteers:hover {
+.bento-tile--inventory:hover {
   background: #5b21b6;
+}
+
+.bento-tile--volunteers {
+  background: #0f766e;
+}
+
+.bento-tile--volunteers:hover {
+  background: #115e59;
 }
 
 .bento-tile--reports {
@@ -2460,14 +2460,14 @@ body.has-scenic-bg .bento-tile:hover {
 }
 body.has-scenic-bg .bento-tile--hero { background: rgba(27, 77, 62, 0.94); }
 body.has-scenic-bg .bento-tile--hero:hover { background: rgba(19, 58, 46, 0.98); }
-body.has-scenic-bg .bento-tile--donation { background: rgba(154, 52, 18, 0.94); }
-body.has-scenic-bg .bento-tile--donation:hover { background: rgba(124, 45, 18, 0.98); }
-body.has-scenic-bg .bento-tile--distribution { background: rgba(29, 78, 216, 0.94); }
-body.has-scenic-bg .bento-tile--distribution:hover { background: rgba(30, 64, 175, 0.98); }
-body.has-scenic-bg .bento-tile--inventory { background: rgba(15, 118, 110, 0.94); }
-body.has-scenic-bg .bento-tile--inventory:hover { background: rgba(17, 94, 89, 0.98); }
-body.has-scenic-bg .bento-tile--volunteers { background: rgba(109, 40, 217, 0.94); }
-body.has-scenic-bg .bento-tile--volunteers:hover { background: rgba(91, 33, 182, 0.98); }
+body.has-scenic-bg .bento-tile--donation { background: rgba(29, 78, 216, 0.94); }
+body.has-scenic-bg .bento-tile--donation:hover { background: rgba(30, 64, 175, 0.98); }
+body.has-scenic-bg .bento-tile--distribution { background: rgba(143, 52, 20, 0.94); }
+body.has-scenic-bg .bento-tile--distribution:hover { background: rgba(115, 40, 14, 0.98); }
+body.has-scenic-bg .bento-tile--inventory { background: rgba(109, 40, 217, 0.94); }
+body.has-scenic-bg .bento-tile--inventory:hover { background: rgba(91, 33, 182, 0.98); }
+body.has-scenic-bg .bento-tile--volunteers { background: rgba(15, 118, 110, 0.94); }
+body.has-scenic-bg .bento-tile--volunteers:hover { background: rgba(17, 94, 89, 0.98); }
 body.has-scenic-bg .bento-tile--reports { background: rgba(157, 23, 77, 0.94); }
 body.has-scenic-bg .bento-tile--reports:hover { background: rgba(131, 24, 67, 0.98); }
 body.has-scenic-bg .bento-tile--contacts { background: rgba(55, 48, 163, 0.94); }
