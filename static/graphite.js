@@ -17,10 +17,6 @@
    const isSubpage=page!=="home"&&!!content.querySelector(".simple-page-head");
    document.body.classList.toggle("graphite-subpage",isSubpage);
    if(!isSubpage){
-     if(page==="home"){
-       const settings=content.querySelector(".bento-tile--settings"),attention=content.querySelector(".bento-attention");
-       if(settings&&attention&&settings.nextElementSibling!==attention)attention.before(settings);
-     }
      return;
    }
    const head=content.querySelector(".simple-page-head"),title=head?.querySelector("h2");

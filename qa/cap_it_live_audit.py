@@ -81,9 +81,12 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                 passed_checks.append(f"{vp_name}: Voice bar mounted instantaneously ({voice_mount_ms}ms after Home)")
             time.sleep(0.4)
 
-            # 1. Home layout & overflow check
+            # 1. Home layout, Settings visibility in bento-grid & overflow check
             _check_overflow(page, f"{vp_name} Home", failures)
-            passed_checks.append(f"{vp_name}: Home loaded cleanly")
+            if page.locator(".bento-home .bento-grid #tile-settings").count() == 0 or not page.locator(".bento-home .bento-grid #tile-settings").first.is_visible():
+                failures.append(f"[{vp_name}] Settings tile missing or hidden from Home bento grid")
+            else:
+                passed_checks.append(f"{vp_name}: Home portrait pane & Settings tile visible cleanly")
 
             # 2. Needs your attention (now at the top of 'Today at a Glance') — NO 'waiting for food'
             details_el = page.locator(".home-today-details").first
