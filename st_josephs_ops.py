@@ -1822,7 +1822,14 @@ def get_reconciled_summary(request: Request):
         snap_hh: dict[int, int] = {}
         snap_visits = 0
         snap_pkgs = 0
-        try:
+        # A missing optional snapshot table is expected in older schemas.
+        # Do not run a failing SELECT inside a PostgreSQL transaction: catching
+        # the exception does not clear the transaction's aborted state.
+        if m.DATABASE_URL:
+            snapshot_ready = c.execute("SELECT to_regclass('public.distribution_snapshots') IS NOT NULL AS ready").fetchone()["ready"]
+        else:
+            snapshot_ready = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='distribution_snapshots'").fetchone() is not None
+        if snapshot_ready:
             snaps = c.execute(
                 """SELECT request_id, household_size_at_distribution, quantity
                    FROM distribution_snapshots
@@ -1836,8 +1843,6 @@ def get_reconciled_summary(request: Request):
                     snap_hh[rid_s] = int(s["household_size_at_distribution"] or 1)
                 snap_visits += 1
                 snap_pkgs += int(s["quantity"] or 1)
-        except Exception:
-            snaps = []
         inv = c.execute(
             """
             SELECT COALESCE(SUM(CASE WHEN source_type='donated' THEN quantity ELSE 0 END), 0) AS donated_qty,
