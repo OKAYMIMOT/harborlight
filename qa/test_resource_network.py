@@ -1,7 +1,5 @@
 """Pytest unit tests for PR 1.5 — Phase 5: Resource distribution and nonprofit network."""
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,19 +12,15 @@ if str(ROOT) not in sys.path:
 
 @pytest.fixture()
 def client(monkeypatch, tmp_path):
-    db_file = tmp_path / "harborlight_phase5_test.db"
-    monkeypatch.setenv("DATABASE_PATH", str(db_file))
-    monkeypatch.setenv("DATABASE_URL", "")
-    monkeypatch.setenv("AUTH_DISABLED", "true")
-    monkeypatch.setenv("SEED_DEMO_DATA", "false")
-    for mod in list(sys.modules):
-        if mod in {"main", "resource_network"}:
-            sys.modules.pop(mod, None)
     import main
-    monkeypatch.setattr(main, "DB", str(db_file))
+
+    monkeypatch.setattr(main, "DB", tmp_path / "harborlight_phase5_test.db")
+    monkeypatch.setattr(main, "DATABASE_URL", "")
     monkeypatch.setattr(main, "AUTH_DISABLED", True)
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
     main.init()
-    return TestClient(main.app)
+    with TestClient(main.app) as test_client:
+        yield test_client
 
 
 def test_universal_resource_engine_lots_assets_reserve_and_reconcile(client):
