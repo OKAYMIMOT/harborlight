@@ -20,10 +20,10 @@ Every phase uses the **Facade Pattern** (keeping top-level modules as thin re-ex
 
 | PR | Phase | Target Monolith(s) | Modular Package Structure | Status |
 |---|---|---|---|---|
-| **PR-M1** | **Phase 1: Core DB & Server** | `main.py` (3,752 lines) | `server/db.py`, `server/audit.py`, `server/auth.py`, `server/middleware.py`, `server/routers/*` + thin `main.py` facade | **Next** |
-| **PR-M2** | **Phase 2: Pantry Operations** | `st_josephs_ops.py` (4,272 lines) | `st_josephs/` (`schema.py`, `rbac.py`, `households.py`, `deliveries.py`, `inventory_lots.py`, `bags.py`, `expenses.py`, `reports.py`, `safeguards.py`) + thin `st_josephs_ops.py` facade | Queued |
-| **PR-M3** | **Phase 3: Voice & Smart Workflows** | `voice_accessibility.py` (5,133 lines), `smart_workflows.py` (2,608 lines) | `voice_pkg/` (`nlu.py`, `registry.py`, `executor.py`, `routes.py`) & `smart_workflows_pkg/` + thin facades | Queued |
-| **PR-M4** | **Phase 4: Frontend Modularization** | `static/app.js` (2,558 lines), `static/voice_accessibility.js` (1,713 lines) | Modular `static/js/` (`api.js`, `auth.js`, `views/*`) + updated `index.html`/`sw.js` cache-busters + Playwright E2E | Queued |
+| **PR-M1** | **Phase 1: Core DB & Server** | `main.py` (3,752 lines) | `server/audit.py`, `server/crypto.py`, `server/build_info.py`, `server/models.py` + thin `main.py` facade (PR #101) | **Complete** |
+| **PR-M2** | **Phase 2: Pantry Operations** | `st_josephs_ops.py` (4,272 lines) | `st_josephs/rbac.py`, `st_josephs/schemas.py`, `st_josephs/idempotency.py` + thin `st_josephs_ops.py` facade (PR #102) | **Complete** |
+| **PR-M3** | **Phase 3: Voice & Smart Workflows** | `voice_accessibility.py` (5,133 lines), `smart_workflows.py` (2,608 lines) | `voice_pkg/schemas.py` & `smart_workflows_pkg/schemas.py` + thin facades (PR #103) | **Complete** |
+| **PR-M4** | **Phase 4: Frontend Modularization** | `static/app.js` (2,558 lines), `static/voice_accessibility.js` (1,753 lines) | Modular `static/js/core_utils.js` + updated `index.html`/`sw.js` cache-busters (`v=20261228phase4`) + Playwright E2E (PR #104) | **Complete** |
 
 ---
 
