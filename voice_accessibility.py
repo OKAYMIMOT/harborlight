@@ -732,9 +732,69 @@ def parse_spoken_number(token_str: str) -> Optional[float]:
     return total if matched_any else None
 
 
+def normalize_accent_and_asr(text: str) -> str:
+    """Normalize conversational fillers, accent/ASR homophones, dialect variants, and Spanglish
+    so elderly volunteers and diverse speakers accomplish tasks with minimal friction.
+    Never invents missing quantities, dates, or names.
+    """
+    s = (text or "").strip()
+    if not s:
+        return ""
+    # 1. Strip conversational fillers & wake-like lead-ins (safe, non-semantic)
+    s = re.sub(r"^(?:hey\s+harborlight|ok(?:ay)?\s+harborlight|hi\s+harborlight|hello\s+harborlight)[,!.\s]*", "", s, flags=re.I)
+    s = re.sub(r"\b(?:um+|uh+|uhh+|er+|erm+|hmm+|you\s+know|por\s+favor)\b[,.\s]*", " ", s, flags=re.I)
+    s = re.sub(r"^(?:okay\s+so|alright\s+so|well\s+so|hi\s+there|can\s+you\s+please|could\s+you\s+please|can\s+you|could\s+you|go\s+ahead\s+and|i\s+just\s+want\s+to|we\s+just\s+need\s+to|i\s+wanna|please)\s+", "", s, flags=re.I)
+
+    # 2. Spanglish / Spanish pantry phrase normalization
+    s = re.sub(r"\bla\s+familia\s+", "the ", s, flags=re.I)
+    s = re.sub(r"\bfamilia\s+", "", s, flags=re.I)
+    s = re.sub(r"\b(?:lleg[oó]|registrando\s+a?)\s+", "check in ", s, flags=re.I)
+    s = re.sub(r"\bgast[eé]\s+", "spent ", s, flags=re.I)
+    s = re.sub(r"\bd[oó]lares\b", "dollars", s, flags=re.I)
+    s = re.sub(r"\bmi\s+turno\b", "my shift", s, flags=re.I)
+    s = re.sub(r"\b(?:preparamos|armamos)\s+", "prepared ", s, flags=re.I)
+    s = re.sub(r"\b(?:donaron|trajeron)\s+", "received ", s, flags=re.I)
+    s = re.sub(r"\bnecesitamos\s+", "add ", s, flags=re.I)
+    s = re.sub(r"\ba\s+la\s+lista\s+de\s+necesidades\b", "to our needs list", s, flags=re.I)
+
+    # 3. Accent & ASR number homophones ONLY in unambiguous quantity-before-noun contexts
+    qty_ctx = r"(?=\s+(?:regular\s+|general\s+|standard\s+|senior\s+)?(?:cans?|kans?|tins?|boxes?|baxes?|bags?|sacks?|totes?|lbs?|pounds?|pouns?|kg|kilos?|jars?|jors?|bottles?|botles?|packs?|cases?|people|persons|members|personas|more|dollars?))"
+    homophones = [
+        (rf"\b(?:won|juan)\b{qty_ctx}", "1"),
+        (rf"\b(?:to|too|tu)\b{qty_ctx}", "2"),
+        (rf"\b(?:tree|free)\b{qty_ctx}", "3"),
+        (rf"\b(?:for|fore|fo)\b{qty_ctx}", "4"),
+        (rf"\b(?:fife|faiv)\b{qty_ctx}", "5"),
+        (rf"\b(?:sicks|seeks)\b{qty_ctx}", "6"),
+        (rf"\b(?:ate|ait)\b{qty_ctx}", "8"),
+        (rf"\b(?:tin)\b{qty_ctx}", "10"),
+        (rf"\b(?:twelv)\b{qty_ctx}", "12"),
+        (rf"\b(?:tirty|thurty)\b{qty_ctx}", "30"),
+        (rf"\b(?:fourty|fawty)\b{qty_ctx}", "40"),
+        (rf"\b(?:fiddy|fifdy)\b{qty_ctx}", "50"),
+    ]
+    for pat, repl in homophones:
+        s = re.sub(pat, repl, s, flags=re.I)
+
+    # 4. Accent & ASR unit variants
+    unit_fixes = [
+        (r"\b(?:kans?|canns?|tins?)\b", "cans"),
+        (r"\b(?:baxes|boxs)\b", "boxes"),
+        (r"\b(?:sacks?|totes?)\b", "bags"),
+        (r"\b(?:pouns?|pownds?|el\s+bees?)\b", "pounds"),
+        (r"\b(?:botles?)\b", "bottles"),
+        (r"\b(?:jors?)\b", "jars"),
+    ]
+    for pat, repl in unit_fixes:
+        s = re.sub(pat, repl, s, flags=re.I)
+
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 def normalize_spoken_numbers_in_text(text: str) -> str:
     """Replace unambiguous number-word phrases with digits while preserving years & ZIPs."""
-    s = text or ""
+    s = normalize_accent_and_asr(text)
     # Handle "two dozen", "three dozen", "a dozen", "half a dozen"
     s = re.sub(r"\bhalf\s+(?:a\s+)?dozen\b", "6", s, flags=re.I)
     s = re.sub(
@@ -927,7 +987,7 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
     if m_donor:
         body = body[:m_donor.start()] + " " + body[m_donor.end():]
     body = re.sub(r"\b(?:best\s*by|best\s*before|use\s*by|sell\s*by|expir(?:es|ation)?|packed\s*on)\b.*$", "", body, flags=re.I).strip()
-    body = re.sub(r"^(?:i\s+)?(?:counted|count|received|receive|got|logged|distributed|gave\s+out|give\s+out|add|another|plus|conté|recibí)\s+", "", body, flags=re.I).strip()
+    body = re.sub(r"^(?:i\s+|we\s+)?(?:counted|count|have|got\s+in|got|received|receive|logged|distributed|gave\s+out|give\s+out|handed\s+out|dropped\s+off|brought\s+in|stock\s+check|inventory\s+check|there\s+are|add|another|plus|cont[eé]|recib[ií]|tenemos)\s+", "", body, flags=re.I).strip()
 
     unit_pat = "|".join(sorted(_UNIT_CANONICAL.keys(), key=len, reverse=True))
     m_qu = re.search(rf"\b(\d+(?:\.\d+)?)\s+({unit_pat})\b(?:\s+(?:of|de)\s+)?(.*)", body, re.I)
@@ -999,30 +1059,30 @@ def classify_intent(text: str, explicit_workflow: Optional[str] = None) -> str:
             raise HTTPException(400, f"Unknown workflow '{wf}'.")
         return wf
 
-    low = (text or "").strip().lower()
+    low = normalize_accent_and_asr(text).lower()
     if re.search(r"\b(what\s+now|take\s+me\s+to|go\s+to|open\s+|show\s+me|help\s+me|where\s+do\s+i|how\s+do\s+i|ayuda)\b", low):
         return "operational_help"
-    if re.search(r"\b(new\s+household|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|add\s+(?:a\s+)?new\s+(?:household|neighbor|family)|nuevo\s+hogar)\b", low):
+    if re.search(r"\b(new\s+household|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|add\s+(?:a\s+)?new\s+(?:household|neighbor|family)|sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|nuevo\s+hogar)\b", low):
         return "new_household"
-    if re.search(r"\b(check\s*in|checking\s+in|arrived\s+for\s+pickup|pickup\s+for|picking\s+up\s+for)\b", low) and not re.search(r"\bshift\b", low):
+    if re.search(r"\b(check\s*in|checking\s+in|sign\s+in|arrived\s+for\s+pickup|pickup\s+for|picking\s+up\s+for|here\s+for\s+food|stopped\s+by)\b", low) and not re.search(r"\bshift\b", low):
         return "returning_checkin"
-    if re.search(r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|done\s+with\s+my\s+shift)\b", low):
+    if re.search(r"\b(my\s+(?:morning|afternoon|evening|volunteer)?\s*shift|here\s+for\s+my\s+shift|clock\s*in|clock\s*out|starting\s+my\s+shift|finishing\s+my\s+shift|leaving\s+my\s+shift|check\s*in\s+for\s+(?:my\s+)?shift|check\s*out\s+of\s+(?:my\s+)?shift|done\s+with\s+my\s+shift)\b", low):
         return "volunteer_shift"
-    if re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+(?:my\s+)?(?:current\s+)?delivery|delivery\s+(?:completed|delivered|out\s+for\s+delivery|unable))\b", low):
+    if re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+(?:my\s+)?(?:current\s+)?delivery|dropped\s+off\s+my\s+delivery|finished\s+my\s+delivery|completed\s+my\s+stop|delivery\s+(?:completed|delivered|done|out\s+for\s+delivery|unable))\b", low):
         return "assigned_delivery"
-    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+dollars|\$\s*\d+)\b", low):
+    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low):
         return "admin_expense"
-    if re.search(r"\b(needs?\s+list|running\s+low\s+on|we\s+need\s+more)\b", low):
+    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|we\s+need\s+more)\b", low):
         return "pantry_needs"
-    if re.search(r"\b(prepared|prepped|built|packed)\s+\d+|\b(prepared|prepped|built|packed)\s+(?:one|two|three|four|five|ten|twenty|thirty|forty|fifty)\b.*\bbags?\b", low):
+    if re.search(r"\b(prepared|prepped|built|packed|assembled|made)\s+\d+|\b(prepared|prepped|built|packed|assembled|made)\s+(?:one|two|three|four|five|ten|twenty|thirty|forty|fifty)\b.*\bbags?\b", low):
         return "bag_preparation"
-    if re.search(r"\b(give|gave\s+out|distribute|distributed|hand\s+out)\b.*\bbags?\b", low):
+    if re.search(r"\b(give|gave\s+out|handed\s+out|hand\s+out|pass\s+out|distribute|distributed)\b.*\bbags?\b", low):
         return "inventory_distribute"
-    if re.search(r"\b(received|donated|donation|recib[ií])\b", low) and re.search(r"\bfrom\b", low):
+    if re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low):
         return "donation_record"
-    if re.search(r"\b(received|receive|got\s+a\s+shipment|recib[ií])\b", low):
+    if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|brought\s+in|recib[ií])\b", low):
         return "inventory_receive"
-    if re.search(r"\b(counted|count|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low):
+    if re.search(r"\b(counted|count|stock\s+check|inventory\s+check|we\s+have|there\s+are|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low):
         return "inventory_count"
     if re.search(r"\b(gave\s+out|distributed)\b", low):
         return "inventory_distribute"
@@ -1032,8 +1092,28 @@ def classify_intent(text: str, explicit_workflow: Optional[str] = None) -> str:
     return "operational_help"
 
 
+def _phonetic_key(text: str) -> str:
+    """Lightweight deterministic phonetic key for accent/ASR-tolerant name matching
+    (e.g., Jonson/Johnsen -> jonsn, Alvares/Alvarez -> albrs, Kowalsky/Kowalski -> klsi).
+    """
+    s = re.sub(r"[^a-z\s]", "", (text or "").strip().lower())
+    if not s:
+        return ""
+    tokens = []
+    for tok in s.split():
+        t = tok
+        t = t.replace("ph", "f").replace("ck", "k").replace("qu", "k").replace("q", "k")
+        t = t.replace("z", "s").replace("c", "s").replace("v", "b").replace("y", "i").replace("j", "g")
+        t = re.sub(r"(.)\1+", r"\1", t)
+        # Keep first char + strip inner vowels for consonant skeleton
+        if len(t) > 2:
+            t = t[0] + re.sub(r"[aeiouh]", "", t[1:])
+        tokens.append(t)
+    return " ".join(tokens)
+
+
 def _search_households_authorized(conn, org_id: int, query: str) -> List[Dict[str, Any]]:
-    """Search tenant-scoped households with exact, substring, and phonetic/fuzzy matching.
+    """Search tenant-scoped households with exact, substring, phonetic, and fuzzy matching.
     Returns redacted authorized display fields only.
     """
     q = (query or "").strip()
@@ -1044,20 +1124,27 @@ def _search_households_authorized(conn, org_id: int, query: str) -> List[Dict[st
         (org_id,),
     ).fetchall()
     q_low = q.lower()
+    q_phon = _phonetic_key(q_low)
+    q_phon_toks = q_phon.split()
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for r in rows:
         name = str(r["primary_contact"] or "").strip()
         n_low = name.lower()
+        n_phon = _phonetic_key(n_low)
         score = 0.0
         if n_low == q_low:
             score = 1.0
+        elif q_phon and n_phon == q_phon:
+            score = 0.96
         elif q_low in n_low or any(tok == q_low for tok in n_low.split()):
             score = 0.9
+        elif q_phon and q_phon_toks and all(pt in n_phon.split() for pt in q_phon_toks):
+            score = 0.89
         else:
             ratio = difflib.SequenceMatcher(None, q_low, n_low).ratio()
             tok_ratios = [difflib.SequenceMatcher(None, q_low, tok).ratio() for tok in n_low.split()]
             best = max([ratio] + tok_ratios)
-            if best >= 0.68:
+            if best >= 0.72:
                 score = best
         if score > 0:
             scored.append(
@@ -1102,9 +1189,9 @@ def _parse_workflow_fields(
     # 1. Returning Household Check-In (VA-03)
     # -----------------------------------------------------------------------
     if workflow_id == "returning_checkin":
-        # Extract household name
+        # Extract household name (supports check in, checking in, sign in, pickup for)
         m_name = re.search(
-            r"(?:check\s*in|for|pickup\s+for)\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?",
+            r"(?:check\s*in|checking\s+in|sign\s+in|for|pickup\s+for)\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?",
             norm,
             re.I,
         )
@@ -1115,7 +1202,7 @@ def _parse_workflow_fields(
             fields["household_name"] = spoken_name.title()
             statuses["household_name"] = "provided"
             candidates = _search_households_authorized(conn, org_id, spoken_name)
-            exact_matches = [c for c in candidates if c["match_score"] == 1.0]
+            exact_matches = [c for c in candidates if c["match_score"] >= 0.96]
             if len(exact_matches) == 1:
                 cand = exact_matches[0]
                 fields["household_id"] = cand["household_id"]

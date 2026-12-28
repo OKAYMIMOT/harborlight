@@ -70,7 +70,16 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                 page.wait_for_selector(".bento-home", timeout=30000)
             else:
                 page.wait_for_selector(".bento-home", timeout=20000)
-            time.sleep(0.8)
+
+            # 0. Instant Voice Bar mount speed check (must appear right alongside .bento-home!)
+            t_home = time.perf_counter()
+            page.wait_for_selector(".hl-voice-bar", timeout=3000)
+            voice_mount_ms = int((time.perf_counter() - t_home) * 1000)
+            if voice_mount_ms > 500:
+                failures.append(f"[{vp_name}] Voice bar appeared too slowly after .bento-home: {voice_mount_ms}ms (>500ms)")
+            else:
+                passed_checks.append(f"{vp_name}: Voice bar mounted instantaneously ({voice_mount_ms}ms after Home)")
+            time.sleep(0.4)
 
             # 1. Home layout & overflow check
             _check_overflow(page, f"{vp_name} Home", failures)

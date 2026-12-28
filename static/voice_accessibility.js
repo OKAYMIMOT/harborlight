@@ -219,17 +219,52 @@
     requestEpoch: 0,
     confirming: false,
     configLoading: false,
+    _mounting: false,
+
+    hydrateCachedConfig() {
+      try {
+        const raw = sessionStorage.getItem("hl_va_cfg_v1");
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.preferences) {
+          this.preferences = Object.assign({}, this.preferences, parsed.preferences);
+        }
+        if (parsed && parsed.flags) {
+          this.config = Object.assign({}, this.config || {}, { flags: parsed.flags, supported_locales: parsed.supported_locales });
+        }
+        this.applyPresentationPreferences();
+      } catch (_) {}
+    },
 
     async loadConfig() {
       const epoch = this.requestEpoch;
       try {
+        const prevVoice = this.config?.flags?.voice_enabled;
+        const prevGuide = this.preferences.guidance_level;
+        const prevPrefVoice = this.preferences.voice_enabled;
         const cfg = await voiceApi("/config");
         if (epoch !== this.requestEpoch) return null;
         this.config = cfg;
         if (cfg.preferences) {
           this.preferences = Object.assign({}, this.preferences, cfg.preferences);
         }
+        try {
+          sessionStorage.setItem("hl_va_cfg_v1", JSON.stringify({
+            flags: cfg.flags,
+            preferences: this.preferences,
+            supported_locales: cfg.supported_locales,
+          }));
+        } catch (_) {}
         this.applyPresentationPreferences();
+        // Only re-mount if server changed kill switch or guidance visibility
+        if (
+          !this.barEl ||
+          prevVoice !== cfg.flags?.voice_enabled ||
+          prevGuide !== this.preferences.guidance_level ||
+          prevPrefVoice !== this.preferences.voice_enabled
+        ) {
+          this.mountIntoCurrentView();
+        }
         return cfg;
       } catch (_) {
         return null;
@@ -280,6 +315,7 @@
       this.state = "ready";
       this.barEl?.remove();
       this.barEl = null;
+      try { sessionStorage.removeItem("hl_va_cfg_v1"); } catch (_) {}
     },
 
     showPanel(show = true) {
@@ -808,8 +844,11 @@
     },
 
     mountIntoCurrentView() {
+      if (this._mounting) return;
       const content = document.getElementById("content");
-      if (!content || content.querySelector(".auth-card, #login-form")) return;
+      if (!content || !content.children.length || content.querySelector(".auth-card, #login-form")) return;
+      this._mounting = true;
+      try {
       const view = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
       const settings = content.querySelector(".settings-account-actions");
       if (view === "settings" && settings) {
@@ -961,6 +1000,9 @@
       this.setState(this.activeDraft || this.activeSession ? "review" : "ready", this.activeDraft || this.activeSession ? "Review your information." : "");
       if (this.activeDraft) this.renderDraftReview();
       else if (this.activeSession) this.renderCountingSession();
+      } finally {
+        this._mounting = false;
+      }
     },
   };
 
@@ -969,22 +1011,19 @@
     controller.stopAllCapture();
     if (!controller.confirming) controller.requestEpoch++;
     controller.errorCountInView = 0;
-    setTimeout(() => controller.mountIntoCurrentView(), 120);
+    controller.mountIntoCurrentView();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) controller.stopAllCapture();
   });
 
-  // Observe main#content re-renders from app.js so voice bar stays smoothly integrated
-  let mountTimer = null;
+  // Observe main#content re-renders from app.js and mount synchronously (0ms delay!)
   function initObserver() {
     const main = document.getElementById("content");
     if (!main) return;
     const obs = new MutationObserver(() => {
-      if (main.querySelector(".auth-card, #login-form")) return;
-      if (main.querySelector(".hl-voice-bar, [data-va-settings-panel]")) return;
-      clearTimeout(mountTimer);
-      mountTimer = setTimeout(() => controller.mountIntoCurrentView(), 80);
+      if (controller._mounting || main.querySelector(".auth-card, #login-form") || main.querySelector(".hl-voice-bar, [data-va-settings-panel]")) return;
+      controller.mountIntoCurrentView();
     });
     obs.observe(main, { childList: true });
   }
@@ -1000,9 +1039,17 @@
     },
   };
 
-  document.addEventListener("DOMContentLoaded", async () => {
+  // Hydrate cached prefs & attach observer IMMEDIATELY (zero wait on DOMContentLoaded or /config!)
+  controller.hydrateCachedConfig();
+  function bootVoice() {
     initObserver();
     controller.mountIntoCurrentView();
-  });
+    controller.loadConfig(); // Non-blocking background refresh
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootVoice, { once: true });
+  } else {
+    bootVoice();
+  }
 })();
 
