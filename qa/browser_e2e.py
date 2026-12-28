@@ -205,12 +205,18 @@ try:
         check_layout("inventory")
         page.locator("#inventory-expiry summary").click()
         expect(page.locator("#inv-receive-lot-btn")).to_be_visible()
+        expect(page.locator("#inventory-expiry [role=alert]")).to_have_count(0)
+        check_layout("inventory-food-dates")
+        page.locator("#inv-receive-lot-btn").click()
+        expect(page.locator("#sj-inv-form input[name=use_by_date]")).to_be_visible()
+        expect(page.locator("#sj-inv-form input[name=best_by_date]")).to_be_visible()
+        page.locator("#modal .close").click()
 
         # Stock update must persist in the actual API, not just a toast.
         inventory = page.request.get(url + "/api/inventory").json()
         assert inventory, "Fictional fixture inventory is empty"
         item = inventory[0]
-        page.locator(f'[data-adjust="{item["id"]}"]').click()
+        page.locator(f'.subpage-shell [data-adjust="{item["id"]}"]').click()
         expect(page.locator("#easy-adjust-form")).to_be_visible()
         check_layout("stock-adjustment")
         page.locator("#adj-amount").fill("2")

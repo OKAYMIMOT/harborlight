@@ -14,6 +14,7 @@ Covers:
 from __future__ import annotations
 
 import importlib
+from itertools import count
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -49,10 +50,16 @@ def client_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             sys.modules.pop("assessment_case_workflow", None)
 
 
-def _create_case(client: TestClient, *, name="Jane Doe", need="Groceries", urgency="Standard") -> int:
+# Each new case must have its own synthetic contact under the duplicate-phone guard.
+_CASE_CONTACTS = count(200)
+
+
+def _create_case(client: TestClient, *, name=None, need="Groceries", urgency="Standard") -> int:
+    case_number = next(_CASE_CONTACTS)
+    name = name or f"QA Case {case_number}"
     resp = client.post(
         "/api/requests",
-        json={"name": name, "phone": "555-0100", "household": 3, "need": need, "urgency": urgency},
+        json={"name": name, "phone": f"555-{case_number:04d}", "household": 3, "need": need, "urgency": urgency},
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["id"]

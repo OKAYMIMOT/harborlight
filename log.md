@@ -203,3 +203,8 @@
   - `docs/VOICE_ACCESSIBILITY_AUDIT.md`, `DESIGN.md` (Section 6), and `tests/test_voice_accessibility_va00_va11.py`.
 - **Verified locally:** `pytest tests/test_voice_accessibility_va00_va11.py tests/test_role_privacy_access.py tests/test_multi_pantry_isolation.py` — **13/13 passed**; `node --check` passed on `static/voice_accessibility.js` and `static/app.js`.
 - **Honest Release Gate Status (VA-10 / VA-11):** Code is implemented, tested with deterministic fixtures, and deployed behind safe feature flags. **Physical device audio matrix testing (iPhone Safari/PWA, Android Chrome, noisy pantry) and in-person fictional-data volunteer pilot + organizational privacy sign-off remain required before enabling real beneficiary PII speech capture.**
+
+
+## 2026-12-27 — Voice ribbon UI refinement
+- Integrated a full-width forest-green speech ribbon into the existing Bento dashboard (not a separate toolbar). Subpages use the same progressive-disclosure interaction; comfort preferences are in Settings. Stop, cancel, transcript, and review appear only when needed.
+- Updated capture to submit once on final recognition end, reject stale callbacks, and keep explicit review and confirmation. Added fixture-based Chromium regression for responsive layout, capture, cancellation, manual fallback and remount; physical microphone/pilot verification remains separate.

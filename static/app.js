@@ -1641,17 +1641,18 @@ render();
 }
 }
 if(view==="inventory"){
-const canReadLots=currentUserRole==="admin"||currentPantryRole==="inventory_staff";
+const canWriteLots=currentUserRole==="admin"||["inventory_staff","intake_staff"].includes(currentPantryRole);
+const canReadLots=canWriteLots||["distribution_volunteer","finance_staff"].includes(currentPantryRole);
 const [a,donors,intel,lotsRes,needsRes,bagPlansRes]=await Promise.all([
 api("/inventory"),
 api("/donors"),
 api("/inventory/intelligence").catch(()=>({items:[]})),
-canReadLots?api("/st-josephs/inventory/lots").catch(()=>({lots:[]})):Promise.resolve({lots:[]}),
+canReadLots?api("/st-josephs/inventory/lots",{noCache:true}).catch(()=>null):Promise.resolve(null),
 api("/st-josephs/needs").catch(()=>({needs:[]})),
 api("/st-josephs/rotating-bag-plans").catch(()=>({active_week:1,plans:[]}))
 ]);
 const intelById=new Map((intel.items||[]).map(x=>[x.id,x]));
-const lots=lotsRes?.lots||[];
+const lots=Array.isArray(lotsRes?.lots)?lotsRes.lots:[];
 const needs=needsRes?.needs||[];
 const bagPlansList=Array.isArray(bagPlansRes?.plans)?bagPlansRes.plans:[];
 const activeBagWeek=Number(bagPlansRes?.active_week||1);
@@ -1703,6 +1704,17 @@ return '<div class="simple-row-card" data-inv-low="'+(isLow?"1":"0")+'">'+
 '</div>';
 }).join("")||'<div class="ui-state state-empty">No food items in inventory yet.</div>';
 
+
+const activeLots=lots.filter(l=>l.inspection_status!=="written_off"&&(Number(l.available_quantity||0)>0||["expired","urgent_3d","soon_14d"].includes(l.expiry_state)||["pending","quarantined"].includes(l.inspection_status)));
+const dateReviewCount=activeLots.filter(l=>["expired","urgent_3d","soon_14d"].includes(l.expiry_state)).length;
+const lotCards=lotsRes===null?'<p class="ui-state state-error" role="alert">Food dates could not be loaded. Refresh Inventory to try again.</p>':activeLots.map(l=>{
+const status=l.inspection_status==="quarantined"?"Quarantined — Do not give":l.inspection_status==="pending"?"Inspection pending":l.expiry_state==="expired"?"Expired — Do not give":l.expiry_state==="urgent_3d"?"Date within 3 days":l.expiry_state==="soon_14d"?"Date within 14 days":"Recorded";
+const dateLabel=[l.use_by_date?"Use by "+esc(l.use_by_date):"",l.best_by_date?"Best by "+esc(l.best_by_date):""].filter(Boolean).join(" · ")||"No date recorded";
+const remove=canWriteLots&&Number(l.available_quantity||0)>0?'<button type="button" class="danger" data-lot-writeoff="'+esc(l.id)+'" data-lot-name="'+esc(l.item_name)+'">Remove lot</button>':'';
+return '<div class="simple-row-card" data-inventory-lot="'+esc(l.id)+'"><div class="simple-row-main"><div class="simple-row-title">'+esc(l.item_name)+'</div><div class="simple-row-meta"><strong>'+esc(l.available_quantity)+' '+esc(l.unit)+'</strong> available · '+dateLabel+'</div></div><div class="simple-row-actions">'+pill(status)+remove+'</div></div>';
+}).join("")||'<div class="ui-state state-empty">No active food lots recorded.</div>';
+const expiryPanel=canReadLots?'<details class="simple-more" id="inventory-expiry"><summary class="hl-disclosure"><span class="hl-disclosure-title">Food dates &amp; expiration'+(lotsRes===null?'':' ('+dateReviewCount+' to review)')+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><p class="muted">Review dated food, soonest first. Use-by and best-by dates are shown separately.</p>'+(canWriteLots?'<div class="actions"><button type="button" id="inv-receive-lot-btn">Receive Food with Dates</button></div>':'')+'<div class="simple-card-list">'+lotCards+'</div></details>':'';
+
 const autoLowNeeds=regularItems.filter(x=>Number(x.available_quantity??x.quantity)<=Number(x.reorder_at||0)).map(x=>{
 const have=Number(x.available_quantity??x.quantity);
 const minLim=Number(x.reorder_at||0);
@@ -1727,6 +1739,7 @@ generalBagsTopCard+
 lowToggleHtml+
 '<div class="simple-card-list">'+shelfCards+'</div>'+
 '</section>'+
+expiryPanel+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Pantry needs ('+combinedNeeds.length+')</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="inv-set-need-btn">Add Need Target</button><button type="button" class="secondary" id="inv-print-needs-btn">Print Needs List</button></div><div class="simple-card-list">'+needCards+'</div></details>'+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Donors &amp; donation history</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary><div class="actions"><button type="button" id="add-donor-btn">Add Donor</button></div><div class="simple-card-list">'+donorCards+'</div><div id="donation-ledger-empty" aria-live="polite"></div></details>';
 bindLargeTextToggles(content);
@@ -1761,6 +1774,7 @@ $("#trace-out").innerHTML=table(["Lot / Item","Donor / Vendor","Trace (Received 
 content.querySelectorAll("[data-lot-writeoff]").forEach(btn=>btn.onclick=async()=>{
 btn.disabled=true;
 const lotName=btn.dataset.lotName||"item";
+if(!await hlConfirm("Remove food lot?","Remove "+lotName+" from recorded available lot stock?","Remove lot",true)){btn.disabled=false;return;}
 const autoReason=/expired/i.test(lotName)?"Expired — removed from stock":(/quarantin|damaged/i.test(lotName)?"Damaged / quarantined — removed from stock":"Removed from stock");
 try{await api("/st-josephs/inventory/lots/"+btn.dataset.lotWriteoff+"/write-off",{method:"POST",body:JSON.stringify({reason:autoReason})});toast("Removed "+lotName+" from stock");render()}catch(err){btn.disabled=false;toast(err.message)}
 });

@@ -1,0 +1,111 @@
+"""Focused browser fixture for the voice ribbon; stubbed speech and API, no live pantry data."""
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent
+STATIC = ROOT if (ROOT / "voice_accessibility.js").exists() else ROOT.parent / "static"
+MARKUP = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body class="is-home-view has-scenic-bg"><main id="content"><section class="bento-home"><div class="bento-grid">
+<a class="bento-tile bento-tile--hero">Households &amp; Intake</a><a class="bento-tile bento-tile--donation">Receive donation</a>
+<a class="bento-tile bento-tile--distribution">Distribution</a><a class="bento-tile bento-tile--inventory">Inventory</a>
+<a class="bento-tile bento-tile--volunteers">Volunteers</a><a class="bento-tile bento-tile--reports">Reports &amp; money</a>
+<a class="bento-tile bento-tile--contacts">Contacts</a><a class="bento-tile bento-tile--settings">Settings</a>
+<div class="bento-attention">Needs your attention</div></div></section></main><dialog id="modal"><div id="modal-content"></div></dialog></body></html>"""
+MOCK = """() => {
+window.calls = [];
+window.fetch = async (url, opts={}) => {
+ calls.push([url,opts.method||'GET']);
+ const draft = {draft_id:'d1',revision:1,workflow_id:'inventory_receive',workflow_title:'Receive food',fields:{item_name:'Corn',quantity:24},field_status:{item_name:'provided',quantity:'provided'},ready_to_confirm:true,clarifications:[],candidates:[]};
+ let body = url.endsWith('/config') ? {flags:{voice_enabled:true},preferences:{voice_enabled:true}} :
+ url.endsWith('/draft') ? draft : url.endsWith('/confirm') ? {ok:true} : {};
+ return {ok:true,status:200,json:async()=>body};
+};
+window.SpeechRecognition = class {
+ start(){window.rec=this;}
+ stop(){ this.onend?.(); }
+ abort(){ this.onend?.(); }
+};
+window.emitSpeech = () => {
+ const result = [{transcript:'Received 24 cans of corn'}]; result.isFinal=true;
+ rec.onresult({resultIndex:0,results:[result]});
+ const result2 = [{transcript:'best by March 2027'}]; result2.isFinal=true;
+ rec.onresult({resultIndex:1,results:[result,result2]});
+ rec.onend();
+};
+}"""
+def setup(browser, width, height):
+    page = browser.new_page(viewport={"width":width,"height":height})
+    errors=[]
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("http://harborlight.test/**", lambda route: route.fulfill(body=MARKUP, content_type="text/html"))
+    page.goto("http://harborlight.test/")
+    for css in ("styles.css","graphite.css","voice_accessibility.css"):
+        page.add_style_tag(path=str(STATIC/css))
+    page.evaluate(MOCK)
+    page.add_script_tag(path=str(STATIC/"voice_accessibility.js"))
+    page.evaluate("document.dispatchEvent(new Event('DOMContentLoaded'))")
+    page.locator("[data-va-mic-btn]").wait_for()
+    return page, errors
+
+def main():
+    with sync_playwright() as p:
+        opts={"headless":True,"args":["--no-sandbox"]}
+        if os.environ.get("CHROMIUM_PATH"): opts["executable_path"]=os.environ["CHROMIUM_PATH"]
+        browser=p.chromium.launch(**opts)
+        for width,height in [(1440,900),(393,852),(320,740)]:
+            page,errors=setup(browser,width,height)
+            assert page.locator(".bento-grid > .hl-voice-home").count()==1
+            assert not page.locator("[data-va-panel]").is_visible()
+            assert not page.locator("[data-va-stop-btn]").is_visible()
+            assert page.locator("[data-va-mic-btn]").is_visible()
+            assert page.locator("[data-va-mic-btn]").bounding_box()["height"]>=48
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            if width==1440 and os.environ.get("VOICE_SCREENSHOT"): page.screenshot(path=os.environ["VOICE_SCREENSHOT"])
+            page.locator("[data-va-mic-btn]").click()
+            assert page.locator("[data-va-stop-btn]").is_visible()
+            assert not page.locator("[data-va-submit-btn]").is_visible()
+            page.evaluate("emitSpeech()")
+            page.locator("[data-va-confirm-btn]").wait_for()
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==0
+            page.locator("[data-va-confirm-btn]").click()
+            page.wait_for_function("calls.filter(c=>c[0].endsWith('/confirm')).length===1")
+            page.wait_for_function("document.querySelector('[data-va-status-msg]').textContent.includes('saved')")
+            page.locator("[data-va-cancel-btn]").click()
+            assert not page.locator("[data-va-panel]").is_visible()
+            # Cancel while listening must not cause late recognition to submit.
+            page.locator("[data-va-mic-btn]").click()
+            page.locator("[data-va-cancel-btn]").click()
+            page.evaluate("emitSpeech()")
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
+            assert not page.locator("[data-va-panel]").is_visible()
+            # Browser microphone fallback and typed review.
+            page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")
+            page.locator("[data-va-mic-btn]").click()
+            page.locator("[data-va-input]").fill("Received 24 cans of corn")
+            page.locator("[data-va-submit-btn]").click()
+            page.locator("[data-va-confirm-btn]").wait_for()
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
+            page.locator("[data-va-edit-field='quantity']").fill("25")
+            assert page.locator("[data-va-confirm-btn]").is_disabled()
+            page.locator("[data-va-cancel-btn]").click()
+            assert not page.locator("[data-va-panel]").is_visible()
+            # Main content refresh remounts exactly one ribbon.
+            page.evaluate("document.querySelector('#content').innerHTML=document.querySelector('#content').innerHTML.replace(/<section class=\"hl-voice-bar[\\s\\S]*?<\\/section>/,'')")
+            page.locator("[data-va-mic-btn]").wait_for()
+            assert page.locator(".bento-grid > .hl-voice-home").count()==1
+            # Settings placement, including personal comfort preferences.
+            page.evaluate("location.hash='settings'; document.querySelector('#content').innerHTML='<section class=\"settings-account-actions\">Account</section>'")
+            page.locator("[data-va-settings-panel] button").wait_for()
+            assert page.locator("[data-va-mic-btn]").count()==0
+            assert not errors, errors
+            page.close()
+            print(f"PASS {width}x{height}: layout, one draft, explicit confirm, cancel, typed fallback, edit guard, remount, Settings")
+        browser.close()
+
+def test_voice_ribbon_browser():
+    main()
+
+if __name__=="__main__":
+    main()

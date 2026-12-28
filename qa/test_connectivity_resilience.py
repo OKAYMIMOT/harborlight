@@ -180,10 +180,11 @@ def test_idempotency_key_conflict_pending_and_failed_recovery(client: TestClient
     assert unknown.status_code == 200
     assert unknown.json()["action_state"] == "not_found"
 
+    # Use the unsaved second payload to exercise recovery without duplicating the already recorded first household.
     # Simulate an in-progress (pending) record and verify 409 Retry-After + status lookup
     pending_key = f"pending-key-{secrets.token_hex(6)}"
     org_id = str(app_main.DEFAULT_ORG_ID or "default")
-    body = httpx.Request("POST", "https://example.test", json=p1).content
+    body = httpx.Request("POST", "https://example.test", json=p2).content
     digest = hashlib.sha256(b"\x00" + body).hexdigest()
     cr._begin_idempotent(org_id, "POST", "/api/requests", pending_key, "local:development:" + digest)
     st_pending = client.get(f"/api/resilience/idempotency/{pending_key}").json()
@@ -196,7 +197,7 @@ def test_idempotency_key_conflict_pending_and_failed_recovery(client: TestClient
     assert st_failed["action_state"] == "failed"
     assert st_failed["confirmed"] is False
 
-    r_recovered = client.post("/api/requests", json=p1, headers={"Idempotency-Key": pending_key})
+    r_recovered = client.post("/api/requests", json=p2, headers={"Idempotency-Key": pending_key})
     assert r_recovered.status_code == 200
     assert r_recovered.headers.get("X-Action-State") == "saved"
 

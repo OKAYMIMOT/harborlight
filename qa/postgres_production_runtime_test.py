@@ -275,10 +275,28 @@ lot_resp = client.post("/api/st-josephs/inventory/receive", headers=headers, jso
 assert lot_resp.status_code == 200 and lot_resp.json().get("id"), lot_resp.text
 
 # 2. General Household Bags + Rotating Bag Plans
-bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json={
+# A new empty pantry must reject a check-in before any prepared bags exist.
+bag_payload = {
     "household_name": "Fictional Bag Family", "household_size": 3, "bag_quantity": 1, "note": "PG QA bag test",
+}
+bag_stock = next((row for row in client.get("/api/inventory").json()
+                  if row["name"].lower() in ("standard household bag", "general household bag")), None)
+assert bag_stock is None or bag_stock["quantity"] == 0, bag_stock
+blocked_bags = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
+assert blocked_bags.status_code == 409, blocked_bags.text
+assert not any(row["name"] == bag_payload["household_name"] for row in client.get("/api/requests").json())
+# Record two already-prepared fictional bags through the package batch workflow,
+# which creates both the prepared batch and its matching inventory stock.
+bag_added = client.post("/api/st-josephs/package-batches", headers=headers, json={
+    "package_type": bag_stock["name"] if bag_stock else "Standard Household Bag",
+    "prepared_qty": 2,
 })
-assert bags_resp.status_code == 200, bags_resp.text
+assert bag_added.status_code == 200, bag_added.text
+bag_id = next(row["id"] for row in client.get("/api/inventory").json()
+              if row["name"].lower() in ("standard household bag", "general household bag"))
+bags_resp = client.post("/api/st-josephs/give-bags", headers=headers, json=bag_payload)
+assert bags_resp.status_code == 200 and bags_resp.json()["taken_from_batches"] == 1, bags_resp.text
+assert next(row for row in client.get("/api/inventory").json() if row["id"] == bag_id)["quantity"] == 1
 assert client.get("/api/st-josephs/rotating-bag-plans").status_code == 200
 
 # 3. Household, Eligibility Review, Neighbor Authorization & Neighbor Proxy Pickup (all RETURNING id)
