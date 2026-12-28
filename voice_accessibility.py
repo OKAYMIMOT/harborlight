@@ -1067,7 +1067,15 @@ def _parse_workflow_fields(
             fields["household_name"] = spoken_name.title()
             statuses["household_name"] = "provided"
             candidates = _search_households_authorized(conn, org_id, spoken_name)
-            if len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
+            exact_matches = [c for c in candidates if c["match_score"] == 1.0]
+            if len(exact_matches) == 1:
+                cand = exact_matches[0]
+                fields["household_id"] = cand["household_id"]
+                fields["household_name"] = cand["display_name"]
+                fields["permanent_household_size"] = cand["household_size"]
+                statuses["household_id"] = "verified_record"
+                statuses["permanent_household_size"] = "verified_record"
+            elif len(candidates) == 1 and candidates[0]["match_score"] >= 0.85:
                 cand = candidates[0]
                 fields["household_id"] = cand["household_id"]
                 fields["household_name"] = cand["display_name"]

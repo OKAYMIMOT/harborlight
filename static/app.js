@@ -1022,11 +1022,12 @@ const openBtn=item.action==="open_workflow"&&item.record_id
 return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
 });
 
-const todayShifts=s.filter(x=>x.shift_date===today||!x.shift_date);
+const serverToday=summary?.period_start||today;
+const todayShifts=s.filter(x=>x.shift_date===serverToday||x.shift_date===today||!x.shift_date);
 const shiftRows=(todayShifts.length?todayShifts:s).map(x=>'<li class="home-shift-row"><div class="home-shift-main"><strong class="home-shift-name">'+esc(x.person_name||x.title)+'</strong><span class="home-shift-time">'+esc(x.start_time||"—")+' – '+esc(x.end_time||"—")+'</span></div><div class="home-shift-status">'+pill(x.status||"Scheduled")+'</div></li>').join("")||'<li class="home-shift-empty">No volunteer shifts scheduled for today.</li>';
 
 const clickableMetric=(key,label,value,sub)=>'<button type="button" class="card card-clickable" data-stat-card="'+key+'"><div class="card-top-row"><div class="label">'+label+'</div><span class="card-chevron" aria-hidden="true">&rsaquo;</span></div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></button>';
-const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,urgentOpenRequests+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged gifts")+'</div></section>';
+const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,urgentOpenRequests+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged donations")+'</div></section>';
 
 const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask Harborlight" style="padding:18px 22px">'+
 '<form id="home-chat-form" style="display:flex;flex-direction:column;gap:10px">'+
@@ -1055,9 +1056,12 @@ bindLargeTextToggles(content);
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
 
 const openStatModal=(statKey)=>{
-const servedToday=(Array.isArray(r)?r:[]).filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
+const serverToday=summary?.period_start||today;
+const summaryServed=Array.isArray(summary?.details?.households_served)?summary.details.households_served:null;
+const servedToday=summaryServed!==null?summaryServed:(Array.isArray(r)?r:[]).filter(x=>x.status==="Fulfilled"&&(isSameDay(x.updated_at,serverToday)||isSameDay(x.created_at,serverToday)||isSameDay(x.updated_at,today)||isSameDay(x.created_at,today)));
 
-const todayDonors=(Array.isArray(donors)?donors:[]).filter(d=>isSameDay(d.updated_at,today)||isSameDay(d.created_at,today)||isSameDay(d.last_gift_date,today));
+const summaryDonations=Array.isArray(summary?.details?.donations)?summary.details.donations:null;
+const todayDonations=summaryDonations!==null?summaryDonations:(Array.isArray(donors)?donors:[]).filter(d=>isSameDay(d.updated_at,serverToday)||isSameDay(d.created_at,serverToday)||isSameDay(d.last_gift,serverToday)||isSameDay(d.last_gift,today)).map(d=>({donor_name:d.name||"Donor",donation_type:d.donor_type||"Donation",amount:Number(d.amount||0),in_kind_description:d.contribution||""}));
 const statRow=(title,meta,actionHtml="")=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(title)+'</div><div class="simple-row-meta">'+meta+'</div></div>'+(actionHtml?'<div class="simple-row-actions">'+actionHtml+'</div>':'')+'</div>';
 const launchVisit=()=>{closeModal();if(window.HarborlightSmart?.openSmartIntakeFlow){window.HarborlightSmart.openSmartIntakeFlow()}else{openNewVisitModal()}};
 const launchDonation=()=>{closeModal();if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
@@ -1103,10 +1107,15 @@ catch(err){btn.disabled=false;btn.textContent="Mark Fulfilled";toast(err.message
 });
 });
 }else if(statKey==="donations"){
-const listHtml=todayDonors.length
-?todayDonors.map(d=>statRow(d.name||"Donor",esc(d.kind||d.type||"Donation")+(d.total_amount?" · $"+d.total_amount:""))).join("")
-:'<p class="muted">No donations logged yet today.</p>';
-openModal("Donations Recorded Today",'<div class="card" style="margin-bottom:14px"><div class="label">Logged gifts today</div><div class="metric">'+donationsToday+'</div></div><div class="simple-card-list" style="margin-bottom:16px">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-donation">+ Record Donation</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
+const listHtml=todayDonations.length
+?todayDonations.map(d=>{
+const desc=d.in_kind_description?esc(d.in_kind_description):"";
+const amtStr=Number(d.amount||0)>0?"$"+Number(d.amount).toLocaleString():"";
+const metaParts=[esc(d.donation_type||"Donation"),amtStr,desc].filter(Boolean).join(" · ");
+return statRow(d.donor_name||d.name||"Donor",metaParts||"Recorded donation");
+}).join("")
+:(donationsToday>0?'<p class="muted">'+donationsToday+' '+(donationsToday===1?'donation':'donations')+' logged today.</p>':'<p class="muted">No donations logged yet today.</p>');
+openModal("Donations Recorded Today",'<div class="card" style="margin-bottom:14px"><div class="label">Logged donations today</div><div class="metric">'+donationsToday+'</div><div class="muted" style="margin-top:4px">'+(donationsToday>0?(donationsToday+' '+(donationsToday===1?'donation':'donations')+' logged today'):'No donations logged yet today')+'</div></div><div class="simple-card-list" style="margin-bottom:16px;max-height:52vh;overflow:auto">'+listHtml+'</div><div class="actions"><button type="button" id="stat-new-donation">+ Record Donation</button><button type="button" class="secondary" data-close-modal>Close</button></div>',()=>{
 if($("#stat-new-donation"))$("#stat-new-donation").onclick=launchDonation;
 });
 }

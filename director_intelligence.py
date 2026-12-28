@@ -1516,7 +1516,7 @@ def reports_summary(
     p_start, p_end, p_label = _resolve_period(period, start_date, end_date)
 
     reqs = m.query(
-        """SELECT id, name, household, status, urgency, created_at, updated_at
+        """SELECT id, name, household, need, status, urgency, created_at, updated_at
            FROM requests
            WHERE org_id = ?
              AND (
@@ -1588,9 +1588,13 @@ def reports_summary(
     )
 
     donations = m.query(
-        """SELECT donation_type, amount, acknowledgement_status
-           FROM donations
-           WHERE org_id = ? AND received_at >= ? AND received_at <= ?""",
+        """SELECT d.id, d.receipt_ref, d.donation_type, d.amount, d.payment_method,
+                  d.received_at, d.in_kind_description, d.acknowledgement_status, d.notes,
+                  COALESCE(dn.name, 'Walk-In Donor') AS donor_name
+           FROM donations d
+           LEFT JOIN donors dn ON dn.id = d.donor_id
+           WHERE d.org_id = ? AND d.received_at >= ? AND d.received_at <= ?
+           ORDER BY d.id DESC""",
         (org_id, p_start, p_end),
     )
     donations_count = len(donations)
@@ -1678,6 +1682,30 @@ def reports_summary(
     except Exception:
         pass
 
+    detail_households = [
+        {
+            "id": r["id"],
+            "name": str(r["name"] or "Neighbor"),
+            "household": int(r["household"] or 1),
+            "need": str(r.get("need") or "General Household Bag"),
+            "updated_at": str(r.get("updated_at") or r.get("created_at") or ""),
+        }
+        for r in fulfilled
+    ]
+    detail_donations = [
+        {
+            "id": d["id"],
+            "donor_name": str(d.get("donor_name") or "Walk-In Donor"),
+            "donation_type": str(d.get("donation_type") or "In-kind"),
+            "amount": float(d.get("amount") or 0),
+            "payment_method": str(d.get("payment_method") or ""),
+            "in_kind_description": str(d.get("in_kind_description") or ""),
+            "receipt_ref": str(d.get("receipt_ref") or ""),
+            "received_at": str(d.get("received_at") or ""),
+        }
+        for d in donations
+    ]
+
     return {
         "generated_at": m.stamp(),
         "period": period,
@@ -1685,6 +1713,10 @@ def reports_summary(
         "period_end": p_end,
         "period_label": p_label,
         "deterministic": True,
+        "details": {
+            "households_served": detail_households,
+            "donations": detail_donations,
+        },
         "metrics": {
             "households_served": households_served,
             "individuals_served": individuals_served,

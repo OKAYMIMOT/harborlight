@@ -313,6 +313,21 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
                     existing_refs.add(hh["ref"].lower())
                     existing_names.add(hh["name"].lower())
                     added_households += 1
+                # Mirror all 200 fictional households into sj_households for 100% parity with
+                # /api/st-josephs/households/search and Voice-First Check-In in the live demo!
+                existing_sj_hh = {
+                    str(r["primary_contact"] or "").strip().lower()
+                    for r in c.execute("SELECT primary_contact FROM sj_households WHERE org_id=?", (org_id,)).fetchall()
+                }
+                for hh in households:
+                    if hh["name"].lower() not in existing_sj_hh:
+                        c.execute(
+                            """INSERT INTO sj_households
+                               (org_id, primary_contact, county, zip_code, contact_info, household_size, intake_date, notes, created_by, created_at, updated_at)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                            (org_id, hh["name"], "San Bernardino", hh["zip_code"], hh["phone"], hh["household"], today, hh["notes"], actor_email, now, now),
+                        )
+                        existing_sj_hh.add(hh["name"].lower())
         except Exception:
             pass
 
