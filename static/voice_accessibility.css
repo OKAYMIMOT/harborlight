@@ -516,7 +516,7 @@ html[data-va-reduced-motion="true"] *::after {
   border: 0 !important;
   background: #164236 !important;
   color: #fff !important;
-  border-radius: 8px !important;
+  border-radius: 16px !important;
   box-shadow: 0 2px 5px rgba(17, 34, 29, 0.11) !important;
   transform: none !important;
 }
