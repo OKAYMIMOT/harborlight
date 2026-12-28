@@ -54,6 +54,7 @@ _ROUTER_SPECS: list[tuple[str, tuple[str, ...]]] = [
     ("st_josephs_ops", ("router",)),
     ("smart_workflows", ("router",)),
     ("smart_importer", ("router",)),
+    ("voice_accessibility", ("router",)),
 ]
 
 

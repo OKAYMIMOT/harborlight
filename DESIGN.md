@@ -60,3 +60,11 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Elder-Friendly Help Layer (SM-11)**: Persistent topbar **`Help me`** (plain two-sentence next step), **`Read it to me`** (device `speechSynthesis`, zero external service), green **`PRACTICE MODE`** banner for risk-free volunteer training, and remembered **`Aa Larger Text`** toggle.
 - **3-to-4 Tap Guided Tasks**: Returning neighbor check-in (3 taps), new neighbor with automatic California ZIP-to-city/county lookup (4 taps), donation receiving with donor pattern, `"Usually brings"`, recall stop-check, and storage suggestion (4 taps), inventory use-first pull list (2 taps), monthly partner report guide (3 taps), and Director **Smart Suggestions & Quality** controls (per-rule kill switches, shadow mode, acceptance rates, tap budget medians).
 - **Attention Feed Cap**: Home `Needs your attention` card is strictly ranked and capped at 3 items.
+
+
+## 6. Voice-First Adaptive Accessibility Layer (VA-00 through VA-11)
+- **Calm Daylight Frosted Glass Voice Bar (`static/voice_accessibility.css` + `static/voice_accessibility.js`)**: Mounted harmoniously on Home and every operational subpage (`#households`, `#distribution`, `#inventory`, `#volunteers`, `#reports`).
+- **Primary Touch Target**: `54px` Deep Pine (`#164236`) **`Tap to speak`** button with microphone icon, plus visible **`Stop`**, **`Cancel`**, inline editable transcript input, **`Count Session`** (on Inventory), and **`Comfort`** preferences trigger.
+- **Explicit Review & Zero Auto-Commit**: Every spoken command populates a high-contrast review card with source badges (`From speech`, `Verified record`, `Missing`, `Needs review`), disambiguation candidates, and a single clear confirmation button matching the canonical operation.
+- **Adaptive Support Levels (Presentation Only)**: `Guided` (one unresolved question at a time), `Assisted` (contextual tips & clickable examples), and `Independent` (compact bar), paired with user-controlled `Standard` / `Large` / `Extra Large` text scaling, speech language, pause tolerance, optional readback (off by default; private data opt-in), and Reduced Motion.
+- **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
