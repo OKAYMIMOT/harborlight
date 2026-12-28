@@ -611,7 +611,14 @@
       const cache = JSON.parse(localStorage.getItem(ASSIST_CACHE_KEY) || "{}");
       if (cache["/api/assist/donations/suggest"]?.data) data = cache["/api/assist/donations/suggest"].data;
     } catch (_) {}
-    assistFetch("/donations/suggest").catch(() => {});
+    if (!Array.isArray(data.suggested_donors) || data.suggested_donors.length === 0) {
+      try {
+        const fresh = await assistFetch("/donations/suggest");
+        if (fresh) data = fresh;
+      } catch (_) {}
+    } else {
+      assistFetch("/donations/suggest").catch(() => {});
+    }
 
     const runner = new FlowRunner({
       flowName: "receive_donation",
