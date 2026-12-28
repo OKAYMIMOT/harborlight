@@ -68,3 +68,7 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Explicit Review & Zero Auto-Commit**: Every spoken command populates a high-contrast review card with source badges (`From speech`, `Verified record`, `Missing`, `Needs review`), disambiguation candidates, and a single clear confirmation button matching the canonical operation.
 - **Adaptive Support Levels (Presentation Only)**: `Guided` (one unresolved question at a time), `Assisted` (contextual tips & clickable examples), and `Independent` (compact bar), paired with user-controlled `Standard` / `Large` / `Extra Large` text scaling, speech language, pause tolerance, optional readback (off by default; private data opt-in), and Reduced Motion.
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
+
+
+### Voice ribbon refinement (2026-12-27)
+The dashboard voice command is a single full-width forest-green **Speak to Harborlight** panel inside the Bento grid, with circular mic, restrained waveform, and a single invitation. Start on tap; reveal stop, typing fallback, editable transcript and explicit review only during an active interaction. Comfort settings move to Settings. Preserve existing operation routes and permissions; no automatic record writes, no always-listening microphone. Respect reduced motion and narrow screens. The waveform is decorative state feedback, not a live sound meter.
