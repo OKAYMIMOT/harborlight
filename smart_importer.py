@@ -387,14 +387,17 @@ def commit_csv_import(payload: ImportRequest, request: Request):
                 if row:
                     imported_ids.append(int(row["id"]))
                 imported += 1
-        try:
+        batches_ready = True
+        if getattr(m, "DATABASE_URL", ""):
+            batches_ready = bool(
+                c.execute("SELECT to_regclass('public.csv_import_batches') IS NOT NULL AS ready").fetchone()["ready"]
+            )
+        if batches_ready:
             c.execute(
                 """INSERT INTO csv_import_batches(id,org_id,target,preview_token,imported_ids_json,imported_count,actor,created_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
                 (batch_id, org_id, payload.target, expected_token, json.dumps(imported_ids), imported, actor, now),
             )
-        except Exception:
-            pass
         m.append_audit_event(
             c,
             (user or {}).get("uid") or (user or {}).get("id"),

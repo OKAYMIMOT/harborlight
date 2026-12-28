@@ -58,6 +58,7 @@ TABLE_PRIVILEGES={
     "sj_void_corrections":("SELECT","INSERT"),
     "sj_expense_change_requests":("SELECT","INSERT","UPDATE"),
     "sj_eod_closeouts":("SELECT","INSERT"),
+    "csv_import_batches":("SELECT","INSERT","UPDATE"),
     "assist_rule_config":("SELECT","INSERT","UPDATE"),
     "assist_suggestion":("SELECT","INSERT","UPDATE"),
     "assist_event":("SELECT","INSERT"),

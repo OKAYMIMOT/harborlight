@@ -236,6 +236,7 @@ SJ_TENANT_TABLES = (
     "sj_void_corrections",
     "sj_expense_change_requests",
     "sj_eod_closeouts",
+    "csv_import_batches",
 )
 
 def ensure_st_josephs_tables() -> None:
@@ -563,6 +564,19 @@ def ensure_st_josephs_tables() -> None:
                 notes TEXT DEFAULT '',
                 closed_by TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS csv_import_batches (
+                id TEXT PRIMARY KEY,
+                org_id INTEGER NOT NULL,
+                target TEXT NOT NULL,
+                preview_token TEXT NOT NULL,
+                imported_ids_json TEXT NOT NULL DEFAULT '[]',
+                imported_count INTEGER NOT NULL DEFAULT 0,
+                actor TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                rolled_back_at TEXT,
+                rolled_back_by TEXT
             );
             """
     if getattr(m, "DATABASE_URL", ""):
@@ -3531,7 +3545,8 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
         if req_id:
             c.execute("UPDATE requests SET household=?, status='Fulfilled', updated_at=? WHERE id=?", (payload.household_size, now_s, req_id))
         else:
-            ref = f"SJ-{today_s.replace('-', '')}-{int(datetime.now(timezone.utc).timestamp()) % 10000}"
+            import secrets as _sec
+            ref = f"SJ-{today_s.replace('-', '')}-{_sec.token_hex(4).upper()}"
             created = c.execute(
                 """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
