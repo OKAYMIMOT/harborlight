@@ -636,12 +636,27 @@ body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-n
 body.graphite-subpage:not(.is-home-view) #content button[data-confirm-receipt]:hover,
 body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-next="delivered"]:hover { background:#065f46!important; }
 
-/* Shift card header & roster layout — cleanly separates Shift Actions from Volunteer Attendance */
+/* Shift card separation & Earthy Mountain + Soft Sage Tint button system */
+#content .simple-card-list:has(.shift-card) {
+  display:flex!important;
+  flex-direction:column!important;
+  gap:18px!important;
+  background:transparent!important;
+  border:0!important;
+  box-shadow:none!important;
+  padding:0!important;
+}
 #content .shift-card {
   flex-direction:column!important;
   align-items:stretch!important;
-  gap:12px!important;
-  padding:18px 14px 14px!important;
+  gap:0!important;
+  padding:0!important;
+  background:#ffffff!important;
+  border:1.5px solid #c5d3cc!important;
+  border-left:5px solid #164236!important;
+  border-radius:16px!important;
+  box-shadow:0 4px 14px rgba(17,34,29,.08)!important;
+  overflow:hidden!important;
 }
 #content .shift-card-header {
   display:flex!important;
@@ -649,7 +664,9 @@ body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-n
   justify-content:space-between!important;
   gap:14px!important;
   flex-wrap:wrap!important;
-  padding:0 12px!important;
+  padding:15px 18px!important;
+  background:#f1f6f3!important;
+  border-bottom:1px solid #dce6e0!important;
 }
 #content .shift-card-info {
   flex:1 1 260px!important;
@@ -673,63 +690,82 @@ body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-n
   flex:0 0 auto!important;
 }
 #content .shift-card .shift-roster-inline {
-  margin-top:2px!important;
-  padding-top:10px!important;
-  border-top:1px solid rgba(91,33,182,.12)!important;
-  gap:6px!important;
+  margin-top:0!important;
+  padding:12px 18px 16px!important;
+  border-top:0!important;
+  gap:8px!important;
+  background:#ffffff!important;
+}
+#content .shift-card > .simple-row-meta {
+  margin-top:0!important;
+  padding:12px 18px 16px!important;
+  background:#ffffff!important;
 }
 #content .shift-card .shift-roster-chip {
-  padding:8px 12px!important;
-  border-radius:10px!important;
-  background:rgba(248,250,252,.85)!important;
-  border:1px solid rgba(148,163,184,.25)!important;
+  padding:10px 14px!important;
+  border-radius:11px!important;
+  background:#f8faf9!important;
+  border:1px solid #e1e8e4!important;
 }
 
-/* Standout Shift Action & Volunteer Attendance Buttons (WCAG AAA/AA verified) */
+/* Earthy Mountain + Soft Sage Tint Shift & Attendance Buttons (Clean Rounded 10px) */
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign {
-  background:#1d4ed8!important;
+  background:#164236!important;
   color:#ffffff!important;
-  border:1px solid #1e40af!important;
-  box-shadow:inset 0 -2px 0 rgba(255,255,255,.36)!important;
+  border:1px solid #164236!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
+  font-weight:600!important;
 }
-body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign:hover { background:#1e40af!important; }
+body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign:hover {
+  background:#0f3128!important;
+  border-color:#0f3128!important;
+}
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign.is-full {
-  background:#0f766e!important;
-  border-color:#115e59!important;
+  background:#1f5446!important;
+  border-color:#1f5446!important;
 }
-body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign.is-full:hover { background:#115e59!important; }
+body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign.is-full:hover {
+  background:#164236!important;
+}
 
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-edit-shift {
-  background:#fffbeb!important;
-  color:#92400e!important;
-  border:1.5px solid #f59e0b!important;
-  box-shadow:inset 0 -2px 0 #d97706!important;
+  background:#fdf4ee!important;
+  color:#9a3412!important;
+  border:1px solid #e6b89c!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+  font-weight:600!important;
 }
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-edit-shift:hover {
-  background:#fef3c7!important;
-  border-color:#d97706!important;
+  background:#fae6d8!important;
+  border-color:#d99b76!important;
 }
 
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-roster-chip button.hl-btn-checkin {
-  background:#ecfdf5!important;
-  color:#065f46!important;
-  border:1.5px solid #34d399!important;
-  box-shadow:inset 0 -2px 0 #059669!important;
+  background:#e7f3ed!important;
+  color:#144536!important;
+  border:1px solid #9fc6b6!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+  font-weight:600!important;
 }
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-roster-chip button.hl-btn-checkin:hover {
-  background:#d1fae5!important;
-  border-color:#059669!important;
+  background:#d5eae0!important;
+  border-color:#164236!important;
 }
 
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-roster-chip button.hl-btn-checkout {
-  background:#eef2ff!important;
-  color:#3730a3!important;
-  border:1.5px solid #818cf8!important;
-  box-shadow:inset 0 -2px 0 #4f46e5!important;
+  background:#f1f5f9!important;
+  color:#334155!important;
+  border:1px solid #cbd5e1!important;
+  border-radius:10px!important;
+  box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
+  font-weight:600!important;
 }
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-roster-chip button.hl-btn-checkout:hover {
-  background:#e0e7ff!important;
-  border-color:#4f46e5!important;
+  background:#e2e8f0!important;
+  border-color:#94a3b8!important;
 }
 
 @media (max-width:720px) {
