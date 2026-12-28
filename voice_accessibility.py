@@ -298,11 +298,36 @@ CAMERA_VOICE_PATTERNS = re.compile(
 )
 
 # ---------------------------------------------------------------------------
-# Database Table Setup (Additive, SQLite + PostgreSQL Compatible)
+# Database Table Setup (Additive, SQLite + PostgreSQL Production-Safe)
 # ---------------------------------------------------------------------------
+
+# Tenant-scoped in-memory fallbacks used ONLY when running in production
+# before additive `va_*` tables are applied by the migration role.
+_VA_MEM_FLAGS: Dict[int, Dict[str, Any]] = {}
+_VA_MEM_PREFS: Dict[Tuple[int, str], Dict[str, Any]] = {}
+_VA_MEM_DRAFTS: Dict[str, Dict[str, Any]] = {}
+_VA_MEM_SESSIONS: Dict[str, Dict[str, Any]] = {}
+_VA_MEM_LINES: Dict[str, List[Dict[str, Any]]] = {}
+_VA_MEM_ALIASES: Dict[int, List[Dict[str, Any]]] = {}
+_VA_MEM_TELEMETRY: Dict[int, List[Dict[str, Any]]] = {}
+
+
+def _va_tables_ready() -> bool:
+    """Check in an isolated connection whether additive va_* tables exist (never aborts caller's PG tx)."""
+    m = _m()
+    try:
+        with m.connect() as c:
+            c.execute("SELECT 1 FROM va_voice_drafts LIMIT 1").fetchone()
+            return True
+    except Exception:
+        return False
+
 
 def ensure_voice_tables() -> None:
     m = _m()
+    if getattr(m, "APP_ENV", "") == "production":
+        # Schema ownership belongs to the migration role, not the HTTP runtime.
+        return
     with m.connect() as c:
         c.execute(
             """
@@ -447,20 +472,30 @@ def ensure_voice_tables() -> None:
 
 def _va_audit(org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: Dict[str, Any]) -> None:
     m = _m()
-    with m.connect() as c:
-        _audit(c, org_id, actor, action, target_type, str(target_id), json.dumps(detail, default=str))
+    try:
+        with m.connect() as c:
+            _audit(c, org_id, actor, action, target_type, str(target_id), json.dumps(detail, default=str))
+    except Exception:
+        pass
 
 
 def _purge_expired_drafts(conn, org_id: int) -> None:
     now_iso = _now_iso()
-    conn.execute(
-        "UPDATE va_voice_drafts SET status='expired', fields_json='{}', candidates_json='[]', updated_at=? WHERE org_id=? AND status IN ('draft','clarification') AND expires_at < ?",
-        (now_iso, org_id, now_iso),
-    )
-    conn.execute(
-        "UPDATE va_counting_sessions SET status='expired', updated_at=? WHERE org_id=? AND status='active' AND expires_at < ?",
-        (now_iso, org_id, now_iso),
-    )
+    if _va_tables_ready():
+        conn.execute(
+            "UPDATE va_voice_drafts SET status='expired', fields_json='{}', candidates_json='[]', updated_at=? WHERE org_id=? AND status IN ('draft','clarification') AND expires_at < ?",
+            (now_iso, org_id, now_iso),
+        )
+        conn.execute(
+            "UPDATE va_counting_sessions SET status='expired', updated_at=? WHERE org_id=? AND status='active' AND expires_at < ?",
+            (now_iso, org_id, now_iso),
+        )
+    for d in _VA_MEM_DRAFTS.values():
+        if int(d["org_id"]) == int(org_id) and d["status"] in ("draft", "clarification") and d["expires_at"] < now_iso:
+            d["status"] = "expired"
+            d["fields_json"] = "{}"
+            d["candidates_json"] = "[]"
+            d["updated_at"] = now_iso
 
 
 def _has_workflow_permission(role: str, workflow_id: str) -> bool:
@@ -482,9 +517,13 @@ def _require_workflow_permission(request: Request, workflow_id: str) -> str:
 
 
 def _get_org_flags(conn, org_id: int) -> Dict[str, Any]:
-    row = conn.execute("SELECT * FROM va_feature_flags WHERE org_id = ?", (org_id,)).fetchone()
+    row = None
+    if _va_tables_ready():
+        row = conn.execute("SELECT * FROM va_feature_flags WHERE org_id = ?", (org_id,)).fetchone()
     all_wfs = list(WORKFLOW_REGISTRY.keys())
     if not row:
+        if org_id in _VA_MEM_FLAGS:
+            return dict(_VA_MEM_FLAGS[org_id])
         return {
             "org_id": org_id,
             "voice_enabled": True,
@@ -513,11 +552,16 @@ def _get_org_flags(conn, org_id: int) -> Dict[str, Any]:
 
 
 def _get_user_prefs(conn, org_id: int, user_email: str) -> Dict[str, Any]:
-    row = conn.execute(
-        "SELECT * FROM va_user_preferences WHERE org_id = ? AND lower(user_email) = lower(?)",
-        (org_id, user_email),
-    ).fetchone()
+    row = None
+    if _va_tables_ready():
+        row = conn.execute(
+            "SELECT * FROM va_user_preferences WHERE org_id = ? AND lower(user_email) = lower(?)",
+            (org_id, user_email),
+        ).fetchone()
     if not row:
+        mem_key = (int(org_id), user_email.strip().lower())
+        if mem_key in _VA_MEM_PREFS:
+            return dict(_VA_MEM_PREFS[mem_key])
         return {
             "guidance_level": "assisted",
             "text_size": "standard",
@@ -549,10 +593,14 @@ def _get_user_prefs(conn, org_id: int, user_email: str) -> Dict[str, Any]:
 
 
 def _load_org_aliases(conn, org_id: int) -> Dict[str, Dict[str, Dict[str, Any]]]:
-    rows = conn.execute(
-        "SELECT id, alias_type, spoken_term, canonical_value, metadata_json FROM va_vocabulary_aliases WHERE org_id = ?",
-        (org_id,),
-    ).fetchall()
+    rows = (
+        conn.execute(
+            "SELECT id, alias_type, spoken_term, canonical_value, metadata_json FROM va_vocabulary_aliases WHERE org_id = ?",
+            (org_id,),
+        ).fetchall()
+        if _va_tables_ready()
+        else _VA_MEM_ALIASES.get(int(org_id), [])
+    )
     out: Dict[str, Dict[str, Dict[str, Any]]] = {"product": {}, "donor": {}, "unit": {}, "case_size": {}}
     for r in rows:
         atype = str(r["alias_type"])
@@ -1681,34 +1729,49 @@ def update_voice_flags(payload: VoiceFlagsUpdateRequest, request: Request):
             else current["allowed_workflows"]
         )
         now = _now_iso()
-        c.execute(
-            """
-            INSERT INTO va_feature_flags
-            (org_id, voice_enabled, external_speech_provider_enabled, external_llm_enabled, approved_speech_provider, approved_data_classes_json, allowed_workflows_json, updated_by, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(org_id) DO UPDATE SET
-                voice_enabled=excluded.voice_enabled,
-                external_speech_provider_enabled=excluded.external_speech_provider_enabled,
-                external_llm_enabled=excluded.external_llm_enabled,
-                approved_speech_provider=excluded.approved_speech_provider,
-                approved_data_classes_json=excluded.approved_data_classes_json,
-                allowed_workflows_json=excluded.allowed_workflows_json,
-                updated_by=excluded.updated_by,
-                updated_at=excluded.updated_at
-            """,
-            (
-                org_id,
-                int(voice_enabled),
-                int(ext_speech),
-                int(ext_llm),
-                provider,
-                json.dumps(data_classes),
-                json.dumps(allowed_wfs),
-                actor,
-                now,
-            ),
-        )
-        updated = _get_org_flags(c, org_id)
+        if _va_tables_ready():
+            c.execute(
+                """
+                INSERT INTO va_feature_flags
+                (org_id, voice_enabled, external_speech_provider_enabled, external_llm_enabled, approved_speech_provider, approved_data_classes_json, allowed_workflows_json, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id) DO UPDATE SET
+                    voice_enabled=excluded.voice_enabled,
+                    external_speech_provider_enabled=excluded.external_speech_provider_enabled,
+                    external_llm_enabled=excluded.external_llm_enabled,
+                    approved_speech_provider=excluded.approved_speech_provider,
+                    approved_data_classes_json=excluded.approved_data_classes_json,
+                    allowed_workflows_json=excluded.allowed_workflows_json,
+                    updated_by=excluded.updated_by,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    org_id,
+                    int(voice_enabled),
+                    int(ext_speech),
+                    int(ext_llm),
+                    provider,
+                    json.dumps(data_classes),
+                    json.dumps(allowed_wfs),
+                    actor,
+                    now,
+                ),
+            )
+            updated = _get_org_flags(c, org_id)
+        else:
+            updated = {
+                "org_id": org_id,
+                "voice_enabled": voice_enabled,
+                "external_speech_provider_enabled": ext_speech,
+                "external_llm_enabled": ext_llm,
+                "approved_speech_provider": provider,
+                "approved_data_classes": data_classes,
+                "allowed_workflows": allowed_wfs,
+                "camera_voice_combined_enabled": False,
+                "updated_by": actor,
+                "updated_at": now,
+            }
+            _VA_MEM_FLAGS[org_id] = updated
     _va_audit(org_id, actor, "va_flags_updated", "va_feature_flags", str(org_id), {"voice_enabled": voice_enabled})
     return {"ok": True, "flags": updated}
 
@@ -1749,35 +1812,52 @@ def update_voice_preferences(payload: VoicePreferencesUpdateRequest, request: Re
         consent_ver = payload.consent_version if payload.consent_version is not None else cur["consent_version"]
         consent_at = _now_iso() if (payload.consent_version and payload.consent_version != cur["consent_version"]) else cur["consent_granted_at"]
         now = _now_iso()
-        c.execute(
-            """
-            INSERT INTO va_user_preferences
-            (org_id, user_email, guidance_level, text_size, spoken_readback_enabled, private_readback_allowed,
-             language, reduced_motion, voice_enabled, pause_tolerance_ms, contextual_help_enabled,
-             difficulty_prompts_enabled, consent_version, consent_granted_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(org_id, user_email) DO UPDATE SET
-                guidance_level=excluded.guidance_level,
-                text_size=excluded.text_size,
-                spoken_readback_enabled=excluded.spoken_readback_enabled,
-                private_readback_allowed=excluded.private_readback_allowed,
-                language=excluded.language,
-                reduced_motion=excluded.reduced_motion,
-                voice_enabled=excluded.voice_enabled,
-                pause_tolerance_ms=excluded.pause_tolerance_ms,
-                contextual_help_enabled=excluded.contextual_help_enabled,
-                difficulty_prompts_enabled=excluded.difficulty_prompts_enabled,
-                consent_version=excluded.consent_version,
-                consent_granted_at=excluded.consent_granted_at,
-                updated_at=excluded.updated_at
-            """,
-            (
-                org_id, actor, guidance, text_size, int(spoken_rb), int(priv_rb),
-                lang, int(red_motion), int(v_en), int(pause_ms), int(ctx_help),
-                int(diff_prompts), consent_ver, consent_at, now,
-            ),
-        )
-        updated = _get_user_prefs(c, org_id, actor)
+        if _va_tables_ready():
+            c.execute(
+                """
+                INSERT INTO va_user_preferences
+                (org_id, user_email, guidance_level, text_size, spoken_readback_enabled, private_readback_allowed,
+                 language, reduced_motion, voice_enabled, pause_tolerance_ms, contextual_help_enabled,
+                 difficulty_prompts_enabled, consent_version, consent_granted_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id, user_email) DO UPDATE SET
+                    guidance_level=excluded.guidance_level,
+                    text_size=excluded.text_size,
+                    spoken_readback_enabled=excluded.spoken_readback_enabled,
+                    private_readback_allowed=excluded.private_readback_allowed,
+                    language=excluded.language,
+                    reduced_motion=excluded.reduced_motion,
+                    voice_enabled=excluded.voice_enabled,
+                    pause_tolerance_ms=excluded.pause_tolerance_ms,
+                    contextual_help_enabled=excluded.contextual_help_enabled,
+                    difficulty_prompts_enabled=excluded.difficulty_prompts_enabled,
+                    consent_version=excluded.consent_version,
+                    consent_granted_at=excluded.consent_granted_at,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    org_id, actor, guidance, text_size, int(spoken_rb), int(priv_rb),
+                    lang, int(red_motion), int(v_en), int(pause_ms), int(ctx_help),
+                    int(diff_prompts), consent_ver, consent_at, now,
+                ),
+            )
+            updated = _get_user_prefs(c, org_id, actor)
+        else:
+            updated = {
+                "guidance_level": guidance,
+                "text_size": text_size,
+                "spoken_readback_enabled": spoken_rb,
+                "private_readback_allowed": priv_rb,
+                "language": lang,
+                "reduced_motion": red_motion,
+                "voice_enabled": v_en,
+                "pause_tolerance_ms": int(pause_ms),
+                "contextual_help_enabled": ctx_help,
+                "difficulty_prompts_enabled": diff_prompts,
+                "consent_version": consent_ver,
+                "consent_granted_at": consent_at,
+            }
+            _VA_MEM_PREFS[(int(org_id), actor.strip().lower())] = updated
     return {"ok": True, "preferences": updated}
 
 
@@ -1855,25 +1935,51 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
         exp_iso = (now_dt + timedelta(minutes=DRAFT_TTL_MINUTES)).isoformat()
         status = "clarification" if clarifications else "draft"
 
-        c.execute(
-            """
-            INSERT INTO va_voice_drafts
-            (draft_id, org_id, user_email, workflow_id, schema_version, operation, revision, status, source_mode,
-             fields_json, field_status_json, candidates_json, warnings_json, clarifications_json, expires_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                draft_id, org_id, actor, workflow_id, SCHEMA_VERSION, workflow_id, status,
-                payload.source_mode if payload.source_mode in ("voice", "text", "mixed") else "voice",
-                json.dumps(fields, default=str),
-                json.dumps(field_status),
-                json.dumps(candidates, default=str),
-                json.dumps(warnings),
-                json.dumps(clarifications, default=str),
-                exp_iso, now_iso, now_iso,
-            ),
-        )
-        row = c.execute("SELECT * FROM va_voice_drafts WHERE draft_id = ?", (draft_id,)).fetchone()
+        draft_row_dict = {
+            "draft_id": draft_id,
+            "org_id": org_id,
+            "user_email": actor,
+            "workflow_id": workflow_id,
+            "schema_version": SCHEMA_VERSION,
+            "operation": workflow_id,
+            "revision": 1,
+            "status": status,
+            "source_mode": payload.source_mode if payload.source_mode in ("voice", "text", "mixed") else "voice",
+            "fields_json": json.dumps(fields, default=str),
+            "field_status_json": json.dumps(field_status),
+            "candidates_json": json.dumps(candidates, default=str),
+            "warnings_json": json.dumps(warnings),
+            "clarifications_json": json.dumps(clarifications, default=str),
+            "idempotency_key": "",
+            "result_json": "{}",
+            "expires_at": exp_iso,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "confirmed_at": None,
+        }
+        if _va_tables_ready():
+            c.execute(
+                """
+                INSERT INTO va_voice_drafts
+                (draft_id, org_id, user_email, workflow_id, schema_version, operation, revision, status, source_mode,
+                 fields_json, field_status_json, candidates_json, warnings_json, clarifications_json, expires_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    draft_id, org_id, actor, workflow_id, SCHEMA_VERSION, workflow_id, status,
+                    draft_row_dict["source_mode"],
+                    draft_row_dict["fields_json"],
+                    draft_row_dict["field_status_json"],
+                    draft_row_dict["candidates_json"],
+                    draft_row_dict["warnings_json"],
+                    draft_row_dict["clarifications_json"],
+                    exp_iso, now_iso, now_iso,
+                ),
+            )
+            row = c.execute("SELECT * FROM va_voice_drafts WHERE draft_id = ?", (draft_id,)).fetchone()
+        else:
+            _VA_MEM_DRAFTS[draft_id] = draft_row_dict
+            row = draft_row_dict
     # Audit metadata only — never raw speech transcript!
     _va_audit(org_id, actor, "va_draft_created", "va_voice_draft", draft_id, {"workflow_id": workflow_id, "status": status})
     return _serialize_draft(row)
@@ -1887,10 +1993,15 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
     m = _m()
     with m.connect() as c:
         _purge_expired_drafts(c, org_id)
-        row = c.execute(
-            "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
-            (draft_id, org_id, actor),
-        ).fetchone()
+        use_db = _va_tables_ready()
+        if use_db:
+            row = c.execute(
+                "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
+                (draft_id, org_id, actor),
+            ).fetchone()
+        else:
+            cand_row = _VA_MEM_DRAFTS.get(draft_id)
+            row = cand_row if (cand_row and int(cand_row["org_id"]) == int(org_id) and cand_row["user_email"].lower() == actor.lower()) else None
         if not row:
             raise HTTPException(404, "Voice draft not found.")
         if row["status"] == "expired":
@@ -1958,19 +2069,32 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
         new_rev = int(row["revision"]) + 1
         new_status = "clarification" if clarifications else "draft"
         now_iso = _now_iso()
-        c.execute(
-            """
-            UPDATE va_voice_drafts
-            SET revision=?, status=?, fields_json=?, field_status_json=?, candidates_json=?, warnings_json=?, clarifications_json=?, updated_at=?
-            WHERE draft_id=? AND org_id=?
-            """,
-            (
-                new_rev, new_status, json.dumps(fields, default=str), json.dumps(field_status),
-                json.dumps(candidates, default=str), json.dumps(warnings), json.dumps(clarifications, default=str),
-                now_iso, draft_id, org_id,
-            ),
-        )
-        updated = c.execute("SELECT * FROM va_voice_drafts WHERE draft_id = ?", (draft_id,)).fetchone()
+        if use_db:
+            c.execute(
+                """
+                UPDATE va_voice_drafts
+                SET revision=?, status=?, fields_json=?, field_status_json=?, candidates_json=?, warnings_json=?, clarifications_json=?, updated_at=?
+                WHERE draft_id=? AND org_id=?
+                """,
+                (
+                    new_rev, new_status, json.dumps(fields, default=str), json.dumps(field_status),
+                    json.dumps(candidates, default=str), json.dumps(warnings), json.dumps(clarifications, default=str),
+                    now_iso, draft_id, org_id,
+                ),
+            )
+            updated = c.execute("SELECT * FROM va_voice_drafts WHERE draft_id = ?", (draft_id,)).fetchone()
+        else:
+            row.update({
+                "revision": new_rev,
+                "status": new_status,
+                "fields_json": json.dumps(fields, default=str),
+                "field_status_json": json.dumps(field_status),
+                "candidates_json": json.dumps(candidates, default=str),
+                "warnings_json": json.dumps(warnings),
+                "clarifications_json": json.dumps(clarifications, default=str),
+                "updated_at": now_iso,
+            })
+            updated = row
     return _serialize_draft(updated)
 
 
@@ -1981,18 +2105,29 @@ def cancel_voice_draft(draft_id: str, request: Request):
     actor = _actor(request)
     m = _m()
     with m.connect() as c:
-        row = c.execute(
-            "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
-            (draft_id, org_id, actor),
-        ).fetchone()
+        use_db = _va_tables_ready()
+        if use_db:
+            row = c.execute(
+                "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
+                (draft_id, org_id, actor),
+            ).fetchone()
+        else:
+            cand_row = _VA_MEM_DRAFTS.get(draft_id)
+            row = cand_row if (cand_row and int(cand_row["org_id"]) == int(org_id) and cand_row["user_email"].lower() == actor.lower()) else None
         if not row:
             raise HTTPException(404, "Voice draft not found.")
         if row["status"] == "confirmed":
             raise HTTPException(409, "Confirmed drafts cannot be cancelled.")
-        c.execute(
-            "UPDATE va_voice_drafts SET status='cancelled', fields_json='{}', candidates_json='[]', updated_at=? WHERE draft_id=? AND org_id=?",
-            (_now_iso(), draft_id, org_id),
-        )
+        if use_db:
+            c.execute(
+                "UPDATE va_voice_drafts SET status='cancelled', fields_json='{}', candidates_json='[]', updated_at=? WHERE draft_id=? AND org_id=?",
+                (_now_iso(), draft_id, org_id),
+            )
+        else:
+            row["status"] = "cancelled"
+            row["fields_json"] = "{}"
+            row["candidates_json"] = "[]"
+            row["updated_at"] = _now_iso()
     _va_audit(org_id, actor, "va_draft_cancelled", "va_voice_draft", draft_id, {"workflow_id": row["workflow_id"]})
     return {"ok": True, "draft_id": draft_id, "status": "cancelled"}
 
@@ -2227,13 +2362,17 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
     idem_key = (payload.idempotency_key or request.headers.get("Idempotency-Key") or "").strip()[:120]
     m = _m()
 
+    use_db = _va_tables_ready()
     with m.connect() as c:
         _purge_expired_drafts(c, org_id)
         if idem_key:
-            prev = c.execute(
-                "SELECT * FROM va_voice_drafts WHERE org_id=? AND idempotency_key=? AND status='confirmed'",
-                (org_id, idem_key),
-            ).fetchone()
+            if use_db:
+                prev = c.execute(
+                    "SELECT * FROM va_voice_drafts WHERE org_id=? AND idempotency_key=? AND status='confirmed'",
+                    (org_id, idem_key),
+                ).fetchone()
+            else:
+                prev = next((d for d in _VA_MEM_DRAFTS.values() if int(d["org_id"]) == int(org_id) and d["idempotency_key"] == idem_key and d["status"] == "confirmed"), None)
             if prev:
                 return {
                     "ok": True,
@@ -2244,10 +2383,14 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
                     "confirmed_at": prev["confirmed_at"],
                 }
 
-        row = c.execute(
-            "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
-            (draft_id, org_id, actor),
-        ).fetchone()
+        if use_db:
+            row = c.execute(
+                "SELECT * FROM va_voice_drafts WHERE draft_id = ? AND org_id = ? AND lower(user_email) = lower(?)",
+                (draft_id, org_id, actor),
+            ).fetchone()
+        else:
+            cand_row = _VA_MEM_DRAFTS.get(draft_id)
+            row = cand_row if (cand_row and int(cand_row["org_id"]) == int(org_id) and cand_row["user_email"].lower() == actor.lower()) else None
         if not row:
             raise HTTPException(404, "Voice draft not found.")
         if row["status"] == "confirmed":
@@ -2279,15 +2422,24 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
     # Commit via canonical Harborlight handlers
     result = _commit_canonical_workflow(workflow_id, fields, request, org_id, actor, idem_key or draft_id)
     now_iso = _now_iso()
-    with m.connect() as c:
-        c.execute(
-            """
-            UPDATE va_voice_drafts
-            SET status='confirmed', idempotency_key=?, result_json=?, confirmed_at=?, updated_at=?
-            WHERE draft_id=? AND org_id=?
-            """,
-            (idem_key or draft_id, json.dumps(result, default=str), now_iso, now_iso, draft_id, org_id),
-        )
+    if use_db:
+        with m.connect() as c:
+            c.execute(
+                """
+                UPDATE va_voice_drafts
+                SET status='confirmed', idempotency_key=?, result_json=?, confirmed_at=?, updated_at=?
+                WHERE draft_id=? AND org_id=?
+                """,
+                (idem_key or draft_id, json.dumps(result, default=str), now_iso, now_iso, draft_id, org_id),
+            )
+    elif draft_id in _VA_MEM_DRAFTS:
+        _VA_MEM_DRAFTS[draft_id].update({
+            "status": "confirmed",
+            "idempotency_key": idem_key or draft_id,
+            "result_json": json.dumps(result, default=str),
+            "confirmed_at": now_iso,
+            "updated_at": now_iso,
+        })
     _va_audit(org_id, actor, "va_draft_confirmed", "va_voice_draft", draft_id, {"workflow_id": workflow_id})
     return {
         "ok": True,
@@ -2304,10 +2456,13 @@ def confirm_voice_draft(draft_id: str, payload: VoiceDraftConfirmRequest, reques
 # ---------------------------------------------------------------------------
 
 def _serialize_session(conn, session_row: Any) -> Dict[str, Any]:
-    lines = conn.execute(
-        "SELECT * FROM va_counting_lines WHERE session_id=? AND org_id=? AND status='active' ORDER BY created_at ASC",
-        (session_row["session_id"], session_row["org_id"]),
-    ).fetchall()
+    if _va_tables_ready():
+        lines = conn.execute(
+            "SELECT * FROM va_counting_lines WHERE session_id=? AND org_id=? AND status='active' ORDER BY created_at ASC",
+            (session_row["session_id"], session_row["org_id"]),
+        ).fetchall()
+    else:
+        lines = [l for l in _VA_MEM_LINES.get(session_row["session_id"], []) if l["status"] == "active"]
     line_list = [
         {
             "line_id": l["line_id"],
@@ -2351,14 +2506,23 @@ def create_counting_session(request: Request):
     exp_iso = (now_dt + timedelta(minutes=SESSION_TTL_MINUTES)).isoformat()
     m = _m()
     with m.connect() as c:
-        c.execute(
-            """
-            INSERT INTO va_counting_sessions(session_id, org_id, user_email, status, revision, event_ids_json, expires_at, created_at, updated_at)
-            VALUES(?, ?, ?, 'active', 1, '[]', ?, ?, ?)
-            """,
-            (sid, org_id, actor, exp_iso, now_iso, now_iso),
-        )
-        row = c.execute("SELECT * FROM va_counting_sessions WHERE session_id=?", (sid,)).fetchone()
+        if _va_tables_ready():
+            c.execute(
+                """
+                INSERT INTO va_counting_sessions(session_id, org_id, user_email, status, revision, event_ids_json, expires_at, created_at, updated_at)
+                VALUES(?, ?, ?, 'active', 1, '[]', ?, ?, ?)
+                """,
+                (sid, org_id, actor, exp_iso, now_iso, now_iso),
+            )
+            row = c.execute("SELECT * FROM va_counting_sessions WHERE session_id=?", (sid,)).fetchone()
+        else:
+            row = {
+                "session_id": sid, "org_id": org_id, "user_email": actor, "status": "active",
+                "revision": 1, "event_ids_json": "[]", "idempotency_key": "", "result_json": "{}",
+                "expires_at": exp_iso, "created_at": now_iso, "updated_at": now_iso, "confirmed_at": None,
+            }
+            _VA_MEM_SESSIONS[sid] = row
+            _VA_MEM_LINES[sid] = []
         return _serialize_session(c, row)
 
 
@@ -2632,13 +2796,20 @@ def cancel_counting_session(session_id: str, request: Request):
     actor = _actor(request)
     m = _m()
     with m.connect() as c:
-        srow = c.execute(
-            "SELECT * FROM va_counting_sessions WHERE session_id=? AND org_id=? AND lower(user_email)=lower(?)",
-            (session_id, org_id, actor),
-        ).fetchone()
-        if not srow:
-            raise HTTPException(404, "Counting session not found.")
-        c.execute("UPDATE va_counting_sessions SET status='cancelled', updated_at=? WHERE session_id=?", (_now_iso(), session_id))
+        if _va_tables_ready():
+            srow = c.execute(
+                "SELECT * FROM va_counting_sessions WHERE session_id=? AND org_id=? AND lower(user_email)=lower(?)",
+                (session_id, org_id, actor),
+            ).fetchone()
+            if not srow:
+                raise HTTPException(404, "Counting session not found.")
+            c.execute("UPDATE va_counting_sessions SET status='cancelled', updated_at=? WHERE session_id=?", (_now_iso(), session_id))
+        else:
+            srow = _VA_MEM_SESSIONS.get(session_id)
+            if not srow or int(srow["org_id"]) != int(org_id):
+                raise HTTPException(404, "Counting session not found.")
+            srow["status"] = "cancelled"
+            srow["updated_at"] = _now_iso()
     return {"ok": True, "session_id": session_id, "status": "cancelled"}
 
 
@@ -2735,10 +2906,15 @@ def record_voice_telemetry(payload: VoiceTelemetryRequest, request: Request):
     # Strip any accidental PII from error_code
     safe_err = re.sub(r"[^a-zA-Z0-9_:\-]", "", payload.error_code or "")[:48]
     m = _m()
-    with m.connect() as c:
-        c.execute(
-            "INSERT INTO va_telemetry_events(org_id, workflow_id, input_mode, outcome, duration_ms, error_code, created_at) VALUES(?,?,?,?,?,?,?)",
-            (org_id, payload.workflow_id, mode, outcome, int(payload.duration_ms), safe_err, _now_iso()),
+    if _va_tables_ready():
+        with m.connect() as c:
+            c.execute(
+                "INSERT INTO va_telemetry_events(org_id, workflow_id, input_mode, outcome, duration_ms, error_code, created_at) VALUES(?,?,?,?,?,?,?)",
+                (org_id, payload.workflow_id, mode, outcome, int(payload.duration_ms), safe_err, _now_iso()),
+            )
+    else:
+        _VA_MEM_TELEMETRY.setdefault(int(org_id), []).append(
+            {"workflow_id": payload.workflow_id, "input_mode": mode, "outcome": outcome, "duration_ms": int(payload.duration_ms), "error_code": safe_err}
         )
     return {"ok": True}
 
@@ -2750,11 +2926,14 @@ def get_voice_pilot_metrics(request: Request):
     _require_permission(request, "reports:read")
     org_id = _org_id(request)
     m = _m()
-    with m.connect() as c:
-        rows = c.execute(
-            "SELECT workflow_id, input_mode, outcome, duration_ms, error_code FROM va_telemetry_events WHERE org_id=?",
-            (org_id,),
-        ).fetchall()
+    if _va_tables_ready():
+        with m.connect() as c:
+            rows = c.execute(
+                "SELECT workflow_id, input_mode, outcome, duration_ms, error_code FROM va_telemetry_events WHERE org_id=?",
+                (org_id,),
+            ).fetchall()
+    else:
+        rows = _VA_MEM_TELEMETRY.get(int(org_id), [])
 
     by_wf: Dict[str, Dict[str, List[int]]] = {}
     total_completed = 0

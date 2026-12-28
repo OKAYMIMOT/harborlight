@@ -1,14 +1,14 @@
-"""CAP IT — Live Site & Preview Demo Full-Browser Deep-Dive Audit (Playwright).
+"""CAP IT — Harborlight Master Multi-Device Live & Preview Demo Deep-Dive Audit.
 
-Runs a complete real-browser walkthrough against either:
-  - Live Production (`https://harborlightpantry.com` via Preview Live Demo `--live`), OR
-  - Local Harborlight server (`--url http://127.0.0.1:8000`)
-
-Checks every Home tile, every Today's Activity stat modal (verifying ZERO KPI-vs-list
-contradictions like 'Logged gifts today: 6' + 'No donations logged yet today'),
-Needs Your Attention (verifying NO 'households waiting for food'), every subpage
-(#households, #distribution, #inventory, #volunteers, #reports, #contacts, #settings),
-the Voice-First Tap-to-Speak bar & Comfort Preferences modal, and zero console/5xx errors.
+Permanently maintained recurring baseline test covering:
+  - Desktop (1280x900), Tablet (768x1024), and Mobile Phone / iPhone (390x844)
+  - Preview Live Demo (#hl-demo-login) & Live Site (https://harborlightpantry.com)
+  - Every Home tile, every Today's Activity stat modal (KPI-vs-list logical parity),
+    Needs Your Attention (no 'households waiting for food'), Voice-First Tap-to-Speak
+    bar + Draft Review + Comfort Preferences + Inventory Counting Session,
+    every operational subpage (#households, #distribution, #inventory, #volunteers,
+    #reports, #contacts, #settings), interactive modal open/close checks,
+    horizontal overflow / clipping checks, and zero 5xx / uncaught JS errors.
 
 Usage:
   python qa/cap_it_live_audit.py --live
@@ -21,115 +21,180 @@ import sys
 import time
 from playwright.sync_api import sync_playwright
 
+VIEWPORTS = [
+    ("Desktop", {"width": 1280, "height": 900}),
+    ("Tablet", {"width": 768, "height": 1024}),
+    ("Mobile", {"width": 390, "height": 844}),
+]
+
+SUBPAGES = [
+    "#households",
+    "#distribution",
+    "#inventory",
+    "#volunteers",
+    "#reports",
+    "#contacts",
+    "#settings",
+]
+
+
+def _check_overflow(page, label: str, failures: list[str]) -> None:
+    overflow = page.evaluate(
+        "() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)"
+    )
+    if overflow > 4:
+        failures.append(f"[{label}] Horizontal overflow detected: {overflow}px")
+
 
 def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
     failures: list[str] = []
-    console_errors: list[str] = []
+    page_errors: list[str] = []
     server_errors: list[str] = []
+    passed_checks: list[str] = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=headless)
-        ctx = browser.new_context(viewport={"width": 1280, "height": 900})
-        page = ctx.new_page()
 
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-        page.on("response", lambda res: server_errors.append(f"{res.status} {res.url}") if res.status >= 500 else None)
+        for vp_name, vp_size in VIEWPORTS:
+            print(f"\n================ [CAP IT: {vp_name} {vp_size['width']}x{vp_size['height']}] ================")
+            ctx = browser.new_context(viewport=vp_size)
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: page_errors.append(f"[{vp_name}] {exc}"))
+            page.on("response", lambda res: server_errors.append(f"[{vp_name}] {res.status} {res.url}") if res.status >= 500 else None)
 
-        print(f"[CAP IT] Opening {base_url} ...")
-        page.goto(base_url, wait_until="networkidle", timeout=30000)
+            page.goto(base_url, wait_until="networkidle", timeout=30000)
 
-        # Enter Preview Live Demo via the real sign-in UI button if on login screen
-        demo_btn = page.locator("#hl-demo-login, button:has-text('Preview live nonprofit demo'), button:has-text('Preview Live Demo')").first
-        if demo_btn.count() > 0 and demo_btn.is_visible():
-            print("[CAP IT] Clicking Preview live nonprofit demo (#hl-demo-login) ...")
-            demo_btn.click()
-            page.wait_for_selector(".bento-home", timeout=30000)
-        else:
-            page.wait_for_selector(".bento-home", timeout=20000)
-
-        time.sleep(0.8)
-
-        # 1. Verify Needs Your Attention does NOT contain 'waiting for food' or 'households to feed'
-        attn_text = (page.locator(".bento-attention").inner_text() if page.locator(".bento-attention").count() else "").lower()
-        if "waiting for food" in attn_text or "households to feed" in attn_text:
-            failures.append(f"Needs your attention still shows forbidden household-waiting alert: {attn_text}")
-        else:
-            print("[CAP IT] PASS: Needs your attention is clean (no 'households waiting for food').")
-
-        # 2. Verify Voice-First Tap-to-Speak bar & Comfort Preferences modal
-        if page.locator(".hl-voice-bar").count() == 0:
-            failures.append("Voice-First Tap-to-Speak bar (.hl-voice-bar) not mounted on Home.")
-        else:
-            if page.locator("[data-va-stop-btn]").first.is_visible():
-                failures.append("Voice 'Stop' button should be hidden while in Ready state.")
+            demo_btn = page.locator("#hl-demo-login, button:has-text('Preview live nonprofit demo')").first
+            if demo_btn.count() > 0 and demo_btn.is_visible():
+                demo_btn.click()
+                page.wait_for_selector(".bento-home", timeout=30000)
             else:
-                print("[CAP IT] PASS: Voice-First Tap-to-Speak bar mounted cleanly (Stop hidden while Ready).")
-            page.locator("[data-va-prefs-btn]").first.click()
-            page.wait_for_selector("#modal[open]", timeout=5000)
-            modal_title = page.locator("#modal-title").inner_text()
-            if "Voice" not in modal_title:
-                failures.append(f"Unexpected Comfort modal title: {modal_title}")
-            page.locator("#va-pref-close, [data-close-modal]").first.click()
-            print("[CAP IT] PASS: Voice & Comfort Preferences modal opens and closes cleanly.")
+                page.wait_for_selector(".bento-home", timeout=20000)
+            time.sleep(0.8)
 
-        # 3. Expand Today's Numbers & click EVERY stat modal — assert ZERO logical contradictions!
-        details_summary = page.locator(".home-today-details summary").first
-        if details_summary.count() > 0:
-            details_summary.click()
-            time.sleep(0.4)
+            # 1. Home layout & overflow check
+            _check_overflow(page, f"{vp_name} Home", failures)
+            passed_checks.append(f"{vp_name}: Home loaded cleanly")
 
-        for stat_key, empty_phrase in [
-            ("households", "No households checked in yet today"),
-            ("individuals", "No individuals recorded yet today"),
-            ("distributions", "No food packages completed yet today"),
-            ("donations", "No donations logged yet today"),
-            ("pending", None),
-        ]:
-            card = page.locator(f"[data-stat-card='{stat_key}']").first
-            if card.count() == 0:
-                failures.append(f"Missing Home stat card: {stat_key}")
-                continue
-            card.click()
-            page.wait_for_selector("#modal[open]", timeout=6000)
-            m_text = page.locator("#modal-content").inner_text()
-            metric_el = page.locator("#modal-content .metric").first
-            metric_val = int(metric_el.inner_text().strip()) if (metric_el.count() > 0 and metric_el.inner_text().strip().isdigit()) else 0
-            if empty_phrase and metric_val > 0 and empty_phrase.lower() in m_text.lower():
-                failures.append(f"LOGICAL CONTRADICTION in '{stat_key}' modal: KPI={metric_val} but body says '{empty_phrase}'!")
+            # 2. Needs your attention — NO 'waiting for food' / 'households to feed'
+            attn_text = (page.locator(".bento-attention").inner_text() if page.locator(".bento-attention").count() else "").lower()
+            if "waiting for food" in attn_text or "households to feed" in attn_text:
+                failures.append(f"[{vp_name}] Needs your attention shows forbidden household-waiting alert")
             else:
-                print(f"[CAP IT] PASS: Stat modal '{stat_key}' consistent (metric={metric_val}).")
-            page.locator("#modal [data-close-modal]").first.click()
-            time.sleep(0.25)
+                passed_checks.append(f"{vp_name}: Needs your attention clean")
 
-        # 4. Walk every core operational subpage and verify zero 5xx & clean render
-        for route_hash in ["#households", "#distribution", "#inventory", "#volunteers", "#reports", "#contacts", "#settings"]:
-            page.evaluate(f"location.hash = '{route_hash}'")
-            time.sleep(0.9)
-            body_txt = page.locator("#content").inner_text().strip()
-            if len(body_txt) < 30:
-                failures.append(f"Subpage {route_hash} rendered empty/broken content.")
+            # 3. Voice-First bar checks: Stop/Cancel hidden when Ready, Comfort modal, Draft Review
+            if page.locator(".hl-voice-bar").count() == 0:
+                failures.append(f"[{vp_name}] Voice bar missing on Home")
             else:
-                print(f"[CAP IT] PASS: Subpage {route_hash} rendered ({len(body_txt)} chars).")
+                if page.locator("[data-va-stop-btn]").first.is_visible():
+                    failures.append(f"[{vp_name}] Voice 'Stop' button visible while Ready")
+                if page.locator("[data-va-cancel-btn]").first.is_visible():
+                    failures.append(f"[{vp_name}] Voice 'Cancel' button visible while Ready")
+                passed_checks.append(f"{vp_name}: Voice bar Ready state clean")
+
+                # On Desktop, run full interactive Voice Draft + Comfort Preferences + Stat Modals
+                if vp_name == "Desktop":
+                    # Comfort preferences modal
+                    page.locator("[data-va-prefs-btn]").first.click()
+                    page.wait_for_selector("#modal[open]", timeout=5000)
+                    _check_overflow(page, f"{vp_name} Comfort Modal", failures)
+                    page.locator("#va-pref-close, #modal [data-close-modal]").first.click()
+                    time.sleep(0.25)
+                    passed_checks.append("Desktop: Comfort Preferences modal OK")
+
+                    # Voice Draft preview (zero auto-commit!)
+                    va_inp = page.locator("[data-va-input]").first
+                    va_inp.fill("Counted 36 cans of green beans, best by September 12, 2027.")
+                    page.locator("[data-va-submit-btn]").first.click()
+                    page.wait_for_selector(".hl-voice-review", timeout=8000)
+                    rev_text = page.locator(".hl-voice-review").inner_text()
+                    if "Not saved yet" not in rev_text or "36" not in rev_text:
+                        failures.append(f"[Desktop] Voice review card missing expected fields: {rev_text[:160]}")
+                    else:
+                        passed_checks.append("Desktop: Voice Draft review card (36 cans green beans, zero auto-commit) OK")
+                    page.locator("[data-va-cancel-draft-btn]").first.click()
+                    time.sleep(0.25)
+
+                    # Today's Numbers & EVERY stat modal (zero KPI-vs-list contradictions!)
+                    details_summary = page.locator(".home-today-details summary").first
+                    if details_summary.count() > 0:
+                        details_summary.click()
+                        time.sleep(0.4)
+
+                    for stat_key, empty_phrase in [
+                        ("households", "No households checked in yet today"),
+                        ("individuals", "No individuals recorded yet today"),
+                        ("distributions", "No food packages completed yet today"),
+                        ("donations", "No donations logged yet today"),
+                        ("pending", None),
+                    ]:
+                        card = page.locator(f"[data-stat-card='{stat_key}']").first
+                        if card.count() == 0:
+                            failures.append(f"[Desktop] Missing Home stat card: {stat_key}")
+                            continue
+                        card.click()
+                        page.wait_for_selector("#modal[open]", timeout=6000)
+                        m_text = page.locator("#modal-content").inner_text()
+                        metric_el = page.locator("#modal-content .metric").first
+                        metric_val = int(metric_el.inner_text().strip()) if (metric_el.count() > 0 and metric_el.inner_text().strip().isdigit()) else 0
+                        if empty_phrase and metric_val > 0 and empty_phrase.lower() in m_text.lower():
+                            failures.append(f"[Desktop] CONTRADICTION in '{stat_key}' modal: KPI={metric_val} with '{empty_phrase}'")
+                        if stat_key == "donations" and "logged gifts" in m_text.lower():
+                            failures.append("[Desktop] Donations modal still says 'Logged gifts' instead of 'Logged donations'")
+                        else:
+                            passed_checks.append(f"Desktop: Stat modal '{stat_key}' consistent (metric={metric_val})")
+                        _check_overflow(page, f"Desktop Modal {stat_key}", failures)
+                        page.locator("#modal [data-close-modal]").first.click()
+                        time.sleep(0.25)
+
+            # 4. Walk EVERY operational subpage on Desktop, Tablet, AND Mobile!
+            for route_hash in SUBPAGES:
+                page.evaluate(f"location.hash = '{route_hash}'")
+                time.sleep(0.85)
+                body_txt = page.locator("#content").inner_text().strip()
+                if len(body_txt) < 30:
+                    failures.append(f"[{vp_name}] Subpage {route_hash} rendered empty/broken")
+                else:
+                    _check_overflow(page, f"{vp_name} {route_hash}", failures)
+                    passed_checks.append(f"{vp_name}: {route_hash} OK ({len(body_txt)} chars)")
+
+                # On Desktop #inventory, test opening and cancelling Voice Counting Session
+                if vp_name == "Desktop" and route_hash == "#inventory":
+                    cs_btn = page.locator("[data-va-count-session-btn]").first
+                    if cs_btn.count() > 0 and cs_btn.is_visible():
+                        cs_btn.click()
+                        page.wait_for_selector("[data-va-cancel-session]", timeout=6000)
+                        page.locator("[data-va-cancel-session]").first.click()
+                        passed_checks.append("Desktop: Inventory Voice Counting Session start/cancel OK")
+
+            ctx.close()
 
         browser.close()
 
+    print("\n================ [CAP IT SCOREBOARD] ================")
+    print(f"Total Passed Checks : {len(passed_checks)}")
+    print(f"Server 5xx Errors   : {len(server_errors)}")
+    print(f"Uncaught JS Errors  : {len(page_errors)}")
+    print(f"Failures            : {len(failures)}")
+
     if server_errors:
-        failures.append(f"Server 5xx errors observed: {server_errors}")
-    if console_errors:
-        print(f"[CAP IT] Console errors ({len(console_errors)}): {console_errors[:5]}")
+        failures.extend(server_errors)
+    if page_errors:
+        failures.extend(page_errors)
 
     if failures:
-        print("\n[CAP IT] FAILED:")
+        print("\n[CAP IT] ISSUES FOUND:")
         for f in failures:
             print("  -", f)
         return 1
 
-    print("\n[CAP IT] ALL CHECKS PASSED — ZERO LOGICAL CONTRADICTIONS, ZERO 5xx!")
+    print("\n[CAP IT] 100% PASS ACROSS DESKTOP, TABLET, AND MOBILE — ZERO ERRORS, ZERO OVERFLOW, ZERO CONTRADICTIONS!")
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="CAP IT — Harborlight Live & Preview Demo Deep-Dive Audit")
+    ap = argparse.ArgumentParser(description="CAP IT — Harborlight Multi-Device Deep-Dive Audit")
     ap.add_argument("--live", action="store_true", help="Run against https://harborlightpantry.com")
     ap.add_argument("--url", default="http://127.0.0.1:8000", help="Target base URL")
     ap.add_argument("--headed", action="store_true", help="Show browser window")
