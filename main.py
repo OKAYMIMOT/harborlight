@@ -3570,7 +3570,6 @@ def _ensure_starter_pantry_population() -> None:
         now_s = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         starter_inventory = [
-            ("General Household Bag", "Distribution Bags", 60, "bags", 15, "Bag Station"),
             ("Spaghetti", "Dry Goods", 48, "boxes", 12, "Shelf B1"),
             ("Ravioli", "Canned Goods", 42, "cans", 12, "Shelf B1"),
             ("Frozen Pizza", "Frozen", 24, "boxes", 8, "Freezer 1"),
