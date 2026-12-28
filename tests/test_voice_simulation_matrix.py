@@ -397,6 +397,65 @@ def test_layer2_browser_4s_cutoff_and_no_relisten_after_task():
             browser.close()
 
 
+def test_layer2_recommended_search_dropdown_computed_styles():
+    """Verify #reqSearchSuggest rows are frosted white (NOT overridden by graphite.css dark-green button rules)."""
+    from playwright.sync_api import sync_playwright
+
+    markup = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+    <body class="graphite-subpage has-scenic-bg" data-view="households">
+      <main id="content">
+        <div class="intake-search">
+          <div id="reqSearchSuggest" class="hl-suggest-box" role="listbox">
+            <div class="hl-suggest-head">Recommended Matches (2) — Click or press Enter</div>
+            <button type="button" role="option" class="hl-suggest-row" data-suggest-idx="0" aria-selected="true">
+              <span class="hl-suggest-main"><span class="hl-suggest-name"><mark class="hl-suggest-mark">Ami</mark>na Bauer</span><span class="hl-suggest-meta">Family of 2</span></span>
+              <span class="hl-suggest-pill">Check In</span>
+            </button>
+            <button type="button" role="option" class="hl-suggest-row" data-suggest-idx="1" aria-selected="false">
+              <span class="hl-suggest-main"><span class="hl-suggest-name"><mark class="hl-suggest-mark">Ami</mark>na Cruz</span><span class="hl-suggest-meta">Family of 2</span></span>
+              <span class="hl-suggest-pill">Check In</span>
+            </button>
+          </div>
+        </div>
+      </main>
+    </body></html>"""
+
+    with sync_playwright() as p:
+        opts = {"headless": True, "args": ["--no-sandbox"]}
+        if os.environ.get("CHROMIUM_PATH"):
+            opts["executable_path"] = os.environ["CHROMIUM_PATH"]
+        browser = p.chromium.launch(**opts)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.route("http://harborlight.test/**", lambda route: route.fulfill(body=markup, content_type="text/html"))
+            page.goto("http://harborlight.test/#households")
+            page.add_style_tag(path=str(STATIC_DIR / "styles.css"))
+            page.add_style_tag(path=str(STATIC_DIR / "graphite.css"))
+            page.wait_for_timeout(250)  # allow 0.12s CSS background transition to settle
+            styles = page.evaluate("""() => {
+                const r0 = document.querySelector('[data-suggest-idx="0"]');
+                const r1 = document.querySelector('[data-suggest-idx="1"]');
+                const p0 = r0.querySelector('.hl-suggest-pill');
+                const p1 = r1.querySelector('.hl-suggest-pill');
+                const s0 = getComputedStyle(r0), s1 = getComputedStyle(r1);
+                const sp0 = getComputedStyle(p0), sp1 = getComputedStyle(p1);
+                return {
+                    r0Bg: s0.backgroundColor, r0Color: s0.color, r0Radius: s0.borderRadius,
+                    r1Bg: s1.backgroundColor, r1Color: s1.color, r1Radius: s1.borderRadius,
+                    p0Bg: sp0.backgroundColor, p0Color: sp0.color,
+                    p1Bg: sp1.backgroundColor, p1Color: sp1.color,
+                };
+            }""")
+            assert styles["r0Bg"] == "rgb(238, 247, 242)", f"Selected row must be soft frosted sage, got {styles}"
+            assert styles["r1Bg"] == "rgb(255, 255, 255)", f"Unselected row must be crisp white (NOT dark green!), got {styles}"
+            assert styles["r0Color"] == "rgb(17, 34, 29)" and styles["r1Color"] == "rgb(17, 34, 29)"
+            assert styles["r0Radius"] == "0px" and styles["r1Radius"] == "0px"
+            assert styles["p0Bg"] == "rgb(22, 66, 54)" and styles["p0Color"] == "rgb(255, 255, 255)"
+            assert styles["p1Bg"] == "rgb(232, 243, 237)" and styles["p1Color"] == "rgb(22, 66, 54)"
+        finally:
+            browser.close()
+
+
 # ===========================================================================
 # LAYER 3: Deterministic Randomized Fuzz Matrix (50 messy variations)
 # ===========================================================================
