@@ -549,14 +549,45 @@ html[data-va-reduced-motion="true"] *::after {
   flex: 1;
   overflow-wrap: anywhere;
 }
+.hl-voice-ribbon-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .hl-voice-ribbon-copy [data-va-mic-label] {
-  font-size: 1.12rem;
-  font-weight: 700;
+  font-size: 1.15rem;
+  font-weight: 750;
   line-height: 1.2;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: #fff;
 }
-.hl-voice-ribbon-sub { font-size: .86rem; font-weight: 400; color: rgba(232, 244, 237, 0.9); }
+.hl-voice-ribbon-sub { font-size: .88rem; font-weight: 450; color: rgba(232, 244, 237, 0.92); }
+.hl-voice-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.92);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+}
+.hl-voice-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: hlLiveDot 1s ease-in-out infinite;
+}
+@keyframes hlLiveDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
 .hl-voice-wave { display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: 34px; flex: none; }
 .hl-voice-wave i {
   display: block;
@@ -567,19 +598,38 @@ html[data-va-reduced-motion="true"] *::after {
   opacity: .75;
   transform-origin: center;
 }
-.hl-voice-chevron { flex: none; width: 18px; height: 18px; color: #d7eadf; transition: transform .15s ease; }
-#content .hl-voice-ribbon[aria-expanded="true"] .hl-voice-chevron { transform: rotate(90deg); }
-.hl-voice-bar[data-state="listening"] .hl-voice-orb { box-shadow: 0 0 0 5px rgba(225, 240, 231, 0.35); }
+/* Distinct, unmistakable visual feedback while actively listening */
+#content .hl-voice-bar[data-state="listening"] button.hl-voice-ribbon.bento-tile {
+  background: linear-gradient(110deg, #164236, #1b5a46 58%, #256f57) !important;
+  border-color: rgba(167, 243, 208, 0.65) !important;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.24), 0 8px 24px rgba(17, 34, 29, 0.22) !important;
+}
+.hl-voice-bar[data-state="listening"] .hl-voice-orb {
+  background: #fee2e2;
+  color: #b91c1c;
+  box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.32);
+  animation: hlOrbPulse 1.4s ease-in-out infinite;
+}
+@keyframes hlOrbPulse {
+  0%, 100% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0.32); }
+  50% { box-shadow: 0 0 0 11px rgba(239, 68, 68, 0.12); }
+}
 .hl-voice-bar[data-state="listening"] .hl-voice-wave i {
-  animation: hlRibbonWave 1.25s ease-in-out infinite alternate;
+  background: #6ee7b7;
+  opacity: 1;
+  animation: hlRibbonWave 0.75s ease-in-out infinite alternate;
   animation-delay: var(--wave-delay);
 }
-@keyframes hlRibbonWave { from { transform: scaleY(.35); opacity: .55; } to { transform: scaleY(1); opacity: 1; } }
+#content .hl-voice-bar[data-state="saved"] button.hl-voice-ribbon.bento-tile {
+  background: linear-gradient(110deg, #065f46, #047857) !important;
+  border-color: rgba(167, 243, 208, 0.7) !important;
+}
+@keyframes hlRibbonWave { from { transform: scaleY(.3); opacity: .55; } to { transform: scaleY(1.1); opacity: 1; } }
 
-/* Compact expandable drawer — zero dead vertical space! */
+/* Clean expandable caption & review area — zero dead space, zero text-box clutter */
 .hl-voice-panel {
   margin-top: 6px;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(22, 66, 54, 0.16);
@@ -588,42 +638,19 @@ html[data-va-reduced-motion="true"] *::after {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
-.hl-voice-panel .hl-voice-input-wrap {
-  flex: 0 0 auto !important;
-  width: 100%;
-  display: block;
-}
-.hl-voice-status { margin: 0; font-size: .92rem; font-weight: 600; color: #164236; overflow-wrap: anywhere; }
-.hl-voice-panel textarea.hl-voice-input {
-  min-width: 0;
-  width: 100%;
-  min-height: 46px !important;
-  max-height: 120px;
-  padding: 10px 12px !important;
-  font-size: 16px !important;
+.hl-voice-caption {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #11221d;
   line-height: 1.4;
-  border-radius: 10px !important;
-  resize: none;
-  display: block;
+  overflow-wrap: anywhere;
 }
-.hl-voice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#content .hl-voice-panel button.hl-voice-go-btn {
-  background: #164236 !important;
-  border-color: #164236 !important;
-  color: #fff !important;
-  min-height: 46px !important;
-  padding: 0 20px !important;
-  flex: 0 1 auto;
-}
-#content .hl-voice-panel button.secondary {
-  min-height: 46px !important;
-  padding: 0 16px !important;
-  flex: 0 1 auto;
-}
-.hl-voice-example { margin: 0; color: #475a54; font-size: .84rem; overflow-wrap: anywhere; }
+.hl-voice-caption:empty { display: none; }
+.hl-voice-status { margin: 0; font-size: .92rem; font-weight: 600; color: #164236; overflow-wrap: anywhere; }
 .hl-voice-panel [data-va-review-host]:empty, .hl-voice-panel .hl-voice-status:empty { display: none; }
 .hl-voice-field-grid { grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); }
 .hl-voice-field, .hl-voice-field input { min-width: 0; max-width: 100%; }
@@ -634,13 +661,12 @@ html[data-va-reduced-motion="true"] *::after {
     padding: 10px 12px !important;
     gap: 10px !important;
   }
-  .hl-voice-orb { width: 38px; height: 38px; }
+  .hl-voice-orb { width: 40px; height: 40px; }
   .hl-voice-orb svg { width: 20px; height: 20px; }
   .hl-voice-wave { gap: 3px; height: 28px; }
   .hl-voice-wave i { width: 2px; height: calc(var(--wave-height) * .55); }
-  .hl-voice-wave i:nth-child(n+6), .hl-voice-chevron { display: none; }
+  .hl-voice-wave i:nth-child(n+6) { display: none; }
   .hl-voice-panel { padding: 10px 12px; }
-  .hl-voice-panel .hl-voice-actions button { flex: 1 1 auto; }
 }
 @media (max-width: 360px) {
   .hl-voice-wave { display: none; }

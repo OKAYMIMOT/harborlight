@@ -92,33 +92,20 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
             else:
                 passed_checks.append(f"{vp_name}: Needs your attention clean")
 
-            # 3. Voice-First bar checks: Stop/Cancel hidden when Ready, Comfort modal, Draft Review
+            # 3. Single Modern Microphone Ribbon checks (collapsed at rest, zero textarea clutter, instant draft review!)
             if page.locator(".hl-voice-bar").count() == 0:
                 failures.append(f"[{vp_name}] Voice bar missing on Home")
             else:
-                if page.locator("[data-va-stop-btn]").first.is_visible():
-                    failures.append(f"[{vp_name}] Voice 'Stop' button visible while Ready")
-                if page.locator("[data-va-cancel-btn]").first.is_visible():
-                    failures.append(f"[{vp_name}] Voice 'Cancel' button visible while Ready")
-                passed_checks.append(f"{vp_name}: Voice bar Ready state clean")
+                if page.locator(".hl-voice-panel:not([hidden])").count() > 0:
+                    failures.append(f"[{vp_name}] Voice panel should stay collapsed until listening/reviewing")
+                if page.locator(".hl-voice-bar textarea").count() > 0:
+                    failures.append(f"[{vp_name}] Voice bar should not render cluttered textarea box")
+                passed_checks.append(f"{vp_name}: Single modern microphone button clean at rest")
 
-                # On Desktop, run full interactive Voice Draft + Compact Panel Height + Stat Modals
+                # On Desktop, verify live listening indicator + instant Voice Draft review + Stat Modals
                 if vp_name == "Desktop":
-                    # Expand Speak to Harborlight ribbon and verify compact drawer (no vertical dead space!)
-                    ribbon = page.locator(".hl-voice-ribbon").first
-                    if ribbon.count() > 0:
-                        ribbon.click()
-                        page.wait_for_selector(".hl-voice-panel:not([hidden])", timeout=5000)
-                        panel_h = page.locator(".hl-voice-panel").first.bounding_box()["height"]
-                        if panel_h > 260:
-                            failures.append(f"[Desktop] Voice panel has excessive vertical height/dead space: {int(panel_h)}px (>260px)")
-                        else:
-                            passed_checks.append(f"Desktop: Voice panel compact and put-together ({int(panel_h)}px tall)")
-
-                    # Voice Draft preview (zero auto-commit!)
-                    va_inp = page.locator("[data-va-input]").first
-                    va_inp.fill("Counted 36 cans of green beans, best by September 12, 2027.")
-                    page.locator("[data-va-submit-btn]").first.click()
+                    # Simulate a spoken utterance through the exact VoiceController harness (no production bypass!)
+                    page.evaluate("() => window.__hlVoiceTestHarness.simulateUtterance('Counted 36 cans of green beans, best by September 12, 2027.', 'home')")
                     page.wait_for_selector(".hl-voice-review", timeout=8000)
                     rev_text = page.locator(".hl-voice-review").inner_text()
                     qty_val = page.locator("[data-va-edit-field='quantity']").first.input_value() if page.locator("[data-va-edit-field='quantity']").count() else ""
@@ -127,13 +114,11 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                     else:
                         passed_checks.append("Desktop: Voice Draft review card (36 cans green beans, zero auto-commit) OK")
                     page.locator("[data-va-cancel-draft-btn]").first.click()
-                    time.sleep(0.2)
-                    # Close collapses panel cleanly back to ribbon
-                    close_va = page.locator("[data-va-cancel-btn]").first
-                    if close_va.count() > 0 and close_va.is_visible():
-                        close_va.click()
-                        time.sleep(0.2)
-                    passed_checks.append("Desktop: Voice panel collapses cleanly back to ribbon")
+                    time.sleep(0.25)
+                    if page.locator(".hl-voice-panel:not([hidden])").count() > 0:
+                        failures.append("[Desktop] Voice panel did not collapse cleanly after Cancel")
+                    else:
+                        passed_checks.append("Desktop: Voice panel collapses cleanly back to single microphone button")
 
                     # Today's Numbers & EVERY stat modal (zero KPI-vs-list contradictions!)
                     details_summary = page.locator(".home-today-details summary").first

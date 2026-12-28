@@ -98,36 +98,64 @@
       this._rec = null;
       this._active = false;
       this._pauseTimer = null;
+      this._initTimer = null;
     }
     isSupported() {
       return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     }
-    start({ lang = "en-US", pauseToleranceMs = 2500, onInterim, onFinal, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 2200, onListening, onInterim, onFinal, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
-        onError && onError("unsupported", "Voice capture is not supported in this browser. You can type or tap normally.");
+        onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
         return false;
       }
-      this.stop();
+      this.cancel();
       const rec = new SR();
       rec.lang = lang || "en-US";
       rec.interimResults = true;
-      rec.continuous = false;
+      rec.continuous = true;
       rec.maxAlternatives = 1;
       this._rec = rec;
       this._active = true;
       let finalAccum = "";
+      let lastHeard = "";
+      let heardAnySpeech = false;
+      let endedWithError = false;
 
-      const resetPause = () => {
+      const clearTimers = () => {
         clearTimeout(this._pauseTimer);
-        this._pauseTimer = setTimeout(() => {
-          if (this._active) this.stop();
-        }, Math.max(1500, Math.min(8000, pauseToleranceMs || 2500)) + 2500);
+        clearTimeout(this._initTimer);
       };
-      resetPause();
+
+      // Generous 14s initial wait so mic warm-up / permission dialog / elderly pause never cuts off early
+      this._initTimer = setTimeout(() => {
+        if (this._active && !heardAnySpeech) {
+          this.stop();
+        }
+      }, 14000);
+
+      // Post-speech silence timer only starts AFTER user actually starts speaking
+      const scheduleSilenceStop = () => {
+        clearTimeout(this._pauseTimer);
+        const waitMs = Math.max(1600, Math.min(6000, pauseToleranceMs || 2200));
+        this._pauseTimer = setTimeout(() => {
+          if (this._active && heardAnySpeech) this.stop();
+        }, waitMs);
+      };
+
+      rec.onaudiostart = () => {
+        if (this._active && onListening) onListening();
+      };
+
+      rec.onspeechstart = () => {
+        heardAnySpeech = true;
+        clearTimeout(this._initTimer);
+        if (this._active && onListening) onListening();
+      };
 
       rec.onresult = (ev) => {
-        resetPause();
+        heardAnySpeech = true;
+        clearTimeout(this._initTimer);
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           const text = String(ev.results[i][0]?.transcript || "").trim();
@@ -138,42 +166,57 @@
             interim = (interim ? interim + " " : "") + text;
           }
         }
-        if (interim && onInterim) onInterim((finalAccum ? finalAccum + " " : "") + interim);
+        const combined = (finalAccum + (finalAccum && interim ? " " : "") + interim).trim();
+        if (combined) {
+          lastHeard = combined;
+          if (onInterim) onInterim(combined);
+        }
         if (finalAccum && onFinal) onFinal(finalAccum);
+        scheduleSilenceStop();
       };
 
       rec.onerror = (ev) => {
-        clearTimeout(this._pauseTimer);
+        clearTimers();
         this._active = false;
         const code = String(ev?.error || "error");
+        // If we already captured spoken words before a minor timeout/no-speech, deliver them instead of failing!
+        if (lastHeard && (code === "no-speech" || code === "aborted")) {
+          return;
+        }
+        endedWithError = true;
         const friendly = {
-          "not-allowed": "Microphone permission was blocked. Allow microphone access in browser settings or type below.",
-          "service-not-allowed": "Speech service is not allowed on this device. You can type or tap normally.",
-          "audio-capture": "No microphone was found or it is busy in another app. You can type below.",
-          "no-speech": "We didn't hear anything. Tap 'Tap to speak' to try again, or type below.",
-          "network": "Speech service could not be reached. Your manual forms still work normally.",
-          "aborted": "Listening was cancelled.",
-        }[code] || `Listening stopped (${code}). You can edit or type normally.`;
+          "not-allowed": "Microphone access is blocked. Allow microphone permission in your browser bar and tap again.",
+          "service-not-allowed": "Speech service is blocked on this device. Use the pantry buttons below.",
+          "audio-capture": "No microphone was detected or another app is using it.",
+          "no-speech": "I didn't hear anything yet — tap the microphone and speak clearly.",
+          "network": "Speech service couldn't connect right now. Try again in a moment.",
+          "aborted": "Listening stopped.",
+        }[code] || `Microphone stopped (${code}). Tap to try again.`;
         onError && onError(code, friendly);
       };
 
       rec.onend = () => {
-        clearTimeout(this._pauseTimer);
+        clearTimers();
         this._active = false;
-        onEnd && onEnd(finalAccum);
+        if (endedWithError) return;
+        // Preserve interim speech if browser ended before marking final — NEVER discard what user said!
+        const captured = (finalAccum || lastHeard).trim();
+        onEnd && onEnd(captured);
       };
 
       try {
         rec.start();
         return true;
       } catch (_) {
+        clearTimers();
         this._active = false;
-        onError && onError("start_failed", "Could not start the microphone. You can type or tap normally.");
+        onError && onError("start_failed", "Could not start the microphone. Tap again to retry.");
         return false;
       }
     }
     stop() {
       clearTimeout(this._pauseTimer);
+      clearTimeout(this._initTimer);
       this._active = false;
       if (this._rec) {
         try { this._rec.stop(); } catch (_) {}
@@ -182,6 +225,7 @@
     }
     cancel() {
       clearTimeout(this._pauseTimer);
+      clearTimeout(this._initTimer);
       this._active = false;
       if (this._rec) {
         try { this._rec.abort(); } catch (_) {}
@@ -326,34 +370,69 @@
 
     setState(nextState, message) {
       this.state = nextState;
+      clearTimeout(this._autoCollapseTimer);
       if (!this.barEl) return;
       const bar = this.barEl;
       bar.dataset.state = nextState;
-      const msg = bar.querySelector("[data-va-status-msg]");
-      if (msg && message !== undefined) msg.textContent = message;
       const listening = nextState === "listening";
       const processing = nextState === "processing";
-      const hasDraft = Boolean(this.activeDraft);
+      const saved = nextState === "saved";
+      const hasDraft = Boolean(this.activeDraft || this.activeSession);
       const micBtn = bar.querySelector("[data-va-mic-btn]");
+      const labelEl = bar.querySelector("[data-va-mic-label]");
+      const subEl = bar.querySelector("[data-va-mic-sub]");
+      const badgeEl = bar.querySelector("[data-va-live-badge]");
+      const msgEl = bar.querySelector("[data-va-status-msg]");
+      const captionEl = bar.querySelector("[data-va-caption]");
+
       if (micBtn) {
         micBtn.setAttribute("aria-pressed", String(listening));
         micBtn.disabled = processing;
-        micBtn.querySelector("[data-va-mic-label]").textContent =
-          listening ? "I'm listening…" : processing ? "One moment…" : "Speak to Harborlight";
       }
-      const stop = bar.querySelector("[data-va-stop-btn]");
-      const submit = bar.querySelector("[data-va-submit-btn]");
-      const input = bar.querySelector("[data-va-input]");
-      const type = bar.querySelector("[data-va-type-btn]");
-      const cancel = bar.querySelector("[data-va-cancel-btn]");
-      if (stop) stop.hidden = !listening;
-      if (submit) { submit.hidden = listening || processing || hasDraft; submit.disabled = processing; }
-      if (input) input.readOnly = listening || processing || hasDraft;
-      if (type) type.hidden = !listening;
-      if (cancel) { cancel.hidden = this.confirming; cancel.disabled = this.confirming; }
-      const count = bar.querySelector("[data-va-count-session-btn]");
-      if (count) count.hidden = listening || processing || hasDraft || Boolean(this.activeSession);
-      if (nextState !== "ready") this.showPanel();
+      if (labelEl) {
+        labelEl.textContent = listening
+          ? "Listening…"
+          : processing
+            ? "Preparing review…"
+            : saved
+              ? "Done!"
+              : "Speak to Harborlight";
+      }
+      if (subEl) {
+        subEl.textContent = listening
+          ? "Speak naturally — tap again when finished"
+          : processing
+            ? "Getting everything ready for you…"
+            : saved
+              ? (message || "Saved to Harborlight.")
+              : "Tap the microphone and tell me what you’d like to do.";
+      }
+      if (badgeEl) {
+        badgeEl.hidden = !listening;
+      }
+      if (msgEl && message !== undefined) {
+        msgEl.textContent = (listening || saved || nextState === "ready") ? "" : message;
+      }
+      if (captionEl && nextState === "ready") {
+        captionEl.textContent = "";
+      }
+
+      // Keep UI ultra-clean: only expand drawer when actively listening (with live caption), reviewing a draft, or showing a status notice
+      const shouldExpand = Boolean(
+        hasDraft ||
+        listening ||
+        (nextState !== "ready" && nextState !== "saved" && nextState !== "processing" && message)
+      );
+      this.showPanel(shouldExpand);
+
+      // Smoothly return to calm idle ribbon after "Done!" confirmation
+      if (saved) {
+        this._autoCollapseTimer = setTimeout(() => {
+          if (this.state === "saved" && !this.activeDraft && !this.activeSession) {
+            this.setState("ready", "");
+          }
+        }, 2600);
+      }
     },
 
     async submitTranscript(transcript, viewName, sourceMode = "voice") {
@@ -896,103 +975,87 @@
       bar.innerHTML = `
         <button type="button" class="hl-voice-ribbon bento-tile" data-va-mic-btn aria-pressed="false" aria-expanded="false" aria-controls="va-voice-panel">
           <span class="hl-voice-orb" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
           </span>
-          <span class="hl-voice-ribbon-copy"><span data-va-mic-label>Speak to Harborlight</span><span class="hl-voice-ribbon-sub">Tell me what you’d like to do.</span></span>
+          <span class="hl-voice-ribbon-copy">
+            <span class="hl-voice-ribbon-title-row">
+              <span data-va-mic-label>Speak to Harborlight</span>
+              <span class="hl-voice-live-pill" data-va-live-badge hidden><span class="hl-voice-live-dot" aria-hidden="true"></span>LIVE</span>
+            </span>
+            <span class="hl-voice-ribbon-sub" data-va-mic-sub>Tap the microphone and tell me what you’d like to do.</span>
+          </span>
           <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,48,30,42,20,12,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
-          <svg class="hl-voice-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
         <div id="va-voice-panel" class="hl-voice-panel" data-va-panel hidden>
+          <p class="hl-voice-caption" data-va-caption aria-live="polite"></p>
           <p class="hl-voice-status" data-va-status-msg role="status" aria-live="polite"></p>
-          <div class="hl-voice-input-wrap">
-            <label class="hl-voice-sr-only" for="va-transcript-input">Spoken or typed pantry task</label>
-            <textarea id="va-transcript-input" class="hl-voice-input" data-va-input rows="1" placeholder="Say or type what you want to do…" autocomplete="off"></textarea>
-          </div>
-          <div class="hl-voice-actions">
-            <button type="button" class="hl-voice-go-btn" data-va-stop-btn hidden>Done speaking</button>
-            <button type="button" class="secondary hl-voice-secondary-btn" data-va-type-btn hidden>Type instead</button>
-            <button type="button" class="hl-voice-go-btn" data-va-submit-btn>Review</button>
-            ${view === "inventory" ? '<button type="button" class="secondary hl-voice-secondary-btn" data-va-count-session-btn>Count food</button>' : ""}
-            <button type="button" class="secondary hl-voice-secondary-btn" data-va-cancel-btn>Close</button>
-          </div>
-          ${this.preferences.guidance_level === "independent" ? "" : `<p class="hl-voice-example">Try: “${esc(tip)}”</p>`}
-          <div class="hl-voice-warning" data-va-help-offer hidden>You can type instead, or use the usual pantry forms.</div>
           <div data-va-review-host></div>
         </div>`;
       if (grid) grid.prepend(bar); else heading.after(bar);
       this.barEl = bar;
-      const input = bar.querySelector("[data-va-input]");
       const mic = bar.querySelector("[data-va-mic-btn]");
-      const cancel = bar.querySelector("[data-va-cancel-btn]");
-      const stop = bar.querySelector("[data-va-stop-btn]");
-      const manual = bar.querySelector("[data-va-type-btn]");
-      const submit = bar.querySelector("[data-va-submit-btn]");
+      const caption = bar.querySelector("[data-va-caption]");
+
       const start = () => {
-        this.showPanel();
-        if (this.confirming || this.state === "processing" || this.activeDraft) return;
-        if (this.state === "listening") { this.adapter.stop(); return; }
+        if (this.confirming || this.state === "processing") return;
+        // If a review card is open and user taps the mic again, cancel draft & listen fresh!
+        if (this.activeDraft) {
+          this.cancelDraft();
+        }
+        if (this.state === "listening") {
+          this.adapter.stop();
+          return;
+        }
         if (!this.adapter.isSupported()) {
-          this.setState("unavailable", "Speech is unavailable here. You can type instead.");
-          input.focus();
+          this.setState("unavailable", "Microphone speech is not supported in this browser. Use the pantry buttons below.");
           return;
         }
         const epoch = ++this.captureEpoch;
         const valid = () => epoch === this.captureEpoch && this.barEl === bar;
-        input.value = "";
-        this.setState("listening", "I'm listening. Speak naturally and tap Done speaking when finished.");
+        if (caption) caption.textContent = "Listening… speak naturally whenever you're ready.";
+        this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 2500,
-          onInterim: txt => { if (valid()) input.value = txt; },
-          onFinal: txt => { if (valid()) input.value = txt; },
+          pauseToleranceMs: this.preferences.pause_tolerance_ms || 2200,
+          onListening: () => {
+            if (valid() && caption && !caption.dataset.hasWords) {
+              caption.textContent = "Listening… speak naturally whenever you're ready.";
+            }
+          },
+          onInterim: txt => {
+            if (valid() && caption) {
+              caption.dataset.hasWords = "1";
+              caption.textContent = `“${txt}”`;
+            }
+          },
+          onFinal: txt => {
+            if (valid() && caption) {
+              caption.dataset.hasWords = "1";
+              caption.textContent = `“${txt}”`;
+            }
+          },
           onError: (code, friendly) => {
             if (!valid()) return;
             this.captureEpoch++;
+            if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
             this.setState(code === "unsupported" ? "unavailable" : "stopped", friendly);
           },
-          onEnd: finalText => {
+          onEnd: capturedText => {
             if (!valid() || this.state !== "listening") return;
             this.captureEpoch++;
-            if (finalText?.trim()) {
-              input.value = finalText;
-              this.submitTranscript(finalText, view, "voice");
+            if (caption) delete caption.dataset.hasWords;
+            if (capturedText && capturedText.trim()) {
+              if (caption) caption.textContent = `“${capturedText.trim()}”`;
+              this.submitTranscript(capturedText.trim(), view, "voice");
             } else {
-              this.setState("stopped", "No complete speech was captured. Try again or type below.");
+              if (caption) caption.textContent = "";
+              this.setState("stopped", "I didn't catch that — tap Speak to Harborlight and try again.");
             }
           },
         });
       };
       mic.onclick = start;
-      stop.onclick = () => this.adapter.stop();
-      manual.onclick = () => {
-        this.stopAllCapture();
-        this.setState("stopped", "Type or edit your request, then select Review.");
-        input.focus();
-      };
-      cancel.onclick = () => {
-        if (this.confirming) return;
-        this.requestEpoch++;
-        this.stopAllCapture();
-        if (this.activeDraft) this.cancelDraft();
-        if (this.activeSession) {
-          voiceApi(`/counting-sessions/${this.activeSession.session_id}/cancel`, { method: "POST" }).catch(() => {});
-          this.activeSession = null;
-          this.renderCountingSession();
-        }
-        input.value = "";
-        this.setState("ready", "");
-        this.showPanel(false);
-        mic.focus();
-      };
-      submit.onclick = () => this.submitTranscript(input.value, view, "text");
-      input.onkeydown = ev => {
-        if (ev.key === "Enter" && !ev.shiftKey && !input.readOnly) {
-          ev.preventDefault();
-          this.submitTranscript(input.value, view, "text");
-        }
-      };
-      bar.querySelector("[data-va-count-session-btn]")?.addEventListener("click", () => this.startCountingSession());
-      this.setState(this.activeDraft || this.activeSession ? "review" : "ready", this.activeDraft || this.activeSession ? "Review your information." : "");
+      this.setState(this.activeDraft || this.activeSession ? "review" : "ready", this.activeDraft || this.activeSession ? "Review and tap Confirm to save." : "");
       if (this.activeDraft) this.renderDraftReview();
       else if (this.activeSession) this.renderCountingSession();
       } finally {
