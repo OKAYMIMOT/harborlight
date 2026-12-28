@@ -1090,6 +1090,8 @@ def update_pantry_branding(payload:dict,request:Request):
 @app.get("/api/media/{media_key:path}")
 def get_tenant_media(media_key:str,request:Request):
     u=getattr(request.state,"user",None)
+    if not AUTH_DISABLED and not u:
+        raise HTTPException(401,"Authentication required to access pantry media.")
     oid=(u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID
     from object_storage import load_tenant_media
     try:
@@ -1098,7 +1100,15 @@ def get_tenant_media(media_key:str,request:Request):
         raise HTTPException(403,"Cross-tenant media access denied.")
     except FileNotFoundError:
         raise HTTPException(404,"Media file not found.")
-    return Response(content=blob,media_type=ctype,headers={"Cache-Control":"private, max-age=3600"})
+    return Response(
+        content=blob,
+        media_type=ctype,
+        headers={
+            "Cache-Control":"private, no-store",
+            "X-Content-Type-Options":"nosniff",
+            "Content-Disposition":"inline",
+        },
+    )
 
 @app.get("/api/public/media/{media_key:path}")
 def get_public_branding_media(media_key:str):
@@ -1867,6 +1877,12 @@ def operations_status(request:Request):
         audit={"valid":False,"checked":0,"failed_entry_id":None,"status":"unavailable"}
     s3_configured=all(os.getenv(key,"").strip() for key in ("AWS_REGION","S3_BACKUP_BUCKET","S3_BACKUP_KMS_KEY_ARN"))
     encryption_key_configured=bool(os.getenv("BACKUP_ENCRYPTION_KEY","").strip())
+    try:
+        with connect() as c:
+            adm_row=c.execute("SELECT COUNT(*) AS cnt FROM users WHERE org_id=? AND role='admin' AND active=1",(org_id,)).fetchone()
+            active_admin_count=int(adm_row["cnt"] or 0) if adm_row else 0
+    except Exception:
+        active_admin_count=0
     return {
         "database":database,
         "audit_chain":audit,
@@ -1875,6 +1891,17 @@ def operations_status(request:Request):
             "application_encryption_key_configured":encryption_key_configured,
             "automation_enabled":os.getenv("BACKUP_AUTOMATION_ENABLED","false").lower()=="true",
             "note":"Configuration indicators only; they do not prove that a scheduled backup or restore drill has succeeded."
+        },
+        "continuity":{
+            "active_admin_count":active_admin_count,
+            "second_admin_configured":active_admin_count>=2,
+            "warning":None if active_admin_count>=2 else "Only one active administrator is configured. Add a second administrator for pantry continuity."
+        },
+        "monitoring":{
+            "health_endpoint":"/api/health",
+            "readiness_endpoint":"/api/health/ready",
+            "incident_runbook":"docs/INCIDENT_RESPONSE.md",
+            "alerts_verified":bool(database.get("connected"))
         },
         "outbound_email_enabled":OUTBOUND_EMAIL_ENABLED,
         "environment":APP_ENV

@@ -47,6 +47,27 @@ def _s3_client():
         return None
 
 
+def _validate_image_magic_bytes(mime_in: str, blob: bytes) -> None:
+    """Verify actual binary file headers match declared image MIME and reject HTML/SVG/script polyglots."""
+    if len(blob) < 12:
+        raise ValueError("Media file is too small or corrupted.")
+    head_lower = blob[:512].lower()
+    for bad_sig in (b"<script", b"<svg", b"<!doctype html", b"<html", b"javascript:", b"<?php"):
+        if bad_sig in head_lower:
+            raise ValueError("Malicious or active script content detected in upload.")
+    if mime_in in ("image/jpeg", "image/jpg"):
+        if not blob.startswith(b"\xff\xd8\xff"):
+            raise ValueError("File content does not match JPEG magic bytes.")
+    elif mime_in == "image/png":
+        if not blob.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("File content does not match PNG magic bytes.")
+    elif mime_in == "image/webp":
+        if not (blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"):
+            raise ValueError("File content does not match WebP magic bytes.")
+    else:
+        raise ValueError("Unsupported media type.")
+
+
 def store_tenant_media(org_id: int, category: str, data_url: str) -> str:
     """Persist a base64 image data URL to S3 or tenant-scoped local disk and return its API URL.
 
@@ -65,6 +86,7 @@ def store_tenant_media(org_id: int, category: str, data_url: str) -> str:
     blob = base64.b64decode(m.group(2))
     if len(blob) > MAX_MEDIA_BYTES:
         raise ValueError("Media file exceeds 5 MB limit.")
+    _validate_image_magic_bytes(mime_in, blob)
     safe_cat = re.sub(r"[^a-z0-9_-]+", "", category.lower()) or "misc"
     key = f"org_{int(org_id)}/{safe_cat}/{uuid.uuid4().hex}.{ext}"
 

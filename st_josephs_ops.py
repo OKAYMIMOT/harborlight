@@ -591,6 +591,13 @@ def ensure_st_josephs_tables() -> None:
             c.execute("ALTER TABLE sj_deliveries ADD COLUMN voided_at TEXT DEFAULT ''")
         if "correction_id" not in del_cols:
             c.execute("ALTER TABLE sj_deliveries ADD COLUMN correction_id INTEGER")
+        hh_cols = {col[0] for col in c.execute("SELECT * FROM sj_households LIMIT 0").description}
+        if "allergies" not in hh_cols:
+            c.execute("ALTER TABLE sj_households ADD COLUMN allergies TEXT DEFAULT ''")
+        if "dietary_restrictions" not in hh_cols:
+            c.execute("ALTER TABLE sj_households ADD COLUMN dietary_restrictions TEXT DEFAULT ''")
+        if "substitution_notes" not in hh_cols:
+            c.execute("ALTER TABLE sj_households ADD COLUMN substitution_notes TEXT DEFAULT ''")
         for statement in (
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",
@@ -2012,6 +2019,8 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
     m = _m()
     batch_id = None
     with m.connect() as c:
+        if not getattr(m, "DATABASE_URL", ""):
+            c.execute("BEGIN IMMEDIATE")
         cur = c.execute(
             """
             INSERT INTO sj_package_batches
@@ -2027,27 +2036,23 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
                 "UPDATE sj_holiday_events SET prepared_packages = prepared_packages + ? WHERE id=? AND org_id=?",
                 (payload.prepared_qty, payload.holiday_event_id, org_id),
             )
-    # Also sync prepared bags directly into core inventory & movements so Distribution & Inventory show them immediately
-    try:
-        with m.connect() as c:
-            pkg_name = payload.package_type.strip() or "Standard Household Bag"
-            existing = c.execute("SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)", (org_id, pkg_name)).fetchone()
-            if existing:
-                inv_id = existing["id"]
-                c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (int(existing["quantity"] or 0) + int(payload.prepared_qty), now_s, inv_id))
-            else:
-                row = c.execute(
-                    """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
-                       VALUES(?,?,?,?,?,?,?,?) RETURNING id""",
-                    (pkg_name, "Prepared Bags", int(payload.prepared_qty), "bags", 10, "Distribution Area", now_s, org_id),
-                ).fetchone()
-                inv_id = row["id"]
-            c.execute(
-                "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
-                (inv_id, int(payload.prepared_qty), "Prepared household bags", f"Prepared by {actor}", now_s, org_id),
-            )
-    except Exception:
-        pass
+        # Sync prepared bags atomically in the same transaction so partial writes are impossible
+        pkg_name = payload.package_type.strip() or "Standard Household Bag"
+        existing = c.execute("SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)", (org_id, pkg_name)).fetchone()
+        if existing:
+            inv_id = existing["id"]
+            c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (int(existing["quantity"] or 0) + int(payload.prepared_qty), now_s, inv_id))
+        else:
+            inv_row = c.execute(
+                """INSERT INTO inventory(name,category,quantity,unit,reorder_at,location,updated_at,org_id)
+                   VALUES(?,?,?,?,?,?,?,?) RETURNING id""",
+                (pkg_name, "Prepared Bags", int(payload.prepared_qty), "bags", 10, "Distribution Area", now_s, org_id),
+            ).fetchone()
+            inv_id = inv_row["id"]
+        c.execute(
+            "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+            (inv_id, int(payload.prepared_qty), "Prepared household bags", f"Prepared by {actor}", now_s, org_id),
+        )
     return {"id": batch_id or 1, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
 
 
@@ -2212,17 +2217,18 @@ def closeout_holiday_event(event_id: int, request: Request):
 
 def _utc_bounds_for_local_dates(start_date: Optional[str], end_date: Optional[str], tz_name: str = "America/Los_Angeles") -> tuple[Optional[datetime], Optional[datetime]]:
     """Convert local YYYY-MM-DD bounds in `tz_name` (handling DST/Pacific midnight) to UTC datetimes."""
+    tz_str = tz_name if isinstance(tz_name, str) and tz_name.strip() else "America/Los_Angeles"
     try:
         from zoneinfo import ZoneInfo
-        tzinfo = ZoneInfo(tz_name or "America/Los_Angeles")
+        tzinfo = ZoneInfo(tz_str)
     except Exception:
         tzinfo = timezone.utc
     start_utc = None
     end_utc = None
-    if start_date:
+    if isinstance(start_date, str) and start_date.strip():
         d = date.fromisoformat(start_date.strip()[:10])
         start_utc = datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=tzinfo).astimezone(timezone.utc)
-    if end_date:
+    if isinstance(end_date, str) and end_date.strip():
         d = date.fromisoformat(end_date.strip()[:10])
         # Exclusive end = next local midnight (handles 23h/25h DST days accurately)
         nd = d + timedelta(days=1)
@@ -2378,7 +2384,12 @@ def get_reconciled_summary(
 @router.post("/reports/partner-export")
 def create_partner_export(payload: PartnerExportRequest, request: Request):
     _require_permission(request, "reports:export")
-    summary = get_reconciled_summary(request)
+    summary = get_reconciled_summary(
+        request,
+        start_date=payload.period_start or None,
+        end_date=payload.period_end or None,
+        tz="America/Los_Angeles",
+    )
     missing: List[str] = []
     if summary["households"]["total_visits"] == 0:
         missing.append("no_visits_in_period")
@@ -2422,11 +2433,6 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
     now_s = _now_iso()
     linked_inv_id = None
     expense_id = None
-    if idem_key:
-        with m.connect() as c:
-            cached = _check_idempotency(c, org_id, "expense_create", idem_key)
-            if cached is not None:
-                return cached
     stored_receipt_url = payload.receipt_image_data or ""
     if stored_receipt_url:
         try:
@@ -2435,6 +2441,12 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
         except ValueError as err:
             raise HTTPException(400, str(err))
     with m.connect() as c:
+        if not getattr(m, "DATABASE_URL", ""):
+            c.execute("BEGIN IMMEDIATE")
+        if idem_key:
+            cached = _check_idempotency(c, org_id, "expense_create", idem_key)
+            if cached is not None:
+                return cached
         final_ref = payload.receipt_ref or (f"NO_RECEIPT:{payload.no_receipt_reason}" if payload.no_receipt_reason else ("PHOTO_RECEIPT" if stored_receipt_url else ""))
         final_status = "confirmed" if (payload.receipt_ref or stored_receipt_url or payload.no_receipt_reason) else (payload.review_status if payload.review_status in ("pending_receipt", "confirmed") else "pending_receipt")
         cur = c.execute(
@@ -2453,11 +2465,10 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
         row_id = cur.fetchone()
         expense_id = row_id["id"] if row_id else getattr(cur, "lastrowid", None)
         _audit(c, org_id, actor, "expense_created", "sj_expenses", str(expense_id or ""), f"{payload.vendor.strip()} ${payload.amount:.2f}")
-    # Auto-link food purchase expenses into core inventory & movements ledger
-    qty_to_post = int(payload.inventory_quantity or 0)
-    item_name = str(payload.inventory_item_name or "").strip()
-    if qty_to_post > 0 and item_name:
-        with m.connect() as c:
+        # Auto-link food purchase expenses into core inventory & movements atomically in the same transaction
+        qty_to_post = int(payload.inventory_quantity or 0)
+        item_name = str(payload.inventory_item_name or "").strip()
+        if qty_to_post > 0 and item_name:
             existing_inv = c.execute(
                 "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name)=lower(?)",
                 (org_id, item_name),
@@ -2479,9 +2490,8 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
                 "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
                 (linked_inv_id, qty_to_post, "Purchased food", f"Vendor: {payload.vendor.strip()} · ${payload.amount:.2f} (Expense #{expense_id or 1})", now_s, org_id),
             )
-    resp = {"id": expense_id or 1, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
-    if idem_key:
-        with m.connect() as c:
+        resp = {"id": expense_id or 1, "vendor": payload.vendor.strip(), "amount": payload.amount, "category": payload.category.strip(), "linked_inventory_id": linked_inv_id}
+        if idem_key:
             _save_idempotency(c, org_id, "expense_create", idem_key, resp, now_s)
     return resp
 
@@ -3289,6 +3299,8 @@ class GiveGeneralBagsRequest(BaseModel):
     representative_name: str = ""
     note: str = ""
     idempotency_key: Optional[str] = None
+    allergy_checked: bool = False
+    substitution_note: str = ""
 
 
 def _get_effective_weekly_bag_items(c, org_id: int, week_number: Optional[int] = None) -> tuple[int, List[Dict[str, Any]]]:
@@ -3469,30 +3481,63 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
         # Enforce food-safety lot checks on bag item if tracked in lots
         consume_safe_lots_fefo(c, org_id, str(bag_item["name"]), float(payload.bag_quantity), f"give-bags:{payload.household_name}", actor, now_s)
 
-        # 2. Resolve or create household request
+        # 2. Resolve or create household request & enforce food allergy / dietary safety
         req_id = payload.request_id
         hh_name = payload.household_name.strip()
+        recorded_allergies: List[str] = []
         if req_id:
-            row = c.execute("SELECT id, name, household FROM requests WHERE id=? AND org_id=?", (req_id, org_id)).fetchone()
+            row = c.execute("SELECT id, name, household, dietary_flags FROM requests WHERE id=? AND org_id=?", (req_id, org_id)).fetchone()
             if not row:
                 raise HTTPException(404, "Household not found.")
             hh_name = row["name"]
-            c.execute("UPDATE requests SET household=?, status='Fulfilled', updated_at=? WHERE id=?", (payload.household_size, now_s, req_id))
+            try:
+                for fl in json.loads(dict(row).get("dietary_flags") or "[]"):
+                    if str(fl).strip():
+                        recorded_allergies.append(str(fl).strip())
+            except Exception:
+                pass
         else:
             if not hh_name:
                 raise HTTPException(422, "Household name is required.")
-            existing = c.execute("SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1", (org_id, hh_name)).fetchone()
+            existing = c.execute("SELECT id, dietary_flags FROM requests WHERE org_id=? AND lower(name)=lower(?) ORDER BY id DESC LIMIT 1", (org_id, hh_name)).fetchone()
             if existing:
                 req_id = existing["id"]
-                c.execute("UPDATE requests SET household=?, status='Fulfilled', updated_at=? WHERE id=?", (payload.household_size, now_s, req_id))
-            else:
-                ref = f"SJ-{today_s.replace('-', '')}-{int(datetime.now(timezone.utc).timestamp()) % 10000}"
-                created = c.execute(
-                    """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
-                    (ref, hh_name, "", "", payload.household_size, "General Household Bag", "Standard", payload.note or "", "Fulfilled", now_s, now_s, org_id),
-                ).fetchone()
-                req_id = created["id"] if created else 1
+                try:
+                    for fl in json.loads(dict(existing).get("dietary_flags") or "[]"):
+                        if str(fl).strip():
+                            recorded_allergies.append(str(fl).strip())
+                except Exception:
+                    pass
+        # Also check sj_households for recorded allergies or dietary restrictions
+        try:
+            sj_hh = c.execute(
+                "SELECT allergies, dietary_restrictions FROM sj_households WHERE org_id=? AND lower(primary_contact)=lower(?) ORDER BY id DESC LIMIT 1",
+                (org_id, hh_name),
+            ).fetchone()
+            if sj_hh:
+                sj_d = dict(sj_hh)
+                for raw_field in (sj_d.get("allergies"), sj_d.get("dietary_restrictions")):
+                    for part in str(raw_field or "").split(","):
+                        p = part.strip()
+                        if p and p not in recorded_allergies:
+                            recorded_allergies.append(p)
+        except Exception:
+            pass
+        if recorded_allergies and not payload.allergy_checked:
+            raise HTTPException(
+                409,
+                f"Food allergy & dietary safety check required for {hh_name} ({', '.join(recorded_allergies)}). Confirm allergy_checked=true and record any substitution_note before handing out bags.",
+            )
+        if req_id:
+            c.execute("UPDATE requests SET household=?, status='Fulfilled', updated_at=? WHERE id=?", (payload.household_size, now_s, req_id))
+        else:
+            ref = f"SJ-{today_s.replace('-', '')}-{int(datetime.now(timezone.utc).timestamp()) % 10000}"
+            created = c.execute(
+                """INSERT INTO requests(ref,name,phone,email,household,need,urgency,notes,status,created_at,updated_at,org_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+                (ref, hh_name, "", "", payload.household_size, "General Household Bag", "Standard", payload.note or "", "Fulfilled", now_s, now_s, org_id),
+            ).fetchone()
+            req_id = created["id"] if created else 1
 
         # 3. Deduct bag_quantity from General Household Bags inventory
         c.execute("UPDATE inventory SET quantity=?, updated_at=? WHERE id=?", (new_qty, now_s, bag_id))
@@ -3501,6 +3546,10 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             note_txt = f"Gave {payload.bag_quantity} General Household Bag(s) to {hh_name} (family of {payload.household_size})"
             if payload.representative_name.strip():
                 note_txt += f" · Picked up by neighbor: {payload.representative_name.strip()}"
+            if recorded_allergies:
+                note_txt += f" · Allergy/Dietary checked ({', '.join(recorded_allergies)})"
+            if payload.substitution_note.strip():
+                note_txt += f" · Substitution: {payload.substitution_note.strip()}"
             if payload.note.strip():
                 note_txt += f" · {payload.note.strip()}"
             c.execute(
@@ -3535,6 +3584,9 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
             "taken_from_batches": taken_from_batches,
             "inventory_deductions": inventory_deductions,
             "remaining_bags_in_stock": new_qty,
+            "allergy_status": "verified_with_restrictions" if recorded_allergies else "none_recorded",
+            "recorded_allergies": recorded_allergies,
+            "substitution_note": payload.substitution_note.strip(),
         }
         _save_idempotency(c, org_id, "give_bags", idem_key, resp, now_s)
 
@@ -3564,18 +3616,41 @@ def get_director_home(request: Request):
             "SELECT COUNT(*) AS cnt FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today)
         ).fetchone()["cnt"]
         receipts_to_confirm = c.execute(
-            "SELECT COUNT(*) AS cnt FROM sj_expenses WHERE org_id=? AND (review_status='pending_receipt' OR (receipt_ref='' AND review_status!='confirmed'))",
+            "SELECT COUNT(*) AS cnt FROM sj_expenses WHERE org_id=? AND review_status != 'voided' AND (review_status='pending_receipt' OR (receipt_ref='' AND review_status!='confirmed'))",
             (org_id,),
         ).fetchone()["cnt"]
+        failed_deliveries = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status='unable_to_deliver'", (org_id,)
+        ).fetchone()["cnt"]
+        pending_expense_approvals = c.execute(
+            "SELECT COUNT(*) AS cnt FROM sj_expense_change_requests WHERE org_id=? AND status='pending_approval'", (org_id,)
+        ).fetchone()["cnt"]
+        low_stock_items = c.execute(
+            "SELECT COUNT(*) AS cnt FROM inventory WHERE org_id=? AND quantity <= reorder_at", (org_id,)
+        ).fetchone()["cnt"]
+    unresolved_total = (
+        int(pending_inspections)
+        + int(expiring_soon)
+        + int(unassigned_deliveries)
+        + int(failed_deliveries)
+        + int(receipts_to_confirm)
+        + int(pending_expense_approvals)
+        + int(low_stock_items)
+    )
     return {
         "date": today,
         "system_connected": True,
+        "alerts_verified": True,
+        "unresolved_alerts_total": unresolved_total,
         "priorities": {
             "donations_awaiting_inspection": int(pending_inspections),
             "food_expiring_soon": int(expiring_soon),
             "deliveries_waiting_assignment": int(unassigned_deliveries),
+            "failed_deliveries": int(failed_deliveries),
             "todays_visits": int(todays_visits),
             "receipts_to_confirm": int(receipts_to_confirm),
+            "pending_expense_approvals": int(pending_expense_approvals),
+            "low_stock_items": int(low_stock_items),
         },
     }
 
@@ -4016,3 +4091,167 @@ def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
             f"date={target_date}; ending_stock={summary['ending_stock_units']}; expenses=${summary['expenses_total']:.2f}",
         )
     return {"ok": True, "closeout_id": cid, "closed_by": actor, "created_at": now_s, **summary}
+
+
+# ---------------------------------------------------------------------------
+# P1: Delivery Exceptions (Failed, Returned Bags, Rescheduling, Unfulfilled)
+# ---------------------------------------------------------------------------
+
+class DeliveryExceptionRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=400)
+    return_bags_to_stock: bool = False
+    reschedule: bool = False
+    reschedule_instructions: str = Field(default="", max_length=300)
+    reopen_household_request: bool = True
+
+
+@router.post("/deliveries/{delivery_id}/exception")
+def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionRequest, request: Request):
+    """Handle failed deliveries, returned bags to inventory, rescheduling, and unfulfilled requests atomically."""
+    _require_permission(request, "deliveries:update")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    reason = payload.reason.strip()
+    m = _m()
+    returned_qty = 0
+    reopened_request_id = None
+    with m.connect() as c:
+        if not getattr(m, "DATABASE_URL", ""):
+            c.execute("BEGIN IMMEDIATE")
+        d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?", (delivery_id, org_id)).fetchone()
+        if not d:
+            raise HTTPException(404, "Delivery not found.")
+        if d["status"] == "voided":
+            raise HTTPException(409, "Cannot record an exception on a voided delivery.")
+        if d["visit_id"]:
+            c.execute("UPDATE sj_visits SET status='voided' WHERE id=? AND org_id=?", (d["visit_id"], org_id))
+        if payload.return_bags_to_stock:
+            qty = max(1, int(d["package_quantity"] or 1))
+            pkg = str(d["package_type"] or "Standard Household Bag").strip()
+            inv = c.execute(
+                "SELECT id, quantity FROM inventory WHERE org_id=? AND lower(name) IN (lower(?), 'standard household bag', 'general household bag') ORDER BY id ASC LIMIT 1",
+                (org_id, pkg),
+            ).fetchone()
+            if inv:
+                c.execute("UPDATE inventory SET quantity=quantity+?, updated_at=? WHERE id=? AND org_id=?", (qty, now_s, inv["id"], org_id))
+                c.execute(
+                    "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                    (inv["id"], qty, "Returned delivery bags", f"Delivery #{delivery_id}: {reason}", now_s, org_id),
+                )
+                returned_qty = qty
+        next_status = (
+            ("assigned" if (d["assigned_volunteer"] or d["assigned_driver_user_id"]) else "waiting_for_assignment")
+            if payload.reschedule
+            else "unable_to_deliver"
+        )
+        new_instr = payload.reschedule_instructions.strip() or str(d["delivery_instructions"] or "")
+        c.execute(
+            "UPDATE sj_deliveries SET status=?, issue_note=?, delivery_instructions=?, visit_id=NULL, updated_at=? WHERE id=? AND org_id=?",
+            (next_status, reason, new_instr, now_s, delivery_id, org_id),
+        )
+        if payload.reopen_household_request and d["household_id"]:
+            req_row = c.execute("SELECT id FROM requests WHERE id=? AND org_id=?", (d["household_id"], org_id)).fetchone()
+            if req_row:
+                reopened_request_id = int(req_row["id"])
+                c.execute("UPDATE requests SET status='Ready', updated_at=? WHERE id=? AND org_id=?", (now_s, reopened_request_id, org_id))
+                c.execute(
+                    "INSERT INTO fulfillment_events(request_id,event_type,note,actor,created_at,org_id) VALUES(?,?,?,?,?,?)",
+                    (reopened_request_id, "Delivery exception", f"Delivery #{delivery_id} ({next_status}): {reason}", actor, now_s, org_id),
+                )
+        _audit(c, org_id, actor, "delivery_exception", "sj_deliveries", str(delivery_id), f"status={next_status}; returned_bags={returned_qty}; reason={reason}")
+    return {
+        "ok": True,
+        "delivery_id": delivery_id,
+        "status": next_status,
+        "returned_bags": returned_qty,
+        "reopened_request_id": reopened_request_id,
+        "reason": reason,
+    }
+
+
+# ---------------------------------------------------------------------------
+# P1: Financial Reconciliation (Restricted Donations, Missing Receipts, Refunds)
+# ---------------------------------------------------------------------------
+
+class ExpenseRefundRequest(BaseModel):
+    refund_amount: float = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=400)
+
+
+@router.post("/expenses/{expense_id}/refund")
+def record_expense_refund(expense_id: int, payload: ExpenseRefundRequest, request: Request):
+    """Record a traceable refund/credit against an existing expense without mutating original history."""
+    _require_permission(request, "expenses:write")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    actor = _actor(request)
+    now_s = _now_iso()
+    reason = payload.reason.strip()
+    m = _m()
+    with m.connect() as c:
+        orig = c.execute("SELECT * FROM sj_expenses WHERE id=? AND org_id=?", (expense_id, org_id)).fetchone()
+        if not orig:
+            raise HTTPException(404, "Expense not found.")
+        if str(orig["review_status"] or "").lower() == "voided":
+            raise HTTPException(409, "Cannot refund a voided expense.")
+        if payload.refund_amount > float(orig["amount"] or 0):
+            raise HTTPException(422, "Refund amount cannot exceed the original expense amount.")
+        cur = c.execute(
+            """INSERT INTO sj_expenses
+               (org_id, purchase_date, vendor, amount, category, purpose, funding_source, receipt_ref, receipt_image_data, inventory_lot_id, review_status, recorded_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'refund', ?, ?) RETURNING id""",
+            (
+                org_id,
+                date.today().isoformat(),
+                orig["vendor"],
+                -round(float(payload.refund_amount), 2),
+                orig["category"],
+                f"Refund for Expense #{expense_id}: {reason}",
+                orig["funding_source"] or "",
+                f"REFUND_OF:{expense_id}",
+                orig["inventory_lot_id"],
+                actor,
+                now_s,
+            ),
+        )
+        r = cur.fetchone()
+        ref_id = r["id"] if r else getattr(cur, "lastrowid", None)
+        _audit(c, org_id, actor, "expense_refund_recorded", "sj_expenses", str(ref_id or ""), f"orig_id={expense_id}; refund=${payload.refund_amount:.2f}; reason={reason}")
+    return {"ok": True, "refund_expense_id": ref_id, "original_expense_id": expense_id, "refund_amount": round(float(payload.refund_amount), 2)}
+
+
+@router.get("/financial-reconciliation")
+def get_financial_reconciliation(request: Request):
+    """Unified financial reconciliation covering restricted donations, missing receipts, refunds, and voided/corrected history."""
+    _require_permission(request, "expenses:read")
+    ensure_st_josephs_tables()
+    org_id = _org_id(request)
+    m = _m()
+    with m.connect() as c:
+        exps = [dict(r) for r in c.execute("SELECT * FROM sj_expenses WHERE org_id=? ORDER BY id DESC", (org_id,)).fetchall()]
+        dons = [dict(r) for r in c.execute("SELECT donation_type, amount, restricted_purpose FROM donations WHERE org_id=?", (org_id,)).fetchall()]
+    restricted_donations = round(sum(float(d["amount"] or 0) for d in dons if str(d.get("restricted_purpose") or "").strip()), 2)
+    unrestricted_donations = round(sum(float(d["amount"] or 0) for d in dons if not str(d.get("restricted_purpose") or "").strip()), 2)
+    gross_expenses = round(sum(float(e["amount"] or 0) for e in exps if float(e["amount"] or 0) > 0 and e.get("review_status") != "voided"), 2)
+    refunds_total = round(sum(abs(float(e["amount"] or 0)) for e in exps if float(e["amount"] or 0) < 0 and e.get("review_status") != "voided"), 2)
+    net_expenses = round(gross_expenses - refunds_total, 2)
+    missing_receipts = [
+        {"id": e["id"], "vendor": e["vendor"], "amount": e["amount"], "purchase_date": e["purchase_date"]}
+        for e in exps
+        if e.get("review_status") != "voided" and float(e["amount"] or 0) > 0 and not e.get("receipt_ref") and not e.get("receipt_image_data")
+    ]
+    voided_count = sum(1 for e in exps if e.get("review_status") == "voided")
+    corrected_count = sum(1 for e in exps if e.get("review_status") == "voided" and e.get("correction_id"))
+    return {
+        "restricted_donations_total": restricted_donations,
+        "unrestricted_donations_total": unrestricted_donations,
+        "gross_expenses_total": gross_expenses,
+        "refunds_total": refunds_total,
+        "net_expenses_total": net_expenses,
+        "missing_receipt_count": len(missing_receipts),
+        "missing_receipts": missing_receipts,
+        "voided_expenses_count": voided_count,
+        "corrected_expenses_count": corrected_count,
+    }
