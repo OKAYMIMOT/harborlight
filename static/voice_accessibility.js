@@ -1025,9 +1025,11 @@
       bar.innerHTML = `
         <button type="button" class="hl-voice-ribbon bento-tile" data-va-mic-btn aria-pressed="false" aria-expanded="false" aria-controls="va-voice-panel">
           <span class="hl-voice-orb" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2.5a3.25 3.25 0 0 0-3.25 3.25v5.5a3.25 3.25 0 0 0 6.5 0v-5.5A3.25 3.25 0 0 0 12 2.5Z"/>
-              <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" d="M18.25 10.75v.5a6.25 6.25 0 0 1-12.5 0v-.5M12 17.5v3.5M9 21h6"/>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3"/>
+              <path d="M5 10a7 7 0 0 0 14 0"/>
+              <line x1="12" y1="17" x2="12" y2="22"/>
+              <line x1="9" y1="22" x2="15" y2="22"/>
             </svg>
           </span>
           <span class="hl-voice-ribbon-copy">

@@ -1053,7 +1053,7 @@ const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attenti
 const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
 const attnBadge=activeAttnAlerts>0?' <span class="home-glance-badge">'+activeAttnAlerts+' '+(activeAttnAlerts===1?'item needs attention':'items need attention')+'</span>':'';
-const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Today at a Glance'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml+'</details>';
+const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml+'</details>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
 bindLargeTextToggles(content);

@@ -513,15 +513,15 @@ html[data-va-reduced-motion="true"] *::after {
   gap: 14px !important;
   min-width: 0;
   text-align: left;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  background: linear-gradient(110deg, #143d32, #1f5745 72%, #19493a) !important;
+  border: 0 !important;
+  background: #164236 !important;
   color: #fff !important;
-  border-radius: 14px !important;
-  box-shadow: 0 4px 14px rgba(17, 34, 29, 0.16) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 2px 5px rgba(17, 34, 29, 0.11) !important;
   transform: none !important;
 }
 #content .hl-voice-bar button.hl-voice-ribbon:hover:not(:disabled) {
-  background: linear-gradient(110deg, #11342a, #194a3a) !important;
+  background: #11342a !important;
 }
 #content .hl-voice-ribbon:focus { outline: none; }
 #content .hl-voice-ribbon:focus-visible {
@@ -530,17 +530,17 @@ html[data-va-reduced-motion="true"] *::after {
 }
 #content .hl-voice-ribbon:disabled { opacity: .85; cursor: wait; }
 .hl-voice-orb {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: #e1f0e7;
-  color: #164236;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: transparent;
+  color: #ffffff;
   display: grid;
   place-items: center;
   flex: none;
-  box-shadow: 0 0 0 4px rgba(225, 240, 231, 0.15);
+  box-shadow: none;
 }
-.hl-voice-orb svg { width: 22px; height: 22px; }
+.hl-voice-orb svg { width: 27px; height: 27px; }
 .hl-voice-ribbon-copy {
   display: flex;
   flex-direction: column;
@@ -556,10 +556,10 @@ html[data-va-reduced-motion="true"] *::after {
   flex-wrap: wrap;
 }
 .hl-voice-ribbon-copy [data-va-mic-label] {
-  font-size: 1.15rem;
-  font-weight: 750;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+  font-size: 17px !important;
+  font-weight: 600 !important;
+  line-height: 1.25;
+  letter-spacing: normal !important;
   color: #fff;
 }
 .hl-voice-ribbon-sub { font-size: .88rem; font-weight: 450; color: rgba(232, 244, 237, 0.92); }
@@ -661,8 +661,8 @@ html[data-va-reduced-motion="true"] *::after {
     padding: 10px 12px !important;
     gap: 10px !important;
   }
-  .hl-voice-orb { width: 40px; height: 40px; }
-  .hl-voice-orb svg { width: 20px; height: 20px; }
+  .hl-voice-orb { width: 26px; height: 26px; }
+  .hl-voice-orb svg { width: 24px; height: 24px; }
   .hl-voice-wave { gap: 3px; height: 28px; }
   .hl-voice-wave i { width: 2px; height: calc(var(--wave-height) * .55); }
   .hl-voice-wave i:nth-child(n+6) { display: none; }

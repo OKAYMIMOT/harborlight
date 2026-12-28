@@ -88,7 +88,7 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
             else:
                 passed_checks.append(f"{vp_name}: Home portrait pane & Settings tile visible cleanly")
 
-            # 2. Needs your attention (now at the top of 'Today at a Glance') — NO 'waiting for food'
+            # 2. Needs your attention (now at the top of 'Daily Overview') — NO 'waiting for food'
             details_el = page.locator(".home-today-details").first
             if details_el.count() > 0:
                 attn_text = (details_el.locator(".bento-attention").text_content() or "").lower() if details_el.locator(".bento-attention").count() else ""
