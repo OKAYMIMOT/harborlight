@@ -963,9 +963,6 @@ bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStoc
 if(deliveriesWaiting>0&&isViewAllowed("distribution")){
 bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
 }
-if(openRequests>0&&isViewAllowed("households")){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+openRequests+'</strong> '+(openRequests===1?'household':'households')+' waiting for food</span><a class="bento-look-btn" href="#households">View &rsaquo;</a></li>');
-}
 if(!bentoAttentionRows.length){
 bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>No attention items in your workspace.</span></li>');
 }
@@ -1007,7 +1004,7 @@ const bentoHomeHtml=
 '<span class="bento-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0"/></svg></span>'+
 '<span class="bento-tile-text"><span class="bento-tile-title">Contacts</span></span>'+
 '</a>':'')+
-'<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting+openRequests)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
+'<div class="bento-attention'+((expiringCount+receiptsCount+lowStockItems.length+deliveriesWaiting)>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
 '<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
 '<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
 '</div>'+
