@@ -869,16 +869,11 @@
       const grid = view === "home" ? content.querySelector(".bento-home .bento-grid") : null;
       const heading = view !== "home" ? content.querySelector(".simple-page-head, .graphite-heading, .subpage-back-row") : null;
       if (!grid && !heading) return; // wait for the real, authenticated workspace
-      if (!this.config) {
-        if (this.configLoading) return;
+      if (!this.config && !this.configLoading) {
         this.configLoading = true;
-        this.loadConfig().then(cfg => {
-          this.configLoading = false;
-          if (cfg) this.mountIntoCurrentView();
-        });
-        return;
+        this.loadConfig().finally(() => { this.configLoading = false; });
       }
-      if (!this.config.flags?.voice_enabled || !this.preferences.voice_enabled) {
+      if ((this.config && this.config.flags?.voice_enabled === false) || !this.preferences.voice_enabled) {
         content.querySelector(".hl-voice-bar")?.remove();
         return;
       }
@@ -911,7 +906,7 @@
           <p class="hl-voice-status" data-va-status-msg role="status" aria-live="polite"></p>
           <div class="hl-voice-input-wrap">
             <label class="hl-voice-sr-only" for="va-transcript-input">Spoken or typed pantry task</label>
-            <textarea id="va-transcript-input" class="hl-voice-input" data-va-input rows="2" placeholder="Say or type what you want to do…" autocomplete="off"></textarea>
+            <textarea id="va-transcript-input" class="hl-voice-input" data-va-input rows="1" placeholder="Say or type what you want to do…" autocomplete="off"></textarea>
           </div>
           <div class="hl-voice-actions">
             <button type="button" class="hl-voice-go-btn" data-va-stop-btn hidden>Done speaking</button>

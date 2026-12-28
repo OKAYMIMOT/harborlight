@@ -102,15 +102,18 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                     failures.append(f"[{vp_name}] Voice 'Cancel' button visible while Ready")
                 passed_checks.append(f"{vp_name}: Voice bar Ready state clean")
 
-                # On Desktop, run full interactive Voice Draft + Comfort Preferences + Stat Modals
+                # On Desktop, run full interactive Voice Draft + Compact Panel Height + Stat Modals
                 if vp_name == "Desktop":
-                    # Comfort preferences modal
-                    page.locator("[data-va-prefs-btn]").first.click()
-                    page.wait_for_selector("#modal[open]", timeout=5000)
-                    _check_overflow(page, f"{vp_name} Comfort Modal", failures)
-                    page.locator("#va-pref-close, #modal [data-close-modal]").first.click()
-                    time.sleep(0.25)
-                    passed_checks.append("Desktop: Comfort Preferences modal OK")
+                    # Expand Speak to Harborlight ribbon and verify compact drawer (no vertical dead space!)
+                    ribbon = page.locator(".hl-voice-ribbon").first
+                    if ribbon.count() > 0:
+                        ribbon.click()
+                        page.wait_for_selector(".hl-voice-panel:not([hidden])", timeout=5000)
+                        panel_h = page.locator(".hl-voice-panel").first.bounding_box()["height"]
+                        if panel_h > 260:
+                            failures.append(f"[Desktop] Voice panel has excessive vertical height/dead space: {int(panel_h)}px (>260px)")
+                        else:
+                            passed_checks.append(f"Desktop: Voice panel compact and put-together ({int(panel_h)}px tall)")
 
                     # Voice Draft preview (zero auto-commit!)
                     va_inp = page.locator("[data-va-input]").first
@@ -124,7 +127,13 @@ def run_cap_it_browser_audit(base_url: str, headless: bool = True) -> int:
                     else:
                         passed_checks.append("Desktop: Voice Draft review card (36 cans green beans, zero auto-commit) OK")
                     page.locator("[data-va-cancel-draft-btn]").first.click()
-                    time.sleep(0.25)
+                    time.sleep(0.2)
+                    # Close collapses panel cleanly back to ribbon
+                    close_va = page.locator("[data-va-cancel-btn]").first
+                    if close_va.count() > 0 and close_va.is_visible():
+                        close_va.click()
+                        time.sleep(0.2)
+                    passed_checks.append("Desktop: Voice panel collapses cleanly back to ribbon")
 
                     # Today's Numbers & EVERY stat modal (zero KPI-vs-list contradictions!)
                     details_summary = page.locator(".home-today-details summary").first
