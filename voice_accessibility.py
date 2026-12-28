@@ -1608,12 +1608,19 @@ def classify_intent_scored(
 
     # --- New Household Registration ---
     if re.search(
-        r"\b(new\s+(?:household|neighbor|family)|register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
-        r"add\s+(?:a\s+)?new\s+(?:household|neighbor|family)|sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"\b(new\s+(?:household|neighbor|family|intake)|"
+        r"(?:household|neighbor|family)\s+intake|"
+        r"(?:do|start|begin|open|create)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:household\s+)?intake|"
+        r"intake\s+(?:for|a\s+new|new|household|neighbor|family)\b|"
+        r"register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"register\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,2}\s+as\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"add\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"create\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
         r"first[\s-]?time\s+(?:neighbor|family|household|visitor)|nuevo\s+hogar)\b",
         low,
-    ):
-        bump("new_household", 17.0)
+    ) and not re.search(r"\bvolunteer\b", low):
+        bump("new_household", 17.5)
 
     # --- Returning Household Check-In ---
     if re.search(
@@ -1655,8 +1662,15 @@ def classify_intent_scored(
         bump("volunteer_shift", 16.5)
 
     # --- Add Volunteer to Directory ---
-    if re.search(r"\b(add|register|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b", low) and not re.search(r"\bshift\b", low):
-        bump("manage_volunteer", 17.5)
+    if (
+        re.search(r"\b(add|register|create|enroll|sign\s+up|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b", low)
+        or re.search(r"\bvolunteer\s+intake\b", low)
+        or re.search(
+            r"\b(add|register|sign\s+up|enroll|put)\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:in\s+)?as\s+(?:a\s+)?(?:new\s+)?volunteer\b",
+            low,
+        )
+    ) and not re.search(r"\bshift\b", low):
+        bump("manage_volunteer", 18.0)
 
     # --- Deliveries: Reset Week, Schedule, Assign Driver, Driver Self-Update ---
     if re.search(r"\b(reset|start\s+new\s+week|new\s+delivery\s+week|clear\s+last\s+week'?s?)\b.*\b(deliver(?:y|ies)|route|stops?|week)\b", low) or re.search(
@@ -1855,8 +1869,27 @@ def _search_households_authorized(conn, org_id: int, query: str) -> List[Dict[st
             score = 0.89
         else:
             ratio = difflib.SequenceMatcher(None, q_low, n_low).ratio()
-            tok_ratios = [difflib.SequenceMatcher(None, q_low, tok).ratio() for tok in n_low.split()]
+            n_toks = n_low.split()
+            q_toks = q_low.split()
+            tok_ratios = [difflib.SequenceMatcher(None, q_low, tok).ratio() for tok in n_toks]
             best = max([ratio] + tok_ratios)
+            # Multi-word ASR tolerance: match each spoken token to best record token (exact/phonetic/fuzzy)
+            if len(q_toks) >= 2 and n_toks:
+                n_phon_toks = n_phon.split()
+                per_tok = []
+                for qt in q_toks:
+                    qt_p = _phonetic_key(qt)
+                    best_t = max(
+                        (
+                            0.95 if (qt_p and qt_p == np_t) else difflib.SequenceMatcher(None, qt, nt).ratio()
+                            for nt, np_t in zip(n_toks, n_phon_toks + [""] * len(n_toks))
+                        ),
+                        default=0.0,
+                    )
+                    per_tok.append(best_t)
+                multi_avg = sum(per_tok) / len(per_tok)
+                if multi_avg >= 0.78 and min(per_tok) >= 0.62:
+                    best = max(best, multi_avg)
             if best >= 0.72:
                 score = best
         if score > 0:
@@ -1880,19 +1913,23 @@ def _search_households_authorized(conn, org_id: int, query: str) -> List[Dict[st
 def _find_household_in_text(conn, org_id: int, norm: str) -> Tuple[str, List[Dict[str, Any]]]:
     """Extract a household name from command or conversational text and match against tenant records."""
     patterns = [
-        r"(?:check\s*in|checking\s+in|sign\s+in|undo(?:\s+today'?s)?\s+(?:check[\s-]?in|visit|distribution)\s+for|void(?:\s+today'?s)?\s+(?:check[\s-]?in|distribution)\s+for|update|edit|change|delivery\s+for|pickup\s+for|picking\s+up\s+for|for)\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)(?:\s+(?:family|household))?",
-        r"^(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)\s+(?:family|household|just\s+walked\s+in|walked\s+in|just\s+got\s+here|arrived|is\s+here|stopped\s+by)",
-        r"\b(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)\s+(?:family|household)\b",
+        r"(?:check\s*in|checking\s+in|sign\s+in|undo(?:\s+today'?s)?\s+(?:check[\s-]?in|visit|distribution)\s+for|void(?:\s+today'?s)?\s+(?:check[\s-]?in|distribution)\s+for|update|edit|change|delivery\s+for|pickup\s+for|picking\s+up\s+for|for)[\s,.:]+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:[\s]+[A-Za-z][A-Za-z'-]+){0,3})(?:\s+(?:family|household))?",
+        r"^(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\s+(?:family|household|just\s+walked\s+in|walked\s+in|just\s+got\s+here|arrived|is\s+here|stopped\s+by)",
+        r"\b(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\s+(?:family|household)\b",
     ]
-    stopwords = {"a", "an", "the", "my", "our", "this", "that", "today", "tomorrow", "food", "bags", "bag", "pickup", "delivery", "shift", "neighbor", "family", "household"}
+    stopwords = {"a", "an", "the", "my", "our", "this", "that", "today", "tomorrow", "food", "bags", "bag", "pickup", "delivery", "shift", "neighbor", "family", "household", "people", "persons", "with", "and", "is", "are", "for"}
     spoken_name = ""
     for pat in patterns:
         m = re.search(pat, norm, re.I)
         if m:
-            cand = m.group(1).strip()
-            toks = [t for t in cand.split() if t.lower() not in stopwords]
+            cand = re.split(r"\b(?:with|and|for|is|are|has|have|people|persons|bags?|boxes?|today)\b|\d", m.group(1), maxsplit=1, flags=re.I)[0].strip()
+            toks = [t for t in cand.split() if t.lower() not in stopwords or t.lower() in _NAME_PARTICLES]
+            while toks and toks[0].lower() in stopwords and toks[0].lower() not in _NAME_PARTICLES:
+                toks.pop(0)
+            while toks and toks[-1].lower() in stopwords:
+                toks.pop()
             if toks:
-                spoken_name = " ".join(toks[:2])
+                spoken_name = " ".join(toks[:4])
                 break
     if spoken_name:
         matches = _search_households_authorized(conn, org_id, spoken_name)
@@ -2111,37 +2148,72 @@ _NAME_STOP_WORDS = {
 
 _NAME_PARTICLES = {"de", "la", "del", "van", "von", "mc", "mac", "st", "san", "da", "di"}
 
+_VOLUNTEER_ROLE_STOP_WORDS = {
+    "volunteer", "volunteers", "driver", "drivers", "delivery", "warehouse",
+    "inventory", "stock", "intake", "distribution", "food", "pantry",
+    "directory", "roster", "team", "staff", "helper", "role", "position",
+    "email", "phone", "cell", "mobile", "availability", "available",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "mornings", "afternoons", "evenings", "weekends", "weekdays",
+}
 
-def _clean_extracted_name(raw: str) -> Optional[str]:
+
+def _collapse_spelled_letters(raw: str) -> str:
+    """Turn spelled-out letters like 'M A R I A' or 'S-A-R-A-H' into 'Maria' / 'Sarah'."""
+    if not raw:
+        return raw
+    s = re.sub(r"\b([A-Za-z])(?:[\s\-]+([A-Za-z])){2,14}\b", lambda m: re.sub(r"[\s\-]+", "", m.group(0)), raw)
+    return s
+
+
+def _title_case_name(tokens: List[str]) -> str:
+    out = []
+    for idx, t in enumerate(tokens):
+        tl = t.lower()
+        if idx > 0 and tl in {"de", "la", "del", "van", "von", "da", "di"}:
+            out.append(tl)
+        elif "'" in t:
+            out.append("'".join(p.capitalize() for p in t.split("'")))
+        elif "-" in t:
+            out.append("-".join(p.capitalize() for p in t.split("-")))
+        else:
+            out.append(t.capitalize())
+    return " ".join(out)
+
+
+def _clean_extracted_name(raw: str, extra_stops: Optional[set] = None) -> Optional[str]:
     if not raw:
         return None
+    raw = _collapse_spelled_letters(raw)
+    stop_all = _NAME_STOP_WORDS | (extra_stops or set())
     # Stop at punctuation or any digit/field-keyword boundary
     s = re.split(
-        r"[,.;!?]|\b(?:that|who|with|has|have|is|are|was|were|zip|postal|county|city|phone|number|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a)\b|\d",
+        r"[,.;:!?]|\b(?:that|who|with|has|have|is|are|was|were|zip|postal|county|city|phone|number|email|role|driver|delivery|warehouse|inventory|distribution|available|availability|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a|as\s+an|to\s+the\s+directory)\b|\d",
         raw,
         maxsplit=1,
         flags=re.I,
     )[0]
     tokens = [t.strip(".,;:!?\"'") for t in s.strip().split() if t.strip(".,;:!?\"'")]
-    while tokens and tokens[0].lower() in _NAME_STOP_WORDS:
+    while tokens and tokens[0].lower() in stop_all and not (len(tokens) >= 2 and tokens[0].lower() in _NAME_PARTICLES):
         tokens.pop(0)
-    while tokens and tokens[-1].lower() in _NAME_STOP_WORDS and tokens[-1].lower() != "family":
+    while tokens and tokens[-1].lower() in stop_all and tokens[-1].lower() != "family":
         tokens.pop()
-    if not tokens or len(tokens) > 4:
+    if not tokens or len(tokens) > 5:
         return None
     if not any(re.search(r"[A-Za-z]{2,}", t) for t in tokens):
         return None
-    if all(t.lower() in _NAME_STOP_WORDS or t.lower() == "family" for t in tokens):
+    if all(t.lower() in stop_all or t.lower() == "family" for t in tokens):
         return None
-    return " ".join(tokens).title()
+    return _title_case_name(tokens)
 
 
 def _extract_new_household_name(norm: str) -> Optional[str]:
-    """3-pass extractor for neighbor/family names in natural English/Spanish intake phrases."""
+    """4-pass extractor for neighbor/family names in natural English/Spanish intake phrases."""
     if not norm:
         return None
+    norm = _collapse_spelled_letters(norm)
 
-    # Pass 0: "first name John last name Smith"
+    # Pass 0: "first name John last name Smith" or "last name Smith first name John"
     m_fl = re.search(
         r"\bfirst\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b.*?\blast\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b",
         norm,
@@ -2151,16 +2223,25 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
         cleaned = _clean_extracted_name(f"{m_fl.group(1)} {m_fl.group(2)}")
         if cleaned:
             return cleaned
+    m_lf = re.search(
+        r"\blast\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b.*?\bfirst\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b",
+        norm,
+        re.I,
+    )
+    if m_lf:
+        cleaned = _clean_extracted_name(f"{m_lf.group(2)} {m_lf.group(1)}")
+        if cleaned:
+            return cleaned
 
     # Pass 1: Explicit name introducers & family phrasing
     explicit_patterns = [
         # "name is Maria Lopez", "their last name is Smith", "family's name is Garcia", "head of household is John Doe"
-        r"\b(?:(?:their|his|her|the|client(?:'s)?|neighbor(?:'s)?|family(?:'s)?|household(?:'s)?)\s+)?(?:(?:full|first|last|family|household)\s+)?(?:name|head\s+of\s+household)(?:'s|\s+is|\s+are)?\s+([A-Za-z][A-Za-z\s'-]{1,50})",
-        r"\b(?:named|called|spelled|spell\s+name|under\s+the\s+name|under)\s+([A-Za-z][A-Za-z\s'-]{1,50})",
+        r"\b(?:(?:their|his|her|the|client(?:'s)?|neighbor(?:'s)?|family(?:'s)?|household(?:'s)?)\s+)?(?:(?:full|first|last|family|household)\s+)?(?:name|head\s+of\s+household)(?:'s|\s+is|\s+are)?[\s,.:]+([A-Za-z][A-Za-z\s'-]{1,50})",
+        r"\b(?:named|called|spelled|spell\s+name|under\s+the\s+name|under)[\s,.:]+([A-Za-z][A-Za-z\s'-]{1,50})",
         # "for the Smith family", "the Garcia family", "Martinez family"
-        r"\b(?:for\s+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?\s+family)\b",
+        r"\b(?:for\s+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2}\s+family)\b",
         # "register John Smith as a new household", "add Maria Lopez as a new neighbor"
-        r"\b(?:register|add|sign\s+up|enroll|enter|create|intake)\s+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\s+(?:as\s+(?:a\s+)?)?(?:new\s+)?(?:household|neighbor|family|intake)\b",
+        r"\b(?:register|add|sign\s+up|enroll|enter|create|intake)[\s,.:]+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})\s+(?:as\s+(?:a\s+)?)?(?:new\s+)?(?:household|neighbor|family|intake)\b",
     ]
     for pat in explicit_patterns:
         m = re.search(pat, norm, re.I)
@@ -2169,10 +2250,11 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
             if cleaned:
                 return cleaned
 
-    # Pass 2: Trigger-followed phrasing ("new household intake for Maria Lopez", "new household John Doe", "for Maria Lopez")
+    # Pass 2: Trigger-followed phrasing (tolerates Web Speech API commas/periods after trigger!)
     trigger_patterns = [
-        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|new\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|create(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|nuevo\s+hogar)\s+(?:for\s+|named\s+|called\s+|under\s+|with\s+|it(?:'s|\s+is)\s+|is\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
-        r"\bfor\s+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})\b",
+        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|new\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|create(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|nuevo\s+hogar)[\s,.:]+(?:for[\s,.:]+|named[\s,.:]+|called[\s,.:]+|under[\s,.:]+|with[\s,.:]+|it(?:'s|\s+is)[\s,.:]+|is[\s,.:]+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+        r"\bintake[\s,.:]+(?:for[\s,.:]+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+        r"\bfor[\s,.:]+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})\b",
     ]
     for pat in trigger_patterns:
         m = re.search(pat, norm, re.I)
@@ -2183,7 +2265,7 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
 
     # Pass 3: Residual Slot-Elimination — strip all known command boilerplate,
     # ZIP codes, cities/counties, phone numbers, and household sizes; whatever
-    # clean 1–3 alphabetic word name remains is the household name!
+    # clean 1–4 alphabetic word name remains is the household name!
     rem = " " + norm + " "
     # Remove phone numbers & ZIP codes
     rem = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " , ", rem)
@@ -2197,16 +2279,16 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
             rem = re.sub(r"\b" + re.escape(city_l) + r"\b", " , ", rem, flags=re.I)
     # Remove household size phrases
     rem = re.sub(r"\b(?:family|household)\s+of\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", " , ", rem, flags=re.I)
-    rem = re.sub(r"\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:people|persons|members|in\s+the\s+household|personas)\b", " , ", rem, flags=re.I)
+    rem = re.sub(r"\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:people|persons|members|in\s+the\s+house(?:hold)?|personas)\b", " , ", rem, flags=re.I)
     # Remove intake command boilerplate
     rem = re.sub(
-        r"\b(?:can\s+you|could\s+you|please|i\s+(?:want|need)\s+to|we\s+(?:have|need\s+to)|do\s+(?:a\s+)?|start\s+(?:a\s+)?|make\s+(?:a\s+)?|put\s+in\s+(?:a\s+)?|register\s+(?:a\s+)?|add\s+(?:a\s+)?|create\s+(?:a\s+)?|sign\s+up\s+(?:a\s+)?|new\s+household\s+intake|household\s+intake|new\s+household|new\s+neighbor|new\s+family|new\s+intake|nuevo\s+hogar|that\s+it\s+is|and\s+the\s+zip\s+is|the\s+zip\s+is|zip\s+code\s+is|zip\s+is|there\s+are|there\s+is|they\s+have|they\s+are|it\s+is|it's)\b",
+        r"\b(?:can\s+you|could\s+you|please|i\s+(?:want|need)\s+to|we\s+(?:have|need\s+to)|do\s+(?:a\s+|an\s+)?|start\s+(?:a\s+|an\s+)?|begin\s+(?:a\s+|an\s+)?|make\s+(?:a\s+)?|put\s+in\s+(?:a\s+)?|register\s+(?:a\s+)?|add\s+(?:a\s+)?|create\s+(?:a\s+)?|sign\s+up\s+(?:a\s+)?|new\s+household\s+intake|household\s+intake|new\s+household|new\s+neighbor|new\s+family|new\s+intake|nuevo\s+hogar|that\s+it\s+is|and\s+the\s+zip\s+is|the\s+zip\s+is|zip\s+code\s+is|zip\s+is|there\s+are|there\s+is|they\s+have|they\s+are|it\s+is|it's)\b",
         " , ",
         rem,
         flags=re.I,
     )
-    # Scan comma-separated residual chunks for a valid 1–3 word name
-    for chunk in re.split(r"[,.;!?]+", rem):
+    # Scan comma-separated residual chunks for a valid 1–4 word name
+    for chunk in re.split(r"[,.;:!?]+", rem):
         cand_tokens = []
         for tok in chunk.strip().split():
             tl = tok.strip(".,;:!?\"'").lower()
@@ -2219,26 +2301,116 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
                     break
                 continue
             cand_tokens.append(tok.strip(".,;:!?\"'"))
-            if len(cand_tokens) >= 3:
+            if len(cand_tokens) >= 4:
                 break
         if cand_tokens and any(len(t) >= 2 for t in cand_tokens):
             if not all(t.lower() in _NAME_STOP_WORDS or t.lower() == "family" for t in cand_tokens):
-                return " ".join(cand_tokens).title()
+                return _title_case_name(cand_tokens)
 
     return None
 
 
-def _extract_direct_name_answer(corr: str) -> Optional[str]:
-    """Extract a name when the user replies directly to 'What is the neighbor's full name?'."""
+def _extract_volunteer_name(norm: str) -> Optional[str]:
+    """4-pass extractor for volunteer names in natural spoken 'add volunteer' phrases."""
+    if not norm:
+        return None
+    norm = _collapse_spelled_letters(norm)
+
+    # Pass 0: "first name Susan last name Brooks" / "last name Brooks first name Susan"
+    m_fl = re.search(
+        r"\bfirst\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b.*?\blast\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b",
+        norm,
+        re.I,
+    )
+    if m_fl:
+        cleaned = _clean_extracted_name(f"{m_fl.group(1)} {m_fl.group(2)}", _VOLUNTEER_ROLE_STOP_WORDS)
+        if cleaned:
+            return cleaned
+    m_lf = re.search(
+        r"\blast\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b.*?\bfirst\s+name\s+(?:is\s+)?([A-Za-z][A-Za-z'-]{1,24})\b",
+        norm,
+        re.I,
+    )
+    if m_lf:
+        cleaned = _clean_extracted_name(f"{m_lf.group(2)} {m_lf.group(1)}", _VOLUNTEER_ROLE_STOP_WORDS)
+        if cleaned:
+            return cleaned
+
+    # Pass 1: Explicit name introducers & "add <name> as a volunteer"
+    explicit_patterns = [
+        r"\b(?:(?:their|his|her|the|volunteer(?:'s)?)\s+)?(?:(?:full|first|last)\s+)?name(?:'s|\s+is|\s+are)?[\s,.:]+([A-Za-z][A-Za-z\s'-]{1,50})",
+        r"\b(?:named|called|spelled|spell\s+name)[\s,.:]+([A-Za-z][A-Za-z\s'-]{1,50})",
+        r"\b(?:add|register|sign\s+up|enroll|put|create)[\s,.:]+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})\s+(?:in\s+)?as\s+(?:a\s+)?(?:new\s+)?volunteer\b",
+    ]
+    for pat in explicit_patterns:
+        m = re.search(pat, norm, re.I)
+        if m:
+            cleaned = _clean_extracted_name(m.group(1), _VOLUNTEER_ROLE_STOP_WORDS)
+            if cleaned:
+                return cleaned
+
+    # Pass 2: Trigger-followed phrasing ("add volunteer, Susan Brooks", "new volunteer: Carlos Ramirez")
+    trigger_patterns = [
+        r"\b(?:(?:add|register|create|enroll|sign\s+up)\s+(?:a\s+)?(?:new\s+)?volunteer|new\s+volunteer|volunteer\s+intake)(?:\s+to\s+(?:the\s+)?(?:directory|roster|team))?[\s,.:]+(?:for[\s,.:]+|named[\s,.:]+|called[\s,.:]+|is[\s,.:]+|it(?:'s|\s+is)[\s,.:]+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+    ]
+    for pat in trigger_patterns:
+        m = re.search(pat, norm, re.I)
+        if m:
+            cleaned = _clean_extracted_name(m.group(1), _VOLUNTEER_ROLE_STOP_WORDS)
+            if cleaned:
+                return cleaned
+
+    # Pass 3: Residual Slot-Elimination — strip email, phone, role keywords, and boilerplate
+    rem = " " + norm + " "
+    rem = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", " , ", rem)
+    rem = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " , ", rem)
+    rem = re.sub(
+        r"\b(?:can\s+you|could\s+you|please|i\s+(?:want|need)\s+to|we\s+(?:have|need\s+to)|"
+        r"add\s+(?:a\s+)?(?:new\s+)?volunteer|register\s+(?:a\s+)?(?:new\s+)?volunteer|"
+        r"create\s+(?:a\s+)?(?:new\s+)?volunteer|sign\s+up\s+(?:a\s+)?(?:new\s+)?volunteer|"
+        r"new\s+volunteer|volunteer\s+intake|to\s+the\s+(?:directory|roster|team)|"
+        r"as\s+(?:a\s+|an\s+)?(?:new\s+)?(?:delivery\s+driver|driver|warehouse\s+volunteer|inventory\s+volunteer|intake\s+volunteer|food\s+distribution\s+volunteer|volunteer)|"
+        r"delivery\s+driver|food\s+distribution|warehouse|inventory|intake\s+volunteer|"
+        r"phone\s+(?:number\s+)?(?:is\s+)?|email\s+(?:address\s+)?(?:is\s+)?)\b",
+        " , ",
+        rem,
+        flags=re.I,
+    )
+    stop_all = _NAME_STOP_WORDS | _VOLUNTEER_ROLE_STOP_WORDS
+    for chunk in re.split(r"[,.;:!?]+", rem):
+        cand_tokens = []
+        for tok in chunk.strip().split():
+            tl = tok.strip(".,;:!?\"'").lower()
+            if not tl or not re.match(r"^[a-z][a-z'-]*$", tl):
+                if cand_tokens:
+                    break
+                continue
+            if tl in stop_all and not (cand_tokens and tl in _NAME_PARTICLES):
+                if cand_tokens:
+                    break
+                continue
+            cand_tokens.append(tok.strip(".,;:!?\"'"))
+            if len(cand_tokens) >= 4:
+                break
+        if cand_tokens and any(len(t) >= 2 for t in cand_tokens):
+            if not all(t.lower() in stop_all for t in cand_tokens):
+                return _title_case_name(cand_tokens)
+
+    return None
+
+
+def _extract_direct_name_answer(corr: str, extra_stops: Optional[set] = None) -> Optional[str]:
+    """Extract a name when the user replies directly to a name prompt (e.g. 'Mary Anderson', 'her name is Susan Brooks', or spelled letters)."""
     if not corr:
         return None
+    corr = _collapse_spelled_letters(corr)
     s = re.sub(
-        r"^(?:it(?:'s|\s+is)|the\s+name\s+is|their\s+(?:full\s+|last\s+)?name\s+is|name\s+is|they\s+are|it\s+is\s+for|for|just|the)\s+",
+        r"^(?:actually[\s,]+)?(?:change\s+(?:the\s+)?name\s+to|it(?:'s|\s+is)|the\s+name\s+is|(?:their|his|her)\s+(?:full\s+|first\s+|last\s+)?name\s+is|name\s+is|they\s+are|he\s+is|she\s+is|it\s+is\s+for|for|named|called|spelled|just|the)[\s,.:]+",
         "",
         corr.strip(),
         flags=re.I,
     )
-    return _clean_extracted_name(s) or _extract_new_household_name(corr)
+    return _clean_extracted_name(s, extra_stops) or _extract_new_household_name(corr)
 
 
 def _parse_workflow_fields(
@@ -3285,10 +3457,9 @@ def _parse_workflow_fields(
     # 25. Add Volunteer to Directory
     # -----------------------------------------------------------------------
     elif workflow_id == "manage_volunteer":
-        body = re.sub(r"^(?:add|register|new)\s+(?:a\s+)?(?:new\s+)?volunteer\s*", "", norm, flags=re.I).strip()
-        m_name = re.match(r"^([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+)?)", body)
-        if m_name:
-            fields["name"] = m_name.group(1).strip().title()
+        vol_name = _extract_volunteer_name(norm)
+        if vol_name:
+            fields["name"] = vol_name
             statuses["name"] = "provided"
         else:
             statuses["name"] = "missing"
@@ -3830,13 +4001,18 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
 
             # 1. Re-parse any fields explicitly mentioned in the spoken update and merge
             aliases = _load_org_aliases(c, org_id)
-            new_f, new_s, _, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
+            new_f, new_s, new_cands, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
             for k, v in new_f.items():
                 if k in allowed_fields and new_s.get(k) in ("provided", "verified_record") and v not in (None, "", []):
+                    # Don't overwrite an already-captured volunteer role with the default role on a name-only follow-up
+                    if workflow_id == "manage_volunteer" and k == "role" and fields.get("role") and not re.search(r"\b(driver|deliver|warehouse|inventory|stock|intake|distribution)\b", corr, re.I):
+                        continue
                     fields[k] = v
                     field_status[k] = new_s.get(k, "provided")
+            if new_cands:
+                candidates = new_cands
 
-            # 2. Explicit name / spelling phrasing or direct answer for missing household name
+            # 2. Explicit name / spelling phrasing or direct answer for missing names & candidate selection
             if workflow_id == "new_household":
                 explicit_name = _extract_new_household_name(corr)
                 if explicit_name:
@@ -3847,6 +4023,82 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                     if direct_name:
                         fields["primary_contact"] = direct_name
                         field_status["primary_contact"] = "provided"
+                # Direct numeric answer for household_size or zip_code when asked in hands-free mode
+                if "household_size" in missing_req and not fields.get("household_size"):
+                    norm_corr = normalize_spoken_numbers_in_text(corr)
+                    m_only_num = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+)?(\d{1,2})\s*(?:people|persons|members|total|of\s+us)?\s*[.!?]*", norm_corr, re.I)
+                    if m_only_num:
+                        fields["household_size"] = int(m_only_num.group(1))
+                        field_status["household_size"] = "provided"
+                if "zip_code" in missing_req and not fields.get("zip_code"):
+                    digits_only = re.sub(r"[\s\-]", "", normalize_spoken_numbers_in_text(corr))
+                    m_z5 = re.search(r"(\d{5})", digits_only)
+                    if m_z5:
+                        z = m_z5.group(1)
+                        fields["zip_code"] = z
+                        field_status["zip_code"] = "provided"
+                        if z in CA_ZIP_LOOKUP:
+                            fields["city"] = CA_ZIP_LOOKUP[z]["city"]
+                            field_status["city"] = "verified_record"
+                            fields["county"] = CA_ZIP_LOOKUP[z]["county"]
+                            field_status["county"] = "verified_record"
+                if "county" in missing_req and not fields.get("county"):
+                    c_clean = re.sub(r"^(?:it(?:'s|\s+is)|in|the\s+county\s+is|county\s+is)\s+", "", corr.strip(), flags=re.I)
+                    c_clean = re.sub(r"\s+county\s*[.!?]*$", "", c_clean, flags=re.I).strip(" .,!?")
+                    if c_clean and re.match(r"^[A-Za-z][A-Za-z\s'-]{1,32}$", c_clean) and len(c_clean.split()) <= 3:
+                        fields["county"] = c_clean.title()
+                        field_status["county"] = "provided"
+            elif workflow_id == "manage_volunteer":
+                explicit_vol = _extract_volunteer_name(corr)
+                if explicit_vol:
+                    fields["name"] = explicit_vol
+                    field_status["name"] = "provided"
+                elif "name" in missing_req and not fields.get("name"):
+                    direct_vol = _extract_direct_name_answer(corr, _VOLUNTEER_ROLE_STOP_WORDS)
+                    if direct_vol:
+                        fields["name"] = direct_vol
+                        field_status["name"] = "provided"
+            elif workflow_id == "returning_checkin":
+                if not fields.get("household_id"):
+                    # Allow hands-free ordinal selection ("first one", "number 2") or direct name reply
+                    ord_map = {"first": 0, "1st": 0, "one": 0, "1": 0, "second": 1, "2nd": 1, "two": 1, "2": 1, "third": 2, "3rd": 2, "three": 2, "3": 2}
+                    m_ord = re.search(r"\b(?:the\s+|number\s+|option\s+)?(first|1st|second|2nd|third|3rd|one|two|three|1|2|3)(?:\s+one)?\b", corr, re.I)
+                    if candidates and m_ord:
+                        idx = ord_map.get(m_ord.group(1).lower())
+                        if idx is not None and idx < len(candidates) and candidates[idx].get("household_id"):
+                            pick = candidates[idx]
+                            fields["household_id"] = pick["household_id"]
+                            fields["household_name"] = pick["display_name"]
+                            fields["permanent_household_size"] = pick["household_size"]
+                            field_status["household_id"] = "verified_record"
+                            if not fields.get("individuals_served"):
+                                fields["individuals_served"] = pick["household_size"]
+                                field_status["individuals_served"] = "verified_record"
+                    if not fields.get("household_id"):
+                        direct_hh = _extract_direct_name_answer(corr)
+                        if direct_hh:
+                            matched_hh = _search_households_authorized(c, org_id, direct_hh)
+                            if matched_hh:
+                                candidates = matched_hh
+                                if len(matched_hh) == 1 or matched_hh[0]["match_score"] >= 0.90:
+                                    pick = matched_hh[0]
+                                    fields["household_id"] = pick["household_id"]
+                                    fields["household_name"] = pick["display_name"]
+                                    fields["permanent_household_size"] = pick["household_size"]
+                                    field_status["household_id"] = "verified_record"
+                                    if not fields.get("individuals_served"):
+                                        fields["individuals_served"] = pick["household_size"]
+                                        field_status["individuals_served"] = "verified_record"
+                # Direct numeric answers for missing people/bags in hands-free mode
+                norm_corr = normalize_spoken_numbers_in_text(corr)
+                m_bare = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|give\s+(?:them\s+)?|just\s+)?(\d{1,2})\s*(?:bags?|boxes?|people|persons|members)?\s*[.!?]*", norm_corr, re.I)
+                if m_bare:
+                    if "individuals_served" in missing_req and not fields.get("individuals_served"):
+                        fields["individuals_served"] = int(m_bare.group(1))
+                        field_status["individuals_served"] = "provided"
+                    elif "bag_quantity" in missing_req and not fields.get("bag_quantity"):
+                        fields["bag_quantity"] = int(m_bare.group(1))
+                        field_status["bag_quantity"] = "provided"
             elif len(missing_req) == 1 and missing_req[0] in ("name", "title", "item_name", "vendor", "donor_name", "notes"):
                 target_f = missing_req[0]
                 if not fields.get(target_f):
@@ -3905,12 +4157,14 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                     fields["item_name"] = lrow["item_name"]
                     field_status["lot_id"] = "verified_record"
 
-        # Recompute remaining clarifications based on required fields
+        # Recompute remaining clarifications based on required fields using friendly guided prompts
+        guided_prompts = {step["field"]: step["prompt"] for step in wf.get("guided_steps", []) if isinstance(step, dict) and step.get("field")}
         clarifications: List[Dict[str, Any]] = []
         for req_f in wf["required_fields"]:
             val = fields.get(req_f)
             if val is None or val == "" or val == []:
-                clarifications.append({"field": req_f, "question": f"Please provide {req_f.replace('_', ' ')}.", "options": []})
+                q = guided_prompts.get(req_f) or f"Please provide {req_f.replace('_', ' ')}."
+                clarifications.append({"field": req_f, "question": q, "options": candidates if req_f == "household_id" else []})
 
         new_rev = int(row["revision"]) + 1
         new_status = "clarification" if clarifications else "draft"

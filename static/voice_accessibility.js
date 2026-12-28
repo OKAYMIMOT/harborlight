@@ -162,6 +162,7 @@
       this._active = false;
       this._pauseTimer = null;
       this._initTimer = null;
+      this._noInstructionTimer = null;
       this._audioCtx = null;
       this._mediaStream = null;
       this._rafId = 0;
@@ -296,27 +297,44 @@
       let ignoredNoiseSegments = 0;
       let endedWithError = false;
       let speaking = false;
+      let timedOutNoInstruction = false;
+      const NO_INSTRUCTION_TIMEOUT_MS = 4000;
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
         clearTimeout(this._initTimer);
+        clearTimeout(this._noInstructionTimer);
       };
 
-      // Give volunteers time to start, and wait through natural pauses.
+      // Hard 4-second no-instruction watchdog:
+      // Stops listening after 4 seconds whenever no valid spoken instructions arrive
+      // (both initially and if only background noise/silence occurs).
+      const armNoInstructionTimer = () => {
+        clearTimeout(this._noInstructionTimer);
+        this._noInstructionTimer = setTimeout(() => {
+          if (this._active) {
+            if (!heardAnySpeech) timedOutNoInstruction = true;
+            this.stop();
+          }
+        }, NO_INSTRUCTION_TIMEOUT_MS);
+      };
+
       this._initTimer = setTimeout(() => {
         if (this._active && !heardAnySpeech) {
+          timedOutNoInstruction = true;
           this.stop();
         }
-      }, 20000);
+      }, NO_INSTRUCTION_TIMEOUT_MS);
+      armNoInstructionTimer();
 
-      // Smart Semantic End-of-Utterance (EOU) silence timer:
-      // - Trailing filler/conjunction/open clause -> wait patiently (never cut off elders mid-thought!)
-      // - Complete, unambiguous command -> finish crisply (~1.4s) so execution feels instant
-      // - Standard multi-word utterance -> balanced (~2.2s)
+      // Smart Semantic End-of-Utterance (EOU) silence timer (capped strictly at 4s):
+      // - Complete, unambiguous command -> finish crisply (~1.5s)
+      // - Standard multi-word utterance -> balanced (~2.4s)
+      // - Trailing filler/open clause -> up to 4.0s max (never hangs past 4 seconds of silence)
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
         const trimmed = String(lastHeard || "").trim();
-        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|zipcode|postal|named?|called|plus|also|then|household|households|family|families|intaking|intake|new|register|adding|check\s+in)|[,;:])\s*$/i.test(trimmed);
+        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|zipcode|postal|named?|called|plus|also|then|household|households|family|families|intaking|intake|new|register|adding|check\s+in|volunteer)|[,;:])\s*$/i.test(trimmed);
         const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
         const looksCompleteCommand = !unfinished && (
           /^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(trimmed) ||
@@ -325,14 +343,14 @@
           (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons|members)\b/i.test(trimmed)) ||
           (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
         );
-        const userPrefBase = Math.max(2500, Math.min(6500, pauseToleranceMs || 3800));
+        const userPrefBase = Math.max(2000, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
         let waitMs;
         if (unfinished || wordCount <= 2) {
-          waitMs = Math.max(userPrefBase, 5200);
+          waitMs = Math.min(NO_INSTRUCTION_TIMEOUT_MS, Math.max(userPrefBase, 3200));
         } else if (looksCompleteCommand) {
           waitMs = 1500;
         } else {
-          waitMs = Math.min(userPrefBase, 2600);
+          waitMs = Math.min(userPrefBase, 2400);
         }
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
@@ -349,20 +367,21 @@
       rec.onspeechstart = () => {
         if (!isCurrent()) return;
         speaking = true;
-        heardAnySpeech = true;
-        clearTimeout(this._initTimer);
         clearTimeout(this._pauseTimer);
         if (this._active && onListening) onListening();
       };
       rec.onspeechend = () => {
         if (!isCurrent()) return;
         speaking = false;
-        scheduleSilenceStop();
+        if (heardAnySpeech) {
+          scheduleSilenceStop();
+        } else {
+          armNoInstructionTimer();
+        }
       };
 
       rec.onresult = (ev) => {
         if (!isCurrent()) return;
-        clearTimeout(this._initTimer);
         let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           const alts = pickBestResultAlternatives(ev.results[i], vocabHints);
@@ -387,7 +406,9 @@
           }
         }
         const combined = (finalAccum + (finalAccum && interim ? " " : "") + interim).trim();
-        if (combined) {
+        if (combined && combined !== lastHeard) {
+          clearTimeout(this._initTimer);
+          armNoInstructionTimer();
           lastHeard = combined;
           if (onInterim) onInterim(combined);
         }
@@ -440,7 +461,7 @@
           const joined = altBuckets.map(b => b[k] || b[0] || "").filter(Boolean).join(" ").trim();
           if (joined && joined !== captured && !mergedAlts.includes(joined)) mergedAlts.push(joined);
         }
-        onEnd && onEnd(captured, { alternatives: mergedAlts, ignoredNoiseSegments });
+        onEnd && onEnd(captured, { alternatives: mergedAlts, ignoredNoiseSegments, timedOutNoInstruction });
       };
 
       const tryStart = (retryLeft) => {
@@ -466,6 +487,7 @@
     stop() {
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
+      clearTimeout(this._noInstructionTimer);
       this._stopMeter();
       this._active = false;
       if (this._rec) {
@@ -475,6 +497,7 @@
     cancel() {
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
+      clearTimeout(this._noInstructionTimer);
       this._stopMeter();
       this._active = false;
       if (this._rec) {
@@ -576,21 +599,53 @@
       }
     },
 
-    speakIfAllowed(text, isPrivate = false) {
-      if (!this.preferences.spoken_readback_enabled) return;
-      if (isPrivate && !this.preferences.private_readback_allowed) return;
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    speakIfAllowed(text, isPrivate = false, onDone = null) {
+      const done = () => { if (typeof onDone === "function") onDone(); };
+      if (!this.preferences.spoken_readback_enabled || (isPrivate && !this.preferences.private_readback_allowed) || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        if (onDone) setTimeout(done, 420);
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(String(text || "").trim());
         u.lang = this.preferences.language || "en-US";
-        u.rate = 0.92;
+        u.rate = 0.94;
+        let finished = false;
+        const finishOnce = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(fallbackTimer);
+          done();
+        };
+        const fallbackTimer = setTimeout(finishOnce, 5500);
+        u.onend = finishOnce;
+        u.onerror = finishOnce;
         window.speechSynthesis.speak(u);
-      } catch (_) {}
+      } catch (_) {
+        if (onDone) setTimeout(done, 420);
+      }
+    },
+
+    _scheduleHandsFreeFollowUp({ awaitingConfirm = false, promptText = "" } = {}) {
+      clearTimeout(this._handsFreeTimer);
+      const d = this.activeDraft;
+      if (!this._handsFreeActive || !d || d.workflow_id === "operational_help" || !this.adapter.isSupported()) return;
+      const reqEpoch = this.requestEpoch;
+      const draftId = d.draft_id;
+      const launch = () => {
+        if (!this._handsFreeActive || reqEpoch !== this.requestEpoch || !this.activeDraft || this.activeDraft.draft_id !== draftId) return;
+        if (this.confirming || this.state === "processing" || this.state === "listening") return;
+        this.startFollowUpVoice({ autoTriggered: true, awaitingConfirm, promptText });
+      };
+      this.speakIfAllowed(promptText, false, () => {
+        this._handsFreeTimer = setTimeout(launch, 120);
+      });
     },
 
     stopAllCapture(force = false) {
       if (!force && this._preservingLiveMic) return;
+      clearTimeout(this._handsFreeTimer);
+      if (force) this._handsFreeActive = false;
       this._preservingLiveMic = false;
       this._liveTranscript = "";
       this.captureEpoch++;
@@ -751,17 +806,34 @@
         }
         this.activeDraft = draft;
         this.errorCountInView = 0;
+        this._handsFreeActive = (sourceMode === "voice" && draft.workflow_id !== "operational_help");
         if (draft.ui_action) {
           this._stageUiNavigation(draft.ui_action);
         }
         if (draft.clarifications && draft.clarifications.length > 0) {
-          this.setState("clarification", draft.clarifications[0].question);
-          this.speakIfAllowed(draft.clarifications[0].question, false);
+          const q = draft.clarifications[0].question;
+          this.setState("clarification", q);
+          this.renderDraftReview();
+          if (this._handsFreeActive) {
+            this._scheduleHandsFreeFollowUp({ awaitingConfirm: false, promptText: q });
+          } else {
+            this.speakIfAllowed(q, false);
+          }
         } else {
-          this.setState("review", "");
-          this.speakIfAllowed(`Draft ready for ${draft.workflow_title}. Please review and confirm.`, false);
+          const confirmPrompt = draft.workflow_id === "operational_help"
+            ? ""
+            : "Ready to save — say 'Save' to confirm, 'Cancel' to discard, or speak any change.";
+          this.setState("review", confirmPrompt);
+          this.renderDraftReview();
+          if (this._handsFreeActive && draft.ready_to_confirm) {
+            this._scheduleHandsFreeFollowUp({
+              awaitingConfirm: true,
+              promptText: `Ready to save ${draft.workflow_title}. Say save to confirm, cancel to discard, or speak any change.`,
+            });
+          } else {
+            this.speakIfAllowed(`Draft ready for ${draft.workflow_title}. Please review and confirm.`, false);
+          }
         }
-        this.renderDraftReview();
       } catch (err) {
         if (requestEpoch !== this.requestEpoch) return;
         this.errorCountInView++;
@@ -852,10 +924,11 @@
       }
     },
 
-    startFollowUpVoice() {
+    startFollowUpVoice({ autoTriggered = false, awaitingConfirm = false, promptText = "" } = {}) {
       const d = this.activeDraft;
       if (!d || this.confirming || this.state === "processing") return;
       if (!this.adapter.isSupported()) {
+        this._handsFreeActive = false;
         this.setState("not_saved", "Microphone is unavailable — tap any field above to edit.");
         return;
       }
@@ -863,6 +936,7 @@
         this.adapter.stop();
         return;
       }
+      if (!autoTriggered) this._handsFreeActive = true;
       const epoch = ++this.captureEpoch;
       const bar = this.barEl;
       const caption = bar?.querySelector("[data-va-caption]");
@@ -874,10 +948,13 @@
       };
       if (caption) { delete caption.dataset.hasWords; caption.textContent = ""; }
       if (followupBtn) followupBtn.textContent = "Stop & apply";
-      this.setState("listening", "Speak the detail to add or change…");
+      const listenMsg = awaitingConfirm
+        ? "Listening — say 'Save' to confirm, 'Cancel' to discard, or speak a change…"
+        : (promptText || d.clarifications?.[0]?.question || "Speak the detail to add or change…");
+      this.setState("listening", listenMsg);
       this.adapter.start({
         lang: this.preferences.language || "en-US",
-        pauseToleranceMs: Math.min(3500, this.preferences.pause_tolerance_ms || 3500),
+        pauseToleranceMs: Math.min(4000, this.preferences.pause_tolerance_ms || 4000),
         vocabHints: this.config?.vocabulary_hints || [],
         allowShortAnswer: true,
         onLevels: levels => {
@@ -899,20 +976,32 @@
         onError: (_code, friendly) => {
           if (!valid()) return;
           this.captureEpoch++;
+          this._handsFreeActive = false;
           resetFollowupBtn();
           this.setState(d.ready_to_confirm ? "review" : "clarification", friendly);
         },
-        onEnd: async capturedText => {
+        onEnd: async (capturedText, meta) => {
           if (!valid()) return;
           this.captureEpoch++;
           resetFollowupBtn();
           const clean = String(capturedText || "").trim();
           if (!clean) {
-            this.setState(d.ready_to_confirm ? "review" : "clarification", "No change heard — tap Speak to update again or type in any box.");
+            // Stop hands-free loop cleanly after 4 seconds of silence — never loop forever
+            this._handsFreeActive = false;
+            const quietMsg = meta?.timedOutNoInstruction
+              ? "Stopped listening after 4 seconds of no instructions — tap Speak to update or Save when ready."
+              : "No change heard — tap Speak to update again or edit any box.";
+            this.setState(d.ready_to_confirm ? "review" : "clarification", quietMsg);
             return;
           }
-          if (/^(?:cancel|never\s*mind|stop|discard|start\s+over)[.!?]*$/i.test(clean)) {
+          if (/^(?:cancel|never\s*mind|stop|discard|start\s+over|cancelar)[.!?]*$/i.test(clean) || (awaitingConfirm && /^(?:no|nope|don'?t\s+save)[.!?]*$/i.test(clean))) {
+            this._handsFreeActive = false;
             await this.cancelDraft();
+            return;
+          }
+          if (d.ready_to_confirm && /^(?:save|save\s+it|confirm|confirm\s+it|yes|yes\s+save(?:\s+it)?|yes\s+confirm|looks\s+good|submit|go\s+ahead|correct|that'?s\s+right|yep|yeah|s[ií]|guardar|confirmar)[.!?]*$/i.test(clean)) {
+            this._handsFreeActive = false;
+            await this.confirmDraft();
             return;
           }
           const reqEpoch = this.requestEpoch;
@@ -928,13 +1017,27 @@
             });
             if (reqEpoch !== this.requestEpoch) return;
             this.activeDraft = updated;
+            const nextQ = updated.clarifications?.[0]?.question || "";
             this.setState(
               updated.ready_to_confirm ? "review" : "clarification",
-              updated.ready_to_confirm ? "" : (updated.clarifications?.[0]?.question || "Please complete missing fields.")
+              updated.ready_to_confirm
+                ? "Ready to save — say 'Save' to confirm, 'Cancel' to discard, or speak any change."
+                : (nextQ || "Please complete missing fields.")
             );
             this.renderDraftReview();
+            if (this._handsFreeActive) {
+              if (!updated.ready_to_confirm && nextQ) {
+                this._scheduleHandsFreeFollowUp({ awaitingConfirm: false, promptText: nextQ });
+              } else if (updated.ready_to_confirm) {
+                this._scheduleHandsFreeFollowUp({
+                  awaitingConfirm: true,
+                  promptText: `Updated. Ready to save ${updated.workflow_title}. Say save to confirm, cancel to discard, or speak any change.`,
+                });
+              }
+            }
           } catch (err) {
             if (reqEpoch !== this.requestEpoch) return;
+            this._handsFreeActive = false;
             this.setState("not_saved", err.message);
           }
         },
@@ -958,6 +1061,7 @@
 
       const FIELD_LABELS = {
         primary_contact: "Neighbor's full name",
+        name: "Full name",
         zip_code: "ZIP code",
         household_size: "Household size",
         individuals_served: "People served",
@@ -1155,9 +1259,16 @@
         const inputs = [...host.querySelectorAll("[data-va-edit-field]")];
         const original = new Map(inputs.map(input => [input, input.value]));
         const dirty = () => inputs.some(input => input.value !== original.get(input));
-        inputs.forEach(input => input.addEventListener("input", () => {
-          confirmBtn.disabled = !canConfirm && !dirty();
-        }));
+        inputs.forEach(input => {
+          input.addEventListener("focus", () => {
+            this._handsFreeActive = false;
+            clearTimeout(this._handsFreeTimer);
+            if (this.state === "listening") this.stopAllCapture(true);
+          });
+          input.addEventListener("input", () => {
+            confirmBtn.disabled = !canConfirm && !dirty();
+          });
+        });
         confirmBtn.onclick = async () => {
           if (confirmBtn.disabled || this.confirming || this.state === "processing") return;
           const updates = {};
@@ -1664,9 +1775,11 @@
             } else {
               if (cap) cap.textContent = "";
               this._liveTranscript = "";
-              const msg = meta?.ignoredNoiseSegments
-                ? "Ignored background chatter — tap Speak to Harborlight when ready."
-                : "I didn't catch that — tap Speak to Harborlight and try again.";
+              const msg = meta?.timedOutNoInstruction
+                ? "Stopped listening after 4 seconds of no instructions."
+                : (meta?.ignoredNoiseSegments
+                  ? "Ignored background chatter — tap Speak to Harborlight when ready."
+                  : "I didn't catch that — tap Speak to Harborlight and try again.");
               this.setState("stopped", msg);
             }
           },
