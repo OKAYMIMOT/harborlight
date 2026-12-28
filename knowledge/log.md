@@ -1,299 +1,234 @@
----
-type: Session Log
-title: Harborlight V2 Session Log
-description: Chronological session handover and engineering status for OKAYMIMOT/harborlight.
-tags: [harborlight, okf, log]
-status: active
-generated:
-  by: antigravity-cli
-  at: 2026-12-09T16:33:00-08:00
----
+# Harborlight Operations Engineering Log
 
-# Harborlight Session Log
+## 2026-12-27 (Night) — OKF Summary: Responsive Frosted-Glass Bento (`966px`), Unified Speak to Harborlight Ribbon, Daily Overview & Single-Sentence Local Voice NLU (`100c48a` → `58f5648`, `v=20261227voiceLive6`)
+- **Responsive Frosted-Glass Home Bento & `Daily Overview` (`static/graphite.css`, `static/graphite.js`, `static/app.js`, `static/index.html`, `100c48a`, `276cbf3`, `2b106ac`, `5da9e17`, `58f5648`)**:
+  - Consolidated **Needs your attention** (with inline amber alert badge) at the top of the renamed **`Daily Overview`** collapsible frosted-glass bar directly beneath the Home Bento card, keeping **Settings** cleanly anchored inside `.bento-grid`.
+  - Tuned desktop and tablet proportions to a crisp 4-column desktop Bento (2-column tablet/mobile) with `16px` rounded corners, tall `185px`/`146px` tiles, viewport-fit framing, and 5% wider horizontal breathing room (`966px` on wide desktop, `860px` on tablet) with zero overflow across Desktop, Tablet, and Mobile.
+- **Unified Speak to Harborlight Ribbon, Conversational Review & Single-Sentence Local Voice NLU (`static/voice_accessibility.js`, `static/voice_accessibility.css`, `voice_accessibility.py`, `5da9e17`, `58f5648`)**:
+  - Harmonized the **Speak to Harborlight** ribbon directly into the Bento design system (`27px` white outline stroke mic icon, `17px`/`600` typography, `16px` rounded Deep Pine `#164236` surface, real-time Web Audio `AnalyserNode` voice-reactive waveform, no subtitle clutter) with conversational live-transcript review.
+  - Expanded our local deterministic voice NLU (`classify_intent`, `normalize_accent_and_asr`, `_phonetic_key`) so concise single sentences automatically fill any pantry task (`"Johnson family, 4 people, 2 bags"`, `"Vons donated 50 pounds of rice"`, `"we need cereal and milk"`, `"clock me in"`, `"finished my delivery"`, `"spent 50 bucks on milk"`) before explicit user confirmation.
+  - Verified **31/31 local pytest** (`test_voice_accents_and_e2e.py`, `test_voice_accessibility_va00_va11.py`, `test_cap_it_baseline.py`) and deployed live to `https://harborlightpantry.com` (`58f5648`, CD run `52228144482`, ECS `harborlight-prod` stable).
 
-## 2026-12-27 (Late Evening) - OKF Summary: Voice-First Adaptive Accessibility (VA-00..VA-11), Single Modern Microphone UX, Accent/Spanglish NLU, KPI/Modal Parity & "CAP IT" Recurring Baseline (`5502465` → `3e62805`)
+## 2026-12-27 (Late Evening) — OKF Summary: Voice-First Adaptive Accessibility (VA-00..VA-11), Single Modern Microphone UX, Accent/Spanglish NLU, KPI/Modal Parity & "CAP IT" Recurring Multi-Device Baseline (`5502465` → `3e62805`, `v=20261227mic1`)
+- **Voice-First Adaptive Accessibility Engine (`voice_accessibility.py`, `router_registry.py`, `docs/VOICE_ACCESSIBILITY_AUDIT.md`, `5502465`, `836e797`, `dff8ee6`)**:
+  - Shipped 13 allowlisted canonical `/api/voice/*` workflows (returning household check-in with visit vs. permanent size distinction & disambiguation, new household registration with leading-zero ZIPs & California ZIP lookup, inventory count vs. receive vs. distribute with month/day/year precision & multi-lot splits, multi-item counting sessions with `event_id` deduplication & `"actually eight more, not six"` incremental correction math, donations, bag preparation, self-scoped volunteer shifts, driver-scoped deliveries, admin-only expenses, pantry needs, and read-only operational help/navigation).
+  - Enforced strict safety boundaries: Section 11 (combined camera + voice) permanently excluded and rejected (`400`), safe-by-default tenant flags (`external_speech_provider_enabled=False`, `external_llm_enabled=False`, Director-only kill switch), prompt-injection defense, zero business writes before explicit confirmation (`confirmed=true` + revision check + `idempotency_key`), live role re-verification at commit, production PostgreSQL DDL guard (`APP_ENV == "production"`) with tenant-scoped fallback until migration, and zero-PII aggregate telemetry + `/api/voice/pilot-metrics`.
+  - Upgraded NLU (`normalize_accent_and_asr()` + `_phonetic_key()`) to handle elderly hesitations/fillers, ASR/accent number & unit homophones (`"tree people"`, `"to bags"`, `"fiddy kans"`, `"twelv tins"`, `"ate jors"`, `"tirty pouns"`), Spanglish/Spanish code-switching, and phonetic household matching (`"Artur Alvares"` → `Arthur Alvarez`).
+- **Single Modern Microphone UX & 0ms Instant Mount (`static/voice_accessibility.js`, `static/voice_accessibility.css`, `static/index.html`, `64b559a`, `08ae858`, `3e62805`)**:
+  - Redesigned into one sleek, compact **Speak to Harborlight** microphone ribbon (collapsed at rest, zero textarea or button clutter) with unmistakable live listening feedback (`LIVE` pulsing badge, pulsing crimson mic orb ring, animated emerald waveform, real-time caption) and one-tap **Review & Confirm** cards that save in under a second and smoothly collapse back to the ribbon.
+  - Eliminated premature speech cutoffs (`rec.continuous = true`, 14s initial listen window + ~2.2s post-speech silence finish, preserving `finalAccum || lastHeard` so interim speech is never discarded) and eliminated dashboard load lag (synchronous `sessionStorage` hydration + synchronous `MutationObserver` mounting with background `/api/voice/config` refresh).
+- **Logical Consistency, Demo Parity & "CAP IT" Recurring Baseline (`8f52882`, `97621b3`, `2e544b3`, `3e62805`)**:
+  - Removed the `"households waiting for food"` alert from Home **Needs your attention**.
+  - Eliminated KPI-vs-modal contradictions (fixed `Donations Recorded Today` showing `Logged gifts today: 6` + `No donations logged yet today` by returning `details.donations` & `details.households_served` from `/api/reports/summary`, using `"Logged donations today"`, and eliminating evening PST-vs-UTC mismatches).
+  - Mirrored all 200 fictional demo households into `sj_households` in `st_josephs_demo_seed.py` for 100% live demo & Voice Check-In parity.
+  - Created the permanently maintained **"CAP IT"** baseline suite: [tests/test_cap_it_baseline.py](tests/test_cap_it_baseline.py), [tests/test_voice_accessibility_va00_va11.py](tests/test_voice_accessibility_va00_va11.py), [tests/test_voice_accents_and_e2e.py](tests/test_voice_accents_and_e2e.py) (**31/31 local pytest passed**), and [qa/cap_it_live_audit.py](qa/cap_it_live_audit.py) (**40/40 live checks passed** across Desktop `1280×900`, Tablet `768×1024`, and Mobile `390×844` on `https://harborlightpantry.com`, 0 5xx, 0 JS errors, 0 overflow).
+  - Deployed live to `https://harborlightpantry.com` (`3e62805`, `v=20261227mic1`, CD run `52216669337`, ECS `harborlight-prod` stable). Physical-device audio testing & fictional-data volunteer pilot + privacy sign-off remain required before enabling real beneficiary PII speech capture.
 
-* **Accomplished**:
-  * **Voice-First Adaptive Accessibility Engine (`voice_accessibility.py`, `router_registry.py`, `docs/VOICE_ACCESSIBILITY_AUDIT.md`)**:
-    * Shipped 13 allowlisted canonical `/api/voice/*` workflows with safe-by-default tenant flags (`external_speech_provider_enabled=False`, `external_llm_enabled=False`), Director kill switch, permanent Section 11 camera+voice exclusion (`400`), prompt-injection defense, zero unconfirmed writes, live commit-time role re-verification, production PostgreSQL DDL guard with tenant-scoped fallback, and broad accent/dialect/Spanglish/phonetic NLU (`normalize_accent_and_asr`, `_phonetic_key`).
-  * **Single Modern Microphone Ribbon & 0ms Instant Mount (`static/voice_accessibility.js`, `static/voice_accessibility.css`, `static/index.html`)**:
-    * Shipped one compact **Speak to Harborlight** microphone ribbon (collapsed at rest, zero textarea clutter, unmistakable `LIVE` pulsing orb + animated waveform + live caption while listening, instant Review & Confirm card, sub-second save + auto-collapse), fixed continuous capture & interim speech preservation (`rec.continuous = true`, 14s initial window, `finalAccum || lastHeard`), and eliminated load lag via synchronous `sessionStorage` hydration & synchronous `MutationObserver` mounting.
-  * **Logical Consistency, Demo Parity & "CAP IT" Recurring Baseline (`8f52882`, `97621b3`, `3e62805`)**:
-    * Removed `"households waiting for food"` from **Needs your attention**, fixed `Donations Recorded Today` KPI/modal parity (`"Logged donations today"` + full donation list from `/api/reports/summary` `details`), eliminated PST-vs-UTC modal mismatches, mirrored all 200 demo households into `sj_households`, and saved **"CAP IT"** (`tests/test_cap_it_baseline.py`, `tests/test_voice_accents_and_e2e.py`, `tests/test_voice_accessibility_va00_va11.py` — **31/31 passed**; `qa/cap_it_live_audit.py --live` — **40/40 passed** across Desktop, Tablet, and Mobile on `https://harborlightpantry.com`).
-* **Current State**: Live at `https://harborlightpantry.com` (`3e62805`, `v=20261227mic1`, CD run `52216669337`, ECS `harborlight-prod` stable). Physical-device audio matrix & in-person fictional-data volunteer pilot + privacy sign-off remain required before real beneficiary PII voice capture.
+## 2026-12-27 (Evening) — OKF Summary: Unified Frosted Glass Polish, Live Nonprofit Demo Replica, Receipts-Only Camera, Weekly Recurring Deliveries, Editable Low-Stock Minimums & Studio-Grade Logo (`299e71a` → `ba628ed`, `v=20261227y`)
+- **Unified 3-Tier Opaque Frosted Glass, Performance, Studio Logo & Zero Native Popups (`299e71a`, `c8bd9cf`, `0b2a282`, `11aaf4f`, `e77631c`, `baacdff`)**:
+  - Matched Sign-In (`.auth-card`), Home (`.bento-home`), Subpages (`main#content`), and Modals to a single 3-tier frosted glass palette (`rgba(255,255,255,0.66)`, `blur(18px) saturate(135%)`) with seamless transparent modal headers, sleek `2px` inset bottom accent lines on all buttons/selects/tabs, calm `500` Segoe UI typography, and fixed `.sm-choice-card` contrast.
+  - Eliminated UI lag by removing nested `backdrop-filter` GPU compositing on inner cards, removing blocking `noCache:true` Home fetches, adding post-login prefetch, reusing `window.__hlCachedGet` in modals, and adding crisp `110ms–120ms` transitions.
+  - Replaced every native browser `prompt()`, `confirm()`, and `alert()` (`0` remaining in `static/*.js`) with frosted glass Harborlight modals (`hlConfirm`/`hlPrompt`) and an in-card Forgot Password flow.
+  - Shipped a `1024×1024` studio-grade mountain logo resampled into `static/harborlight-logo-256.png`, `static/favicon-64.png`, `static/favicon-32.png`, `static/apple-touch-icon.png`, and a true multi-size `static/favicon.ico`.
+- **Isolated Live Nonprofit Demo Replica & PostgreSQL Runtime Hardening (`299e71a`, `ca4e2ac`, `81d11d6`, `08fac5e`)**:
+  - Enabled **Preview live nonprofit demo** on `https://harborlightpantry.com` (`DEMO_PREVIEW_ENABLED=true`) isolated to tenant `st-josephs-demo-pantry` (`director@stjosephs-demo.invalid`) with an idempotent zero-duplicate seeder (`st_josephs_demo_seed.py`: 200 unique fictional Big Bear households, 12 volunteers, 5 shifts, 9 inventory items incl. 450 General Household Bags, 4 donors + linked history, 8 contacts, $2,500 budget + 4 expenses, 4 recurring deliveries, 3 holidays, 4 needs) and added password input placeholder.
+  - Fixed PostgreSQL restricted-role (`harborlight_runtime`) 500 errors on 1-Tap Check-In (`quick-distribute`), `give-general-bags`, `void-distribution`, and `/expenses/summary` by skipping request-time `CREATE TABLE` DDL on PostgreSQL.
+- **Camera Strictly for Receipt Photos & Mobile Anti-Zoom (`c130b73`, `08fac5e`, `ba628ed`)**:
+  - Removed Gemini receipt OCR, inventory **Camera Scan** (`openAiDraftForm` / `/ai/food-photo-upload`), **Scan with Camera** barcode scanning, and **Scan QR with Camera** so the camera is used **only** to take & save plain receipt photos.
+  - Mobile receipt capture launches the native camera (`capture="environment"`) + `resetMobileViewportZoom()`; confirmed receipts show `Saved · Confirmed` for 2.5s then transition to `View / Download / Saved`.
+- **Inventory, First-Click Donors & Recurring Weekly Deliveries (`fb2bfc9`, `bf14fe7`, `7755327`, `03f0799`)**:
+  - Removed the entire **Expiration dates & food lots** UI section, Pantry Needs priority badges, and duplicate `Prepare General Bags` button; added per-week General Bag counts (`Week 1..4`), redesigned **Adjust Stock** with 50/50 `+ Add / − Remove` + editable low-stock minimum (`PATCH /api/inventory/{iid}/threshold`) driving Low Stock & Pantry Needs, and refined General Household Bags typography.
+  - Wired live donation receiving (`POST /api/st-josephs/inventory/receive`) to automatically log in-kind Donor History alongside Inventory, and fixed `openSmartDonationFlow` so Recent Donors load on the very first click.
+  - Added automatic Monday ISO-week delivery resets in `GET /api/st-josephs/deliveries`, 1-tap `POST /api/st-josephs/deliveries/reset-week`, deduplicated driver filter pills, and right-aligned delivery buttons (`Change Driver` → `Couldn't Deliver` → `Out for Delivery` → `Delivered`).
+  - Deployed live to `https://harborlightpantry.com` (`ba628ed`, `v=20261227y`, CD run `52199720308`, ECS `harborlight-prod` stable).
 
-## 2026-12-27 (Evening) - OKF Summary: Unified Frosted Glass Polish, Live Nonprofit Demo Replica, Receipts-Only Camera, Weekly Recurring Deliveries, Editable Low-Stock Minimums & Studio-Grade Logo (`299e71a` → `ba628ed`)
+## 2026-12-27 (Afternoon) — OKF Summary: 200-Household Pilot Stress Test, 7 Critical Fixes, Express 1-Tap & Smart Search, 2-Role Simplification, General Bags Inventory Loop & Visual Modal Polish (`f8cff45` → `b2280aa`, `v=20261227g`)
+- **200-Household Visual Stress Test & 13-Domain Pilot Sign-Off (`f8cff45`, `e284a59`, `dfa69f7`)**:
+  - Built [qa/pantry_day_stress_test.py](qa/pantry_day_stress_test.py) (with live HUD Test Scope Window + [scripts/run_pantry_stress_test.ps1](scripts/run_pantry_stress_test.ps1)) and [docs/PANTRY_STRESS_TEST_CRITIQUE.md](docs/PANTRY_STRESS_TEST_CRITIQUE.md) simulating a full pantry day across **208 households (676 people)**, Admin + Volunteer perspectives, inventory receiving, 4 General Bag recipes, receipts/budget, home deliveries + offline dead-zone queueing, and Admin PDFs: **39 / 39 PASS · 0 WARN · 0 FAIL · 0 JS errors**.
+  - Resolved all 7 critical defects uncovered in Round 1 + 2 bonus holes:
+    1. **Immutable Historical Reporting & 3-Way Reconciliation (`main.py`, `director_intelligence.py`, `st_josephs_ops.py`)**: Added `distribution_snapshots` freezing `household_size_at_distribution`; reconciled `/api/reports/summary`, `/api/st-josephs/reports/summary`, and `/api/reports/grant-pack` to match ground truth (`208/676 = 208/676 = 208/676`).
+    2. **Unified Lot-to-Shelf Inventory & General Bags Stock Guard (`st_josephs_ops.py`, `static/app.js`)**: Synced accepted non-expired lots directly into `/api/inventory` while excluding expired/quarantined lots; blocked `give-bags` with `409 Conflict` when 0 General Household Bags remain; pinned **General Household Bags** in a hero card (`#inventory-general-bags-card`) above all other inventory items.
+    3. **Duplicate Guards & 1-Click Undo (`main.py`, `st_josephs_ops.py`)**: Added server-side `409` duplicate household blocking (name + whitespace/case + 7+ digit same-phone family match), same-day repeat distribution guard, and `POST /api/requests/{rid}/void-distribution` restoring stock and reverting checked-in state cleanly.
+    4. **Operating Budget & Native Server-Side PDFs (`pdf_reports.py`, `director_intelligence.py`, `st_josephs_ops.py`)**: Added `GET/PUT /api/st-josephs/expenses/budget`, enriched `/expenses/summary` with remaining balance & % used, built zero-dependency native PDF downloads (`GET /api/reports/board.pdf`, `GET /api/st-josephs/expenses/report.pdf`), unhid US TEFAP / Feeding America Grant Pack by default, fixed Partner Preview button, fixed exact shift-duration volunteer hours, and fixed `#reports` period button binding race.
+- **Rush-Hour UX, 2-Role Simplification & Visual Polish (`0d44ca0` → `b2280aa`, `v=20261227g`)**:
+  - Added **Express 1-Tap Check-In** toggle with clickable **6-second Toast Undo**, **Instant Smart Search** type-ahead recommendations (`"jo"` → `Joe Dirt` in 53ms, Arrow/Enter navigation), and auto-clear/auto-focus `#reqSearch`; removed shelving/storage-location clutter from Inventory.
+  - Simplified team accounts to **2 roles (`Admin` and `Volunteer`)** with strict backend RBAC (`_require_pantry_roles`, [qa/volunteer_rbac_ux_test.py](qa/volunteer_rbac_ux_test.py) **52/52 PASS**).
+  - Upgraded Sign In to translucent frosted glass with the Mountain Favicon logo everywhere, styled a bold crimson red **Sign Out** button (`#dc2626`) at the bottom of Settings, and aligned modal `×` close buttons cleanly inside the `68px` header band (`14px` clearance above divider line; [qa/ui_polish_modal_audit.py](qa/ui_polish_modal_audit.py) **14/14 PASS · 0 defects**).
+  - Validated 208-household live demo on **Mobile Phone (`402×874`)** and **Mobile Tablet (`820×1180`)** via [qa/final_200hh_mobile_tablet_check.py](qa/final_200hh_mobile_tablet_check.py) (**100% PASS**, 171ms/212ms DOM render, 0px overflow) and [scripts/seed_200_household_demo.py](scripts/seed_200_household_demo.py). Deployed live via `CD - Build & Push to ECR`.
 
-* **Accomplished**:
-  * **Unified Frosted Glass, Speed, Studio Logo & Zero Native Popups (`299e71a` → `baacdff`)**:
-    * Unified opaque frosted glass (`rgba(255,255,255,0.66)`, `blur(18px)`) across Sign-In, Home, Subpages, and Modals with sleek `2px` inset bottom button accents, calm `500` Segoe UI typography, fixed `.sm-choice-card` contrast, and seamless modal headers.
-    * Eliminated panel lag (removed nested `backdrop-filter` GPU compositing, removed blocking `noCache:true` Home fetch, added post-login prefetch & cached modal loads).
-    * Replaced all native browser `prompt()`/`confirm()`/`alert()` dialogs (`0` remaining) with frosted glass Harborlight modals & in-card Forgot Password, and shipped `1024px`-sourced studio-grade logo PNGs + multi-size `favicon.ico`.
-  * **Isolated Live Nonprofit Demo Replica & PostgreSQL Fixes (`299e71a`, `ca4e2ac`, `81d11d6`, `08fac5e`)**:
-    * Enabled **Preview live nonprofit demo** on `https://harborlightpantry.com` (`DEMO_PREVIEW_ENABLED=true`, isolated tenant `st-josephs-demo-pantry`, idempotent zero-duplicate 200-household seeder `st_josephs_demo_seed.py`) and fixed PostgreSQL restricted-role DDL 500s on 1-Tap Check-In, bag handouts, undo, and expenses summary.
-  * **Receipts-Only Camera, Inventory Simplicity, First-Click Donors & Weekly Deliveries (`c130b73`, `fb2bfc9`, `bf14fe7`, `7755327`, `03f0799`, `ba628ed`)**:
-    * Removed Gemini receipt OCR, inventory Camera Scan / AI food photo recognition, barcode camera scanning, and QR camera scanning so the camera is used strictly to take & save plain receipt photos (native mobile camera + anti-zoom reset + 2.5s `Saved · Confirmed` → `View / Download / Saved`).
-    * Removed expiration-lots section, Pantry Needs priority badges, and duplicate `Prepare General Bags`; added per-week General Bag counts (`Week 1..4`) and editable low-stock minimum (`PATCH /api/inventory/{iid}/threshold`) driving Low Stock & Pantry Needs; synced live donations into Donor History + fixed first-click Recent Donors; added automatic Monday ISO-week delivery resets + right-aligned delivery actions.
-* **Current State**: Live and ready for director walkthroughs at `https://harborlightpantry.com` (`ba628ed`, `v=20261227y`, CD run `52199720308`, ECS `harborlight-prod` stable).
+## 2026-12-27 — OKF Summary: PR #97 Deep-Dive Review, Simplified Director Shift Scheduling, Auto-Close Modals, Site-Wide Geometry Audit, Frosted Glass Sign-In & Clean Production Wipe (`674763f` → `eb6fd8a`)
+- **PR #97 Deep-Dive Elderly-UX Audit & iPhone 17 Pro (`WebKit` + `axe-core`) Verification (`674763f`)**:
+  - Audited design-agent PR #97 (`86a046e` / `ae74656`) and built [qa/iphone17pro_deep_dive_e2e.py](qa/iphone17pro_deep_dive_e2e.py) exercising **Administrator**, **Intake Volunteer**, and **Delivery Driver** end-to-end across **20 screens** (`402×874`, DPR 3, WebKit, touch, `axe-core` WCAG 2A/2AA/2.1AA/2.2AA): **20/20 PASSED** (`0` page errors, `0` console errors, `0` HTTP errors, `0` horizontal overflow, `0` `<44px` touch targets, `0` WCAG AA violations), alongside `qa/run_mobile_audit.py` portrait/landscape (`13/13` each, `exit_code: 0`) and `pytest qa/` (**355 passed, 19 subtests passed**).
+  - Fixed real production bugs caught by deep-dive testing: broken `Mark Fulfilled` button in Home → Pending Requests modal (now routes through `POST /api/st-josephs/give-bags`), stranded Delivery Driver on mobile (added `subpageBackBar("")` to `My Scheduled Deliveries` for `Settings` → `Sign out`), post-sign-out `#settings` hash trap on shared tablets, volunteer/driver `403` & pre-auth `401` console noise, empty-search 1-tap `Clear` recovery on Intake/Inventory/Contacts, login nested `<button>` inside `<label>`, dialog focus return, and `static/sw.js` offline PWA caching of `graphite.css`, `graphite.js`, and `smart_workflows_ui.js`.
+- **Simplified Director Shift Scheduling & Auto-Close Confirmation Modals (`88d55db`)**:
+  - Upgraded `PATCH /api/shifts/{shift_id}` (`main.py`) so directors can edit any scheduled shift's **name**, **date**, **start/end time**, **location**, and **volunteers needed (`capacity`)** (with capacity-below-assigned guard), and enriched `GET /api/shifts` with inline active volunteer `assignments`.
+  - Rebuilt **Volunteers & Shifts** (`static/app.js`, `static/graphite.css`) to put **Today's & Upcoming Shifts** right at the top with `+ Create Shift`, `Edit Shift`, 1-tap preset chips (name, `Today`/`Tomorrow`, time slots, volunteers needed), 1-tap quick-assign volunteer chips, and **1-tap inline `Check In` / `Check Out`** buttons directly on each shift card (`qa/test_shift_editing.py`, `qa/test_volunteer_shifts_e2e.py` **PASSED**).
+  - Updated **all** modals (`loadRoster`, `openShiftEditor`, `openWorkflow`, `openBagsForm`, and `FlowRunner.finish` in `static/smart_workflows_ui.js`) to **automatically close** upon save/check-in/confirmation so the unblurred bottom-right confirmation toast (`#toast`, `z-index: 9999`, `3.8s`) is immediately visible.
+  - Tightened desktop **Needs your attention** vertical padding/height and defaulted **Today's Numbers & Volunteer Schedule** on Home to **closed** (`Show ›`) on initial page load.
+- **Frosted Glass Restoration, Site-Wide Alignment & Geometry Audit (`53e06ad` → `232be87`, `d4099b8`, `eb6fd8a`)**:
+  - Restored smooth translucent frosted glass panes (`backdrop-filter: blur(18px) saturate(135%)`) across Home dashboard panels, all subpage panels, and the standalone single-panel **Sign In** screen (hiding empty `.app-shell` behind `#hl-login`).
+  - Vertically centered `Scheduled` badges in **Today's Volunteer Schedule**, fixed global `label { flex-direction: column }` leakage on inline controls (`Qty/bag`, dietary checkboxes), added top clearance for `Step 1 of 2` pills in Smart Flow modals, spaced out Smart Flow footer buttons (`Paste Shop Codes` + `Next ›`) and table action buttons (`Export` / `Redact`), and verified **0 defects** across 52 Desktop + iPhone 17 Pro pages/modals via [qa/ui_geometry_audit.py](qa/ui_geometry_audit.py).
+- **Duplicate Donation Fix & Clean Production Wipe (`2b41fd4`)**:
+  - Removed the duplicate `POST /api/inventory` call in `openSmartDonationFlow` (`static/smart_workflows_ui.js`) that created two inventory entries per saved donation, and added double-click protection.
+  - Created [scripts/wipe_fictional_operational_data.py](scripts/wipe_fictional_operational_data.py) and wiped all fictional/pilot operational rows from **live production PostgreSQL RDS** (ECS task `3bfda70cd4844c14aa4faa08e8225eb0`, `129` rows deleted, `0` skipped) and local `harborlight.db` (`800` rows deleted, `0` skipped), preserving all real user accounts, organizations, MFA, roles, and audit logs. All releases deployed live via `CD - Build & Push to ECR` (`eb6fd8a`, `v=20261226o`).
 
-## 2026-12-27 (Afternoon) - OKF Summary: 200-Household Pilot Stress Test, 7 Critical Fixes, Express 1-Tap & Smart Search, 2-Role Simplification, General Bags Loop & Visual Modal Polish (`f8cff45` → `b2280aa`)
+## 2026-12-26 (Afternoon) — OKF Summary: Unified Households & Intake, Weekly General Bag Inventory Deduction, 1-Tap Driver Assignment & Elderly-Friendly UI Fixes (`f7b8a1a`)
+- **Fixed Step 2 Check-In `Not Found` & New Neighbor Bag Flow (`static/smart_workflows_ui.js`, `st_josephs_ops.py`)**:
+  - Repaired `/api/st-josephs/give-general-bags` 404 by pointing `smart_workflows_ui.js` to `/api/st-josephs/give-bags` and adding `/api/st-josephs/give-general-bags` as a backend route alias.
+  - Removed `"Completed in X taps (Ys)."` from the `"All done!"` popup so confirmation reads cleanly (`Checked in Maria Lopez (4 household bags).`).
+  - Added **Household bags** quantity selection to both returning neighbor check-in Step 2 and first-time **Add New Neighbor** Step 2 (default `1`, or `0` for register-only), automatically calling `/api/st-josephs/give-bags` when `bags > 0`.
+- **Weekly General Household Bag Builder & Automatic Pantry Inventory Deduction (`st_josephs_ops.py`, `static/st_josephs_ui.js`)**:
+  - Replaced the broken silent-fail deduction queries in `st_josephs_ops.py` with unified helpers (`_get_effective_weekly_bag_items`, `_deduct_bag_items_from_inventory`, `_deduct_bags_on_distribution`) wired into `/give-bags`, `/visits`, and `/rotating-bag-plans/{week}/build-bags` so every bag given out or pre-packed deducts each specific item & quantity from `inventory`, logs `movements`, and deducts FEFO from `sj_inventory_lots`.
+  - Upgraded **Prepare General Bags** (`openBagsForm`) into a full **Weekly General Household Bag Builder** (Weeks 1–4) picking live inventory items + exact qty/bag, saving the weekly recipe, and supporting optional pre-packing.
+- **Unified `Households & Intake` & 1-Tap `Distribution` Driver Assignment (`main.py`, `static/app.js`, `static/index.html`)**:
+  - Merged the separate `Intake` hero and duplicate `Households` tile into one Deep Pine **`Households & Intake`** hero button and unified screen, with **Settings** promoted to full-width below the colorful bento grid.
+  - Enriched `GET /api/requests` with `checked_in_today` and `bags_given_today` so unserved households stay at the top and checked-in households automatically move to a separated **`✓ Checked In Today (N)`** section at the bottom with bag-count badges.
+  - Rebuilt **Distribution — Home Deliveries** with driver route filter pills (`All`, `Unassigned`, per-driver stop counts), a **Quick Batch Assign** bar (`Assign All Unassigned` / `Assign Selected`), 1-tap driver chips on unassigned cards, and a **Change Driver** modal.
+- **UI Clarity & Live Deployment (`static/styles.css`, `static/favicon-mountain.svg`, `static/sw.js`)**:
+  - Eliminated the blue selection outline around panels (`main#content`, `[tabindex="-1"]`), upgraded secondary/tab buttons to high-contrast sage fills with crisp borders for elderly legibility, updated the mountain favicon, and bumped cache-busting to `v20261226d`.
+  - Pushed `f7b8a1a` to `origin/main`, verified `CD - Build & Push to ECR` (`52024146242`) **SUCCESS**, and confirmed `https://harborlightpantry.com/` returns `HTTP 200` serving `v20261226d`.
 
-* **Accomplished**:
-  * **200-Household Full-Day Stress Test & 13-Domain Sign-Off (`f8cff45` → `dfa69f7`)**:
-    * Built `qa/pantry_day_stress_test.py` (visual Test Scope HUD + `scripts/run_pantry_stress_test.ps1`) and `docs/PANTRY_STRESS_TEST_CRITIQUE.md`, validating **208 households / 676 people** across all 13 pantry domains (**39/39 PASS · 0 WARN · 0 FAIL**).
-    * Fixed all 7 critical defects + 2 bonus holes: `distribution_snapshots` immutable historical reporting + exact 3-way reconciliation (`Core = Ops = TEFAP = 208/676`), unified lot-to-shelf inventory sync (excluding expired/quarantined), server-side `409` duplicate household (name + same-phone family) & same-day repeat distribution guards, `POST /api/requests/{rid}/void-distribution` 1-click Undo, Monthly Operating Budget (`GET/PUT /api/st-josephs/expenses/budget`), zero-dependency server-side downloadable PDFs (`pdf_reports.py`: `board.pdf` + `report.pdf`), unhidden US TEFAP Grant Pack, exact shift-duration volunteer hours, and `#reports` period filter race fix.
-  * **General Household Bags Loop, Express 1-Tap & Smart Search (`0d44ca0` → `b2280aa`)**:
-    * Blocked check-ins at 0 General Household Bags (`409`), pinned **General Household Bags** in a top hero card above all other inventory items, and verified volunteers building 4 General Bag recipes deducting exact ingredients & bags.
-    * Added **Express 1-Tap Check-In** with clickable 6-second Toast Undo, **Instant Smart Search** type-ahead recommendations (`"jo"` → `Joe Dirt` in 53ms), auto-clear/auto-focus `#reqSearch`, and removed shelving/storage-location clutter from Inventory.
-  * **2-Role Simplicity, Frosted Glass Sign-In & Modal Polish (`16a7d63` → `b2280aa`)**:
-    * Simplified Team Roles to **2 roles (`Admin` & `Volunteer`)** with strict backend RBAC (`qa/volunteer_rbac_ux_test.py` **52/52 PASS**).
-    * Made Sign In more translucent frosted glass with the Mountain Favicon logo, styled a bold crimson red **Sign Out** button (`#dc2626`) at the bottom of Settings, and aligned modal `×` close buttons cleanly inside the header band (`qa/ui_polish_modal_audit.py` **14/14 PASS · 0 defects**).
-    * Validated 208-household live demo on Mobile Phone (`402×874`) & Mobile Tablet (`820×1180`) (`qa/final_200hh_mobile_tablet_check.py` **100% PASS**, 0px overflow) and `pytest` (**28/28 PASS**).
-* **Current State**: Pilot-validated (`b2280aa`, `v=20261227g`) and deployed live via `CD - Build & Push to ECR`; local 208-household prototype running on `http://127.0.0.1:8000`.
+## 2026-12-26 — OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, Least-Privilege PostgreSQL Migration, Live S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
+- **Completed & Merged PR #92 (`58a960a`) & PR #96 (`384e156`) + Deep-Dive PostgreSQL Fixes (`58c5b31` → `e0e6b91`)**:
+  - Fixed `idempotency_records` owner initialization, forced tenant RLS, and least-privilege runtime grants (`SELECT, INSERT, UPDATE`), committing keyed inventory movements and replay records atomically under tenant RLS (`connectivity_resilience.py`, `runtime_privileges.py`, `scripts/initialize_schema.py`, `scripts/grant_runtime_permissions.py`).
+  - Implemented atomic RLS-safe pantry provisioning & branding via narrow `SECURITY DEFINER` SQL functions (`public.hl_create_pantry`, `public.hl_update_pantry_branding`) with full session/MFA/membership verification and mobile donation tile legibility polish (`static/styles.css`).
+  - Replaced raw `DELETE` statements in `DELETE /api/requests/{rid}` and `DELETE /api/people/{person_id}` (`main.py`) with traceable soft-archive (`status='Archived'`) and soft-deactivate (`status='Inactive'`) flows with audit logging; unified `admin_create_user` (`users` + `organization_memberships`) and `record_donation` into atomic transactions and removed PostgreSQL runtime DDL calls.
+  - Published [docs/production/SCHEMA_GRANT_AUDIT_PR92.md](docs/production/SCHEMA_GRANT_AUDIT_PR92.md) classifying all 24+ non-manifest legacy/prototype tables so unused tables are not blindly granted.
+  - Fixed 8 real PostgreSQL `cur.lastrowid` bugs (added `RETURNING id`) across `st_josephs_ops.py` (inventory lot receiving, visits, eligibility, neighbor authorizations/pickups, delivery visits, partner exports) and `smart_workflows.py` (`assist_suggestion`).
+  - Extended `qa/navigation_browser_regression.py` (`HL_USE_POSTGRES_DATABASE_URL=1`) and `qa/postgres_production_runtime_test.py` + `qa/production_qa_manifest.json` to run full `APP_ENV=production` + TOTP MFA + `harborlight_runtime` browser & 8-workflow E2E verification in `.github/workflows/ci.yml` (`51996807339` **SUCCESS**; `CD - Build & Push to ECR` `51996807408` **SUCCESS**).
+- **Production Operator Gate Executed Live in AWS Private VPC (`us-west-2`, `envior-prod`)**:
+  - Ran verified encrypted S3 backup (`harborlight-verified-backup:2`, task `cdfe281e9df2404690f9b9ea89ad70bd`, exit code `0`, `harborlight/database/harborlight-20261226T184938553464Z-eb3baf45.enc`).
+  - Ran isolated S3 encrypted backup restore drill (task `c646c7ccfd024f80b6fde905ab1b48a1`, exit code `0`, `RESTORE_DRILL_SUCCESS public_relations=129 rls_relations=58 isolated_unix_socket=true`).
+  - Ran in-VPC owner schema, forced-RLS, and least-privilege runtime grants migration (`harborlight-db-init:5`, task `03db659696864cd99cdd7c4f6904312f`, exit code `0`); live `/api/health/ready` flipped to `HTTP 200 {"status":"ready"}` and ECS promoted `PRIMARY` (`1/1 Running`).
+- **Live Production & iPhone 17 Pro Verification (`e0e6b91`)**:
+  - **46/46 live production workflow checks PASSED** on `https://harborlightpantry.com` in an isolated fictional tenant (`Fictional Live QA Pantry ec833a98`); **`0` HTTP 500 errors** in AWS CloudWatch (`/ecs/envior-prod/control-plane`, `harborlight/`, `>= 2026-12-26T18:52:30Z`).
+  - **iPhone 17 Pro & iPhone 17 Pro Max Playwright WebKit + `axe-core` (`51998139947`)**: **PASSED** (`0` page errors, `0` HTTP 5xx, `0` horizontal overflow, `0` `<44px` touch targets, `0` WCAG AA violations).
+  - **iPhone 17 Pro Native iOS Xcode Simulator (`51998142494`)**: **PASSED** across every screen on real Mobile Safari.
 
-## 2026-12-27 - OKF Summary: PR #97 Deep-Dive Audit, Simplified Director Shifts, Auto-Close Modals, Site-Wide Geometry Audit, Frosted Glass Sign-In & Clean Live Wipe (`674763f` → `eb6fd8a`)
+## 2026-12-24 — Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
+- Synced local repo to `origin/main` (`a5d8a5b`) including `.github/workflows/mobile-audit.yml` (85 profiles, Playwright + `axe-core` + screenshots/traces/persistence) and `.github/workflows/native-mobile-audit.yml` (Apple Xcode Simulator + Native Mobile Safari + Appium XCUITest, Android SDK Emulator + Native Chrome + Appium UiAutomator2).
+- Fixed Android SDK `PATH` / `ANDROID_AVD_HOME` in `.github/workflows/native-mobile-audit.yml` (`4c3d624`, `ffb908c`) and raised iOS Safari `webviewConnectTimeout` to `60000` in `qa/native_mobile_audit.py` (`ffb908c`).
+- Verified **22/22 native Mobile Safari checks + 26 screenshots** on both `iPhone 17 Pro` (`51663552234`) and `iPhone 17 Pro Max` (`51661263326`) on iOS 26.5 Xcode Simulator, plus Playwright + `axe-core` passes on `iPhone 17 Pro`, `iPhone 17 Pro Max`, and `Galaxy S25 Ultra`.
+- Fixed iPhone 17 Pro UI bugs & audit findings (`961eb44` → `efad3f8`, deployed live): moved `#tile-households` below `#tile-contacts` as a compact 1-column tile paired beside `Settings` above `Needs your attention` (`order: 8`/`9`), eliminated blue popup `X` focus circle / top line on iOS Safari (`#modal-content` `tabindex="-1" autofocus`), darkened Receive Donation & stat cards for WCAG AA contrast, added `tabindex="0"` to `.table-wrap`, bumped `.skip-link` to `44px`, and bumped `sw.js` cache to `harborlight-shell-v20261224f`. Retest verified `0` `<44px` touch targets, `0` landscape `axe-core` violations (`51667885503`, `51667889359`), and **100% GREEN** native iOS Xcode Simulator run (`51667892984`: both `iPhone 17 Pro` and `iPhone 17 Pro Max` + report passed). Mobile/Playwright audits remain strictly on-demand when requested.
+- Documented Process & Technology Safeguards Form (v1.1, Dec 23, 2026) gap analysis vs. live website (pilot build stamp, org-locked Simple Mode, uniform idempotency on `give-bags`/expenses/deliveries, traceable corrections/voids, unified closeout screen, 2-tier Admin/Volunteer + delivery privilege toggle vs. 6–8 role dropdown, Admin approval for expense changes, external AI vendor approval indicator, and visible Pilot Fictional-Data banner) without editing PPT or code yet; saved to `knowledge/log.md` and NotebookLM.
 
-* **Accomplished**:
-  * **PR #97 Deep-Dive Elderly-UX & iPhone 17 Pro (`WebKit` + `axe-core`) Pass (`674763f`)**:
-    * Built `qa/iphone17pro_deep_dive_e2e.py` exercising **Administrator**, **Intake Volunteer**, and **Delivery Driver** end-to-end across 20 screens (**20/20 PASSED**, `0` errors, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations), alongside `qa/run_mobile_audit.py` portrait/landscape (`exit_code: 0`) and `pytest qa/` (**355 passed**).
-    * Fixed broken Home Pending Requests `Mark Fulfilled` (`PATCH` 400 → `POST /api/st-josephs/give-bags`), stranded Delivery Driver mobile sign-out (`subpageBackBar`), post-logout `#settings` hash trap, volunteer/driver `403` & pre-auth `401` noise, empty-search 1-tap `Clear` buttons, login `<label>` nesting, dialog focus return, and `sw.js` offline caching.
-  * **Director-First Shift Scheduling & Auto-Close Modals (`88d55db`)**:
-    * Upgraded `PATCH /api/shifts/{shift_id}` to edit shift name, date, start/end time, location, and volunteers needed (`capacity`), and enriched `GET /api/shifts` with inline `assignments`.
-    * Rebuilt **Volunteers & Shifts** with **Today's & Upcoming Shifts** on top, `+ Create Shift` / `Edit Shift` preset chips, 1-tap quick-assign volunteer chips, and 1-tap inline `Check In` / `Check Out` right on shift cards (`qa/test_shift_editing.py`, `qa/test_volunteer_shifts_e2e.py` **PASSED**).
-    * Auto-closed all modals on save/check-in/confirmation (`loadRoster`, `openShiftEditor`, `openWorkflow`, `openBagsForm`, `FlowRunner.finish`) so the bottom-right `#toast` confirmation is always crisp and unblurred; tightened desktop `Needs your attention` card and defaulted `Today's Numbers & Volunteer Schedule` to closed on load.
-  * **Frosted Glass, Site-Wide Alignment & Geometry Audit (`53e06ad` → `232be87`, `d4099b8`, `eb6fd8a`)**:
-    * Restored smooth frosted glass panes across Home, all subpages, and the single-panel Sign In screen (`body:has(#hl-login) .app-shell { display: none }`).
-    * Vertically centered `Scheduled` badges on Home, fixed inline `label` stacking (`Qty/bag`, dietary checkboxes), added `Step 1 of 2` pill top clearance, spaced out Smart Flow footer buttons and table actions, and verified **0 defects** across 52 Desktop + iPhone 17 Pro screens/modals via `qa/ui_geometry_audit.py`.
-  * **Duplicate Donation Fix & Clean Live Production Wipe (`2b41fd4`)**:
-    * Removed duplicate `POST /api/inventory` in `openSmartDonationFlow` so saving a donation creates exactly one inventory entry.
-    * Wiped all fictional/pilot operational rows from live production RDS (ECS `harborlight-db-init:5` task `3bfda70cd4844c14aa4faa08e8225eb0`, `129` rows deleted, `0` skipped) and local `harborlight.db` (`800` rows deleted) while preserving all real accounts, orgs, MFA, and audit logs.
-* **Current State**: Clean production slate live at `https://harborlightpantry.com` (`eb6fd8a`, `v=20261226o`), ready for real-world walkthroughs and fresh data entry.
+## 2026-12-18 — PR-00: Repository Audit & Baseline Verification
+- Audited `main.py`, `static/index.html`, `static/app.js`, `static/styles.css`, `router_registry.py`, `scripts/grant_runtime_permissions.py`, `.github/workflows/`, and `qa/`.
+- Published [docs/IMPLEMENTATION_GAP_AUDIT.md](docs/IMPLEMENTATION_GAP_AUDIT.md) classifying PR-00 through PR-13 against existing functionality.
+- Baseline `pytest qa/ -q`: 343 passed, 3 failed (`test_connectivity_resilience.py`, `test_pr_d1_ui_accessibility.py`, `test_workflow_action_pins.py`).
+- Identified outdated pre-SPEC-01 selectors in `qa/browser_e2e.py` to be updated alongside PR-01..PR-12.
 
-## 2026-12-26 (Afternoon) - OKF Summary: Unified Households & Intake, Weekly General Bag Inventory Deduction, 1-Tap Driver Assignment & Elderly-Friendly UI Fixes (`f7b8a1a`)
-
-* **Accomplished**:
-  * **Fixed Check-In `Not Found` & New Neighbor Bag Selection (`static/smart_workflows_ui.js`, `st_josephs_ops.py`)**:
-    * Fixed Step 2 check-in `Not Found` by routing to `/api/st-josephs/give-bags` (plus adding `/api/st-josephs/give-general-bags` alias), removed `"Completed in X taps (Ys)."` from the `"All done!"` popup, and added household bag quantity inputs to both returning check-in and first-time **Add New Neighbor**.
-  * **Weekly General Household Bag Builder & Flawless Inventory Deduction (`st_josephs_ops.py`, `static/st_josephs_ui.js`)**:
-    * Rebuilt `openBagsForm()` into a full Week 1–4 **Weekly General Household Bag Builder** backed by live inventory items + exact qty/bag, and unified backend deduction across `/give-bags`, `/visits`, and `/rotating-bag-plans/{week}/build-bags` (`inventory`, `movements`, and FEFO `sj_inventory_lots`).
-  * **Unified `Households & Intake` & 1-Tap `Distribution` Driver Assignment (`main.py`, `static/app.js`, `static/index.html`)**:
-    * Merged `Intake` and `Households` into a single Deep Pine **`Households & Intake`** hero button & screen (with **Settings** full-width below the colorful bento grid).
-    * Added `checked_in_today` and `bags_given_today` to `GET /api/requests` so unserved households naturally remain at the top while served households move to a separated **`✓ Checked In Today`** section at the bottom with bag counts.
-    * Rebuilt **Distribution — Home Deliveries** with 1-tap driver chips, Quick Batch Assign (`Assign All Unassigned` / `Assign Selected`), driver route filter pills, and **Change Driver**.
-  * **Elderly-Friendly UI Fixes & Live Deployment (`f7b8a1a`)**:
-    * Removed the blue focus ring around panels (`main#content`, `[tabindex="-1"]`), gave secondary/tab buttons high-contrast borders & fills, refreshed `favicon-mountain.svg`, bumped cache version to `v20261226d`, deployed live via `CD - Build & Push to ECR` (`52024146242` **SUCCESS**), and verified `https://harborlightpantry.com/` (`HTTP 200`, `v20261226d`).
-* **Current State**: Live at `https://harborlightpantry.com` (`f7b8a1a`), ready for a dedicated design polish pass by the user's design agent.
-
-## 2026-12-26 - OKF Summary: PR #92 & PR #96 Production HTTP 5xx Repair, In-VPC Migration & S3 Restore Drill, 46/46 Live Walkthrough & iPhone 17 Pro Verification
-
-* **Accomplished**:
-  * **Completed & Merged PR #92 (`58a960a`) & PR #96 (`384e156`) + Deep-Dive PostgreSQL Fixes (`58c5b31` → `e0e6b91`)**:
-    * Hardened `idempotency_records` (owner initialization, forced tenant RLS, `SELECT/INSERT/UPDATE` runtime grants, atomic movement + replay commit) and atomic RLS-safe pantry registration/branding (`public.hl_create_pantry`, `public.hl_update_pantry_branding` `SECURITY DEFINER` functions).
-    * Eliminated production `DELETE` `InsufficientPrivilege` 500s by replacing raw `DELETE` in `DELETE /api/requests/{rid}` and `DELETE /api/people/{person_id}` with traceable soft-archive (`status='Archived'`) and soft-deactivate (`status='Inactive'`) flows + audit logging; unified `admin_create_user` and `record_donation` into atomic transactions and removed PostgreSQL runtime DDL calls.
-    * Fixed 8 real PostgreSQL `cur.lastrowid` bugs (`RETURNING id`) in `st_josephs_ops.py` and `smart_workflows.py`; published `docs/production/SCHEMA_GRANT_AUDIT_PR92.md` and `qa/production_qa_manifest.json`.
-    * Extended `qa/navigation_browser_regression.py` and `qa/postgres_production_runtime_test.py` in `.github/workflows/ci.yml` to verify full `APP_ENV=production` + TOTP MFA + `harborlight_runtime` browser & 8-workflow E2E coverage (`51996807339` **SUCCESS**, `CD - Build & Push to ECR` `51996807408` **SUCCESS**).
-  * **Executed Production Operator Gate in AWS Private VPC (`envior-prod`, `us-west-2`)**:
-    * Verified encrypted S3 backup (`cdfe281e9df2404690f9b9ea89ad70bd`, exit code `0`, `harborlight/database/harborlight-20261226T184938553464Z-eb3baf45.enc`).
-    * Verified isolated S3 encrypted backup restore drill (`c646c7ccfd024f80b6fde905ab1b48a1`, exit code `0`, `RESTORE_DRILL_SUCCESS public_relations=129 rls_relations=58 isolated_unix_socket=true`).
-    * Applied in-VPC owner schema, forced-RLS, and least-privilege runtime grants (`03db659696864cd99cdd7c4f6904312f`, exit code `0`); live `/api/health/ready` flipped to `HTTP 200 {"status":"ready"}`.
-  * **Verified Live Production & iPhone 17 Pro (`e0e6b91`)**:
-    * **46/46 live production workflow checks PASSED** on `https://harborlightpantry.com` in an isolated fictional pantry; **`0` HTTP 500 errors** in CloudWatch post-migration.
-    * **iPhone 17 Pro & Pro Max Playwright WebKit + `axe-core` (`51998139947`)**: **PASSED** (`0` page errors, `0` HTTP 5xx, `0` overflow, `0` `<44px` targets, `0` WCAG AA violations).
-    * **iPhone 17 Pro Native iOS Xcode Simulator (`51998142494`)**: **PASSED** across every screen on Mobile Safari.
-  * **Updated `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, `log.md`, and synced to the `Harborlight` NotebookLM notebook.**
-* **Current State**: Technically complete and live at `https://harborlightpantry.com` (`e0e6b91`). Only 3 real-world / organizational sign-offs remain before entering real beneficiary PII: pantry policy confirmation (`docs/st-josephs/decisions-needed.md`), nonprofit privacy/risk sign-off (`docs/PRIVACY_DATA_MAP.md`, `docs/THREAT_MODEL.md`), and a 10-minute in-person staff walkthrough on real phones.
-
-## 2026-12-24 - OKF Summary: Mobile & Native QA Deep Dive, iPhone 17 Pro UI Fixes & Process/Technology Form (v1.1) Gap Analysis
-
-* **Accomplished**:
-  * **Synced & Verified Full Harborlight Mobile & Native QA Infrastructure (`a5d8a5b` → `961eb44`)**:
-    * Fast-forwarded local repo to `origin/main` bringing in `.github/workflows/mobile-audit.yml` (85 Apple/Samsung device profiles in `qa/mobile_devices.json`, Playwright WebKit/Chromium portrait + landscape, `axe-core` WCAG AA, screenshots, traces, backend donor/inventory persistence) and `.github/workflows/native-mobile-audit.yml` (Apple Xcode Simulator + Native Mobile Safari + Appium XCUITest on `macos-latest`, Android SDK Emulator + Native Chrome + Appium UiAutomator2 on `ubuntu-latest`, and `samsung_physical` mode for Samsung Remote Test Lab).
-    * Fixed two real native workflow bugs (`4c3d624`, `ffb908c`): added `$ANDROID_SDK_ROOT/cmdline-tools/latest/bin`, `emulator`, and `platform-tools` to `PATH` + aligned `ANDROID_AVD_HOME` so Android 15 emulator boots cleanly; raised `appium:webviewConnectTimeout` to `60000` / `20` retries so iOS 26.5 Safari Web Inspector connects reliably on cold boot.
-    * **Verified Live on GitHub Actions**:
-      * `iPhone 17 Pro` & `iPhone 17 Pro Max` Playwright WebKit + `axe-core`: **PASSED** (`51661255158`, retest `51667885503` — `0` page errors, `0` 5xx, `0` horizontal overflows, **`0` `<44px` touch targets**, **`0` `axe-core` violations in landscape**).
-      * `Galaxy S25 Ultra` Playwright Chromium + `axe-core`: **PASSED** (`51661259229`, retest `51667889359` — `0` page errors, `0` 5xx, `0` horizontal overflows, **`0` `<44px` touch targets**, **`0` `axe-core` violations in landscape**).
-      * **Native Apple Xcode Simulator + Mobile Safari + Appium XCUITest**: **PASSED 22/22 checks + 26 native Safari screenshots** on both `iPhone 17 Pro` (iOS 26.5, `51663552234`) and `iPhone 17 Pro Max` (iOS 26.5, `51661263326`).
-      * **Native Android SDK Emulator + Chrome + Appium UiAutomator2**: Verified booting Android 15 (`emulator-5554`) + native Chrome + Appium (`51663556478`, `51667897190`), capturing real Android screenshots; soft-keyboard login tap still under follow-up.
-  * **Fixed Real iPhone 17 Pro UI Bugs & Audit Findings (`961eb44` → `efad3f8`, deployed live)**:
-    * Fixed `Households` tile floating above `Intake` on mobile and refined it in `efad3f8` to a compact 1-column tile below `Reports & money` / `Contacts` paired cleanly beside `Settings` right above `Needs your attention` (never full-width).
-    * Eliminated the blue focus circle around the popup `X` close button and blue line above modals on iOS Safari by adding `tabindex="-1" autofocus` on `#modal-content` and clean focus styling while preserving keyboard accessibility.
-    * Fixed `axe-core` WCAG AA contrast on `#tile-receive-donation` (`#9a3412`), `individuals` (`#115e59`), and `donations` (`#9a3412`) stat cards, added `tabindex="0"` to all `.table-wrap` containers, bumped `.skip-link` to `min-height: 44px`, and bumped service worker cache to `harborlight-shell-v20261224f`.
-    * **Native Apple Xcode Simulator Retest (`51667892984`)**: **100% GREEN** — both `iPhone 17 Pro` (13m 19s) and `iPhone 17 Pro Max` (15m 44s) + final report PASSED on iOS 26.5 Mobile Safari + Appium XCUITest.
-    * **QA Cadence Rule**: Mobile/Playwright/native simulator audits are strictly on-demand only when explicitly requested by the user.
-  * **Process & Technology Safeguards Form (v1.1, Dec 23, 2026) — Saved Gap Analysis (NO code/PPT edits yet; ready for next session)**:
-    1. **Application & Environments**: Missing visible Pilot Build/Commit/Config stamp in UI; `St. Joseph's Simple Mode` toggle is browser `localStorage` rather than org-locked on server.
-    2. **Records & Reconciliation**: `give-bags`, `POST /st-josephs/expenses`, and delivery status updates need uniform `idempotency_key` deduplication; missing UI for traceable corrections/voids on completed records; missing unified End-of-Day Closeout reconciliation screen.
-    3. **Access, Recovery & Offline**: Form specifies a 2-tier **Admin / Volunteer** model (Director delegates Admin via dashboard + Admins grant delivery privileges as an add-on to selected volunteers), whereas the website currently exposes a 6–8 role dropdown where `delivery_volunteer` is an exclusive role rather than an add-on privilege.
-    4. **AI & Expense Controls**: Missing explicit *"Authorized Admin approves expense changes"* edit/approval workflow and missing visible *"External AI Vendor Approval"* status/toggle in Settings.
-    5. **Pilot Data Boundary**: Missing visible *"PILOT MODE — Fictional Households & Receipts Only"* banner/guardrail in the app UI.
-  * **Updated `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, and synced all docs & logs to the `Harborlight` NotebookLM notebook.**
-* **Current State**: Live on `https://harborlightpantry.com` at commit `efad3f8` (`Harborlight CI` & `CD - Build & Push to ECR` green; native iOS Xcode Simulator run `51667892984` 100% PASSED on both `iPhone 17 Pro` and `iPhone 17 Pro Max`). Ready in next session to review the saved Process & Technology Form (v1.1) gap list and decide what to edit in the PPT vs. codebase.
-
-## 2026-12-23 - OKF Summary, Comprehensive Problem Audit & PRD Persona / Story Update
-
-* **Accomplished**:
-  * **Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md`** to align with the full live platform state through commit `9aa88a7` (covering all 6 personas/demographics, all 7 world/sector problem statements, and honest governance/certification boundaries).
-  * **Consolidated 2026-12-21 & 2026-12-22 Production Milestones into OKF Knowledge**:
-    * **Elder-Friendly 2-Tab & Mobile-First UX**: 2-tab simplified workspaces, atomic 0ms view swaps (eliminating pre-auth flashes and disappearing glass panes), silent CSRF auto-refresh, persistent tabs/drawers/scroll, 10-second Undo, hover/touch prefetch, hourly Big Bear scenic frosted-glass UI, and dedicated Home Deliveries under Distribution.
-    * **Inventory, Bags, Shifts & Live Camera OCR**: 1–4 week rotating bag plans with automatic General Bag shelf deduction, fixed volunteer shift check-in/out/cancellation transitions, and live `getUserMedia` receipt photo capture with Gemini Vision OCR + downloadable CSV/PDF Receipts & Expenses Library.
-    * **Admin-Only PII Privacy & Driver-Scoped Routes**: Backend RBAC PII redaction (`phone`/`email`) on `/api/requests` for non-admins, admin-only exports/scheduling, and dedicated driver-scoped `My Deliveries` view (`tests/test_role_privacy_access.py`).
-    * **Universal Multi-Pantry & 6-Pillar International Platform (`PR-INTL-01`..`PR-INTL-06`)**: Strict `org_id` + PostgreSQL RLS isolation across core and all 17 `sj_*` tables, self-service pantry registration, branded `/p/{slug}` login URLs, tenant-scoped S3/disk media, multi-pantry workspace switcher, 6-language i18n + Arabic RTL, currencies, metric/imperial, international postal codes, installable offline-first PWA (`manifest.json`, `sw.js`, IndexedDB sync), Open Food Facts barcode scanner, zero-PII opaque Household QR Pantry Cards, `/invite/{token}` team invites, dietary/demographic flags, zero-PII regional grant packs (`us_tefap`, `ca_foodbanks`, `uk_trussell`, `intl_ngo`), Super-Admin zero-PII overview, and one-click **St. Joseph's Simple Mode ↔ International Mode** toggle.
-  * **Synced OKF Summary & `start` Persona/Problem Statements/Story** to the `Harborlight` NotebookLM notebook.
-* **Current State**: Live on `https://harborlightpantry.com` (AWS ECS Fargate + RDS PostgreSQL 16); `353/353` API regression tests + exhaustive Playwright desktop/mobile audits green; real beneficiary PII cutover remains honestly gated on nonprofit leadership/legal sign-off (`docs/st-josephs/decisions-needed.md`), independent security audit, live SMTP/SMS certification, and external partner template certification.
-
-## 2026-12-20 - Saint Joseph's Food Pantry Final Roadmap (ST-00..ST-13), Senior-Friendly Bento UI & Live Postgres Hardening
-
-* **Accomplished**:
-  * **ST-00 through ST-13 Gap Closure (`59bbe47`)**: Added ST-06 role aliases (`director_admin`, `treasurer`, `intake_volunteer`, `warehouse_volunteer`, `delivery_driver`, `board_readonly`), 14-day/3-day/expired lot states + `POST /api/st-josephs/inventory/lots/{id}/write-off`, bidirectional `GET /api/st-josephs/inventory/trace`, `GET /api/st-josephs/package-batches` daily reconciliation, `GET /api/st-josephs/holidays`, `GET /api/st-josephs/expenses` + `PATCH /api/st-josephs/expenses/{id}/confirm-receipt`, and dedicated `#contacts` directory.
-  * **Senior-Friendly (75+) Bento Redesign (`7ce6ccf`, `120e975`)**: Removed the left side panel menu and redundant top header/logo so the top bar cleanly displays **`Saint Joseph's Food Pantry`**, date, **`Aa Larger Text`** toggle (`19px` base / `52px` buttons), and **`Sign out`**. Color-coded every Home tile distinctly (Forest Green, Amber-Terracotta, Ocean Blue, Teal, Plum, Burgundy, Indigo, Slate) and simplified every subpage into single-tab-at-a-time large-print cards with `← Back to Home`.
-  * **General Household Bags-Only Intake, Simple Donations & Receipt Photos (`120e975`)**: Added `POST /api/st-josephs/give-bags` so Intake and Distribution only select a quantity of General Household Bags (`1 / 2 / 3 / 4 Bags`) without showing individual inventory items. Simplified **Receive Donation** to 4 fields that sync directly to `inventory`, `sj_inventory_lots`, and `donors`. Added compressed receipt photo capture (`receipt_image_data`) in **Record Expense** with clickable thumbnail & **`View Photo`** modal in **Reports & Money**.
-  * **Volunteers, Recommended Dropdowns & Working Attendance (`409695d`)**: Fixed **Attendance** to open a real popup modal with 1-tap `Confirm / Check In / Check Out / Remove` + volunteer assignment; added admin-only `DELETE /api/people/{id}` (**Remove** button in Volunteer Directory); added smart `★ Recommended` volunteer dropdowns for **Food Distribution**, **Home Deliveries** (including inline driver assignment on delivery stops), **Inventory Recording**, and **Inventory Expiration Check**.
-  * **Production PostgreSQL & UI Polish (`65ee1a4`, plus modal close fix)**: Fixed `POST /api/pilot/seed` and `POST /api/pilot/clear` (isolated `sj_*` transactions so missing tables never cause `InFailedSqlTransaction` 500s), removed the broken `Today's Priorities` Home card, and centered the modal close (`X`) button with a crisp SVG icon.
-* **Current State**: All verification tests passing (`tests/test_st_josephs_final_pr_and_ui.py` + regression suites), `CD - Build & Push to ECR` green, deployed live on `origin/main`.
-
-## 2026-12-18 (Late Night) - Pilot Controls, Unified Cross-Module Math, Live Camera Viewfinder & Production Postgres Hardening
-
-* **Accomplished**:
-  * **1-Click Pilot Controls (`7be4076`)**: Added **Load Pilot Data** and **Delete Pilot Data** (`POST /api/pilot/clear`) directly to the Home Welcome Banner so example records can be loaded for walkthroughs and cleanly wiped without touching real pantry data.
-  * **Chat Scheduling & Full Cross-Module Math (`de33ae8`, `d3901df`)**: Added live shift scheduling and volunteer assignment to Home chat, upgraded `nl-draft` with **Gemini Structured Tool-Calling** (validated against live DB IDs + offline regex fallback), and wired all 4 cross-module math links: Food Purchase Expenses → core `inventory`/`movements`, Completed Deliveries → `fulfillment_events`, Pantry Needs → live `inventory.available_quantity`, and Unified Reports Roll-Up (`general_bags_prepared`, `deliveries_completed`, `holiday_events_count`, `pantry_expenses_total`).
-  * **Live Camera Viewfinder & Best-By/Use-By Food Safety (`e5ed854`)**: Upgraded **Scan with Camera** to open a real live `getUserMedia` webcam viewfinder (with file-upload fallback), classify printed **Best-By / Sell-By / Use-By / Infant** dates, and post confirmed items directly into core `inventory` + `movements`.
-  * **Production PostgreSQL Resilience (`09b8013`)**: Fixed live PostgreSQL 500s on **Prepare Bags**, **Holiday Drives**, **Pantry Expenses**, and **Camera Confirm** caused by least-privilege `CREATE TABLE` skipping and missing `cur.lastrowid`; **Prepare Bags** now posts directly to core `inventory` and refreshes the UI.
-* **Current State**: `main` at `09b8013` (ahead of this OKF commit), all Monday director workflows verified end-to-end as an authenticated browser user, deployed live on `origin/main` (`?v=20261218p`).
-
-## 2026-12-18 (Night) - Harborlight 2.0 Calm Daylight UI Rebuild, Voice/Chat Fixes & PR-D1..PR-D8 Director Readiness
-
-* **Accomplished**:
-  * **Harborlight 2.0 Calm Daylight UI/UX Rebuild (`68d13cb`)**: Replaced 2,840 lines of stacked legacy CSS with a clean WCAG AAA light design system (`static/styles.css`, `DESIGN.md`, `Plus Jakarta Sans`, `16px` base font, `46px` touch targets, Harborlight Pine Green `#164236`), minimal topbar, and already-opened Home plain-English chat box (`bd773bd`, `39d69bb`).
-  * **Voice & Chat Production Fixes (`434736f`, `3f47983`, `d982074`)**: Eliminated SpeechRecognition word-duplication stutter, fixed `Decimal`/`date` JSON serialization on PostgreSQL (`json.dumps(..., default=str)`), added `_FALLBACK_DRAFTS` when `nl_action_drafts` is not yet migrated on PostgreSQL, enabled case-insensitive name parsing, and added stock remove/set + give-food chat commands.
-  * **PR-D1 through PR-D8 Complete**: Built 1-click Smart CSV Importer (`smart_importer.py`), County/ZIP intake + synced St. Joseph's households, Authorized Neighbor Pickup toggle in **Give Food**, **Home Deliveries** in **Volunteers**, **Scan with Camera** & **Prepare Bags** in **Inventory**, **Holiday Drives** in **Distribution**, **Pantry Expenses**, **Organization Contacts** & **Partner Reports** in **Reports**, and all **8 St. Joseph's Roles** in **Settings**, backed by `tests/test_pr_d1_to_d8_director_readiness.py`.
-* **Current State**: All `PR-D1`..`PR-D8` implemented, verified, and deployed live to `origin/main`.
-
-## 2026-12-18 (Evening) - St. Joseph's Food Pantry Roadmap (PR-00..PR-23), Full Pilot Seeder & Green UI Polish
-
-* **Accomplished**:
-  * Completed St. Joseph's Food Pantry audit docs (`docs/st-josephs/workflow-map.md`, `decisions-needed.md`, `current-state-test-baseline.md`) and implemented canonical backend operations (`st_josephs_ops.py`) + browser UI (`static/st_josephs_ui.js`) covering PR-00 through PR-23 (`ef5094a`, `288af30`).
-  * Fixed Home workspace `lowStockItems is not defined` JS error in `static/app.js` and UTC timezone flake in `tests/test_reporting_qa35.py` (`a50a23c`) — **162/162 tests passing**.
-  * Expanded `POST /api/pilot/seed` in `pilot_sandbox.py` and `static/pilot_ui.js` to idempotently seed all example data (inventory, requests, people/volunteers, shifts, donors, and St. Joseph's households/needs/contacts).
-  * Updated primary button styles in `static/styles.css` from golden gradients to Harborlight forest green (`#1f5446` → `#153c32`) (`0bd81a0`).
-  * Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md` and synced OKF summaries to NotebookLM.
-* **Current State**: `main` at `0bd81a0` (ahead of this OKF commit), `CD - Build & Push to ECR` succeeded (`50421605704`), live and ready for St. Joseph's Food Pantry director walkthrough.
-
-## 2026-12-18 - Big Bear Director-First Navigation Alignment & Broken Artifact Cleanup
-
-* **Accomplished**:
-  * Removed broken ENVIOR-generated artifacts (`tests/big_bear_production/` and untracked duplicate `app/*.py` modules) that caused import/route collisions and broke the test suite.
-  * Aligned primary navigation in `static/index.html` with the Big Bear Director-First PR Specification (`Home`, `Households`, `Distribution`, `Inventory & Donations`, `Volunteers`, `Reports`, and admin-only `Settings`).
-  * Updated and verified `tests/test_big_bear_roadmap_e2e.py` and `tests/test_pr_spec_01_director_ui.py` — all 159 Harborlight tests pass.
-  * Committed and pushed to `origin/main` (`b695ecf`) for live deployment.
-* **Current State**: Clean `main` branch (`b695ecf`), 159/159 tests passing, live Director-First UI ready for Big Bear Food Bank operations.
-
-## 2026-12-09 - Production Render Deployment, AWS S3/KMS, Resend SMTP & UI/Auth Fixes
-
-* **Accomplished**:
-  * Initialized Render PostgreSQL (`harborlight-db`) schema (`scripts/initialize_schema.py`), created least-privilege `harborlight_app` (`NOINHERIT`, `LOGIN`) runtime role, and applied `scripts/grant_runtime_permissions.py`.
-  * Deployed Harborlight web service to Render ([harborlight-szwo.onrender.com](https://harborlight-szwo.onrender.com)) with `LOGIN_RATE_LIMIT_SECRET`, `PUBLIC_INTAKE_RATE_LIMIT_SECRET`, `MFA_ENCRYPTION_KEY`, `AI_MODE=gemini`, `GEMINI_API_KEY`, **Resend SMTP** (`smtp.resend.com`), and `DEMO_PREVIEW_ENABLED=false`.
-  * Provisioned AWS S3 + KMS backup infrastructure (`harborlight-backups-528965473467`, `us-west-2`, GitHub OIDC roles) via `infra/aws/terraform` and configured GitHub Actions backup/restore secrets.
-  * Reset `admin@harborlight.org` password hash in `harborlight-db` using `main.py`'s `pbkdf2_hmac` (`310000` iterations, hex `salt$digest`) and enrolled TOTP MFA.
-  * Unified minimum password length to **8 characters** across `main.py` and `static/app.js` (`adf00c4`).
-  * Fixed **Recipient email consent** checkbox alignment (`05a0cb0`), unified login/reset `Harborlight` `.brand-title` branding, added dark `<select>`/`<option>` styling + inline `#teamUserMsg` feedback (`fcc2dd0`), bumped `index.html` cache-busters (`ff1e61c`), and fixed `.auth-card input` / `:-webkit-autofill` contrast (`31314b2`).
-  * Added **Harborlight browser tab favicon** (`static/favicon.svg`, forest `#153c32` rounded square with three `#e0b984` bars), linked in `static/index.html` and `static/intake.html`, and added `/favicon.ico` route in `main.py` (`88d673a`).
-  * Moved **Operations readiness** from **Impact reports** to **Privacy center** (`4fd4c27`) and fixed root-cause `content.innerHTML +=` listener wipeout in **Workspace access administration** (`b5b6d0e`) and **Communications** (`5df04ce`) using `content.insertAdjacentHTML("beforeend", ...)`.
-  * Redesigned Harborlight with the **Harborlight Editorial Light Theme** (`f083295`, `c282042`, `07d9cff`): warm alabaster canvas (`#f6f5f0`), crisp white `#ffffff` cards, Harborlight coastal-pine (`#1b493c`) accents, flush sidebar + full-width header, high-contrast light tables/pills, and white active nav icons.
-  * Allowed `https://api.qrserver.com` in `Content-Security-Policy` `img-src` (`8223307`) so **Walk-in QR / Kiosk** renders its QR code cleanly.
-* **Current State**: `main` at `5df04ce` (ahead of this OKF update); `py_compile`, `node --check`, `qa/auth_test.py`, and `qa/test_gemini_ai.py` all passing; live production app running at `https://harborlight-szwo.onrender.com` with Render PostgreSQL, Gemini AI, Resend SMTP, and AWS S3 + KMS provisioned.
-* **Next Steps**:
-  1. Provision a dedicated `BYPASSRLS` backup role (or adapt `scripts/pg_backup.py` for Render managed Postgres) and complete the live `s3_backup.py` / `restore_s3_backup.py` drill.
-  2. Configure off-host audit retention, operational alerting, and complete final privacy/security sign-off before onboarding real beneficiary data.
-
-## 2026-12-08 (Evening) - Modal/QA Polish, Google Gemini AI Integration & Live Demo Preview
-
-* **Accomplished**:
-  * Fixed Request workflow modal (`<dialog id="modal">`, `button.close`, `.card .metric`) overflow, sizing, and close-button styling (`70c33a2`, `dc8dc4c`).
-  * Completed full UI/UX & button handler audit (`24d277a`): fixed `Create referral draft` form-to-table overlap, styled distinct italic placeholders, added missing `openModal()`/`closeModal()` helpers, fixed **Family Box Bundle** endpoint (`/inventory/{id}/movement`), fixed **Repeat** intake pre-fill (`#intake-entry`), and upgraded Urgency to a `<select>`.
-  * Implemented opt-in, privacy-safe **Google AI Studio (Gemini)** integration (`b99d924`) in `main.py` (`AI_MODE=gemini`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash`) using aggregate non-PII counts only, with graceful local fallback and unit tests (`qa/test_gemini_ai.py`). Verified live locally with user's pay-as-you-go key in git-ignored `.env`.
-  * Restored **Preview live nonprofit demo** button (`06e829e`) with `DEMO_PREVIEW_ENABLED` flag and automatic idempotent `_seed_realistic_nonprofit_demo()` seeding on first `/api/auth/demo-login`.
-* **Current State**: `main` at `06e829e` (ahead of this OKF update); `py_compile`, `node --check`, `qa/test_gemini_ai.py`, `qa/auth_test.py`, and `qa/concurrency_test.py` all passing; local dev server running on `http://127.0.0.1:8000` with Gemini active.
-* **Next Steps**:
-  1. Complete Render deployment (Step 1: create `harborlight-db` PostgreSQL → Step 2: run `initialize_schema.py` & `grant_runtime_permissions.py` → Step 3: deploy web service with production/demo env vars).
-  2. Configure AWS S3 + KMS (`infra/aws/terraform`), live SMTP, off-host audit retention, and independent security/privacy review before real beneficiary data.
-
-## 2026-12-08 - Frosted Glassmorphism Redesign & Nonprofit Operations Suite
-
-* **Accomplished**:
-  * Populated local demo server (`http://127.0.0.1:8000`) with realistic nonprofit data via `scripts/simulate_nonprofit.py`.
-  * Committed & pushed prior UI/UX & OKF baseline (`8f296fc`).
-  * Built and pushed the **Golden-Hour Frosted Glassmorphism UI** (`45332b1`) with `static/bg-sunset.jpg`, `Playfair Display` hero typography, `Space Grotesk` wordmark, high-contrast notice boxes, fixed top-right user-chip email pill, bottom-left sidebar spacing, and bright amber `In review` pills.
-  * Added clickable Overview KPI cards, simplified minimal gold `.brand-mark`, dark-text contrast on primary gold buttons, Walk-in QR/Kiosk modal, returning neighbor search + Repeat visit, and Family Box Bundle (`7787d46`).
-  * Added **Multilingual Public Intake (English / Español)** in `static/intake.html` and `static/public-intake.js` (`442499c`).
-  * Added **Board & Grant Impact Report** (downloadable `.txt` + printable HTML) and proactive **Referral Follow-up Nudge** banner (`6dc55cd`).
-  * Added **Today's Shift Briefing** and Independent Sector volunteer hour valuation (`$33.49/hr`) in `People & shifts` (`73f2fad`).
-  * Added printable **Delivery / Pickup Manifest** in `Assistance intake` and **Low-Stock Restock Checklist** in `Inventory` (`5d82dd0`).
-* **Current State**: `main` at `5d82dd0` (ahead of this OKF docs commit); `node --check` passes on `static/app.js` and `static/public-intake.js`; `qa/auth_test.py` passes; local dev server running on `http://127.0.0.1:8000`.
-* **Next Steps (4 Remaining Production Blockers)**:
-  1. Provision hosted PostgreSQL (Render) + AWS (`infra/aws/terraform` S3 + KMS) and run live migration/restore drill.
-  2. Verify live SMTP delivery, sender-domain auth (SPF/DKIM/DMARC), MFA policy, and operational alerting.
-  3. Set up off-host tamper-evident audit retention and expand Playwright accessibility/responsive/cross-browser E2E tests.
-  4. Complete independent security review/penetration test and organizational/legal privacy sign-off before real beneficiary data.
-
-## 2026-12-07 - UI/UX Modernization & Local Environment Setup
-
-* **Accomplished**:
-  * Cloned [`OKAYMIMOT/harborlight`](https://github.com/OKAYMIMOT/harborlight) into `C:\Users\miles\harborlight` (`main` at `5e76a68`).
-  * Modernized `static/styles.css` with an upgraded typography scale (`DM Sans` + `Manrope`, `14px` base, `tabular-nums` KPIs), sticky frosted-glass topbar, elevated KPI cards, `.table-wrap` containers, `.timeline-list` workflow cards, semantic `.pill` status colors, and cohesive `.auth-backdrop`/`.auth-card` overlays.
-  * Updated `static/index.html` with crisp inline SVG navigation icons and a mobile `.sidebar-backdrop`.
-  * Unified `static/intake.html` with the Harborlight design system in `static/styles.css`.
-  * Polished `static/app.js` auth overlays, topbar user chip + `Sign out` placement, `pill()` badges, and fixed `\n` formatting in `#teamUserList`.
-  * Created local `.venv`, installed `requirements.txt`, and initialized `.env` from `.env.example`.
-* **Current State**: `node --check` passes on `static/app.js` and `static/public-intake.js`; `qa/auth_test.py` passes. Changes are uncommitted in the working tree for local browser review.
-* **Next Steps**:
-  1. Launch locally (`.\.venv\Scripts\uvicorn.exe main:app --reload`) and review the updated UI in the browser.
-  2. Commit and open a PR for the UI/UX modernization once approved.
-
-## 2026-12-04 - Initial Local Clone & OKF Handoff Registration
-
-* Cloned `github.com/OKAYMIMOT/harborlight-nonprofit-ops` into `C:\Users\miles\harborlight-nonprofit-ops`.
-* Initialized OKF v0.2 `knowledge/` bundle (`index.md`, `log.md`) and registered the project in `~/knowledge/index.md`.
-* **Handoff Summary**:
-  * Merged PRs **#9** (`milestone/aws-s3-backups`), **#10** (`milestone/postgresql-foundation`), **#11** (`milestone/fulfillment-workflow`), **#12** (`milestone/claude-intelligence`), and **#13** (`milestone/staff-assistant`) into `main`.
-  * Fixed `static/app.js` (stale async `render()` guard + `panel()`/`table()` parenthesis for `New intake` button) and `qa/browser_e2e.py` (close `#modal` with `Escape` before clicking `#hl-logout`) so all `Harborlight CI` checks pass.
-  * Built PostgreSQL-native encrypted backup/restore (`scripts/pg_backup.py`, `scripts/pg_restore.py`, `qa/test_pg_backup.py`) in **PR #14** and wired `DATABASE_URL` routing into `scripts/s3_backup.py` and `scripts/restore_s3_backup.py` in **PR #15**; both passed CI and merged into `main`.
-  * Merged Dependabot PRs **#1**, **#3**, **#4**, **#5** and requested `@dependabot rebase` on **#2**, **#6**, **#8**.
-  * **Next Immediate Task (When Ready for Paid Hosting)**: Provision Render (web app + PostgreSQL) and AWS (`infra/aws/terraform` S3 + KMS), configure production secrets, run a live smoke + backup/restore drill, and complete an independent security/privacy review.
-
-## 2026-12-13 — PR-HL-1 through PR-HL-5 & Persona/Story PRD Sync
-- **PR-HL-1 (XSS):** Verified `.innerHTML` injections in `static/app.js` and `static/pilot_ui.js` use `esc()`.
-- **PR-HL-2 (Pilot Auth):** Verified `GET /api/pilot/metrics` and `POST /api/pilot/feedback` in `pilot_sandbox.py` enforce session auth (`401` when unauthenticated).
-- **PR-HL-3 (Styled Modals):** Replaced native `prompt()`/`alert()` in `#mfaEnable` and `#mfaDisable` (`static/app.js`) with styled `openForm()` / `openModal()` / `toast()`.
-- **PR-HL-5 (Docs):** Updated `knowledge/app/ui_design_system.md` with Editorial Light Theme and `$0` local SQLite + `cloudflared` pilot workflow.
-- **Persona & Persona Story:** Harborlight's 1st-pass nonprofit coordinator & director workflows now run end-to-end with styled in-app modals, authenticated pilot metrics, and zero-cost local pilot hosting.
+## 2026-12-18 — PR-01 through PR-13: Harborlight Intelligence & Director-First Usability Implementation
+- **PR-01 (Shared Design System):** Standardized modal dialogs, `.ui-state` banners, `44px` controls, `16px` text, `:focus-visible` focus rings, and 200% zoom reflow in `static/styles.css`; updated `DESIGN.md`.
+- **PR-02 (Director Home Screen):** Added live data-grounded Daily Briefing, pending requests & today's donations metrics, and direct record-level links for every attention item in `static/app.js`.
+- **PR-03 (Global Search):** Added org-scoped, auth-enforced, audited `GET /api/search` in `director_intelligence.py` and keyboard-accessible topbar search (`/` / `Ctrl+K`) in `static/index.html` and `static/app.js`.
+- **PR-04 (Universal Action Launcher):** Added **"What would you like to do?"** launcher control in topbar and Home linking directly to existing workflows without duplicating forms.
+- **PR-05 (Grounded AI Assistant):** Extended `POST /api/assistant` in `main.py` with live inventory shortages, donations, daily activity, source timestamps, and approved Knowledge Center citations while keeping `AI_MODE=local` by default.
+- **PR-06 (Natural-Language Operations):** Added `nl_action_drafts` table (org-scoped + RLS + runtime grants), `POST /api/assistant/nl-draft`, `POST /api/assistant/nl-confirm`, and `POST /api/assistant/nl-cancel` with structured previews, explicit human confirmation, idempotency, audit logging, and strict refusal of eligibility/denial/merge instructions.
+- **PR-07 (Proactive Attention Queue):** Added `attention_dismissals` table (org-scoped + RLS + runtime grants), deterministic `GET /api/attention-queue`, and dismiss/snooze/restore endpoints with history (no automatic beneficiary merging).
+- **PR-08 (Optional Voice Input):** Added Web Speech API voice input in `static/app.js` displaying recognized text for review/edit before submission, never auto-executing and never retaining audio; updated `Permissions-Policy` to `microphone=(self)`.
+- **PR-09 (Inventory Intelligence):** Added `PATCH /api/inventory/{iid}` and `GET /api/inventory/intelligence` exposing On-Hand/Reserved/Available, 30-day usage, and estimate-only demand forecasts gated on >=3 historical outbound movements; wired into Inventory & Donations UI.
+- **PR-10 (Approved Knowledge Center):** Added `knowledge_documents` table (org-scoped + RLS + runtime grants), admin-managed `/api/knowledge` CRUD + staff search, PII guard, starter SOPs, AI citations, and Knowledge Center UI tab.
+- **PR-11 (Daily Briefing & Reporting):** Added deterministic `GET /api/reports/summary` for Today, This Week, This Month, This Year, and Custom ranges with incomplete-data notes; wired real recalculation, Weekly Operations Snapshot, and Printable/PDF output in Reports UI.
+- **PR-12 & PR-13 (Accessibility & Production Readiness):** Published `docs/ACCESSIBILITY_VALIDATION_REPORT.md`, pinned all `.github/workflows/cd-ecr.yml` actions to 40-char commit SHAs, updated `scripts/grant_runtime_permissions.py`, added `qa/test_director_intelligence.py`, and updated `qa/browser_e2e.py`.
 
 
-## 2026-12-18 — PR SPEC-01: Big Bear Director-First UI Simplification
-- Simplified `static/index.html` navigation to 7 plain-language destinations (Home, Households, Distribution, Inventory & Donations, Volunteers, Reports, Settings [admin-only]).
-- Refactored `static/app.js` to consolidate daily pantry workflows, add backward-compatible hash aliases (`#overview`, `#requests`, `#donors`, `#people`, `#privacy`), remove AI clutter from Home/Reports, and reuse all existing backend APIs.
-- Updated `static/styles.css` to 16px base typography and 44px+ touch/click targets.
-- Updated `DESIGN.md`, `README.md`, `docs/CAPABILITY_MATRIX.md`, `docs/KNOWN_LIMITATIONS.md`, and `docs/DEMO_READINESS.md`.
+## 2026-12-18 — Big Bear Food Pantry Roadmap (PR-00 through PR-14)
+- Completed PR-00 baseline workflow map and canonical domain decisions (`docs/architecture/`).
+- Integrated donation receiving (`donation_receiving.py`) with canonical `food_inventory` ledger/lots and server-side food-safety allocation blocks (`food_inventory.py`).
+- Added canonical pantry operations facade (`pantry_operations.py`) for household search, visits, idempotent guided check-in/distribution, truthful Director Home, volunteer daily task checklist, end-of-day closeout, and reconciled daily summary report.
+- Simplified navigation to 5 primary work areas, fixed topbar wrapping overlap, wired all 5 browser views via `static/pantry_workflows.js` with print layouts (`@media print`), and verified E2E + SQLite backup/restore drill (`tests/test_big_bear_roadmap_e2e.py`).
 
 
-## 2026-12-18 — v2.3.0 Intelligence & Director-First Usability Release (PR-00..PR-13, Live on https://harborlightpantry.com)
-- **Commits:** `c8459be`, `8f5eb7a`, `86a1a9f`, `5da6b09`, `e81d3b1`, `32734dc`.
-- **Accomplished:**
-  - **PR-00 (Audit):** Published `docs/IMPLEMENTATION_GAP_AUDIT.md` and root `log.md`; pinned all `.github/workflows/cd-ecr.yml` actions to 40-character commit SHAs.
-  - **PR-01 & PR-02 (Design System & Director Home):** Standardized modals, `.ui-state` banners, `44px` controls, `16px` text, `:focus-visible` outlines, 200% zoom reflow, and live deterministic Daily Briefing on Home; moved mobile drawer handler out of inline `<script>` into `static/app.js` for strict CSP compliance.
-  - **PR-03 & PR-04 (Global Search & Action Launcher):** Added org- and role-scoped `GET /api/search` across households, requests, inventory, donors, donations, volunteers, and shifts (`/` or `Ctrl+K`), plus the **"What would you like to do?"** launcher linking directly to existing workflows.
-  - **PR-05, PR-06, PR-08 (Grounded AI Assistant, NL Operations & Voice):** Extended `POST /api/assistant` with shortages, donations, daily activity, source timestamps, and Knowledge Center citations (`AI_MODE=local` default); added `POST /api/assistant/nl-draft`, `/nl-confirm`, and `/nl-cancel` (preview-first, explicit human confirmation, idempotency, audit logging, strict refusal of eligibility/denial/merge actions); added optional Web Speech API voice input (editable before submission, no audio retained).
-  - **PR-07 & PR-09 (Proactive Attention Queue & Inventory Intelligence):** Added deterministic `GET /api/attention-queue` with safe dismiss/snooze/restore history (no auto-merge), configurable stock thresholds (`PATCH /api/inventory/{iid}`), and `GET /api/inventory/intelligence` showing On-Hand/Reserved/Available, 30d usage, and estimate-only forecasts gated on `>=3` outbound movements.
-  - **PR-10 & PR-11 (Knowledge Center & Deterministic Reporting):** Added admin-managed `/api/knowledge` SOP library with PII guard and AI citations, plus deterministic `GET /api/reports/summary` (Today, This Week, This Month, This Year, Custom) with incomplete-data notes and Printable/PDF output.
-  - **PR-12 & PR-13 (Accessibility, PostgreSQL & Production Readiness):** Published `docs/ACCESSIBILITY_VALIDATION_REPORT.md`, fixed `PostgresConnection.executemany` for `psycopg` v3, gated starter `knowledge_documents` seed on `SEED_DEMO_DATA`, updated `scripts/grant_runtime_permissions.py`, expanded `qa/test_director_intelligence.py` and `qa/browser_e2e.py`.
-- **Verification & Live Status:**
-  - **Harborlight CI (`50389826147`):** 40/40 steps **PASSED** (Terraform, Docker, `pip-audit`, `bandit`, 353+ pytest tests, Auth/Privacy/MFA/Audit/Backup/Concurrency, Chromium Playwright E2E, PostgreSQL runtime, controlled migration, restricted runtime role, backup role, and SQLite-to-PostgreSQL migration recovery).
-  - **CD - Build & Push to ECR (`50389826145`):** **PASSED** (50s).
-  - **Live ECS (`envior-prod / harborlight-prod`):** `ACTIVE`, `running: 1 / desired: 1`, `PRIMARY rolloutState: COMPLETED` at `https://harborlightpantry.com`.
+## 2026-12-18 — St. Joseph's Food Pantry Roadmap (PR-00 through PR-23), Camera Item Catalog & Mobile/Tablet UI
+- **PR-00 Audit Docs:** Added `docs/st-josephs/workflow-map.md`, `docs/st-josephs/decisions-needed.md`, and `docs/st-josephs/current-state-test-baseline.md`.
+- **Canonical St. Joseph's Operations (`st_josephs_ops.py`):** Implemented 8-role backend RBAC, County/ZIP household intake, repeat recognition, immutable historical visit snapshots, eligibility review, neighbor pickup, volunteer delivery, unified donation/purchase inventory with backend food-safety blocks, general household bags, donor-safe pantry needs list, holiday distributions (Easter/Thanksgiving/Christmas), reconciled & partner reporting, expenses, organization contacts, and Director Home priorities.
+- **Camera Item Counter & Grouped Catalog:** Added `/api/st-josephs/ai/food-photo-upload`, `/api/st-josephs/ai/catalog/confirm`, and `/api/st-josephs/ai/catalog` with Gemini Vision integration, human-in-the-loop confirmation, and cumulative item grouping (`sj_camera_catalog`).
+- **Phone, Tablet & Laptop UI (`static/st_josephs_ui.js`, `static/styles.css`):** Added responsive 44px touch controls, native rear-camera capture (`capture="environment"`), printable Donor Needs List and Neighbor Proxy forms, and verified all workflows in `tests/test_st_josephs_roadmap_pr01_pr23.py`.
+- **Deployed:** Pushed to `origin/main` (`c47d45a`) triggering Harborlight CI and CD - Build & Push to ECR.
 
 
-## 2026-12-18 — OKF Summary: Big Bear Food Pantry Roadmap (PR-00..PR-14)
-- **Live Deployments:** Harborlight `CD - Build & Push to ECR` succeeded (`50395714169`, `50399599812`, `50400920404`).
-- **Architecture & Data Integrity:** Documented current workflow map and canonical domain decisions (`docs/architecture/`). Wired donation receiving (`donation_receiving.py`) directly into canonical `food_inventory` ledger/lots with server-side food-safety allocation blocks (`Quarantined`, `Recalled`, `Expired`, `Disposed`) and idempotent guided check-in/distribution (`pantry_operations.py`).
-- **UI/UX Simplification:** Streamlined primary navigation to 5 work areas (`Home`, `Households & Visits`, `Food & Donations`, `Volunteers`, `Reports`) + admin-only `Settings`, fixed topbar wrapping overlap (`styles.css`), replaced hardcoded readiness text with truthful ledger-backed Home priorities, and added `@media print` operational printouts (`pantry_workflows.js`).
-- **Verification:** `pytest -q tests/test_big_bear_roadmap_e2e.py tests/test_pr_spec_01_director_ui.py` → 8 passed (including full simulated pantry day E2E + SQLite backup/restore drill).
-- **Persona & PRD Docs:** Updated `docs/product/PERSONA_PRD.md` and `docs/product/PERSONA_STORY_PRD.md`.
+## 2026-12-20 — Hourly Scenic Big Bear Backgrounds & Saint Joseph's Top-Left Logo
+- Added 5 optimized WebP scenic background assets under `static/backgrounds/` (`01-big-bear-mountain-view.webp` 217.9 KB, `02-forest-calm.webp` 212.2 KB, `03-sunrise-serenity.webp` 187.9 KB, `04-winter-wonderland.webp` 252.3 KB, `05-nature-accent.webp` 101.2 KB) plus `static/backgrounds/manifest.json` with documented provenance and focal points.
+- Built isolated decorative dual-layer crossfade container (`#hl-scenic-bg`, `aria-hidden="true"`, `pointer-events: none`) and `static/scenic_backgrounds.js` controller:
+  - 60-minute elapsed-time rotation (`index = floor(max(0, now - anchor) / 3600000) % 5`), single timer, visibility reconciliation, decode-before-swap, 800 ms crossfade (instant under `prefers-reduced-motion`), high-contrast override, workflow/modal/form deferral, and per-user preference isolation.
+  - Added **1. Appearance** panel inside `#settings` (Rotate hourly, Keep one background with 5 previews, Plain background).
+- Installed the Saint Joseph's Food Pantry mountain-cross logo (`static/saint-josephs-logo.png`) in the top-left header.
+- Verified with `tests/test_scenic_backgrounds.py`, `tests/test_st_josephs_final_pr_and_ui.py`, `tests/test_smart_workflows_sm00_sm14.py`, and `qa/test_scenic_backgrounds_e2e.py`.
+
+
+## 2026-12-20 — OKF Summary: Smart Workflows, Clean Slate, Frosted Scenic UI & St. Joseph's Pantry Operations
+- **Smart Workflows (`smart_workflows.py`, `static/smart_workflows_ui.js`):** Implemented `SM-00` through `SM-13` (with `SM-14` disabled by default) — Assist Engine, 2-step `FlowRunner` (New Visit, Add New Neighbor, Receive Donation, Add Food Item, Add Volunteer, Paste Shop Codes), 10-second Undo bar, tap/time telemetry, role-checked suggestions, and California ZIP-to-city/county lookup.
+- **Playwright Stress & Monkey Testing (`qa/playwright_monkey_stress.py`, `qa/test_scenic_backgrounds_e2e.py`):** Audited all 8 views and 46+ controls in Chromium; fixed 13 CSP-blocked inline modal `onclick` handlers (`data-close-modal`), added `/api/st-josephs/roles` alias with `ROLE_ALIASES`, fixed `#pantry-add-task-btn` empty-input feedback, and updated CSP for Google Fonts.
+- **Clean-Slate Production Workspace:** Removed all Load/Delete Pilot Data buttons, Practice Mode, Pilot UI bar, Larger Text button, Help me/Read it to me buttons, and auto-seeding; added one-time clean-slate wipe (`clean_slate_wipe_20261220_v2`) preserving user accounts; added simple 1-click Edit modals & `PATCH` endpoints for Households, Volunteers, and Team User Accounts.
+- **Visual & Layout Polish:** Installed the Saint Joseph's Food Pantry logo in the top-left transparent header alongside live date & time; tuned frosted-glass panels (`0.52` alpha) over the 5 hourly Big Bear WebP backgrounds; centered the workspace cleanly at `860px`; simplified Inventory to 2 primary actions + 3 guided tabs; streamlined Settings to Team Accounts & MFA.
+- **St. Joseph's Pantry Operations Additions:**
+  - **1–4 Week Rotating Household Bag Plans** (`GET`/`PUT /api/st-josephs/rotating-bag-plans/{1..4}`): Week 1 sets base staples inherited across Weeks 2–4, while each week carries its own rotating variety items.
+  - **Copy & Paste Shop Serial/Barcode Codes** (`POST /api/assist/donations/parse-codes` & `/commit-codes`): 2-step flow with **Stater Bros.** and **Vons** quick chips; remembers codes automatically in `item_alias`.
+  - **Once-a-Month Staple Restock Order** (`GET`/`POST /api/assist/inventory/monthly-order`): Generates and logs the monthly order for always-in-stock staples.
+- **Live Production Deployment:** All commits (`3f0c90a` through `be8ad1f`) verified via pytest + Playwright and deployed live via GitHub Actions `CD - Build & Push to ECR`.
+
+
+## 2026-12-21 — Mobile-First Polish, Receipts Library & OCR Auto-Fill, Zero-Flash Transitions, 2-Tab Simplification & Starter Population
+- **Removed Legacy Overlapping Panels:** Removed legacy `pantry_workflows.js` injected panels (eliminating the overlapping 500 `Reconciled Daily Summary` panel on Reports) and added clean `.simple-more` spacing.
+- **Receipts & Expenses Library + Automatic OCR Auto-Fill:** Replaced native browser `Choose File` inputs globally with clean forest-green styled file controls; added dedicated **Take Photo** and **Upload Photo** buttons in **Record Expense & Receipt**; wired automatic Gemini Vision OCR (`/api/st-josephs/ai/receipt-ocr-upload`) to auto-fill Store/Vendor, Amount, Category, and What Was Bought; added downloadable **Expenses CSV** (`/api/st-josephs/expenses/export.csv`), printable **PDF Receipts Report**, and per-receipt photo View/Download inside **Reports & Money -> 2. Receipts & Expenses Library**.
+- **2-Tab Elder-Friendly Simplification & Drawer/Tab Persistence:** Removed Holiday Drives and `Snooze 24h`; simplified Distribution, Inventory, Volunteers, and Reports to 2 clean tabs each; persisted active tabs (`activeTabs`) and open `<details>` drawers + scroll position across background refreshes and actions so nothing ever snaps back or collapses abruptly.
+- **Instant 0ms Page Switches:** Moved `.is-home-view` shell toggle to swap atomically with content and switched `liveSync()` to non-destructive background revalidation so the frosted-glass pane never flashes or disappears on `<- Back to Home`.
+- **Mobile-First Experience & Interactive Mobile Preview Window:** Polished responsive mobile/tablet layout (Settings cleanly above Needs your attention up to 900px, compact tiles and lighter frosted glass revealing the Big Bear scenic background, uniform `14.5px` body text and refined `40px` buttons, amber `!` alert badge on Needs your attention, green mountain silhouette favicon `/static/favicon-mountain.svg`, and `/static/mobile_preview.html` interactive device frame).
+- **Starter Pantry Population & Full-Site Playwright Stress Test:** Added safe idempotent starter population in `main.py` (14 core pantry items including Week 1–4 rotating bag items, today's & tomorrow's volunteer shifts, and local Big Bear donors) and verified 0 failures / 0 console errors / 0 page errors / 0 HTTP errors in `qa/test_full_site_stress.py`. Deployed live to AWS ECS (`5783013`, CD run `50921086988`).
+
+## 2026-12-21 — OKF Summary: Diversified Starter Data, Seamless CSRF Auto-Refresh & Deep Authenticated Playwright Audit
+- **CSRF Auto-Refresh & Stale Modal Fix (`static/app.js`, `static/smart_workflows_ui.js`, `static/st_josephs_ui.js`):** Added shared `window.__hlRefreshCsrfToken()` and automatic 403 CSRF refresh + retry across `api()`, `assistFetch()`, and `sjFetch()` so household check-ins and mutations never fail with `CSRF validation failed` after a reload/restart; wired `hashchange` to auto-close `#modal` on navigation.
+- **Diversified Starter Pantry Data (`main.py`):** Expanded `_ensure_starter_pantry_population()` with 22 diverse inventory items (including low-stock Baby Formula & Cooking Oil), 8 diverse Big Bear households, 5 active volunteers, 6 multi-day shifts, and 7 local donors.
+- **Deep Authenticated Playwright Audit (`qa/test_deep_e2e_audit.py`) & Test Hygiene (`pytest.ini`, `.gitignore`):** Added `pythonpath = .` to `pytest.ini`, ignored local `.terraform.lock.hcl`, made rotating-bag test idempotent (`tests/test_smart_workflows_sm00_sm14.py`), and verified 0 failures / 0 console errors / 0 page errors / 0 HTTP errors with real auth & CSRF enabled (`692875e`, deployed live to AWS ECS).
+
+
+## 2026-12-21 — OKF Summary: Mobile UX Overhaul, Performance, Volunteer Shifts E2E & Auto General Bag Inventory Deduction
+- **Eliminated Load & Navigation Error Flash (`3df2ebd`, `51a2943`):** Deferred initial `render()` until `initAuth()` completes (`authReady` guard), added `_renderSeq` concurrency guard so stale renders never flash `Could not load workspace`, and made `applyViewShell()` atomic with `content.innerHTML` so the frosted glass pane never disappears when returning to Home.
+- **Elderly-Friendly Home & Subpage Simplification (`ef22172`, `8eddee2`, `d5206c6`, `e7f5bd0`, `99f90e5`, `9784eaa`, `9de67c8`, `6cdf1f3`, `082febf`, `537a54f`):**
+  - Removed duplicate **Needs Attention** panel from Home dropdown and opened **Today's Numbers & Volunteer Schedule** by default.
+  - Color-coded all 5 **Today's Activity** stat cards to match Home tiles and made each card clickable with a 1–2 step overview pop-up (including 1-tap **Mark Fulfilled** on Pending Requests).
+  - Updated **Today's Volunteer Schedule** heading to high-contrast deep pine (`#153c32`), removed the redundant **Full schedule** button, and displayed all shifts inline.
+  - Renamed **New visit** → **Intake** (supporting returning and new households).
+  - Dedicated **Distribution** exclusively to **Home Deliveries** with Recipient Name, Address, clickable `tel:` Phone Number, and inline Volunteer Driver Assignment (`43cf80f`).
+  - Removed **Holiday Event / Holiday Bags** completely, moved **Prepare General Bags** into **Inventory**, removed **More tools: Paste Shop Codes** and **Needs List & Expiring** tab from Inventory, right-aligned **+ / − Adjust** on mobile, removed redundant **+ Add Stock** button in Adjust Stock modal, matched mobile subpage margins to Home, and moved **+ Record Expense / Receipt** to top-right of Reports.
+- **Speed Upgrades (`f689255`):** Added hover/touch prefetching, in-flight GET deduplication, targeted cache invalidation on mutations, instant Adjust Stock modal from cache, and `touch-action: manipulation`.
+- **Volunteer Shift Assignment, Check-In, Check-Out & Cancellation (`30ab300`):** Fixed backend transitions in `main.py` and `volunteer_operations.py`, upgraded Attendance modal with live capacity and filtered volunteer dropdown, and added `qa/test_volunteer_shifts_e2e.py` (Playwright E2E verified end-to-end across reload).
+- **Automatic General Bag Inventory Deduction (`632ffd1`):** Updated `give-bags` in `st_josephs_ops.py` so handing out General Bags without pre-packed batches automatically subtracts every item and quantity in the active General Bag directly from shelf `inventory`.
+- **Deployed:** All changes verified, pushed to `origin/main` (`632ffd1`), and rolled out live via `CD - Build & Push to ECR`.
+
+
+## 2026-12-22 — OKF Summary: Admin-Only PII Privacy, Driver-Scoped Routes, Live Camera Receipts, Universal Multi-Pantry & International Platform
+- **Admin-Only Recipient PII & Role-Tailored UI (`73cd087`):** Enforced strict backend RBAC and PII redaction (`phone`, `email`) on `/api/requests` for non-admin volunteers, restricted CSV exports and delivery scheduling to Admin, scoped Delivery Drivers strictly to their own personally assigned stops (`GET/PATCH /api/st-josephs/deliveries`), and built a clutter-free role-tailored UI (dedicated **My Deliveries** route view for drivers, privacy-protected Households view for volunteers). Verified in `tests/test_role_privacy_access.py`.
+- **Live Device Camera for Receipt Capture (`9f2797f`):** Upgraded **Take Photo** in **Record Expense & Receipt** (`static/st_josephs_ui.js`) to open the live device camera (`getUserMedia`) inline with **Snap Receipt Photo**, automatic OCR pre-fill, and automatic embedding into the Director's printable Expense & Receipt Report.
+- **Universal Multi-Pantry Isolation & Custom Branding (`54ec1d2`, `bd0e78e`):** Fixed all SQLite/PostgreSQL `org_id` isolation gaps across `admin/users`, `export/requests`, `inventory`, `shifts`, `donors`, and `report`; added self-service **Register New Pantry** on the Sign In screen; added per-pantry branding (`org_name`, `tagline`, `city_region`, `primary_color`, `logo_data`, `custom_domain`), branded `/p/{slug}` pre-login URLs, S3/tenant-scoped media storage (`object_storage.py` with cross-tenant `403` protection), PostgreSQL RLS on all 17 `sj_*` tables, composite tenant indexes, and multi-pantry volunteer workspace switching (`GET /api/auth/workspaces`, `POST /api/auth/switch-workspace`). Verified in `tests/test_multi_pantry_isolation.py`.
+- **Universal International Platform (`PR-INTL-01` through `PR-INTL-06`, `55e3bfc`, `5cdabbb`):**
+  - 6-language i18n engine (`en`, `es`, `fr`, `pt`, `ar` with full RTL, `zh`) across app UI and public `/intake/{slug}`, configurable currencies (`USD`, `EUR`, `GBP`, `CAD`, `MXN`, `AED`, `INR`), metric/imperial units, and international postal codes (`SW1A 1AA`, `M5V 2T6`, etc.).
+  - Offline-first installable PWA (`manifest.json`, `sw.js`, `offline_sync.js` with concurrency lock and mobile sync banner).
+  - Live camera Barcode Scanner (`/api/st-josephs/barcode/{code}` + Open Food Facts) & zero-PII opaque Household QR Pantry Cards (`HLQ-…`).
+  - One-time self-serve Team Invite Links (`/invite/{token}`), optional household age-bracket & dietary flags (`halal`, `kosher`, `vegetarian`, `infant_formula`, `gluten_free`), zero-PII Regional Grant Packs (`us_tefap`, `ca_foodbanks`, `uk_trussell`, `intl_ngo`), and Super-Admin zero-PII Platform Overview.
+- **Clean UI & Production Hardening (`3208a62`, `1153b6d`, `213b1be`, `86a2f6f`, `c6862f9`, `569acda`, `8be9fd3`):**
+  - Simplified Sign In card to a single primary button with hidden MFA field until required; widened TOTP tolerance to ±60s and handled `NULL` `mfa_last_counter`.
+  - Cleaned up Daily Operations popup to a 2×2 grid of 4 actions and added a one-click **St. Joseph's Simple Mode ↔ International Mode** toggle in Settings (defaulting to clean St. Joseph's Simple Mode).
+  - Added production PostgreSQL fallbacks across all new columns and `logistics_deliveries` + one-shot migration script (`scripts/migrate_production_postgres.py`).
+  - Fixed all 6 stale CI tests (`353/353` API regression tests passing) and ran exhaustive Playwright full-site audits (`qa/test_universal_international_e2e.py`, `qa/test_exhaustive_site_crawl.py`), catching and fixing RTL overflow, mobile offline banner visibility, `intlOn` Households scope bug, and `/intake/{slug}` overflow. Live on `https://harborlightpantry.com`.
+
+
+## 2026-12-23 — OKF Summary & PRD Persona / Problem Statements / Persona Story Refresh
+- **Comprehensive Problem & Current-State Audit:** Synthesized every world, nonprofit-sector, and demographic problem Harborlight was built to solve (directors/treasurers ages 55–80, rotating/senior floor volunteers, offline rural/mountain delivery drivers, vulnerable clients/homebound seniors, donors/food banks, and international multi-pantry coordinators) alongside an honest boundary matrix separating live verified capabilities from remaining governance/certification gates (`docs/st-josephs/decisions-needed.md`, independent security review, live SMTP/SMS provider certification, `partner_certified: false` exports, and on-site staff walkthrough).
+- **Updated Canonical Product & OKF Docs:** Refreshed `docs/product/PERSONA_PRD.md`, `docs/product/PERSONA_STORY_PRD.md`, `knowledge/log.md`, and `README.md` to reflect all `2026-12-20` through `2026-12-22` milestones (St. Joseph's Simple Mode, 2-tab elder-friendly mobile UX, auto bag deduction, live camera receipt OCR & Receipts Library, admin-only PII RBAC, driver-scoped offline `My Deliveries`, universal multi-pantry `/p/{slug}` isolation, and 6-pillar international platform with 6 languages/RTL, PWA sync, barcode/QR cards, self-serve invites, and regional grant packs).
+- **NotebookLM Sync:** Published the 2026-12-23 OKF summary and refreshed `start` persona/problem-statements/story source to the `Harborlight` NotebookLM notebook.
+
+
+## 2026-12-27 — Voice-First Adaptive Accessibility (VA-00 through VA-11 Implementation)
+- **Implemented:**
+  - `voice_accessibility.py` (registered in `router_registry.py`): 13-workflow allowlisted Voice-to-Form engine (`/api/voice/*`), safe-by-default tenant feature flags & kill switches (`external_speech_provider_enabled=False`, `external_llm_enabled=False`, Section 11 camera+voice permanently excluded), per-user presentation preferences (`Guided` / `Assisted` / `Independent`, text scaling, language, pause tolerance, readback opt-in, reduced motion), deterministic English+Spanish parser (numbers, dozens, ambiguous case-size clarification, date label types & month precision without fabricating days, multi-lot splitting, spoken corrections), expiring/revision-checked/idempotent drafts with live role re-verification at commit, multi-item counting sessions with `event_id` deduplication, tenant vocabulary aliases, and zero-PII aggregate telemetry + pilot metrics.
+  - `static/voice_accessibility.css` & `static/voice_accessibility.js` (wired in `static/index.html` and logout cleanup in `static/app.js`): Calm Daylight frosted-glass `Tap to speak` bar (`54px` Deep Pine primary button, visible `Stop` / `Cancel`, editable transcript parity, inline `Count Session`, `Comfort` preferences modal, high-contrast draft review cards with zero auto-commit, test harness `window.__hlVoiceTestHarness`).
+  - `docs/VOICE_ACCESSIBILITY_AUDIT.md`, `DESIGN.md` (Section 6), and `tests/test_voice_accessibility_va00_va11.py`.
+- **Verified locally:** `pytest tests/test_voice_accessibility_va00_va11.py tests/test_role_privacy_access.py tests/test_multi_pantry_isolation.py` — **13/13 passed**; `node --check` passed on `static/voice_accessibility.js` and `static/app.js`.
+- **Honest Release Gate Status (VA-10 / VA-11):** Code is implemented, tested with deterministic fixtures, and deployed behind safe feature flags. **Physical device audio matrix testing (iPhone Safari/PWA, Android Chrome, noisy pantry) and in-person fictional-data volunteer pilot + organizational privacy sign-off remain required before enabling real beneficiary PII speech capture.**
+
+
+## 2026-12-27 — Voice ribbon UI refinement
+- Integrated a full-width forest-green speech ribbon into the existing Bento dashboard (not a separate toolbar). Subpages use the same progressive-disclosure interaction; comfort preferences are in Settings. Stop, cancel, transcript, and review appear only when needed.
+- Updated capture to submit once on final recognition end, reject stale callbacks, and keep explicit review and confirmation. Added fixture-based Chromium regression for responsive layout, capture, cancellation, manual fallback and remount; physical microphone/pilot verification remains separate.
