@@ -1246,7 +1246,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("U
 '<div class="simple-page-head"><div class="simple-page-head-left"><h2 class="simple-page-title">Households &amp; Intake</h2></div><div class="simple-row-actions"><button type="button" class="'+(expressOn?'':'secondary')+'" id="express-checkin-toggle" aria-pressed="'+(expressOn?'true':'false')+'">'+(expressOn?'Express 1-Tap: ON':'Express 1-Tap: OFF')+'</button>'+(intlOn?'<button type="button" class="secondary" id="scan-qr-card-btn">Scan Pantry Card</button>':'')+'<button type="button" id="add">+ Add New Neighbor</button></div></div>'+
 privacyNotice+
 '<div class="graphite-overview intake-overview" aria-label="Today’s intake totals"><div><strong>'+checkedInList.length+'</strong><span>Households served today</span></div><div><strong>'+bagsGivenToday+'</strong><span>Bags given today</span></div></div>'+
-'<div class="intake-search" style="position:relative"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Start typing a name or phone (e.g., Jo...)':'Start typing a neighbor’s name (e.g., Jo...)')+'" autocomplete="off" aria-autocomplete="list" aria-controls="reqSearchSuggest"></div><div id="reqSearchSuggest" role="listbox" aria-label="Recommended households" hidden style="margin-top:8px;background:#fff;border:1.5px solid #9ad3b5;border-radius:14px;box-shadow:0 12px 32px rgba(17,34,29,.14);overflow:hidden"></div></div>'+
+'<div class="intake-search" style="position:relative"><label for="reqSearch">Find a neighbor</label><div class="intake-search-field"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="reqSearch" class="search-input-lg" type="search" placeholder="'+(isAdmin?'Start typing a name or phone (e.g., Jo...)':'Start typing a neighbor’s name (e.g., Jo...)')+'" autocomplete="off" aria-autocomplete="list" aria-controls="reqSearchSuggest"></div><div id="reqSearchSuggest" class="hl-suggest-box" role="listbox" aria-label="Recommended households" hidden></div></div>'+
 '<div id="reqSearchEmpty" class="ui-state state-empty" hidden style="margin-bottom:14px">No neighbors match your search. <button type="button" class="secondary" id="reqSearchClear" style="margin-left:8px">Clear search</button></div>'+
 '<div class="simple-card-list">'+waitingCards+'</div>'+checkedInSection;
 bindLargeTextToggles(content);
@@ -1287,7 +1287,7 @@ let suggestMatches=[],suggestIdx=0;
 function highlightMatch(text,q){
 const raw=String(text||""),low=raw.toLowerCase(),qi=low.indexOf(q);
 if(qi<0||!q)return esc(raw);
-return esc(raw.slice(0,qi))+'<mark style="background:#d1fae5;color:#065f46;font-weight:800;padding:0 2px;border-radius:4px">'+esc(raw.slice(qi,qi+q.length))+'</mark>'+esc(raw.slice(qi+q.length));
+return esc(raw.slice(0,qi))+'<mark class="hl-suggest-mark">'+esc(raw.slice(qi,qi+q.length))+'</mark>'+esc(raw.slice(qi+q.length));
 }
 function triggerSmartHouseholdAction(hh){
 if(!hh)return;
@@ -1321,29 +1321,34 @@ scored.sort((a,b)=>b.score-a.score||String(a.x.name||"").localeCompare(String(b.
 suggestMatches=scored.slice(0,6).map(s=>s.x);
 suggestIdx=0;
 if(!suggestMatches.length){suggestBox.hidden=true;suggestBox.innerHTML="";return}
-const header='<div style="padding:8px 14px;background:#f0fdf4;border-bottom:1px solid #d1fae5;font-size:12px;font-weight:800;color:#065f46;text-transform:uppercase;letter-spacing:.05em">Recommended Matches ('+suggestMatches.length+') — Click or press Enter</div>';
+const header='<div class="hl-suggest-head">Recommended Matches ('+suggestMatches.length+') &mdash; Click or press Enter</div>';
 const rowsHtml=suggestMatches.map((x,idx)=>{
 const isDone=Boolean(x.checked_in_today);
 const usualBags=Number(x.household||1)>=4?2:1;
 const actTxt=isDone?'+ Give More':(expressOn?'1-Tap ('+usualBags+' '+(usualBags===1?'bag':'bags')+')':'Check In');
-const badge=isDone?'<span style="font-size:12px;color:#065f46;font-weight:700">&#10003; Checked in</span>':'<span style="font-size:12px;color:#475569">Family of '+Number(x.household||1)+'</span>';
-return '<button type="button" role="option" data-suggest-idx="'+idx+'" aria-selected="'+(idx===0?'true':'false')+'" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:'+(idx===0?'#f6faf8':'#fff')+';border:0;border-bottom:1px solid #e5efe9;text-align:left;cursor:pointer;color:var(--ink,#111);font-size:15.5px"><span><strong>'+highlightMatch(x.name,q)+'</strong> <span style="margin-left:8px">'+badge+'</span></span><span style="padding:6px 12px;border-radius:8px;background:'+(isDone?'#e2e8f0':'#153c32')+';color:'+(isDone?'#1e293b':'#fff')+';font-size:13px;font-weight:700;white-space:nowrap">'+actTxt+'</span></button>';
+const badge=isDone?'<span class="hl-suggest-meta is-done">&#10003; Checked in</span>':'<span class="hl-suggest-meta">Family of '+Number(x.household||1)+'</span>';
+return '<button type="button" role="option" class="hl-suggest-row" data-suggest-idx="'+idx+'" aria-selected="'+(idx===0?'true':'false')+'"><span class="hl-suggest-main"><span class="hl-suggest-name">'+highlightMatch(x.name,q)+'</span>'+badge+'</span><span class="hl-suggest-pill'+(isDone?' is-done':'')+'">'+actTxt+'</span></button>';
 }).join("");
 suggestBox.innerHTML=header+rowsHtml;
 suggestBox.hidden=false;
-suggestBox.querySelectorAll("[data-suggest-idx]").forEach(btn=>btn.onclick=()=>{
+suggestBox.querySelectorAll("[data-suggest-idx]").forEach(btn=>{
+btn.onmouseenter=()=>{suggestIdx=Number(btn.dataset.suggestIdx);updateSuggestHighlight()};
+btn.onclick=()=>{
 const hh=suggestMatches[Number(btn.dataset.suggestIdx)];
 triggerSmartHouseholdAction(hh);
+};
 });
 }
 function updateSuggestHighlight(){
 if(!suggestBox)return;
 suggestBox.querySelectorAll("[data-suggest-idx]").forEach((el,i)=>{
-const active=i===suggestIdx;
-el.setAttribute("aria-selected",active?"true":"false");
-el.style.background=active?"#ecfdf5":"#fff";
+el.setAttribute("aria-selected",i===suggestIdx?"true":"false");
 });
 }
+document.addEventListener("click",ev=>{
+if(!suggestBox||suggestBox.hidden)return;
+if(!ev.target.closest(".intake-search"))suggestBox.hidden=true;
+},{passive:true});
 if($("#reqSearch"))$("#reqSearch").oninput=e=>{const q=e.target.value.trim().toLowerCase();let visible=0;content.querySelectorAll("[data-req-row]").forEach(el=>{const show=!q||el.dataset.reqRow.includes(q);el.style.display=show?"":"none";if(show)visible++});const emptyEl=$("#reqSearchEmpty");if(emptyEl)emptyEl.hidden=!q||visible>0;renderSmartSuggestions(q)};
 if($("#reqSearch"))$("#reqSearch").onkeydown=e=>{
 if(e.key==="Escape"&&suggestBox){suggestBox.hidden=true;return}

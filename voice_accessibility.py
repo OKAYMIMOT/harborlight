@@ -4312,18 +4312,41 @@ def _commit_canonical_workflow(workflow_id: str, fields: Dict[str, Any], request
         return {"canonical_action": "visit_recorded", "visit": visit_res}
 
     if workflow_id == "new_household":
+        pname = str(fields["primary_contact"]).strip()
+        county_val = str(fields["county"]).strip()
+        zip_val = str(fields["zip_code"]).strip()
+        phone_val = str(fields.get("contact_info") or "").strip()
+        hh_size = int(fields["household_size"])
+        notes_val = str(fields.get("notes") or "").strip()
         res = create_household(
             HouseholdCreateRequest(
-                primary_contact=str(fields["primary_contact"]).strip(),
-                county=str(fields["county"]).strip(),
-                zip_code=str(fields["zip_code"]).strip(),
-                contact_info=str(fields.get("contact_info") or "").strip(),
-                household_size=int(fields["household_size"]),
-                notes=str(fields.get("notes") or "").strip(),
+                primary_contact=pname,
+                county=county_val,
+                zip_code=zip_val,
+                contact_info=phone_val,
+                household_size=hh_size,
+                notes=notes_val,
                 allow_duplicate=bool(fields.get("allow_duplicate", False)),
             ),
             request,
         )
+        # Keep the primary Households & Intake list (GET /api/requests) in exact parity with sj_households
+        now_s = _now_iso()
+        loc_note = notes_val or ", ".join(p for p in [str(fields.get("city") or "").strip(), county_val, zip_val] if p)
+        with m.connect() as c:
+            existing_req = c.execute(
+                "SELECT id FROM requests WHERE org_id=? AND lower(name)=lower(?)",
+                (org_id, pname),
+            ).fetchone()
+            if not existing_req:
+                ref_code = f"HL-{secrets.token_hex(3).upper()}"
+                c.execute(
+                    """
+                    INSERT INTO requests(ref, name, household, need, urgency, status, assigned_to, phone, email, notes, created_at, org_id)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (ref_code, pname, hh_size, "Food", "Standard", "New", "Unassigned", phone_val, "", loc_note, now_s, org_id),
+                )
         return {"canonical_action": "household_created", "household": res}
 
     if workflow_id == "inventory_count":

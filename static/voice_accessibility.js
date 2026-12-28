@@ -326,7 +326,7 @@
       let endedWithError = false;
       let speaking = false;
       let timedOutNoInstruction = false;
-      const NO_INSTRUCTION_TIMEOUT_MS = 4000;
+      const NO_INSTRUCTION_TIMEOUT_MS = 2500;
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
@@ -334,8 +334,8 @@
         clearTimeout(this._noInstructionTimer);
       };
 
-      // Hard 4-second no-instruction watchdog:
-      // Stops listening after 4 seconds whenever no valid spoken instructions arrive
+      // Hard 2.5-second no-instruction watchdog:
+      // Stops listening after 2.5 seconds whenever no valid spoken instructions arrive
       // (both initially and if only background noise/silence occurs).
       const armNoInstructionTimer = () => {
         clearTimeout(this._noInstructionTimer);
@@ -355,10 +355,10 @@
       }, NO_INSTRUCTION_TIMEOUT_MS);
       armNoInstructionTimer();
 
-      // Smart Semantic End-of-Utterance (EOU) silence timer (capped strictly at 4s):
-      // - Complete, unambiguous command -> finish crisply (~1.5s)
-      // - Standard multi-word utterance -> balanced (~2.4s)
-      // - Trailing filler/open clause -> up to 4.0s max (never hangs past 4 seconds of silence)
+      // Smart Semantic End-of-Utterance (EOU) silence timer (capped strictly at 2.5s):
+      // - Complete, unambiguous command -> finish crisply (~1.4s)
+      // - Standard multi-word utterance -> balanced (~2.0s)
+      // - Trailing filler/open clause -> up to 2.5s max (never hangs past 2.5 seconds of silence)
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
         const trimmed = String(lastHeard || "").trim();
@@ -371,14 +371,14 @@
           (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons|members)\b/i.test(trimmed)) ||
           (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
         );
-        const userPrefBase = Math.max(2000, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
+        const userPrefBase = Math.max(1500, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
         let waitMs;
         if (unfinished || wordCount <= 2) {
-          waitMs = Math.min(NO_INSTRUCTION_TIMEOUT_MS, Math.max(userPrefBase, 3200));
+          waitMs = NO_INSTRUCTION_TIMEOUT_MS;
         } else if (looksCompleteCommand) {
-          waitMs = 1500;
+          waitMs = 1400;
         } else {
-          waitMs = Math.min(userPrefBase, 2400);
+          waitMs = Math.min(userPrefBase, 2000);
         }
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
@@ -1009,10 +1009,10 @@
           resetFollowupBtn();
           const clean = String(capturedText || "").trim();
           if (!clean) {
-            // Stop hands-free loop cleanly after 4 seconds of silence — never loop forever
+            // Stop hands-free loop cleanly after 2.5 seconds of silence — never loop forever
             this._handsFreeActive = false;
             const quietMsg = meta?.timedOutNoInstruction
-              ? "Stopped listening after 4 seconds of no instructions — tap Speak to update or Save when ready."
+              ? "Stopped listening after 2.5 seconds of no instructions — tap Speak to update or Save when ready."
               : "No change heard — tap Speak to update again or edit any box.";
             this.setState(d.ready_to_confirm ? "review" : "clarification", quietMsg);
             return;
@@ -1427,7 +1427,9 @@
         this.speakIfAllowed(`${d.workflow_title} saved.`, false);
         const inp = this.barEl?.querySelector("[data-va-input]");
         if (inp) inp.value = "";
-        if (typeof window.render === "function") {
+        if (typeof window.__hlRefreshView === "function") {
+          setTimeout(() => window.__hlRefreshView(), 180);
+        } else if (typeof window.render === "function") {
           setTimeout(() => window.render(), 250);
         }
         return res;
@@ -1803,7 +1805,7 @@
               if (cap) cap.textContent = "";
               this._liveTranscript = "";
               const msg = meta?.timedOutNoInstruction
-                ? "Stopped listening after 4 seconds of no instructions."
+                ? "Stopped listening after 2.5 seconds of no instructions."
                 : (meta?.ignoredNoiseSegments
                   ? "Ignored background chatter — tap Speak to Harborlight when ready."
                   : "I didn't catch that — tap Speak to Harborlight and try again.");

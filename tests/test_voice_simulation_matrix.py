@@ -204,7 +204,7 @@ def test_layer1_e2e_hands_free_new_household_persists_in_raw_api():
     )
     assert rc.status_code == 200, rc.text
 
-    # Honest Testing Rule 1: assert raw GET /api/st-josephs/households/search
+    # Honest Testing Rules 1 & 3: assert cross-endpoint parity in BOTH raw GET /api/st-josephs/households/search AND GET /api/requests (what #households renders!)
     hh_res = c.get("/api/st-josephs/households/search", params={"q": unique_hh}, headers=DIRECTOR)
     assert hh_res.status_code == 200, hh_res.text
     hh_body = hh_res.json()
@@ -213,6 +213,13 @@ def test_layer1_e2e_hands_free_new_household_persists_in_raw_api():
     assert len(match) >= 1, f"Expected {unique_hh} in raw GET /api/st-josephs/households/search, got {hh_rows[:5]}"
     assert str(match[0]["zip_code"]) == "92314"
     assert int(match[0]["household_size"]) == 4
+
+    req_res = c.get("/api/requests", headers=DIRECTOR)
+    assert req_res.status_code == 200, req_res.text
+    req_rows = req_res.json()
+    req_match = [r for r in req_rows if str(r.get("name", "")).lower() == unique_hh.lower()]
+    assert len(req_match) >= 1, f"Expected {unique_hh} to appear in #households list (GET /api/requests)!"
+    assert int(req_match[0]["household"]) == 4
 
 
 # ===========================================================================
@@ -331,18 +338,18 @@ def test_layer2_browser_4s_cutoff_and_no_relisten_after_task():
             page.evaluate("document.dispatchEvent(new Event('DOMContentLoaded'))")
             page.locator("[data-va-mic-btn]").wait_for()
 
-            # 1) 4-second no-instruction cutoff (pure silence)
+            # 1) 2.5-second no-instruction cutoff (pure silence)
             page.locator("[data-va-mic-btn]").click()
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
-            page.wait_for_timeout(4400)
-            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic did not stop after 4s silence!"
-            assert "4 seconds" in page.locator("[data-va-status-msg]").inner_text().lower()
+            page.wait_for_timeout(2900)
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic did not stop after 2.5s silence!"
+            assert "2.5 seconds" in page.locator("[data-va-status-msg]").inner_text().lower()
 
-            # 2) 4-second cutoff MUST still fire even when ignored background chatter arrives
+            # 2) 2.5-second cutoff MUST still fire even when ignored background chatter arrives
             page.locator("[data-va-mic-btn]").click()
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(350)
             page.evaluate("window.emitResult(['um', 'uh'], true)")
-            page.wait_for_timeout(4100)
+            page.wait_for_timeout(2600)
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic hung open after ignored background chatter!"
 
             # 3) Frontend ASR re-ranking prefers 'add volunteer' over 'out volunteer' + NO auto-relisten when task finishes
