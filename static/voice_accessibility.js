@@ -490,8 +490,9 @@
         const trailingOpen = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|named?|called|plus|also|then)|[,;:])\s*$/i.test(t);
         if (trailingOpen) return null;
 
-        // 1. Direct control commands (Save / Confirm / Cancel / Stop)
-        if (/^(?:cancel|never\s*mind|stop|discard|start\s+over|cancelar)$/.test(low) ||
+        // 1. Direct control commands (Save / Confirm / Cancel / Stop / Restart / Go back)
+        if (/^(?:cancel|never\s*mind|stop|discard|cancelar)$/.test(low) ||
+            /^(?:restart|start\s+over|go\s+back|redo|do\s+over|scratch\s+that|try\s+again|clear\s+that|reset|begin\s+again|i\s+messed\s+up|messed\s+up|never\s*mind\s+(?:start\s+over|restart|go\s+back|try\s+again)|reiniciar|empezar\s+de\s+nuevo)$/.test(low) ||
             (awaitingConfirm && /^(?:no|nope|don'?t\s+save)$/.test(low)) ||
             (readyToConfirm && /^(?:save|save\s+it|confirm|confirm\s+it|yes|yes\s+save(?:\s+it)?|yes\s+confirm|looks\s+good|submit|go\s+ahead|correct|that'?s\s+right|yep|yeah|s[ií]|guardar|confirmar)$/.test(low))) {
           return isFinalSegment ? 220 : 420;
@@ -1320,9 +1321,24 @@
     },
 
     async submitTranscript(transcript, viewName, sourceMode = "voice", alternatives = []) {
+      let clean = String(transcript || "").trim();
+      const RESTART_ONLY_RE = /^(?:restart|start\s+over|go\s+back|redo|do\s+over|scratch\s+that|try\s+again|clear\s+that|reset|begin\s+again|i\s+messed\s+up|messed\s+up|never\s*mind\s+(?:start\s+over|restart|go\s+back|try\s+again)|reiniciar|empezar\s+de\s+nuevo)[.!?]*$/i;
+      const MID_RESTART_SPLIT_RE = /\b(?:scratch\s+that|start\s+over|restart|go\s+back|do\s+over|try\s+again|i\s+messed\s+up|messed\s+up)\b[,.\s]*/i;
+      if (clean && RESTART_ONLY_RE.test(clean)) {
+        await this.restartFromScratch();
+        return;
+      }
+      if (clean && MID_RESTART_SPLIT_RE.test(clean)) {
+        const parts = clean.split(MID_RESTART_SPLIT_RE);
+        const after = String(parts[parts.length - 1] || "").trim();
+        if (!after) {
+          await this.restartFromScratch();
+          return;
+        }
+        clean = after;
+      }
       if (this.state === "processing" || this.confirming || this.activeDraft) return;
       const requestEpoch = ++this.requestEpoch;
-      const clean = String(transcript || "").trim();
       if (!clean) {
         this.setState("ready", "Speak or type what you would like to do.");
         return;
@@ -1630,7 +1646,12 @@
             this.setState(d.ready_to_confirm ? "review" : "clarification", quietMsg);
             return;
           }
-          if (/^(?:cancel|never\s*mind|stop|discard|start\s+over|cancelar)[.!?]*$/i.test(clean) || (awaitingConfirm && /^(?:no|nope|don'?t\s+save)[.!?]*$/i.test(clean))) {
+          if (/^(?:restart|start\s+over|go\s+back|redo|do\s+over|scratch\s+that|try\s+again|clear\s+that|reset|begin\s+again|i\s+messed\s+up|messed\s+up|never\s*mind\s+(?:start\s+over|restart|go\s+back|try\s+again)|reiniciar|empezar\s+de\s+nuevo)[.!?]*$/i.test(clean)) {
+            this._handsFreeActive = false;
+            await this.restartFromScratch();
+            return;
+          }
+          if (/^(?:cancel|never\s*mind|stop|discard|cancelar)[.!?]*$/i.test(clean) || (awaitingConfirm && /^(?:no|nope|don'?t\s+save)[.!?]*$/i.test(clean))) {
             this._handsFreeActive = false;
             await this.cancelDraft();
             return;
@@ -2096,6 +2117,37 @@
         voiceApi(`/draft/${d.draft_id}/cancel`, { method: "POST" }).catch(() => {});
       }
       this.setState("ready", "Draft cancelled. Nothing was saved.");
+    },
+
+    async restartFromScratch() {
+      if (this.confirming) return;
+      this._handsFreeActive = false;
+      clearTimeout(this._handsFreeTimer);
+      this.stopAllCapture(true);
+      this.requestEpoch++;
+      const d = this.activeDraft;
+      const s = this.activeSession;
+      this.activeDraft = null;
+      this.activeSession = null;
+      this.renderDraftReview();
+      if (d && d.draft_id) {
+        voiceApi(`/draft/${d.draft_id}/cancel`, { method: "POST" }).catch(() => {});
+      }
+      if (s && s.session_id) {
+        voiceApi(`/counting-sessions/${s.session_id}/cancel`, { method: "POST" }).catch(() => {});
+      }
+      const cap = this.barEl?.querySelector("[data-va-caption]");
+      if (cap) cap.textContent = "";
+      this.setState("ready", "Restarted — listening from scratch…");
+      this._lastMicTapTs = 0;
+      const mic = this.barEl?.querySelector("[data-va-mic-btn]");
+      if (mic) {
+        setTimeout(() => {
+          if (!this.activeDraft && !this.confirming && this.state === "ready") {
+            mic.click();
+          }
+        }, 160);
+      }
     },
 
     async startCountingSession() {

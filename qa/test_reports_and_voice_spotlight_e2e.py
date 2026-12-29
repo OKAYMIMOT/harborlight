@@ -206,6 +206,50 @@ def test_reports_atomic_load_and_voice_all_views_e2e():
                         "() => !window.__hlVoiceController.activeDraft && !document.body.classList.contains('hl-voice-spotlight')",
                         timeout=10000,
                     )
+
+                    # Test Edit existing inventory item by voice ("edit corn to 15 cans")
+                    edit_draft = page.evaluate(
+                        """async () => {
+                            await window.__hlVoiceController.submitTranscript("edit corn to 15 cans", "inventory", "voice");
+                            return window.__hlVoiceController.activeDraft;
+                        }"""
+                    )
+                    assert edit_draft["workflow_id"] == "inventory_adjust", f"Expected inventory_adjust, got {edit_draft}"
+                    assert edit_draft["fields"]["item_name"].lower() == "corn"
+                    assert edit_draft["fields"]["delta"] == -5
+                    page.locator("[data-va-confirm-btn]").click()
+                    page.wait_for_function(
+                        "() => !window.__hlVoiceController.activeDraft && !document.body.classList.contains('hl-voice-spotlight')",
+                        timeout=10000,
+                    )
+
+                    # Test Delete existing inventory item by voice ("delete peaches from inventory")
+                    del_draft = page.evaluate(
+                        """async () => {
+                            await window.__hlVoiceController.submitTranscript("delete peaches from inventory", "inventory", "voice");
+                            return window.__hlVoiceController.activeDraft;
+                        }"""
+                    )
+                    assert del_draft["workflow_id"] == "delete_inventory_item", f"Expected delete_inventory_item, got {del_draft}"
+                    assert del_draft["fields"]["item_name"].lower() == "peaches"
+                    page.locator("[data-va-confirm-btn]").click()
+                    page.wait_for_function(
+                        "() => !window.__hlVoiceController.activeDraft && !document.body.classList.contains('hl-voice-spotlight')",
+                        timeout=10000,
+                    )
+
+                    # Test mid-sentence "scratch that" full redo + "go back" restart command
+                    redo_draft = page.evaluate(
+                        """async () => {
+                            await window.__hlVoiceController.submitTranscript("add 99 cans of spam scratch that add 8 boxes of organic quinoa to the inventory", "inventory", "voice");
+                            return window.__hlVoiceController.activeDraft;
+                        }"""
+                    )
+                    assert redo_draft["fields"]["item_name"] == "Organic Quinoa", f"Expected 'Organic Quinoa', got {redo_draft}"
+                    assert redo_draft["fields"]["quantity"] == 8
+                    # Now say "go back" -> cancels draft without saving!
+                    page.evaluate("() => window.__hlVoiceController.submitTranscript('go back', 'inventory', 'voice')")
+                    page.wait_for_function("() => !window.__hlVoiceController.activeDraft", timeout=5000)
                 else:
                     # Cancel draft cleanly before moving to next view
                     page.evaluate("() => window.__hlVoiceController.cancelDraft()")
@@ -213,13 +257,16 @@ def test_reports_atomic_load_and_voice_all_views_e2e():
             assert not page_errors, f"Unexpected JS page errors: {page_errors}"
             browser.close()
 
-        # Verify raw database state via HTTP API: both Corn (20 cans) and Peaches (12 cans) saved!
+        # Verify raw database state via HTTP API:
+        # - Corn added (20) then edited to 15
+        # - Peaches added (12) then deleted
+        # - Organic Quinoa cancelled via "go back" (NOT saved!)
         inv = httpx.get(f"{base_url}/api/inventory", timeout=10.0).json()
         by_name = {i["name"].lower(): i for i in inv}
         assert "corn" in by_name, f"Corn not saved to inventory! Items: {list(by_name.keys())}"
-        assert int(by_name["corn"]["quantity"]) >= 20
-        assert "peaches" in by_name, f"Peaches not saved to inventory! Items: {list(by_name.keys())}"
-        assert int(by_name["peaches"]["quantity"]) >= 12
+        assert int(by_name["corn"]["quantity"]) == 15, f"Expected Corn edited to 15, got {by_name['corn']['quantity']}"
+        assert "peaches" not in by_name, f"Peaches should have been deleted by voice! Items: {list(by_name.keys())}"
+        assert "organic quinoa" not in by_name, "Cancelled 'go back' draft should not have been saved!"
     finally:
         if proc is not None:
             proc.terminate()

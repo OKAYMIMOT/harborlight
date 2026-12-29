@@ -159,6 +159,7 @@ def parse_with_local_llm(
     current_view: Optional[str] = None,
     existing_workflow: Optional[str] = None,
     existing_fields: Optional[Dict[str, Any]] = None,
+    tenant_context: Optional[Dict[str, Any]] = None,
     timeout_s: float = 15.0,
 ) -> Optional[Dict[str, Any]]:
     """Use local loopback Ollama model to extract constrained workflow_id + allowlisted fields.
@@ -179,17 +180,31 @@ def parse_with_local_llm(
         for wid in target_wfs
     ]
 
+    known_items = (tenant_context or {}).get("inventory_items") or []
+    items_hint = (
+        "Known inventory items in system (match when close, or keep new item name if not listed): "
+        + ", ".join(str(x) for x in known_items[:40]) + ". "
+        if known_items else ""
+    )
+
     system_prompt = (
         "You are the Harborlight Food Pantry local voice parser. "
         "Predict the exact workflow_id and extract ONLY spoken facts; never invent missing values. "
-        "Website views: home, households, distribution, inventory, volunteers, reports, contacts, settings. "
+        "Website views/directories: home, households, distribution, inventory, volunteers, reports, contacts, settings. "
+        "Volunteer positions/roles: Food Distribution Volunteer, Delivery Driver, Warehouse / Inventory Volunteer, Intake Volunteer. "
+        + items_hint +
         "ASR & elder-speech normalization rules: "
         "'out'/'at'->'add'; 'chicken'->'check in'; 'in tech'->'intake'; "
+        "strip trailing 'to the inventory'/'into stock'/'in the pantry' from food item_name; "
         "in 5-digit ZIP codes convert spoken digits & homophones ('oh'/'zero'->0, 'won'->1, 'to'/'too'->2, 'tree'/'free'->3, 'for'/'fore'->4, 'ate'->8, 'niner'->9) into exact 5-digit strings like '92315' or '02134'; "
-        "for household_size: 'just me'/'only me'->1, 'me and my wife/husband'->2, '2 adults and 3 kids'->5, 'size 4'/'household size 4'/'four of us'->4. "
+        "for household_size: 'just me'/'only me'->1, 'me and my wife/husband'->2, '2 adults and 3 kids'->5, 'size 4'/'household size 4'/'four of us'->4; "
+        "for dates: output ISO YYYY-MM-DD when day is given or YYYY-MM when only month+year is given. "
         "Examples: "
         "\"Register Jason Slaughter zip nine two three one five 4 people\" -> {\"workflow_id\":\"new_household\",\"fields\":{\"primary_contact\":\"Jason Slaughter\",\"zip_code\":\"92315\",\"household_size\":4}}; "
         "\"Chicken Elena Martinez 2 bags\" -> {\"workflow_id\":\"returning_checkin\",\"fields\":{\"household_name\":\"Elena Martinez\",\"bag_quantity\":2}}; "
+        "\"Add 20 cans of corn to the inventory expires Oct 15 2027\" -> {\"workflow_id\":\"inventory_receive\",\"fields\":{\"quantity\":20,\"unit\":\"cans\",\"item_name\":\"Corn\",\"date_value\":\"2027-10-15\"}}; "
+        "\"Delete corn from inventory\" -> {\"workflow_id\":\"delete_inventory_item\",\"fields\":{\"item_name\":\"Corn\"}}; "
+        "\"Edit corn to 15 cans\" -> {\"workflow_id\":\"inventory_adjust\",\"fields\":{\"item_name\":\"Corn\",\"target_quantity\":15}}; "
         "\"Received 40 cans of beans from Stater Bros\" -> {\"workflow_id\":\"donation_record\",\"fields\":{\"quantity\":40,\"unit\":\"cans\",\"item_name\":\"beans\",\"donor_name\":\"Stater Bros\"}}; "
         "\"Add volunteer Susan Brooks driver\" -> {\"workflow_id\":\"manage_volunteer\",\"fields\":{\"name\":\"Susan Brooks\",\"role\":\"Delivery Driver\"}}; "
         "\"Spent 85 dollars at Stater Bros\" -> {\"workflow_id\":\"admin_expense\",\"fields\":{\"amount\":85,\"vendor\":\"Stater Bros\"}}. "

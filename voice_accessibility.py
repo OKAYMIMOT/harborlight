@@ -404,6 +404,21 @@ WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
             {"field": "unit", "prompt": "What unit (cans, boxes, pounds)?"},
         ],
     },
+    "delete_inventory_item": {
+        "workflow_id": "delete_inventory_item",
+        "title": "Delete Inventory Item",
+        "short_label": "Delete Item",
+        "route": "#inventory",
+        "required_permissions": ["inventory:write"],
+        "required_fields": ["item_id"],
+        "optional_fields": ["item_name", "current_stock", "unit", "reason"],
+        "sensitive_fields": [],
+        "confirm_label": "Delete Item",
+        "example_prompt": "Delete corn from inventory.",
+        "guided_steps": [
+            {"field": "item_id", "prompt": "Which inventory item would you like to delete?"},
+        ],
+    },
     "lot_writeoff": {
         "workflow_id": "lot_writeoff",
         "title": "Remove Expired or Damaged Food Lot",
@@ -1597,7 +1612,7 @@ def _extract_multi_lots(text: str, base_item: str, base_unit: str, aliases: Dict
 VIEW_EXPECTED_WORKFLOWS: Dict[str, set] = {
     "households": {"returning_checkin", "new_household", "edit_household", "undo_checkin", "neighbor_authorization"},
     "volunteers": {"manage_volunteer", "volunteer_shift", "assign_volunteer_shift", "create_shift", "manage_shift", "assigned_delivery"},
-    "inventory": {"inventory_count", "inventory_receive", "donation_record", "inventory_adjust", "inventory_threshold", "add_inventory_item", "lot_writeoff", "add_donor", "pantry_needs"},
+    "inventory": {"inventory_count", "inventory_receive", "donation_record", "inventory_adjust", "inventory_threshold", "add_inventory_item", "delete_inventory_item", "lot_writeoff", "add_donor", "pantry_needs"},
     "distribution": {"inventory_distribute", "bag_preparation", "schedule_delivery", "assign_delivery_driver", "reset_weekly_deliveries"},
     "reports": {"admin_expense", "set_monthly_budget", "confirm_receipt"},
     "contacts": {"add_contact"},
@@ -1769,8 +1784,20 @@ def classify_intent_scored(
         bump("add_inventory_item", 19.5)
     if re.search(r"\b(add|create|new)\s+(?:a\s+)?(?:new\s+)?donor\b", low):
         bump("add_donor", 17.5)
+    if re.search(r"\b(delete|erase)\s+(?:the\s+)?(?:food\s+|inventory\s+)?(?:item\s+)?[a-z]", low) or (
+        re.search(r"\bremove\s+(?:the\s+)?(?:food\s+|inventory\s+)?(?:item\s+)?[a-z]", low)
+        and re.search(r"\b(from\s+(?:the\s+)?(?:inventory|stock|shelves?|pantry)|completely|all\s+of\s+it|item)\b", low)
+        and not re.search(r"\b(?:remove|delete)\s+\d+\b", low)
+        and not re.search(r"\b(lot|expired|damaged|quarantined)\b", low)
+    ):
+        bump("delete_inventory_item", 19.2)
     if re.search(
-        r"\b(take\s+\d+|remove\s+\d+|subtract\s+\d+|deduct\s+\d+|pull\s+\d+|lost\s+\d+|dented|damaged|spoiled|adjust\s+(?:stock|inventory)|add\s+\d+\s+(?:more\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\s+(?:of|to))\b",
+        r"\b(edit|change|update|set)\s+(?:the\s+)?(?:stock|quantity|count|inventory)?\s*(?:of\s+)?[a-z][a-z\s'-]{1,25}\s+to\s+\d+",
+        low,
+    ) and not re.search(r"\b(household|family|people|persons|members|budget|minimum|threshold|reorder|shift|delivery)\b", low):
+        bump("inventory_adjust", 17.0)
+    if re.search(
+        r"\b(take\s+\d+|remove\s+\d+|delete\s+\d+|subtract\s+\d+|deduct\s+\d+|pull\s+\d+|lost\s+\d+|dented|damaged|spoiled|adjust\s+(?:stock|inventory)|add\s+\d+\s+(?:more\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?)\s+(?:of|to))\b",
         low,
     ) and not re.search(r"\b(needs?\s+list|lot|donated|from\s+[a-z])\b", low):
         bump("inventory_adjust", 15.5)
@@ -1839,6 +1866,16 @@ def classify_intent_scored(
                         bump("assign_delivery_driver", 6.0)
                     elif re.search(r"\b(shift|morning|afternoon|bag\s+packing|distribution|check\s*in|check\s*out)\b", low):
                         bump("assign_volunteer_shift", 6.0)
+                    break
+            # Check if an existing inventory item is mentioned alongside edit/delete verbs
+            inv_rows = conn.execute("SELECT name FROM inventory WHERE org_id = ? LIMIT 250", (org_id,)).fetchall()
+            for r in inv_rows:
+                iname = str(r["name"] or "").strip().lower()
+                if iname and len(iname) >= 3 and re.search(rf"\b{re.escape(iname)}\b", low):
+                    if re.search(r"\b(delete|erase)\b", low) and not re.search(r"\b\d+\b", low):
+                        bump("delete_inventory_item", 6.0)
+                    elif re.search(r"\b(edit|change|update|set)\b", low) and re.search(r"\b\d+\b", low):
+                        bump("inventory_adjust", 5.0)
                     break
         except Exception:
             pass
@@ -2888,6 +2925,10 @@ def _parse_workflow_fields(
             statuses["unit"] = "provided"
         else:
             if item_name:
+                # Match existing inventory item canonically when close, while keeping new items untouched
+                inv_hits = _search_inventory_items(conn, org_id, item_name)
+                if inv_hits and inv_hits[0]["match_score"] >= 0.92:
+                    item_name = inv_hits[0]["item_name"]
                 fields["item_name"] = item_name
                 statuses["item_name"] = "provided"
             else:
@@ -3376,19 +3417,16 @@ def _parse_workflow_fields(
     # 14. Relative Stock Adjustment (+ Add / - Remove)
     # -----------------------------------------------------------------------
     elif workflow_id == "inventory_adjust":
-        is_remove = bool(re.search(r"\b(remove|take|subtract|deduct|pull|lost|dented|damaged|spoiled|expired|throw|minus)\b", low))
-        m_q = re.search(r"\b(\d+(?:\.\d+)?)\b", norm)
+        is_remove = bool(re.search(r"\b(remove|delete|take|subtract|deduct|pull|lost|dented|damaged|spoiled|expired|throw|minus)\b", low))
+        is_set_to = bool(re.search(r"\b(edit|change|update|set)\b.*\bto\s+\d+", low))
+        m_q = re.search(r"\b(?:to\s+)?(\d+(?:\.\d+)?)\b", norm) if is_set_to else re.search(r"\b(\d+(?:\.\d+)?)\b", norm)
         qty_val = int(round(float(m_q.group(1)))) if m_q else None
-        if qty_val and qty_val > 0:
-            fields["delta"] = -qty_val if is_remove else qty_val
-            statuses["delta"] = "provided"
-        else:
-            statuses["delta"] = "missing"
-            clarifications.append({"field": "delta", "question": "How many units should be added or removed?", "options": []})
-        parsed = _extract_item_qty_unit(norm, aliases)
-        matches = _search_inventory_items(conn, org_id, parsed.get("item_name") or norm)
+        clean_for_item = re.sub(r"^(?:edit|change|update|set|remove|delete|adjust)\s+(?:the\s+)?(?:stock|quantity|count|inventory)?\s*(?:of\s+)?", "", norm, flags=re.I)
+        clean_for_item = re.sub(r"\s+to\s+\d+.*$", "", clean_for_item, flags=re.I).strip()
+        parsed = _extract_item_qty_unit(clean_for_item or norm, aliases)
+        matches = _search_inventory_items(conn, org_id, parsed.get("item_name") or clean_for_item or norm)
         candidates = matches
-        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.92):
+        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.90):
             fields["item_id"] = matches[0]["item_id"]
             fields["item_name"] = matches[0]["item_name"]
             fields["unit"] = matches[0]["unit"]
@@ -3399,12 +3437,49 @@ def _parse_workflow_fields(
         else:
             statuses["item_id"] = "missing"
             clarifications.append({"field": "item_id", "question": "Which inventory item are you adjusting?", "options": []})
-        if re.search(r"\b(dented|damaged|spoiled|expired)\b", low):
-            fields["reason"] = "Spoilage or expired"
-        elif is_remove:
-            fields["reason"] = "Distributed"
+        if qty_val is not None and qty_val >= 0:
+            if is_set_to and fields.get("item_id"):
+                cur_q = int(matches[0].get("quantity") or 0)
+                fields["delta"] = qty_val - cur_q
+                fields["reason"] = "Count correction"
+            elif qty_val > 0:
+                fields["delta"] = -qty_val if is_remove else qty_val
+            else:
+                fields["delta"] = 0
+            statuses["delta"] = "provided"
         else:
-            fields["reason"] = "Restock"
+            statuses["delta"] = "missing"
+            clarifications.append({"field": "delta", "question": "How many units should be added or removed?", "options": []})
+        if not fields.get("reason"):
+            if re.search(r"\b(dented|damaged|spoiled|expired)\b", low):
+                fields["reason"] = "Spoilage or expired"
+            elif is_remove:
+                fields["reason"] = "Distributed"
+            else:
+                fields["reason"] = "Restock"
+        statuses["reason"] = "provided"
+
+    elif workflow_id == "delete_inventory_item":
+        clean_del = re.sub(r"^(?:please\s+)?(?:delete|remove|erase)\s+(?:the\s+)?(?:food\s+|inventory\s+)?(?:item\s+)?", "", norm, flags=re.I)
+        clean_del = re.sub(r"\s+(?:from\s+(?:the\s+)?(?:inventory|stock|shelves?|pantry)|completely|all\s+of\s+it)\b.*$", "", clean_del, flags=re.I).strip(" .,!?")
+        matches = _search_inventory_items(conn, org_id, clean_del or norm)
+        candidates = matches
+        if len(matches) >= 1 and (len(matches) == 1 or matches[0]["match_score"] >= 0.90):
+            fields["item_id"] = matches[0]["item_id"]
+            fields["item_name"] = matches[0]["item_name"]
+            fields["current_stock"] = int(matches[0].get("quantity") or 0)
+            fields["unit"] = matches[0]["unit"]
+            statuses["item_id"] = "verified_record"
+            warnings.append(f"This will permanently delete '{matches[0]['item_name']}' ({fields['current_stock']} {fields['unit']}) from active inventory.")
+        elif len(matches) > 1:
+            statuses["item_id"] = "ambiguous"
+            clarifications.append({"field": "item_id", "question": "Select which inventory item to delete:", "options": matches})
+        else:
+            if clean_del:
+                fields["item_name"] = clean_del.title()
+            statuses["item_id"] = "missing"
+            clarifications.append({"field": "item_id", "question": "Which inventory item would you like to delete?", "options": []})
+        fields["reason"] = "Removed via voice command"
         statuses["reason"] = "provided"
 
     # -----------------------------------------------------------------------
@@ -3869,6 +3944,16 @@ def get_voice_config(request: Request):
                 nm = str(r["title"] or "").strip().lower()
                 if nm and nm not in vocab_hints:
                     vocab_hints.append(nm)
+            # Check if an existing inventory item is mentioned alongside edit/delete verbs
+            inv_rows = conn.execute("SELECT name FROM inventory WHERE org_id = ? LIMIT 250", (org_id,)).fetchall()
+            for r in inv_rows:
+                iname = str(r["name"] or "").strip().lower()
+                if iname and len(iname) >= 3 and re.search(rf"\b{re.escape(iname)}\b", low):
+                    if re.search(r"\b(delete|erase)\b", low) and not re.search(r"\b\d+\b", low):
+                        bump("delete_inventory_item", 6.0)
+                    elif re.search(r"\b(edit|change|update|set)\b", low) and re.search(r"\b\d+\b", low):
+                        bump("inventory_adjust", 5.0)
+                    break
         except Exception:
             pass
 
@@ -4178,12 +4263,14 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
         # Local-only Ollama LLM enhancement (strictly loopback 127.0.0.1, zero cloud calls):
         # Assists when deterministic parsing fell through to operational_help or left required fields missing.
         if (workflow_id == "operational_help" and not fields.get("target_view")) or clarifications:
+            inv_names = [str(r["name"]) for r in c.execute("SELECT name FROM inventory WHERE org_id=? ORDER BY name LIMIT 40", (org_id,)).fetchall() if r["name"]]
             llm_out = parse_with_local_llm(
                 chosen_text,
                 WORKFLOW_REGISTRY,
                 current_view=payload.current_view,
                 existing_workflow=None if workflow_id == "operational_help" else workflow_id,
                 existing_fields=fields if workflow_id != "operational_help" else None,
+                tenant_context={"inventory_items": inv_names},
             )
             if llm_out:
                 llm_wf = llm_out["workflow_id"]
@@ -4196,7 +4283,10 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
                     )
                 wf_meta = WORKFLOW_REGISTRY[workflow_id]
                 allowed_f = set(wf_meta["required_fields"]) | set(wf_meta["optional_fields"])
+                _llm_bad_names = {"new", "add", "in", "tech", "intake", "household", "volunteer", "person", "neighbor", "family", "unknown", "none"}
                 for k, v in llm_fields.items():
+                    if k in ("primary_contact", "name", "household_name") and str(v or "").strip().lower() in _llm_bad_names:
+                        continue
                     if k in allowed_f and fields.get(k) in (None, "", []) and v not in (None, "", []):
                         fields[k] = v
                         field_status[k] = "provided"
@@ -4482,14 +4572,19 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
             # Local-only Ollama fallback for conversational follow-up updates when required fields remain missing
             still_missing = [rf for rf in wf["required_fields"] if fields.get(rf) in (None, "", [])]
             if still_missing:
+                inv_names = [str(r["name"]) for r in c.execute("SELECT name FROM inventory WHERE org_id=? ORDER BY name LIMIT 40", (org_id,)).fetchall() if r["name"]]
                 llm_upd = parse_with_local_llm(
                     corr,
                     WORKFLOW_REGISTRY,
                     existing_workflow=workflow_id,
                     existing_fields=fields,
+                    tenant_context={"inventory_items": inv_names},
                 )
+                _llm_bad_names = {"new", "add", "in", "tech", "intake", "household", "volunteer", "person", "neighbor", "family", "unknown", "none"}
                 if llm_upd and llm_upd.get("fields"):
                     for k, v in llm_upd["fields"].items():
+                        if k in ("primary_contact", "name", "household_name") and str(v or "").strip().lower() in _llm_bad_names:
+                            continue
                         if k in allowed_fields and v not in (None, "", []) and (fields.get(k) in (None, "", []) or k in still_missing):
                             fields[k] = v
                             field_status[k] = "provided"
@@ -4955,6 +5050,23 @@ def _commit_canonical_workflow(workflow_id: str, fields: Dict[str, Any], request
         if fields.get("reorder_at") is not None:
             m.update_inventory_threshold(iid, {"reorder_at": int(fields["reorder_at"])}, request)
         return {"canonical_action": "inventory_adjusted", "item": res}
+
+    if workflow_id == "delete_inventory_item":
+        iid = int(fields["item_id"])
+        with m.connect() as c:
+            row_del = c.execute("SELECT id, name, quantity, unit FROM inventory WHERE id=? AND org_id=?", (iid, org_id)).fetchone()
+            if not row_del:
+                raise HTTPException(404, "Inventory item not found.")
+            for dep_sql in (
+                "DELETE FROM movements WHERE item_id=? AND org_id=?",
+                "DELETE FROM fulfillment_allocations WHERE item_id=? AND org_id=?",
+            ):
+                try:
+                    c.execute(dep_sql, (iid, org_id))
+                except Exception:
+                    pass
+            c.execute("DELETE FROM inventory WHERE id=? AND org_id=?", (iid, org_id))
+        return {"canonical_action": "inventory_item_deleted", "deleted_item_id": iid, "item_name": row_del["name"]}
 
     if workflow_id == "inventory_threshold":
         res = m.update_inventory_threshold(int(fields["item_id"]), {"reorder_at": int(fields["reorder_at"])}, request)
