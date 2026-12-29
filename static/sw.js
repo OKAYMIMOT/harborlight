@@ -1,23 +1,22 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261228pilot1";
+const CACHE_NAME = "harborlight-shell-v20261229hardened1";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css?v=20261228voiceFix22",
   "/static/graphite.css?v=20261228pilot1",
   "/static/voice_accessibility.css?v=20261228pilot1",
-  "/static/voice_accessibility.js?v=20261228pilot1",
-  "/static/i18n.js",
+  "/static/i18n.js?v=20261226b",
   "/static/offline_sync.js?v=20261228voiceOffline1",
+  "/static/scenic_backgrounds.js?v=20261226b",
   "/static/graphite.js?v=20261228phase4",
   "/static/js/core_utils.js?v=20261228phase4",
   "/static/app.js?v=20261228pilot1",
   "/static/st_josephs_ui.js?v=20261228phase5",
   "/static/smart_workflows_ui.js?v=20261228pilot1",
+  "/static/voice_accessibility.js?v=20261228pilot1",
   "/static/favicon.svg?v=20261228beacon2",
   "/static/harborlight-logo-256.png?v=20261228beacon2",
   "/static/manifest.json",
-  "/static/voice_accessibility.css?v=20261228final3",
-  "/static/voice_accessibility.js?v=20261228final3",
 ];
 
 self.addEventListener("install", (event) => {

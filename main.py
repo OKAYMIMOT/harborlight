@@ -1727,6 +1727,14 @@ def public_pantry_manifest(org_slug:str):
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return FileResponse("static/favicon.ico", media_type="image/x-icon")
+
+@app.get("/sw.js", include_in_schema=False)
+def root_service_worker():
+    return FileResponse(
+        "static/sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 @app.get("/api/health")
 def health():return {"status":"ok","database":"PostgreSQL" if DATABASE_URL else "SQLite","auth_enabled":not AUTH_DISABLED,"environment":APP_ENV,"build":_build_metadata()}
 @app.get("/api/health/ready")
@@ -1901,6 +1909,7 @@ def _redact_request_pii(row:dict)->dict:
     out=dict(row)
     out["phone"]=""
     out["email"]=""
+    out["notes"]=""
     out["pii_redacted"]=True
     return out
 
@@ -2216,9 +2225,8 @@ def cancel_request_allocation(rid:int,allocation_id:int,request:Request):
 
 @app.delete("/api/requests/{rid}")
 def delete_request(rid:int,request:Request):
+    _require_pantry_roles(request,{"director","director_admin"},"Administrator access required to archive a household record.")
     user=getattr(request.state,"user",None)
-    if not AUTH_DISABLED and (not user or user.get("role") not in ("admin","staff")):
-        raise HTTPException(403,"Staff or administrator access required to archive a household record.")
     actor=(user or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     now=stamp()
@@ -2458,7 +2466,8 @@ def movements(iid:int):
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     return query("SELECT * FROM movements WHERE item_id=? AND org_id=? ORDER BY id DESC",(iid,org_id))
 @app.get("/api/people")
-def get_people(include_inactive:bool=False):
+def get_people(request:Request,include_inactive:bool=False):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator","intake_staff"},"Your role does not have access to the volunteer directory.")
     if include_inactive:
         return query("SELECT * FROM people WHERE org_id=? ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
     return query("SELECT * FROM people WHERE org_id=? AND COALESCE(status,'Active')!='Inactive' ORDER BY name",(_current_org_id.get() or DEFAULT_ORG_ID,))
@@ -2474,7 +2483,8 @@ def add_person(x:Person,request:Request):
         pid=row["id"] if row else None
     return one("SELECT * FROM people WHERE id=?",(pid,)) if pid else {"ok":True,"name":x.name,"role":x.role}
 @app.patch("/api/people/{person_id}")
-def update_person(person_id:int,payload:dict):
+def update_person(person_id:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator"},"Only volunteer coordinators or admins can update volunteers.")
     allowed={"name","role","email","phone","availability","skills","status"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:
@@ -2555,6 +2565,7 @@ def get_shift_assignments(shift_id:int):
 
 @app.post("/api/shifts/{shift_id}/assignments")
 def assign_volunteer(shift_id:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator","intake_staff"},"Only volunteer coordinators or admins can assign shifts.")
     try:person_id=int(payload.get("person_id"))
     except (TypeError,ValueError):raise HTTPException(422,"Select a team member.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
@@ -2588,8 +2599,10 @@ def assign_volunteer(shift_id:int,payload:dict,request:Request):
 
 
 @app.patch("/api/shift-assignments/{assignment_id}")
-def update_shift_assignment(assignment_id:int,payload:dict):
-    assignment=one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(assignment_id,))
+def update_shift_assignment(assignment_id:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator","intake_staff"},"Only volunteer coordinators or admins can update shift assignments.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    assignment=one("SELECT * FROM volunteer_shift_assignments WHERE id=? AND org_id=?",(assignment_id,org_id))
     if not assignment:raise HTTPException(404,"Assignment not found.")
     target=payload.get("status")
     transitions={"Assigned":("Confirmed","Checked in","No-show","Cancelled"),"Confirmed":("Checked in","No-show","Cancelled"),"Checked in":("Completed","Cancelled"),"Completed":(),"No-show":(),"Cancelled":()}
@@ -2603,7 +2616,8 @@ def update_shift_assignment(assignment_id:int,payload:dict):
     return one("SELECT * FROM volunteer_shift_assignments WHERE id=?",(assignment_id,))
 
 @app.patch("/api/shifts/{shift_id}")
-def update_shift(shift_id:int,payload:dict):
+def update_shift(shift_id:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","volunteer_coordinator","intake_staff"},"Only volunteer coordinators or admins can edit shifts.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     shift=one("SELECT * FROM shifts WHERE id=? AND org_id=?",(shift_id,org_id))
     if not shift:raise HTTPException(404,"Shift not found.")
@@ -2641,14 +2655,16 @@ def update_shift(shift_id:int,payload:dict):
     return one("SELECT * FROM shifts WHERE id=?",(shift_id,))
 
 @app.get("/api/donors")
-def get_donors():
+def get_donors(request:Request):
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","intake_staff"},"Your role does not have access to donor records.")
     return query("""SELECT d.*,d.amount+COALESCE(SUM(g.amount),0) AS lifetime_amount,
         COUNT(g.id) AS donation_count FROM donors d LEFT JOIN donations g
         ON g.donor_id=d.id AND g.org_id=d.org_id
         WHERE d.org_id=?
         GROUP BY d.id ORDER BY d.last_gift DESC""",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/donors")
-def add_donor(payload:dict):
+def add_donor(payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","intake_staff"},"Your role cannot create donor records.")
     keys=("name","donor_type","email","phone","contribution","amount","last_gift","notes")
     name=str(payload.get("name","")).strip()
     if not name or len(name)>160:raise HTTPException(400,"Donor name is required (maximum 160 characters).")
@@ -2657,7 +2673,8 @@ def add_donor(payload:dict):
     return one("SELECT * FROM donors WHERE id=?",(did,))
 
 @app.get("/api/donors/{donor_id}/donations")
-def get_donor_donations(donor_id:int):
+def get_donor_donations(donor_id:int,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","intake_staff"},"Your role does not have access to donation records.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     donor=one("SELECT id FROM donors WHERE id=? AND org_id=?",(donor_id,org_id))
     if not donor:raise HTTPException(404,"Donor not found.")
@@ -2665,7 +2682,9 @@ def get_donor_donations(donor_id:int):
 
 @app.post("/api/donors/{donor_id}/donations")
 def record_donation(donor_id:int,payload:Donation,request:Request):
-    donor=one("SELECT id FROM donors WHERE id=?",(donor_id,))
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","intake_staff"},"Your role cannot record donations.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    donor=one("SELECT id FROM donors WHERE id=? AND org_id=?",(donor_id,org_id))
     if not donor:raise HTTPException(404,"Donor not found.")
     kind=payload.donation_type
     if kind not in ("Monetary","In-kind"):raise HTTPException(422,"Select Monetary or In-kind.")
@@ -2695,15 +2714,17 @@ def record_donation(donor_id:int,payload:Donation,request:Request):
 
 @app.patch("/api/donations/{donation_id}/acknowledgement")
 def update_donation_acknowledgement(donation_id:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","intake_staff"},"Your role cannot update donation acknowledgements.")
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
     status=payload.get("status")
     if status not in ("Acknowledged","Not requested"):raise HTTPException(400,"Choose Acknowledged or Not requested.")
     note=str(payload.get("note","")).strip()
     if status=="Acknowledged" and len(note)<3:raise HTTPException(400,"Record how the acknowledgement was sent or delivered.")
-    donation=one("SELECT id FROM donations WHERE id=?",(donation_id,))
+    donation=one("SELECT id FROM donations WHERE id=? AND org_id=?",(donation_id,org_id))
     if not donation:raise HTTPException(404,"Donation not found.")
     acknowledged=stamp() if status=="Acknowledged" else None
-    run("UPDATE donations SET acknowledgement_status=?,acknowledgement_note=?,acknowledged_at=? WHERE id=?",
-        (status,note,acknowledged,donation_id))
+    run("UPDATE donations SET acknowledgement_status=?,acknowledgement_note=?,acknowledged_at=? WHERE id=? AND org_id=?",
+        (status,note,acknowledged,donation_id,org_id))
     return one("SELECT * FROM donations WHERE id=?",(donation_id,))
 @app.get("/api/reports/grant-pack")
 def get_regional_grant_pack(request:Request,template:str="intl_ngo",start_date:str="",end_date:str=""):
@@ -2817,19 +2838,39 @@ def platform_super_admin_overview(request:Request):
     finally:
         _auth_lookup.reset(lookup_token)
 
-@app.get("/api/report")
-def report():
+def _compute_report_data()->dict:
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
-    status=query("SELECT status,count(*) count FROM requests WHERE org_id=? GROUP BY status",(org_id,))
-    needs=query("SELECT need,count(*) count FROM requests WHERE org_id=? GROUP BY need ORDER BY count DESC",(org_id,))
+    status=query("SELECT status,count(*) count FROM requests WHERE org_id=? AND COALESCE(status,'')!='Archived' GROUP BY status",(org_id,))
+    needs=query("SELECT need,count(*) count FROM requests WHERE org_id=? AND COALESCE(status,'')!='Archived' GROUP BY need ORDER BY count DESC",(org_id,))
     inv=query("SELECT name,quantity,unit,reorder_at FROM inventory WHERE org_id=? ORDER BY quantity",(org_id,))
     total=sum(x["count"] for x in status); done=sum(x["count"] for x in status if x["status"]=="Fulfilled")
     since=(date.today()-timedelta(days=6)).isoformat()
     movements=query("SELECT m.delta,m.reason,m.created_at,i.name item_name,i.unit FROM movements m JOIN inventory i ON i.id=m.item_id WHERE m.org_id=? AND substr(m.created_at,1,10)>=? ORDER BY m.id DESC",(org_id,since))
-    distributed=sum(abs(x["delta"]) for x in movements if x["delta"]<0)
-    received=sum(x["delta"] for x in movements if x["delta"]>0)
-    urgent=query("SELECT id,ref,name,need,urgency,status,created_at FROM requests WHERE org_id=? AND urgency='Urgent' AND status!='Fulfilled' ORDER BY created_at",(org_id,))
-    return {"generated_at":stamp(),"period_start":since,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
+    # Exclude recalled/expired/write-off/damaged/quarantined adjustments from distributed count; net out returned bags
+    _non_dist=("recall","expir","write-off","writeoff","damag","quarantin","spoil","discard","scrap")
+    _return_kw=("return","void","revers","undeliver")
+    distributed=0
+    for x in movements:
+        r_low=str(x.get("reason") or "").lower()
+        if x["delta"]<0 and not any(k in r_low for k in _non_dist):
+            distributed+=abs(x["delta"])
+        elif x["delta"]>0 and any(k in r_low for k in _return_kw):
+            distributed=max(0,distributed-x["delta"])
+    received=sum(x["delta"] for x in movements if x["delta"]>0 and not any(k in str(x.get("reason") or "").lower() for k in _return_kw))
+    # Canonical unique households served (matching /api/st-josephs/reports/summary)
+    canonical_unique_hh=done
+    try:
+        sj_extra=one("SELECT COUNT(DISTINCT household_id) AS cnt FROM sj_visits WHERE org_id=? AND COALESCE(status,'completed')!='voided'",(org_id,))
+        canonical_unique_hh=done+int((sj_extra or {}).get("cnt") or 0)
+    except Exception:
+        pass
+    urgent=query("SELECT id,ref,need,urgency,status,created_at FROM requests WHERE org_id=? AND urgency='Urgent' AND status NOT IN ('Fulfilled','Archived') ORDER BY created_at",(org_id,))
+    return {"generated_at":stamp(),"period_start":since,"pii_included":False,"status":status,"needs":needs,"inventory":inv,"total_requests":total,"fulfilled":done,"unique_households_served":canonical_unique_hh,"outstanding":total-done,"fulfillment_rate":round(done/max(1,total)*100,1),"resources_distributed_7d":distributed,"resources_received_7d":received,"urgent_open_requests":len(urgent),"urgent_requests":urgent,"movements_7d":movements}
+
+@app.get("/api/report")
+def report(request:Request):
+    _require_pantry_roles(request,{"director","director_admin","finance_staff","partner_auditor","intake_staff"},"Your role does not have access to operational reports.")
+    return _compute_report_data()
 _GEMINI_MODEL_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 def _validate_gemini_model(model:str)->str|None:
@@ -2908,7 +2949,7 @@ def staff_assistant(payload:dict):
         except Exception:
             return None
     try:
-        d=report()
+        d=_compute_report_data()
     except Exception:
         d={"period_start":date.today().isoformat(),"generated_at":stamp(),"total_requests":0,"fulfilled":0,"outstanding":0,"fulfillment_rate":0,"urgent_open_requests":0,"resources_distributed_7d":0,"resources_received_7d":0,"inventory":[],"needs":[]}
     q=clean_question.lower()
@@ -3104,7 +3145,7 @@ def staff_assistant(payload:dict):
 @app.post("/api/ai/weekly-report")
 def weekly_report():
     from ai_operations import AI_ADVISORY_LABEL
-    d=report()
+    d=_compute_report_data()
     low=[x for x in d["inventory"] if x["quantity"]<=x["reorder_at"]]
     report_text="Weekly operations snapshot: "+str(d["total_requests"])+" total requests; "+str(d["outstanding"])+" outstanding; "+str(d["fulfilled"])+" fulfilled; "+str(d["resources_distributed_7d"])+" resource units distributed in the last 7 days; "+str(d["urgent_open_requests"])+" urgent open requests. Restock watch: "+(", ".join(x["name"] for x in low) if low else "none")+". Review urgent requests, replenishment, and shift coverage. This summary reflects entered records, not independently verified impact."
     source="local database summary"
@@ -3203,7 +3244,8 @@ def draft(payload:dict):
     if not context:raise HTTPException(400,"Draft context required.")
     return {"draft":"Hello,\n\nThank you for contacting our community pantry. A team member will review your message and follow up. This message does not confirm eligibility or guarantee services.\n\nThe Pantry Team","source":"local template","requires_human_approval":True}
 @app.post("/api/messages/drafts")
-def save_draft(x:Draft):
+def save_draft(x:Draft,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","finance_staff"},"Your role cannot save message drafts.")
     mid=run("INSERT INTO messages(kind,recipient,subject,body,created_at,org_id) VALUES(?,?,?,?,?,?)",(x.kind,x.recipient,x.subject,x.body,stamp(),_current_org_id.get() or DEFAULT_ORG_ID))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
 
@@ -3320,16 +3362,20 @@ def send_approved_message(mid:int,request:Request):
             "delivery_confirmed":False,"message":"The SMTP server accepted the message for processing. This does not confirm delivery to the recipient."}
 
 @app.get("/api/messages")
-def get_messages():return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m WHERE m.org_id=? ORDER BY m.id DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
+def get_messages(request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","finance_staff"},"Your role does not have access to outbound messages.")
+    return query("SELECT m.*,(SELECT d.status FROM message_delivery_attempts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) AS delivery_status FROM messages m WHERE m.org_id=? ORDER BY m.id DESC",(_current_org_id.get() or DEFAULT_ORG_ID,))
 @app.post("/api/messages/{mid}/approve")
 def approve_message(mid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin"},"Administrator access required to approve outbound messages.")
     user=getattr(request.state,"user",None)
     if not AUTH_DISABLED and not user:
         raise HTTPException(401,"Sign in before approving a message.")
     approved_by=(user or {}).get("email") or str(payload.get("approved_by","")).strip()
     if not approved_by:raise HTTPException(400,"Approver identity is required.")
-    if not one("SELECT id FROM messages WHERE id=?",(mid,)):raise HTTPException(404,"Draft not found.")
-    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=?",(approved_by,stamp(),mid))
+    org_id=_current_org_id.get() or DEFAULT_ORG_ID
+    if not one("SELECT id FROM messages WHERE id=? AND org_id=?",(mid,org_id)):raise HTTPException(404,"Draft not found.")
+    run("UPDATE messages SET status='Approved',approved_by=?,approved_at=? WHERE id=? AND org_id=?",(approved_by,stamp(),mid,org_id))
     return one("SELECT * FROM messages WHERE id=?",(mid,))
 def _require_privacy_admin(request):
     user=getattr(request.state,"user",None)

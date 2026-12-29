@@ -204,7 +204,7 @@
       return true;
     }
     if (d.workflow_id === "bag_preparation") {
-      window.HarborlightOffline.enqueue("/st-josephs/packages", "POST", JSON.stringify({
+      window.HarborlightOffline.enqueue("/st-josephs/package-batches", "POST", JSON.stringify({
         package_type: String(f.package_type || "Standard Household Bag"),
         prepared_qty: Number(f.prepared_qty || 1),
       }), newId("off_pkg"));

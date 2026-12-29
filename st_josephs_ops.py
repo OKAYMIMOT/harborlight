@@ -2686,11 +2686,30 @@ def _save_restricted_upload(filename: str, content: bytes) -> str:
     return str(dest)
 
 
-async def _call_gemini_vision(image_bytes: bytes, mime_type: str, prompt: str) -> Optional[Dict[str, Any]]:
-    """Call Gemini Vision API if GEMINI_API_KEY is configured; never invent unreadable fields."""
+async def _call_gemini_vision(
+    image_bytes: bytes,
+    mime_type: str,
+    prompt: str,
+    org_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Call Gemini Vision API only when AI_MODE=gemini, GEMINI_API_KEY is set, and tenant safeguards approve external AI."""
+    if os.getenv("AI_MODE", "local").strip().lower() != "gemini":
+        return None
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
+    if org_id is not None:
+        try:
+            m = _m()
+            with m.connect() as c:
+                sg = c.execute(
+                    "SELECT external_ai_vendor_approved FROM sj_safeguards WHERE org_id=?",
+                    (int(org_id),),
+                ).fetchone()
+                if not sg or not int(sg["external_ai_vendor_approved"] or 0):
+                    return None
+        except Exception:
+            return None
     model = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
@@ -2851,7 +2870,7 @@ async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
         "[{\"item_name\": string, \"category\": string, \"quantity\": number, \"unit\": string, "
         "\"date_label_type\": \"best_by\"|\"sell_by\"|\"use_by\"|\"none\", \"printed_date\": string, \"date_confidence\": \"high\"|\"medium\"|\"low\"|\"unreadable\"}]."
     )
-    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt, org_id=_org_id(request)) or {}
     raw_items = ai.get("items") if isinstance(ai.get("items"), list) else []
     grouped_items = _group_catalog_items(raw_items)
     # Preserve date metadata and attach food-safety classification per item
@@ -3017,7 +3036,7 @@ async def ai_bag_count_upload(payload: AiImageUploadRequest, request: Request):
         "Count the prepared food pantry bags visible in this photo. Return strict JSON with keys: "
         "estimated_bag_count (integer or null if unclear), confidence ('high', 'medium', 'low', or 'manual_review_required')."
     )
-    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt, org_id=_org_id(request)) or {}
     return {
         "draft": True,
         "auto_committed": False,
@@ -3061,7 +3080,7 @@ async def ai_receipt_ocr_upload(payload: AiImageUploadRequest, request: Request)
         "line_items (array of {name, quantity, price}). "
         "Never invent unreadable totals or dates."
     )
-    ai = await _call_gemini_vision(content, payload.mime_type, prompt) or {}
+    ai = await _call_gemini_vision(content, payload.mime_type, prompt, org_id=_org_id(request)) or {}
     return {
         "draft": True,
         "auto_approved": False,
@@ -3093,6 +3112,9 @@ class GiveGeneralBagsRequest(BaseModel):
     idempotency_key: Optional[str] = None
     allergy_checked: bool = False
     substitution_note: str = ""
+    override_fairness_cap: bool = False
+    override_reason: str = ""
+    allow_same_day_repeat: bool = False
 
 
 def _get_effective_weekly_bag_items(c, org_id: int, week_number: Optional[int] = None) -> tuple[int, List[Dict[str, Any]]]:
@@ -3241,6 +3263,29 @@ def give_general_household_bags(payload: GiveGeneralBagsRequest, request: Reques
                 409,
                 f"Food allergy & dietary safety check required for {hh_name} ({', '.join(recorded_allergies)}). Confirm allergy_checked=true and record any substitution_note before handing out bags.",
             )
+        # Enforce 1-bag-per-person fairness cap unless explicitly overridden
+        if int(payload.bag_quantity) > int(payload.household_size) and not payload.override_fairness_cap:
+            raise HTTPException(
+                409,
+                f"1-bag-per-person fairness limit: household of {payload.household_size} can receive up to {payload.household_size} bag(s) without an override (requested {payload.bag_quantity}). Set override_fairness_cap=true to authorize an exception.",
+            )
+        # Block accidental same-day duplicate distribution when no explicit repeat/idempotency confirmation is provided
+        if req_id and not payload.allow_same_day_repeat and not idem_key:
+            try:
+                local_today = _pantry_local_date()
+                dup = c.execute(
+                    "SELECT id FROM distribution_snapshots WHERE org_id=? AND request_id=? AND voided_at IS NULL AND (created_at LIKE ? OR created_at LIKE ?) LIMIT 1",
+                    (org_id, req_id, f"{today_s}%", f"{local_today}%"),
+                ).fetchone()
+                if dup:
+                    raise HTTPException(
+                        409,
+                        f"{hh_name} already received a bag distribution today. Confirm allow_same_day_repeat=true to authorize a second distribution today.",
+                    )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
         if req_id:
             c.execute("UPDATE requests SET household=?, status='Fulfilled', updated_at=? WHERE id=?", (payload.household_size, now_s, req_id))
         else:
@@ -3768,7 +3813,7 @@ def get_eod_closeout(request: Request, closeout_date: Optional[str] = Query(defa
 @router.post("/eod-closeout")
 def submit_eod_closeout(payload: EodCloseoutIn, request: Request):
     """Record and audit an official End-of-Day Closeout / Reconciliation snapshot."""
-    _require_permission(request, "reports:read")
+    _require_permission(request, "eod:write")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
@@ -3828,10 +3873,13 @@ class DeliveryExceptionRequest(BaseModel):
 @router.post("/deliveries/{delivery_id}/exception")
 def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionRequest, request: Request):
     """Handle failed deliveries, returned bags to inventory, rescheduling, and unfulfilled requests atomically."""
-    _require_permission(request, "deliveries:update")
+    role = _require_permission(request, "deliveries:update")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
+    user = getattr(request.state, "user", None)
+    user_id = (user or {}).get("uid") or (user or {}).get("id")
+    is_admin = role in ("director", "director_admin") or "deliveries:view_all" in ROLE_PERMISSIONS.get(role, set())
     now_s = _now_iso()
     reason = payload.reason.strip()
     m = _m()
@@ -3844,6 +3892,8 @@ def handle_delivery_exception(delivery_id: int, payload: DeliveryExceptionReques
         d = c.execute("SELECT * FROM sj_deliveries WHERE id=? AND org_id=?" + lock, (delivery_id, org_id)).fetchone()
         if not d:
             raise HTTPException(404, "Delivery not found.")
+        if not is_admin and not _delivery_matches_driver(dict(d), user_id, actor):
+            raise HTTPException(403, "Drivers can only record exceptions for deliveries personally assigned to them.")
         if d["status"] == "voided":
             raise HTTPException(409, "Cannot record an exception on a voided delivery.")
         if d["visit_id"]:

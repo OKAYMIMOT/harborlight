@@ -104,10 +104,19 @@ def create_backup(source: Path, destination: Path, overwrite: bool = False) -> N
         if overwrite:
             os.replace(out_tmp_name, destination)
         else:
+            if destination.exists():
+                raise FileExistsError(f"Backup destination already exists: {destination}")
             # link() publishes the completed temp file atomically and fails if
             # another process has already created the destination (no clobber).
-            os.link(out_tmp_name, destination)
-            os.unlink(out_tmp_name)
+            # On Windows NTFS, hardlinking a 0o600 temp file can raise WinError 5;
+            # fall back to os.replace() after verifying the destination does not exist.
+            try:
+                os.link(out_tmp_name, destination)
+                os.unlink(out_tmp_name)
+            except PermissionError:
+                if os.name != "nt" or destination.exists():
+                    raise
+                os.replace(out_tmp_name, destination)
         out_tmp_name = None
         # Persist the directory entry where the platform supports directory fsync.
         try:

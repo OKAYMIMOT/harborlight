@@ -69,6 +69,13 @@ def register_all_routers(app: FastAPI):
         for attr in attr_names:
             app.include_router(getattr(mod, attr))
 
-    from app.main import app as big_bear_production_app
-    app.mount("/big-bear", big_bear_production_app)
-    return big_bear_production_app
+    # Never mount the unauthenticated in-memory /big-bear prototype in production.
+    import os
+    if (
+        os.getenv("ENABLE_BIG_BEAR_PROTOTYPE", "").strip().lower() == "true"
+        and os.getenv("APP_ENV", "development").strip().lower() not in ("production", "prod", "staging")
+    ):
+        from app.main import app as big_bear_production_app
+        app.mount("/big-bear", big_bear_production_app)
+        return big_bear_production_app
+    return None

@@ -46,11 +46,16 @@ def main() -> None:
         tables = (
             "organizations", "requests", "inventory", "movements", "people", "shifts",
             "volunteer_shift_assignments", "donors", "donations", "messages", "users", "sessions",
-            "audit_log", "logistics_deliveries", "organization_memberships", "organization_invitations",
-            "sj_audit_log", "sj_role_assignments", "sj_households", "sj_visits", "sj_eligibility",
-            "sj_neighbor_authorizations", "sj_deliveries", "sj_inventory_lots", "sj_package_templates",
-            "sj_package_batches", "sj_needs", "sj_holidays", "sj_expenses", "sj_contacts",
-            "sj_ai_drafts", "sj_camera_catalog", "sj_rotating_bag_plans",
+            "audit_log", "distribution_snapshots", "fulfillment_events", "fulfillment_allocations",
+            "logistics_deliveries", "organization_memberships", "organization_invitations",
+            "sj_audit_log", "sj_role_assignments", "sj_households", "sj_visits", "sj_eligibility_reviews",
+            "sj_neighbor_authorizations", "sj_deliveries", "sj_inventory_lots", "sj_inventory_ledger",
+            "sj_package_templates", "sj_package_batches", "sj_pantry_needs", "sj_holiday_events",
+            "sj_expenses", "sj_expense_budgets", "sj_expense_change_requests", "sj_void_corrections",
+            "sj_eod_closeouts", "sj_safeguards", "sj_contacts", "sj_ai_drafts", "sj_camera_catalog",
+            "sj_rotating_bag_plans", "sj_idempotency_keys",
+            "va_feature_flags", "va_user_preferences", "va_voice_drafts",
+            "va_counting_sessions", "va_counting_entries", "va_voice_audit",
         )
         for tbl in tables:
             try:

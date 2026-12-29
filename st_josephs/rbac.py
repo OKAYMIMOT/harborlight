@@ -27,31 +27,32 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
         "rbac:manage", "pii:read", "households:read", "households:write", "eligibility:read", "eligibility:write",
         "visits:write", "neighbor:write", "deliveries:assign", "deliveries:view_all", "deliveries:update",
         "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
+        "shifts:manage", "shifts:checkin", "eod:write",
         "reports:read", "reports:export", "expenses:read", "expenses:write", "contacts:read", "contacts:write",
         "ai:draft", "home:read",
     },
     "intake_staff": {
         "households:read", "households:write", "eligibility:read", "eligibility:write",
         "visits:write", "neighbor:write", "inventory:read", "inventory:write", "packages:write",
-        "deliveries:update", "reports:read", "contacts:read", "home:read",
+        "deliveries:update", "shifts:checkin", "eod:write", "reports:read", "contacts:read", "home:read",
     },
     "inventory_staff": {
         "inventory:read", "inventory:write", "packages:write", "needs:write", "holidays:write",
-        "contacts:read", "ai:draft", "home:read",
+        "shifts:checkin", "eod:write", "contacts:read", "ai:draft", "home:read",
     },
     "distribution_volunteer": {
         "households:read", "visits:write", "neighbor:write", "inventory:read", "packages:write",
-        "ai:draft", "home:read",
+        "shifts:checkin", "ai:draft", "home:read",
     },
     "delivery_volunteer": {
-        "deliveries:view_assigned", "deliveries:update", "home:read",
+        "deliveries:view_assigned", "deliveries:update", "shifts:checkin", "home:read",
     },
     "volunteer_coordinator": {
-        "holidays:write", "contacts:read", "home:read",
+        "holidays:write", "shifts:manage", "shifts:checkin", "contacts:read", "home:read",
     },
     "finance_staff": {
         "expenses:read", "expenses:write", "reports:read", "reports:export",
-        "inventory:read", "contacts:read", "contacts:write", "ai:draft", "home:read",
+        "inventory:read", "shifts:checkin", "eod:write", "contacts:read", "contacts:write", "ai:draft", "home:read",
     },
     "partner_auditor": {
         "reports:read", "home:read",
