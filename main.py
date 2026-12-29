@@ -1840,7 +1840,12 @@ def public_pantry_manifest(org_slug:str):
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
-    return FileResponse("static/favicon.ico", media_type="image/x-icon")
+    return FileResponse("static/favicon.ico", media_type="image/x-icon", headers={"Cache-Control": "public, max-age=3600"})
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+def root_apple_touch_icon():
+    return FileResponse("static/apple-touch-icon.png", media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 @app.get("/sw.js", include_in_schema=False)
 def root_service_worker():

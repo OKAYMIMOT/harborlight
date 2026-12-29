@@ -14,13 +14,13 @@ const SHELL_ASSETS = [
   "/static/st_josephs_ui.js?v=20261229sixpillars1",
   "/static/smart_workflows_ui.js?v=20261228pilot1",
   "/static/voice_accessibility.js?v=20261229voicefix3",
-  "/static/favicon-64.png",
-  "/static/favicon.svg?v=lighthouse-rounded1",
+  "/static/favicon-64.png?v=lighthouse-rounded2",
+  "/static/favicon.svg?v=lighthouse-rounded2",
   "/static/harborlight-logo-256.png?v=lighthouse-rounded1",
   "/static/harborlight-signin.svg?v=lighthouse-hq2",
-  "/static/favicon-192.png?v=lighthouse-rounded1",
-  "/static/favicon-512.png?v=lighthouse-rounded1",
-  "/static/manifest.json",
+  "/static/favicon-192.png?v=lighthouse-rounded2",
+  "/static/favicon-512.png?v=lighthouse-rounded2",
+  "/static/manifest.json?v=lighthouse-rounded2",
 ];
 
 self.addEventListener("install", (event) => {
