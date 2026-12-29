@@ -25,6 +25,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ai_operations import detect_and_sanitize_injection, minimize_pii_for_provider
+from local_voice_engine import (
+    get_local_engine_status,
+    parse_with_local_llm,
+    transcribe_audio_locally,
+)
 from smart_workflows import CA_ZIP_LOOKUP
 from st_josephs_ops import (
     ROLE_PERMISSIONS,
@@ -3766,7 +3771,27 @@ def get_voice_config(request: Request):
         "vocabulary_hints": vocab_hints[:40],
         "alias_counts": {k: len(v) for k, v in aliases.items()},
         "camera_voice_combined_supported": False,
+        "local_engine": get_local_engine_status(),
     }
+
+
+@router.post("/transcribe")
+async def transcribe_voice_locally_endpoint(request: Request):
+    """100% local offline Speech-to-Text via faster-whisper (zero cloud calls, zero raw audio retention)."""
+    ensure_voice_tables()
+    _org_id(request)
+    _actor(request)
+    body = await request.body()
+    if not body:
+        raise HTTPException(400, "No audio data received.")
+    if len(body) > 8 * 1024 * 1024:
+        raise HTTPException(413, "Audio clip is too large (max 8 MB).")
+    ctype = request.headers.get("content-type", "audio/webm")
+    lang = request.headers.get("x-voice-lang", "en-US")
+    res = transcribe_audio_locally(body, content_type=ctype, language=lang)
+    if not res.get("ok"):
+        raise HTTPException(503, res.get("error") or "Local offline speech recognition is unavailable.")
+    return res
 
 
 @router.put("/flags")
@@ -4023,6 +4048,47 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
             c, org_id, actor, workflow_id, chosen_text, payload.locale, aliases, role=role
         )
 
+        # Local-only Ollama LLM enhancement (strictly loopback 127.0.0.1, zero cloud calls):
+        # Assists when deterministic parsing fell through to operational_help or left required fields missing.
+        if (workflow_id == "operational_help" and not fields.get("target_view")) or clarifications:
+            llm_out = parse_with_local_llm(
+                chosen_text,
+                WORKFLOW_REGISTRY,
+                current_view=payload.current_view,
+                existing_workflow=None if workflow_id == "operational_help" else workflow_id,
+                existing_fields=fields if workflow_id != "operational_help" else None,
+            )
+            if llm_out:
+                llm_wf = llm_out["workflow_id"]
+                llm_fields = llm_out.get("fields") or {}
+                if workflow_id == "operational_help" and llm_wf != "operational_help" and llm_wf in flags["allowed_workflows"] and _has_workflow_permission(role, llm_wf):
+                    workflow_id = llm_wf
+                    role = _require_workflow_permission(request, workflow_id)
+                    fields, field_status, candidates, warnings, clarifications = _parse_workflow_fields(
+                        c, org_id, actor, workflow_id, chosen_text, payload.locale, aliases, role=role
+                    )
+                wf_meta = WORKFLOW_REGISTRY[workflow_id]
+                allowed_f = set(wf_meta["required_fields"]) | set(wf_meta["optional_fields"])
+                for k, v in llm_fields.items():
+                    if k in allowed_f and fields.get(k) in (None, "", []) and v not in (None, "", []):
+                        fields[k] = v
+                        field_status[k] = "provided"
+                        if workflow_id == "new_household" and k == "zip_code":
+                            z5 = re.sub(r"[\s\-]", "", str(v))[:5]
+                            if z5 in CA_ZIP_LOOKUP:
+                                fields["zip_code"] = z5
+                                fields["city"] = CA_ZIP_LOOKUP[z5]["city"]
+                                fields["county"] = CA_ZIP_LOOKUP[z5]["county"]
+                                field_status["city"] = "verified_record"
+                                field_status["county"] = "verified_record"
+                # Recompute clarifications after local LLM fill
+                guided_p = {s["field"]: s["prompt"] for s in wf_meta.get("guided_steps", []) if isinstance(s, dict) and s.get("field")}
+                clarifications = [
+                    {"field": rf, "question": guided_p.get(rf) or f"Please provide {rf.replace('_', ' ')}.", "options": candidates if rf == "household_id" else []}
+                    for rf in wf_meta["required_fields"]
+                    if fields.get(rf) in (None, "", [])
+                ]
+
         draft_id = "vad_" + secrets.token_urlsafe(12)
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
@@ -4242,6 +4308,29 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                     if cleaned_direct and len(cleaned_direct.split()) <= 6:
                         fields[target_f] = cleaned_direct.title() if target_f in ("name", "vendor", "donor_name") else cleaned_direct
                         field_status[target_f] = "provided"
+
+            # Local-only Ollama fallback for conversational follow-up updates when required fields remain missing
+            still_missing = [rf for rf in wf["required_fields"] if fields.get(rf) in (None, "", [])]
+            if still_missing:
+                llm_upd = parse_with_local_llm(
+                    corr,
+                    WORKFLOW_REGISTRY,
+                    existing_workflow=workflow_id,
+                    existing_fields=fields,
+                )
+                if llm_upd and llm_upd.get("fields"):
+                    for k, v in llm_upd["fields"].items():
+                        if k in allowed_fields and v not in (None, "", []) and (fields.get(k) in (None, "", []) or k in still_missing):
+                            fields[k] = v
+                            field_status[k] = "provided"
+                            if workflow_id == "new_household" and k == "zip_code":
+                                z5 = re.sub(r"[\s\-]", "", str(v))[:5]
+                                if z5 in CA_ZIP_LOOKUP:
+                                    fields["zip_code"] = z5
+                                    fields["city"] = CA_ZIP_LOOKUP[z5]["city"]
+                                    fields["county"] = CA_ZIP_LOOKUP[z5]["county"]
+                                    field_status["city"] = "verified_record"
+                                    field_status["county"] = "verified_record"
 
         # Apply explicit field updates (reject unknown fields!)
         for k, v in payload.field_updates.items():

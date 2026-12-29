@@ -538,6 +538,204 @@
   }
 
   // -------------------------------------------------------------------------
+  // Local Offline SpeechAdapter: MediaRecorder + Local Faster-Whisper (/transcribe)
+  // 100% offline capable (zero Google/cloud speech servers) with 2.5s silence cutoff.
+  // -------------------------------------------------------------------------
+
+  class LocalAudioSpeechAdapter {
+    constructor() {
+      this._active = false;
+      this._recorder = null;
+      this._stream = null;
+      this._audioCtx = null;
+      this._rafId = 0;
+      this._chunks = [];
+      this._aborted = false;
+      this._heardSpeech = false;
+      this._timedOutNoInstruction = false;
+      this._silenceTimer = null;
+      this._initTimer = null;
+    }
+    isSupported() {
+      return typeof window !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+    }
+    _cleanupAudio() {
+      clearTimeout(this._silenceTimer);
+      clearTimeout(this._initTimer);
+      if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+      if (this._stream) {
+        try { this._stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        this._stream = null;
+      }
+      if (this._audioCtx) {
+        try { this._audioCtx.close(); } catch (_) {}
+        this._audioCtx = null;
+      }
+    }
+    start({ lang = "en-US", onListening, onLevels, onInterim, onError, onEnd }) {
+      if (!this.isSupported()) {
+        onError && onError("unsupported", "Local microphone recording is not supported in this browser.");
+        return false;
+      }
+      this.cancel();
+      this._active = true;
+      this._aborted = false;
+      this._chunks = [];
+      this._heardSpeech = false;
+      this._timedOutNoInstruction = false;
+      const NO_INSTRUCTION_TIMEOUT_MS = 2500;
+
+      navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      }).catch(() => navigator.mediaDevices.getUserMedia({ audio: true })).then(stream => {
+        if (!this._active || this._aborted) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        this._stream = stream;
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "");
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        this._recorder = rec;
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) this._chunks.push(ev.data);
+        };
+        rec.onstop = async () => {
+          const chunks = this._chunks.slice();
+          const wasAborted = this._aborted;
+          const heard = this._heardSpeech;
+          const timedOut = this._timedOutNoInstruction;
+          this._cleanupAudio();
+          this._active = false;
+          this._recorder = null;
+          if (wasAborted) return;
+          if (!heard || !chunks.length) {
+            onEnd && onEnd("", { alternatives: [], ignoredNoiseSegments: 0, timedOutNoInstruction: timedOut });
+            return;
+          }
+          if (onInterim) onInterim("Transcribing locally…");
+          try {
+            const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+            const headers = { "Content-Type": blob.type || "audio/webm", "X-Voice-Lang": lang || "en-US" };
+            if (typeof window.__hlGetCsrfToken === "function") {
+              const tok = window.__hlGetCsrfToken();
+              if (tok) headers["X-CSRF-Token"] = tok;
+            }
+            const res = await fetch("/api/voice/transcribe", {
+              method: "POST",
+              credentials: "same-origin",
+              headers,
+              body: blob,
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || "Local transcription failed.");
+            onEnd && onEnd(String(data.transcript || "").trim(), { alternatives: [], ignoredNoiseSegments: 0, timedOutNoInstruction: false });
+          } catch (err) {
+            onError && onError("local_stt_error", err.message || "Local offline speech recognition failed.");
+          }
+        };
+
+        // WebAudio VAD + live waveform meter + 2.5s silence cutoff
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          const ctx = new AC();
+          this._audioCtx = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.6;
+          src.connect(analyser);
+          const bins = new Uint8Array(analyser.frequencyBinCount);
+          const binHz = (ctx.sampleRate || 48000) / analyser.fftSize;
+          const minBin = Math.max(1, Math.floor(300 / binHz));
+          const maxBin = Math.min(bins.length - 1, Math.ceil(3400 / binHz));
+          let floor = 14;
+          let calFrames = 0;
+
+          const armSilence = () => {
+            clearTimeout(this._silenceTimer);
+            this._silenceTimer = setTimeout(() => {
+              if (this._active) {
+                if (!this._heardSpeech) this._timedOutNoInstruction = true;
+                this.stop();
+              }
+            }, NO_INSTRUCTION_TIMEOUT_MS);
+          };
+          armSilence();
+
+          const tick = () => {
+            if (!this._active) return;
+            analyser.getByteFrequencyData(bins);
+            let sum = 0, cnt = 0;
+            for (let b = minBin; b <= maxBin; b++) { sum += bins[b] || 0; cnt++; }
+            const avg = cnt ? sum / cnt : 0;
+            if (calFrames < 14) {
+              floor = calFrames === 0 ? Math.max(8, avg) : (floor * 0.8 + Math.max(8, avg) * 0.2);
+              calFrames++;
+            } else if (avg < floor * 1.3) {
+              floor = floor * 0.96 + Math.max(8, avg) * 0.04;
+            }
+            const snr = avg / Math.max(10, floor);
+            if (snr >= 1.55 || avg >= 24) {
+              this._heardSpeech = true;
+              armSilence();
+            }
+            if (onLevels) {
+              const levels = [];
+              const step = Math.max(1, Math.floor((maxBin - minBin) / 10));
+              for (let i = 0; i < 10; i++) {
+                const v = bins[minBin + i * step] || 0;
+                const gated = Math.max(0, v - floor * 0.65);
+                levels.push(Math.max(0.18, Math.min(1.0, (gated / 165) + 0.14)));
+              }
+              onLevels(levels);
+            }
+            this._rafId = requestAnimationFrame(tick);
+          };
+          this._rafId = requestAnimationFrame(tick);
+        } else {
+          this._initTimer = setTimeout(() => {
+            if (this._active) {
+              this._timedOutNoInstruction = !this._heardSpeech;
+              this.stop();
+            }
+          }, NO_INSTRUCTION_TIMEOUT_MS);
+        }
+
+        rec.start(250);
+        if (onListening) onListening();
+      }).catch(() => {
+        this._active = false;
+        onError && onError("not-allowed", "Microphone access is blocked. Allow microphone permission in your browser bar and tap again.");
+      });
+      return true;
+    }
+    stop() {
+      clearTimeout(this._silenceTimer);
+      clearTimeout(this._initTimer);
+      this._active = false;
+      if (this._recorder && this._recorder.state !== "inactive") {
+        try { this._recorder.stop(); } catch (_) {}
+      } else {
+        this._cleanupAudio();
+      }
+    }
+    cancel() {
+      this._aborted = true;
+      clearTimeout(this._silenceTimer);
+      clearTimeout(this._initTimer);
+      this._active = false;
+      if (this._recorder && this._recorder.state !== "inactive") {
+        try { this._recorder.stop(); } catch (_) {}
+      }
+      this._cleanupAudio();
+      this._recorder = null;
+      this._chunks = [];
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // VoiceController Singleton (One active capture per UI; safe lifecycle)
   // -------------------------------------------------------------------------
 
@@ -555,7 +753,15 @@
       contextual_help_enabled: true,
       difficulty_prompts_enabled: true,
     },
-    adapter: new WebSpeechAdapter(),
+    webAdapter: new WebSpeechAdapter(),
+    localAdapter: new LocalAudioSpeechAdapter(),
+    get adapter() {
+      // Prefer 100% local offline Faster-Whisper STT whenever available on the local server
+      if (this.config?.local_engine?.stt_available && this.localAdapter.isSupported()) {
+        return this.localAdapter;
+      }
+      return this.webAdapter;
+    },
     state: "ready",
     activeDraft: null,
     activeSession: null,
@@ -1707,6 +1913,7 @@
               <span data-va-mic-label>Harborlight Assistant</span>
               <span class="hl-voice-live-dot" aria-hidden="true"></span>
             </span>
+            <span class="hl-voice-ribbon-sub" data-va-mic-sub>Tap &amp; speak — e.g. "${esc(tip)}"</span>
           </span>
           <span class="hl-voice-mic-action" data-va-mic-action hidden></span>
           <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,46,30,42,20,14,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>

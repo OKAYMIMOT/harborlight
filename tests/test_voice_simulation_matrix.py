@@ -126,6 +126,23 @@ def test_layer1_view_aware_asr_alternative_selection():
     assert d["ready_to_confirm"] is True
 
 
+def test_layer1_local_only_zero_cloud_guardrails():
+    import local_voice_engine as lve
+
+    assert lve._is_loopback_url("http://127.0.0.1:11434") is True
+    assert lve._is_loopback_url("http://localhost:11434") is True
+    assert lve._is_loopback_url("https://api.openai.com/v1/chat") is False
+    assert lve._is_loopback_url("https://generativelanguage.googleapis.com") is False
+
+    c = _client()
+    cfg = c.get("/api/voice/config", headers=DIRECTOR).json()
+    le = cfg.get("local_engine") or {}
+    assert le.get("cloud_calls_blocked") is True
+    assert le.get("offline_capable") is True
+    assert cfg["flags"]["external_llm_enabled"] is False
+    assert cfg["flags"]["external_speech_provider_enabled"] is False
+
+
 def test_layer1_e2e_hands_free_add_volunteer_persists_in_raw_api():
     """Start with misheard 'Out a volunteer' -> spoken follow-up name -> confirm -> assert raw GET /api/people."""
     c = _client()

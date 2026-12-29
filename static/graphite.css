@@ -195,7 +195,7 @@ body.is-home-view .bento-grid .bento-tile--settings{
 body.is-home-view .bento-grid .bento-attention,body.is-home-view .home-today-details .bento-attention{grid-column:1/-1!important;order:10!important;min-height:0!important;padding:16px 18px!important;justify-content:flex-start!important;background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:14px!important}
 body.is-home-view .home-today-details .bento-attention{margin:14px 0 16px!important}
 body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box!important;margin:0!important;padding:4px 20px!important}
-.home-glance-badge{display:inline-flex;align-items:center;margin-left:10px;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:500;letter-spacing:.01em;background:#c53030;color:#ffffff;border:1px solid #9b2c2c;box-shadow:0 2px 6px rgba(197,48,48,.24);vertical-align:middle}
+.home-glance-badge{display:inline-flex;align-items:center;margin-left:10px;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:500;letter-spacing:.01em;background:#dc4c4c;color:#ffffff;border:1px solid #c53b3b;box-shadow:0 2px 6px rgba(220,76,76,.22);vertical-align:middle}
 @media(max-width:720px){
   body.is-home-view main#content,
   body.is-home-view #content.is-home-view,
@@ -229,7 +229,7 @@ body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box
 body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
 #content .bento-attention-head{margin-bottom:6px!important}
 #content .bento-attention-title{margin:0!important}
-#content .attn-alert-icon{background:#c53030!important;color:#fff!important}
+#content .attn-alert-icon{background:#dc4c4c!important;color:#fff!important}
 #content .card{background:rgba(255,255,255,.8)!important;backdrop-filter:blur(10px) saturate(120%)!important;-webkit-backdrop-filter:blur(10px) saturate(120%)!important;border:1px solid rgba(255,255,255,.8)!important}
 #content .card .muted{color:#2f3e3a!important}
 /* One 48px accessible, sharp sign-out control on all pages. */
@@ -441,11 +441,12 @@ body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl
  background:#164236!important;
  color:#fff!important;
  border:1px solid #164236!important;
- box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
+ box-shadow:inset 0 -1px 0 rgba(255,255,255,.85),0 2px 4px rgba(15,23,42,.10)!important;
 }
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
  background:#0f3128!important;
  border-color:#0f3128!important;
+ box-shadow:inset 0 -1px 0 #ffffff,0 3px 6px rgba(15,23,42,.14)!important;
 }
 /* Clean frosted Recommended Matches search dropdown (high specificity, placed after global button system) */
 #content #reqSearchSuggest.hl-suggest-box{margin-top:8px;background:rgba(255,255,255,.98)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(22,66,54,.16)!important;border-radius:14px!important;box-shadow:0 12px 30px rgba(17,34,29,.12)!important;overflow:hidden}
@@ -540,11 +541,15 @@ body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
  font-weight:600!important;
 }
-/* Delivery stop action bar: status anchored left, action buttons cleanly pushed to the right. */
-#content .del-stop-card{flex-direction:column!important;align-items:stretch!important;gap:10px!important}
-#content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:10px!important;flex-wrap:wrap!important;padding-top:10px;border-top:1px solid #dce6e0}
+/* Delivery stop card: clean header with top-right status pill, compact meta, and single-row inline action bar. */
+#content .del-stop-card{flex-direction:column!important;align-items:stretch!important;gap:8px!important;padding:12px 16px!important}
+#content .del-stop-card .simple-row-main{flex:0 0 auto!important;width:100%!important;display:flex!important;flex-direction:column!important;gap:4px!important}
+#content .del-stop-header{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;flex-wrap:wrap!important}
+#content .del-stop-meta-grid{display:flex!important;flex-direction:column!important;gap:2px!important}
+#content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:8px!important;padding-top:8px!important;margin-top:0!important;border-top:1px solid #dce6e0!important}
 #content .del-stop-status{flex:0 0 auto}
-#content .del-stop-btns{display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:8px!important;flex-wrap:wrap!important;margin-left:auto!important}
+#content .del-stop-btns{width:100%!important;display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:8px!important;flex-wrap:wrap!important;margin-left:0!important}
+#content .del-stop-btns button{min-height:42px!important;padding:6px 14px!important;white-space:nowrap!important;flex:0 0 auto!important}
 /* Clean, unmistakable dropdown selects with visible chevron and matching 10px corners. */
 :is(#content,#modal,.auth-card) select{
  appearance:none!important;
@@ -564,9 +569,12 @@ body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
  cursor:pointer;
 }
 #content select.del-driver-select{
+ flex:1 1 200px!important;
  width:auto!important;
- min-width:min(100%,270px)!important;
+ min-width:190px!important;
  max-width:100%!important;
+ min-height:42px!important;
+ height:42px!important;
 }
 
 /* Crisp, instant-feeling GPU-accelerated modal & view entrance animations. */
@@ -683,11 +691,11 @@ body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#g
   color:#ffffff!important;
   border:1px solid #164236!important;
   border-radius:10px!important;
-  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
+  box-shadow:inset 0 -1px 0 rgba(255,255,255,.85),0 2px 4px rgba(15,23,42,.10)!important;
 }
 body.graphite-subpage:not(.is-home-view) #content #receive-donation-btn:hover,
 body.graphite-subpage:not(.is-home-view) #content #inv-bags-top-btn:hover,
-body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn):hover { background:#0f3128!important; border-color:#0f3128!important; }
+body.graphite-subpage:not(.is-home-view) #content :is(#downloadReceiptsPdfBtn,#generate-grant-pack-btn):hover { background:#0f3128!important; border-color:#0f3128!important; box-shadow:inset 0 -1px 0 #ffffff,0 3px 6px rgba(15,23,42,.14)!important; }
 
 body.graphite-subpage:not(.is-home-view) #content button[data-confirm-receipt],
 body.graphite-subpage:not(.is-home-view) #content button[data-del-status][data-next="delivered"] {
@@ -778,12 +786,13 @@ body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-
   color:#ffffff!important;
   border:1px solid #164236!important;
   border-radius:10px!important;
-  box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
+  box-shadow:inset 0 -1px 0 rgba(255,255,255,.85),0 2px 4px rgba(15,23,42,.10)!important;
   font-weight:600!important;
 }
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign:hover {
   background:#0f3128!important;
   border-color:#0f3128!important;
+  box-shadow:inset 0 -1px 0 #ffffff,0 3px 6px rgba(15,23,42,.14)!important;
 }
 body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-card-actions button.hl-btn-assign.is-full {
   background:#1f5446!important;

@@ -1043,7 +1043,7 @@ const attentionAction=attn.dismissed_count?'<button type="button" class="seconda
 const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
-const attnBadge=activeAttnAlerts>0?' <span class="home-glance-badge">'+activeAttnAlerts+' '+(activeAttnAlerts===1?'item needs attention':'items need attention')+'</span>':'';
+const attnBadge=activeAttnAlerts>0?' <span class="home-glance-badge">Needs Attention ('+activeAttnAlerts+')</span>':'';
 const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml+'</details>';
 
 if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
@@ -1553,11 +1553,12 @@ btns+=' <button type="button" class="secondary" data-reset-del="'+d.id+'">Reset 
 }
 const selectBox=isUnassigned?'<label style="display:inline-flex;align-items:center;gap:6px;margin:0 8px 0 0;cursor:pointer"><input type="checkbox" class="dist-select-cb" aria-label="Select delivery stop for '+esc(recipientName)+'" value="'+d.id+'" style="width:20px;height:20px;min-height:20px"></label>':'';
 return '<div class="simple-row-card del-stop-card"><div class="simple-row-main">'+
-'<div style="display:flex;align-items:center">'+selectBox+'<div class="simple-row-title">'+esc(recipientName)+'</div></div>'+
-'<div class="simple-row-meta" style="margin-top:4px"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+'</div>'+
-'<div class="simple-row-meta"><strong>Phone:</strong> '+phoneHtml+'</div>'+
-'<div class="simple-row-meta"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+' · <strong>Driver:</strong> '+esc(driverLabel)+(d.delivery_instructions?' · '+esc(d.delivery_instructions):'')+'</div>'+
-'</div><div class="simple-row-actions del-stop-actions"><span class="del-stop-status">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+'</span><div class="del-stop-btns">'+btns+'</div></div></div>';
+'<div class="del-stop-header"><div style="display:flex;align-items:center">'+selectBox+'<div class="simple-row-title">'+esc(recipientName)+'</div></div><span class="del-stop-status">'+pill(String(d.status||"waiting_for_assignment").replace(/_/g," "))+'</span></div>'+
+'<div class="del-stop-meta-grid">'+
+'<div class="simple-row-meta"><strong>Address:</strong> '+esc(d.delivery_address||"No address")+' &middot; <strong>Phone:</strong> '+phoneHtml+'</div>'+
+'<div class="simple-row-meta"><strong>Packages:</strong> '+(d.package_quantity||1)+' &times; '+esc(d.package_type||"Household Bag")+' &middot; <strong>Driver:</strong> '+esc(driverLabel)+(d.delivery_instructions?' &middot; '+esc(d.delivery_instructions):'')+'</div>'+
+'</div>'+
+'</div><div class="simple-row-actions del-stop-actions"><div class="del-stop-btns">'+btns+'</div></div></div>';
 }).join("")||'<div class="ui-state state-empty">'+(activeDriverFilter==="all"?'No home deliveries scheduled yet. Tap <strong>+ Add Home Delivery</strong> to add one.':'No deliveries match this filter.')+'</div>';
 
 const resetWeekBtn=resettableCount>0?'<button type="button" class="secondary" id="dist-reset-week-btn">Start New Week (Reset '+resettableCount+')</button>':'';
