@@ -346,12 +346,12 @@
       // Never block when acoustic meter isn't active (e.g., stubbed tests or mic permission without WebAudio).
       if (!this._meterReady) return false;
       const msSinceNearField = this._lastNearFieldTs ? (Date.now() - this._lastNearFieldTs) : 99999;
-      // Once the user has spoken directly into the mic, reject trailing distant TV/room chatter after 1.3s of near-field silence
-      if (this._userHasSpokenNearField && msSinceNearField > 1300) return true;
-      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.55;
-      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.35;
-      if (veryLowConf && msSinceNearField > 800) return true;
-      return lowConf && msSinceNearField > 1200 && this._peakSnr < 1.65;
+      // Once the user has spoken directly into the mic, reject trailing distant TV/pantry-line chatter after 1.1s of near-field silence
+      if (this._userHasSpokenNearField && msSinceNearField > 1100) return true;
+      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.58;
+      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.38;
+      if (veryLowConf && msSinceNearField > 750) return true;
+      return lowConf && msSinceNearField > 1000 && this._peakSnr < 1.75;
     }
     _startMeter(onLevels, onNearFieldSilence) {
       if (!navigator.mediaDevices?.getUserMedia) return;
@@ -412,18 +412,18 @@
             this._ambientFloor = this._ambientFloor * 0.96 + Math.max(8, vocalAvg) * 0.04;
           }
           const snr = vocalAvg / Math.max(10, this._ambientFloor);
-          const nearFieldThreshold = this._userPeakVocal >= 34
-            ? Math.max(this._ambientFloor * 1.6, this._userPeakVocal * 0.45)
-            : (this._ambientFloor * 1.65);
-          if (snr >= 1.65 && vocalAvg >= nearFieldThreshold) {
+          const nearFieldThreshold = this._userPeakVocal >= 32
+            ? Math.max(this._ambientFloor * 1.7, this._userPeakVocal * 0.50)
+            : (this._ambientFloor * 1.75);
+          if (snr >= 1.75 && vocalAvg >= nearFieldThreshold) {
             this._lastNearFieldTs = Date.now();
             this._userHasSpokenNearField = true;
             if (snr > this._peakSnr) this._peakSnr = snr;
             if (vocalAvg > this._userPeakVocal) {
               this._userPeakVocal = this._userPeakVocal ? (this._userPeakVocal * 0.7 + vocalAvg * 0.3) : vocalAvg;
             }
-          } else if (this._userHasSpokenNearField && this._lastNearFieldTs && (Date.now() - this._lastNearFieldTs) > 1550) {
-            // User finished speaking >1.55s ago — stop immediately even if a TV across the room is still talking
+          } else if (this._userHasSpokenNearField && this._lastNearFieldTs && (Date.now() - this._lastNearFieldTs) > 1250) {
+            // User finished speaking >1.25s ago — stop immediately even if a TV or pantry line is still talking
             if (onNearFieldSilence) onNearFieldSilence();
           }
           if (onLevels) {
@@ -1106,9 +1106,10 @@
         captionEl.textContent = "";
       }
 
-      // Keep UI ultra-clean: only expand drawer when actively listening (with live caption) or reviewing a valid draft
+      const currentViewNow = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+      // Never show the review dropdown on the main #home dashboard — workflows auto-navigate to their subpage
       const shouldExpand = Boolean(
-        hasDraft ||
+        (hasDraft && currentViewNow !== "home") ||
         listening ||
         (processing && Boolean(captionEl?.textContent))
       );
@@ -1203,8 +1204,46 @@
         this.activeDraft = draft;
         this.errorCountInView = 0;
         this._handsFreeActive = (sourceMode === "voice" && draft.workflow_id !== "operational_help");
+        // Always navigate directly off #home to the workflow's subpage so no review dropdown ever covers Home
+        const WORKFLOW_TARGET_ROUTES = {
+          returning_checkin: "#households",
+          new_household: "#households",
+          edit_household: "#households",
+          undo_checkin: "#households",
+          neighbor_authorization: "#households",
+          inventory_count: "#inventory",
+          inventory_receive: "#inventory",
+          donation_record: "#inventory",
+          inventory_adjust: "#inventory",
+          inventory_threshold: "#inventory",
+          add_inventory_item: "#inventory",
+          lot_writeoff: "#inventory",
+          add_donor: "#inventory",
+          pantry_needs: "#inventory",
+          counting_session: "#inventory",
+          inventory_distribute: "#distribution",
+          bag_preparation: "#distribution",
+          schedule_delivery: "#distribution",
+          assign_delivery_driver: "#distribution",
+          assigned_delivery: "#distribution",
+          reset_weekly_deliveries: "#distribution",
+          manage_volunteer: "#volunteers",
+          volunteer_shift: "#volunteers",
+          assign_volunteer_shift: "#volunteers",
+          create_shift: "#volunteers",
+          manage_shift: "#volunteers",
+          admin_expense: "#reports",
+          set_monthly_budget: "#reports",
+          confirm_receipt: "#reports",
+          add_contact: "#contacts",
+          invite_team_member: "#settings",
+        };
+        const curHashView = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+        const autoRoute = draft.ui_action?.route || WORKFLOW_TARGET_ROUTES[draft.workflow_id] || "";
         if (draft.ui_action) {
           this._stageUiNavigation(draft.ui_action);
+        } else if (curHashView === "home" && autoRoute && autoRoute !== "#home") {
+          this._stageUiNavigation({ route: autoRoute, auto_navigate: true });
         }
         if (draft.clarifications && draft.clarifications.length > 0) {
           const q = draft.clarifications[0].question;

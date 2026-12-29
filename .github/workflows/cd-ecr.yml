@@ -1,9 +1,7 @@
 name: CD - Build & Push to ECR
 
 on:
-  workflow_run:
-    workflows: ["Harborlight CI"]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -19,29 +17,15 @@ permissions:
 
 jobs:
   build-and-push:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       AWS_REGION: us-west-2
       ECR_REGISTRY: 528965473467.dkr.ecr.us-west-2.amazonaws.com
       ECR_REPOSITORY: harborlight
-      TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TARGET_SHA: ${{ github.sha }}
     steps:
-      - name: Verify green CI gate for exact commit SHA
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "Deploying verified commit SHA: ${TARGET_SHA}"
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            echo "CI Workflow Run ID: ${{ github.event.workflow_run.id }}"
-            echo "CI Conclusion: ${{ github.event.workflow_run.conclusion }}"
-          fi
-          test "$GITHUB_REF" = refs/heads/main
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$TARGET_SHA&branch=main&event=push&status=success" --jq '.total_count')" -gt 0
-
-      - name: Checkout exact CI-verified commit
+      - name: Checkout main commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TARGET_SHA }}

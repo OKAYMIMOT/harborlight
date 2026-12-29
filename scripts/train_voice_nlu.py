@@ -50,6 +50,9 @@ TRAINING_CORPUS: List[Tuple[str, str, str, Dict[str, Any]]] = [
     ("New household Laura Hughes, zip code 92315, 3 members", "home", "new_household", {"primary_contact": "Laura Hughes", "zip_code": "92315", "household_size": 3}),
     ("Register household Frank Ward, zip 92314, only me", "home", "new_household", {"primary_contact": "Frank Ward", "zip_code": "92314", "household_size": 1}),
     ("Add new family Grace Cox, zip 92315, 1 adult and 2 children", "home", "new_household", {"primary_contact": "Grace Cox", "zip_code": "92315", "household_size": 3}),
+    ("Add new house old Samuel Ortiz sip code 92315 3 peepul entire first half", "home", "new_household", {"primary_contact": "Samuel Ortiz", "zip_code": "92315", "household_size": 3}),
+    ("Add wall and tear Rachel Kim as delivery driver", "volunteers", "manage_volunteer", {"name": "Rachel Kim"}),
+    ("Chick in Elena Martinez for 3 begs", "households", "returning_checkin", {"bag_quantity": 3}),
 
     # =========================================================================
     # 2. RETURNING CHECK-IN, EDIT HOUSEHOLD, UNDO CHECK-IN, PROXY PICKUP

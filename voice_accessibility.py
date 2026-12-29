@@ -1141,7 +1141,24 @@ def normalize_accent_and_asr(text: str) -> str:
     # Strip trailing pleasantries
     s = re.sub(r"[,.\s]+(?:thanks|thank\s+you|please|hon|honey|dear|buddy|sweetie|that'?s\s+all|all\s+done|go\s+ahead)[.!?\s]*$", "", s, flags=re.I)
 
-    # 2. Spanglish / Spanish pantry phrase normalization
+    # 2. Spanglish / Spanish & busy-pantry accent/mumbling normalization
+    s = re.sub(r"\b(?:sip\s+code|zip\s+coat|zip\s+cold|zip\s+call|zip\s+gold|sub\s+code)\b", "zip code", s, flags=re.I)
+    s = re.sub(r"\b(?:hows\s+hold|house\s+old|houshold|house\s+hold)\b", "household", s, flags=re.I)
+    s = re.sub(r"\b(?:voluntear|wall\s+and\s+tear|ball\s+and\s+tear|fall\s+and\s+tear)\b", "volunteer", s, flags=re.I)
+    s = re.sub(r"\bchick\s+in\b", "check in", s, flags=re.I)
+    s = re.sub(r"\b(\d{1,2})\s+(?:baks|begs|backs)\b", r"\1 bags", s, flags=re.I)
+    s = re.sub(r"\b(\d{1,2})\s+(?:peepul|peoples|pupils?)\b", r"\1 people", s, flags=re.I)
+    s = re.sub(r"\bdonashun\b", "donation", s, flags=re.I)
+    s = re.sub(r"\bdelivry\b", "delivery", s, flags=re.I)
+    # Strip trailing unrelated TV / sports / news commentary segments
+    s = re.sub(
+        r"\s+\b(?:entire\s+(?:first|second)\s+half|(?:first|second|third|fourth)\s+quarter|"
+        r"sports\s+when\s+you\s+say|when\s+you\s+say\s+guys|make\s+business\s+decisions|"
+        r"not\s+one\s+of\s+those\s+guys|he'?s\s+gonna\s+come\s+up\s+and\s+hit\s+you|touchdown|playoffs?)\b.*$",
+        "",
+        s,
+        flags=re.I,
+    ).strip()
     s = re.sub(r"\bla\s+familia\s+", "the ", s, flags=re.I)
     s = re.sub(r"\bfamilia\s+", "", s, flags=re.I)
     s = re.sub(r"\b(?:lleg[oó]|registrando\s+a?)\s+", "check in ", s, flags=re.I)
@@ -2200,6 +2217,8 @@ _NAME_STOP_WORDS = {
     "okay", "ok", "as", "not", "those", "these", "some", "all", "about",
     "say", "says", "said", "guys", "guy", "gonna", "going", "come", "hit",
     "sports", "business", "decisions", "news", "game", "show", "tv",
+    "check", "check-in", "checkin", "checking", "entire", "half", "quarter",
+    "second", "third", "fourth", "touchdown", "playoff", "commercial",
     "zero", "oh", "hundred", "thirteen", "fourteen", "fifteen", "sixteen",
     "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
     "fifty", "sixty", "seventy", "eighty", "ninety", "zipcode",
@@ -2792,11 +2811,14 @@ def _parse_workflow_fields(
             statuses["zip_code"] = "missing"
             clarifications.append({"field": "zip_code", "question": "What is their ZIP or postal code?", "options": []})
 
-        # Explicit county override
+        # Explicit county override (guard against TV/sports chatter like "Entire First Half")
+        _BAD_COUNTY_WORDS = {"entire", "first", "second", "third", "fourth", "half", "quarter", "game", "sports", "guys", "business", "news", "show", "check", "intake", "volunteer"}
         m_county = re.search(r"\b([A-Za-z][A-Za-z\s]{1,30}?)\s+County\b", norm, re.I)
         if m_county:
-            fields["county"] = m_county.group(1).strip().title()
-            statuses["county"] = "provided"
+            cand_county = m_county.group(1).strip().title()
+            if not any(w in _BAD_COUNTY_WORDS for w in cand_county.lower().split()):
+                fields["county"] = cand_county
+                statuses["county"] = "provided"
         elif "county" not in fields:
             statuses["county"] = "missing"
             clarifications.append({"field": "county", "question": "Which county do they live in?", "options": []})
@@ -4338,7 +4360,8 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                 if "county" in missing_req and not fields.get("county") and not z_upd:
                     c_clean = re.sub(r"^(?:it(?:'s|\s+is)|in|the\s+county\s+is|county\s+is)\s+", "", corr.strip(), flags=re.I)
                     c_clean = re.sub(r"\s+county\s*[.!?]*$", "", c_clean, flags=re.I).strip(" .,!?")
-                    if c_clean and re.match(r"^[A-Za-z][A-Za-z\s'-]{1,32}$", c_clean) and len(c_clean.split()) <= 3:
+                    _bad_cw = {"entire", "first", "second", "third", "fourth", "half", "quarter", "game", "sports", "guys", "business", "news", "show", "check", "intake", "volunteer"}
+                    if c_clean and re.match(r"^[A-Za-z][A-Za-z\s'-]{1,32}$", c_clean) and len(c_clean.split()) <= 3 and not any(w in _bad_cw for w in c_clean.lower().split()):
                         fields["county"] = c_clean.title()
                         field_status["county"] = "provided"
             elif workflow_id == "manage_volunteer":
