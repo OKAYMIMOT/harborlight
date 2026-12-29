@@ -423,8 +423,8 @@
             if (vocalAvg > this._userPeakVocal) {
               this._userPeakVocal = this._userPeakVocal ? (this._userPeakVocal * 0.7 + vocalAvg * 0.3) : vocalAvg;
             }
-          } else if (this._userHasSpokenNearField && this._lastNearFieldTs && (Date.now() - this._lastNearFieldTs) > 2000) {
-            // Only trigger near-field silence cutoff after 2.0s of quiet from the user
+          } else if (this._userHasSpokenNearField && this._lastNearFieldTs && (Date.now() - this._lastNearFieldTs) > 1500) {
+            // Crisp 1.5s near-field quiet cutoff after the user finishes speaking
             if (onNearFieldSilence) onNearFieldSilence();
           }
           if (onLevels) {
@@ -518,11 +518,11 @@
         const userPrefBase = Math.max(1500, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
         let waitMs;
         if (unfinished || wordCount <= 2) {
-          waitMs = NO_INSTRUCTION_TIMEOUT_MS;
+          waitMs = 2000;
         } else if (looksCompleteCommand) {
-          waitMs = 1400;
+          waitMs = 950;
         } else {
-          waitMs = Math.min(userPrefBase, 2000);
+          waitMs = Math.min(userPrefBase, 1350);
         }
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
@@ -535,7 +535,7 @@
           this._startMeter(onLevels, () => {
             const msSinceResult = lastResultTs ? (Date.now() - lastResultTs) : 99999;
             // NEVER cut off while SpeechRecognition is still actively writing the user's words!
-            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1800 && msSinceResult > 1900) {
+            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500 && msSinceResult > 1400) {
               silenceStopFired = true;
               this.stop();
             }
