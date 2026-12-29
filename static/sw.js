@@ -1,5 +1,5 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261228voiceOffline6";
+const CACHE_NAME = "harborlight-shell-v20261228voiceOffline7";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css?v=20261228voiceFix22",
@@ -14,7 +14,7 @@ const SHELL_ASSETS = [
   "/static/favicon-mountain.svg",
   "/static/manifest.json",
   "/static/voice_accessibility.css?v=20261228voiceOffline4",
-  "/static/voice_accessibility.js?v=20261228voiceOffline4",
+  "/static/voice_accessibility.js?v=20261228voiceOffline5",
 ];
 
 self.addEventListener("install", (event) => {

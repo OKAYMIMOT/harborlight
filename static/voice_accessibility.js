@@ -345,13 +345,15 @@
     _isLikelyDistantNoise(confidence) {
       // Never block when acoustic meter isn't active (e.g., stubbed tests or mic permission without WebAudio).
       if (!this._meterReady) return false;
-      const msSinceNearField = Date.now() - this._lastNearFieldTs;
-      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.46;
-      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.30;
-      if (veryLowConf && msSinceNearField > 900) return true;
-      return lowConf && msSinceNearField > 1650 && this._peakSnr < 1.55;
+      const msSinceNearField = this._lastNearFieldTs ? (Date.now() - this._lastNearFieldTs) : 99999;
+      // Once the user has spoken directly into the mic, reject trailing distant TV/room chatter after 1.3s of near-field silence
+      if (this._userHasSpokenNearField && msSinceNearField > 1300) return true;
+      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.55;
+      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.35;
+      if (veryLowConf && msSinceNearField > 800) return true;
+      return lowConf && msSinceNearField > 1200 && this._peakSnr < 1.65;
     }
-    _startMeter(onLevels) {
+    _startMeter(onLevels, onNearFieldSilence) {
       if (!navigator.mediaDevices?.getUserMedia) return;
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -359,6 +361,8 @@
       this._ambientFloor = 14;
       this._lastNearFieldTs = 0;
       this._peakSnr = 1;
+      this._userPeakVocal = 0;
+      this._userHasSpokenNearField = false;
       this._calibratedFrames = 0;
       const audioConstraints = {
         audio: {
@@ -408,9 +412,19 @@
             this._ambientFloor = this._ambientFloor * 0.96 + Math.max(8, vocalAvg) * 0.04;
           }
           const snr = vocalAvg / Math.max(10, this._ambientFloor);
-          if (snr >= 1.55 || vocalAvg >= 26) {
+          const nearFieldThreshold = this._userPeakVocal >= 34
+            ? Math.max(this._ambientFloor * 1.6, this._userPeakVocal * 0.45)
+            : (this._ambientFloor * 1.65);
+          if (snr >= 1.65 && vocalAvg >= nearFieldThreshold) {
             this._lastNearFieldTs = Date.now();
+            this._userHasSpokenNearField = true;
             if (snr > this._peakSnr) this._peakSnr = snr;
+            if (vocalAvg > this._userPeakVocal) {
+              this._userPeakVocal = this._userPeakVocal ? (this._userPeakVocal * 0.7 + vocalAvg * 0.3) : vocalAvg;
+            }
+          } else if (this._userHasSpokenNearField && this._lastNearFieldTs && (Date.now() - this._lastNearFieldTs) > 1550) {
+            // User finished speaking >1.55s ago — stop immediately even if a TV across the room is still talking
+            if (onNearFieldSilence) onNearFieldSilence();
           }
           if (onLevels) {
             const levels = [];
@@ -492,7 +506,8 @@
           /^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(trimmed) ||
           /^(?:clock\s+me\s+(?:in|out)|i'?m\s+here\s+for\s+my\s+shift|mark\s+my\s+delivery\s+delivered)$/i.test(trimmed) ||
           /^(?:how\s+many|what'?s|who\s+is|are\s+we\s+low).{4,}$/i.test(trimmed) ||
-          (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons|members)\b/i.test(trimmed)) ||
+          (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons?|members?)\b/i.test(trimmed)) ||
+          (/\b(?:new\s+volunteer|add\s+(?:a\s+)?(?:new\s+)?volunteer)\b.*\b(?:name\s+is|named|called)\s+[a-z]+\s+[a-z]+/i.test(trimmed)) ||
           (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
         );
         const userPrefBase = Math.max(1500, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
@@ -512,7 +527,11 @@
       rec.onaudiostart = () => {
         if (isCurrent() && this._active) {
           if (onListening) onListening();
-          this._startMeter(onLevels);
+          this._startMeter(onLevels, () => {
+            if (isCurrent() && this._active && heardAnySpeech) {
+              this.stop();
+            }
+          });
         }
       };
 
@@ -551,6 +570,10 @@
             finalAccum = (finalAccum ? finalAccum + " " : "") + text;
             altBuckets.push(alts.slice(0, 3).map(a => a.transcript));
           } else {
+            if (!allowShortAnswer && this._isLikelyDistantNoise(best.confidence)) {
+              ignoredNoiseSegments++;
+              continue;
+            }
             if (allowShortAnswer || !isPureBackgroundChatter(text) || finalAccum) {
               heardAnySpeech = true;
               interim = (interim ? interim + " " : "") + text;

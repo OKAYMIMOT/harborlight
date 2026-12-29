@@ -1699,7 +1699,7 @@ def classify_intent_scored(
 
     # --- Add Volunteer to Directory ---
     if (
-        re.search(r"\b(add|register|create|enroll|sign\s+up|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b", low)
+        re.search(r"\b(add|register|create|make(?:\s+me)?|enroll|sign\s+up|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b", low)
         or re.search(r"\bvolunteer\s+intake\b", low)
         or re.search(
             r"\b(add|register|sign\s+up|enroll|put)\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:in\s+)?as\s+(?:a\s+)?(?:new\s+)?volunteer\b",
@@ -2183,16 +2183,23 @@ def _search_active_lots(conn, org_id: int, text: str = "") -> List[Dict[str, Any
 
 _NAME_STOP_WORDS = {
     "that", "this", "it", "its", "it's", "there", "they", "their", "them",
-    "who", "with", "has", "have", "had", "is", "are", "was", "were", "be",
+    "he", "him", "his", "she", "her", "hers", "my", "mine", "our", "ours",
+    "your", "yours", "me", "us", "who", "whom", "whose", "which", "when",
+    "where", "why", "how", "what", "if", "then", "than", "because", "but",
+    "with", "has", "have", "had", "is", "are", "was", "were", "be", "been",
+    "being", "will", "would", "could", "should", "may", "might", "must",
     "zip", "postal", "code", "county", "city", "phone", "number", "people",
     "persons", "members", "person", "member", "and", "or", "in", "at", "from",
     "of", "for", "to", "a", "an", "the", "new", "intake", "household",
     "neighbor", "register", "add", "create", "do", "start", "open", "please",
-    "just", "actually", "change", "update", "set", "make", "put", "sign",
-    "up", "enter", "enroll", "here", "today", "we", "i", "need", "want",
-    "can", "you", "would", "like", "got", "one", "two", "three", "four",
-    "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-    "um", "uh", "uhh", "well", "so", "yes", "yeah", "okay", "ok", "as",
+    "just", "actually", "change", "update", "set", "make", "makes", "made",
+    "put", "sign", "up", "enter", "enroll", "here", "today", "we", "i",
+    "need", "want", "can", "you", "like", "got", "one", "two", "three",
+    "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    "um", "uh", "uhh", "well", "so", "yes", "yeah", "yep", "nope", "no",
+    "okay", "ok", "as", "not", "those", "these", "some", "all", "about",
+    "say", "says", "said", "guys", "guy", "gonna", "going", "come", "hit",
+    "sports", "business", "decisions", "news", "game", "show", "tv",
     "zero", "oh", "hundred", "thirteen", "fourteen", "fifteen", "sixteen",
     "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
     "fifty", "sixty", "seventy", "eighty", "ninety", "zipcode",
@@ -2242,19 +2249,32 @@ def _clean_extracted_name(raw: str, extra_stops: Optional[set] = None) -> Option
         return None
     raw = _collapse_spelled_letters(raw)
     stop_all = _NAME_STOP_WORDS | (extra_stops or set())
-    # Stop at punctuation or any digit/field-keyword boundary
+    # Stop at punctuation or any digit/field-keyword/conversational boundary
     s = re.split(
-        r"[,.;:!?]|\b(?:that|who|with|has|have|is|are|was|were|zip|postal|county|city|phone|number|email|role|driver|delivery|warehouse|inventory|distribution|available|availability|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a|as\s+an|to\s+the\s+directory)\b|\d",
+        r"[,.;:!?]|\b(?:that|who|when|where|while|because|if|with|has|have|is|are|was|were|he's|she's|it's|they're|you're|zip|postal|county|city|phone|number|email|role|driver|delivery|warehouse|inventory|distribution|available|availability|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a|as\s+an|to\s+the\s+directory)\b|\d",
         raw,
         maxsplit=1,
         flags=re.I,
     )[0]
-    tokens = [t.strip(".,;:!?\"'") for t in s.strip().split() if t.strip(".,;:!?\"'")]
-    while tokens and tokens[0].lower() in stop_all and not (len(tokens) >= 2 and tokens[0].lower() in _NAME_PARTICLES):
-        tokens.pop(0)
+    raw_tokens = [t.strip(".,;:!?\"'") for t in s.strip().split() if t.strip(".,;:!?\"'")]
+    # Skip leading stop-words, then collect contiguous name tokens and STOP immediately
+    # at the first non-name stop-word (so trailing conversational or TV chatter never ruins the name!)
+    tokens: List[str] = []
+    for tok in raw_tokens:
+        tl = tok.lower()
+        if not tokens:
+            if tl in stop_all and tl not in _NAME_PARTICLES:
+                continue
+            tokens.append(tok)
+        else:
+            if tl in stop_all and tl not in _NAME_PARTICLES and tl != "family":
+                break
+            tokens.append(tok)
+            if len(tokens) >= 4:
+                break
     while tokens and tokens[-1].lower() in stop_all and tokens[-1].lower() != "family":
         tokens.pop()
-    if not tokens or len(tokens) > 5:
+    if not tokens or len(tokens) > 4:
         return None
     if not any(re.search(r"[A-Za-z]{2,}", t) for t in tokens):
         return None

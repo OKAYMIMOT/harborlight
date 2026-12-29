@@ -104,6 +104,8 @@ TRAINING_CORPUS: List[Tuple[str, str, str, Dict[str, Any]]] = [
     # 5. VOLUNTEERS & SHIFTS (ALL 5 WORKFLOWS)
     # =========================================================================
     ("Add volunteer Susan Brooks as delivery driver", "volunteers", "manage_volunteer", {"name": "Susan Brooks"}),
+    ("I would like you to make me a new volunteer his name is Miles Slaughter Sports when you say guys make business decisions yeah Grand Branch is not one of those guys", "volunteers", "manage_volunteer", {"name": "Miles Slaughter"}),
+    ("Could you please make me a new household her name is Clara Bennett zip 92315 3 people", "households", "new_household", {"primary_contact": "Clara Bennett", "zip_code": "92315", "household_size": 3}),
     ("Out volunteer Carlos Ramirez", "volunteers", "manage_volunteer", {"name": "Carlos Ramirez"}),
     ("At new volunteer Diane Miller", "volunteers", "manage_volunteer", {"name": "Diane Miller"}),
     ("Create shift Saturday Morning Packing 9am to 12pm", "volunteers", "create_shift", {}),
