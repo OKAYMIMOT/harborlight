@@ -30,7 +30,7 @@ from local_voice_engine import (
     parse_with_local_llm,
     transcribe_audio_locally,
 )
-from smart_workflows import CA_COUNTIES, CA_ZIP_LOOKUP, lookup_zip_location
+from smart_workflows import CA_COUNTIES, CA_ZIP_LOOKUP, lookup_zip_location, predict_zip_code
 from st_josephs_ops import (
     ROLE_PERMISSIONS,
     BudgetUpdateRequest,
@@ -2671,6 +2671,43 @@ def _extract_zip_code(text: str) -> Optional[str]:
     return None
 
 
+def _extract_partial_zip_digits(text: str) -> Optional[str]:
+    """Capture a 4-digit ZIP fragment when ASR dropped 1 digit after an explicit ZIP cue."""
+    if not text or not re.search(r"\b(?:zip|postal|code)\b", text, re.I):
+        return None
+    m_cue = re.search(r"\b(?:zip(?:\s+code)?|postal(?:\s+code)?|code)\s*(?:is|of|:)?\s*([^\n.;!?]{2,36})", text, re.I)
+    if not m_cue:
+        return None
+    span = re.split(r"\b(?:people|persons?|members?|family|household|size|county|city)\b", m_cue.group(1), maxsplit=1, flags=re.I)[0]
+    digits = re.sub(r"\D", "", span)
+    if len(digits) == 4:
+        return digits
+    toks = _extract_spoken_zip_from_tokens(span)
+    if toks and len(toks) == 4:
+        return toks
+    # Also check digit-by-digit spoken tokens ("nine two three one")
+    _dmap = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "to": "2", "too": "2", "three": "3", "four": "4", "for": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"}
+    buf = ""
+    for tok in re.findall(r"[A-Za-z0-9]+", span.lower()):
+        if tok.isdigit():
+            buf += tok
+        elif tok in _dmap:
+            buf += _dmap[tok]
+    if len(buf) == 4:
+        return buf
+    return None
+
+
+def _tenant_known_zips(conn, org_id: int) -> List[str]:
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute("SELECT zip_code FROM sj_households WHERE org_id=? AND zip_code IS NOT NULL AND zip_code!=''", (org_id,)).fetchall()
+        return [str(r["zip_code"])[:5] for r in rows if r["zip_code"]]
+    except Exception:
+        return []
+
+
 def _extract_household_size(text: str) -> Optional[int]:
     """Extract household size from diverse natural/elder phrasings (digits, spoken words, 'just me', '2 adults and 3 kids')."""
     if not text:
@@ -2870,8 +2907,21 @@ def _parse_workflow_fields(
                     fields["county"] = zloc["county"]
                     statuses["county"] = "verified_record"
         else:
-            statuses["zip_code"] = "missing"
-            clarifications.append({"field": "zip_code", "question": "What is their ZIP or postal code?", "options": []})
+            # Predictive ZIP completion when ASR misses 1 digit (e.g. "zip 9215" -> "92315")
+            partial4 = _extract_partial_zip_digits(text) or _extract_partial_zip_digits(norm)
+            pred = predict_zip_code(partial4, known_zips=_tenant_known_zips(conn, org_id)) if partial4 else None
+            if pred:
+                fields["zip_code"] = pred["zip_code"]
+                statuses["zip_code"] = "inferred"
+                if pred.get("city"):
+                    fields["city"] = pred["city"]
+                    statuses["city"] = "inferred"
+                if pred.get("county"):
+                    fields["county"] = pred["county"]
+                    statuses["county"] = "inferred"
+            else:
+                statuses["zip_code"] = "missing"
+                clarifications.append({"field": "zip_code", "question": "What is their ZIP or postal code?", "options": []})
 
         # Explicit county override (guard against TV/sports chatter like "Entire First Half")
         _BAD_COUNTY_WORDS = {"entire", "first", "second", "third", "fourth", "half", "quarter", "game", "sports", "guys", "business", "news", "show", "check", "intake", "volunteer"}
@@ -4497,7 +4547,7 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
 
             # 2. Explicit name / spelling phrasing or direct answer for missing names, ZIP, size & candidate selection
             if workflow_id == "new_household":
-                # Always support adding or updating ZIP code (digits, spaced digits, or spoken digit words)
+                # Always support adding or updating ZIP code (digits, spaced digits, spoken words, or 4-digit predictive recovery)
                 z_upd = _extract_zip_code(corr)
                 if z_upd:
                     fields["zip_code"] = z_upd
@@ -4510,6 +4560,29 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                         if zloc.get("county"):
                             fields["county"] = zloc["county"]
                             field_status["county"] = "verified_record"
+                else:
+                    p4_upd = _extract_partial_zip_digits(corr)
+                    if not p4_upd and "zip_code" in missing_req:
+                        only4 = re.sub(r"\D", "", corr)
+                        if len(only4) == 4:
+                            p4_upd = only4
+                    if p4_upd:
+                        pred_upd = predict_zip_code(
+                            p4_upd,
+                            county_hint=str(fields.get("county") or ""),
+                            city_hint=str(fields.get("city") or ""),
+                            known_zips=_tenant_known_zips(conn, org_id),
+                        )
+                        if pred_upd:
+                            z_upd = pred_upd["zip_code"]
+                            fields["zip_code"] = z_upd
+                            field_status["zip_code"] = "inferred"
+                            if pred_upd.get("city") and not fields.get("city"):
+                                fields["city"] = pred_upd["city"]
+                                field_status["city"] = "inferred"
+                            if pred_upd.get("county") and not fields.get("county"):
+                                fields["county"] = pred_upd["county"]
+                                field_status["county"] = "inferred"
                 if has_explicit_name_intent or not fields.get("primary_contact"):
                     explicit_name = _extract_new_household_name(corr)
                     if explicit_name:

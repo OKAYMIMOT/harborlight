@@ -649,14 +649,29 @@
         }, delayMs);
       };
 
-      // Patient initial wait (5.0s+) before speaking starts; 2.5s silence cutoff once speech is underway
-      // if no command keywords / complete task early-stop fired.
+      // Patient initial wait (5.0s+) before speaking starts; 2.5s cutoff once speech is underway
+      // after the LAST command or key word is heard (even if background sound/voice continues).
+      const hasCommandOrKeySignal = (deltaText) => {
+        const clean = String(deltaText || "").trim();
+        if (!clean) return false;
+        if (/\d/.test(clean) || SPOKEN_NUM_OR_CTRL_RE.test(clean)) return true;
+        DOMAIN_LEXICON_RE.lastIndex = 0;
+        if (DOMAIN_LEXICON_RE.test(clean)) {
+          DOMAIN_LEXICON_RE.lastIndex = 0;
+          return true;
+        }
+        DOMAIN_LEXICON_RE.lastIndex = 0;
+        if (allowShortAnswer && !isPureBackgroundChatter(clean)) return true;
+        return false;
+      };
+
       const armNoInstructionTimer = () => {
         clearTimeout(this._noInstructionTimer);
         const timeoutMs = heardAnySpeech ? NO_INSTRUCTION_TIMEOUT_MS : INITIAL_SPEECH_TIMEOUT_MS;
         this._noInstructionTimer = setTimeout(() => {
-          if (this._active) {
+          if (this._active && !silenceStopFired) {
             if (!heardAnySpeech) timedOutNoInstruction = true;
+            silenceStopFired = true;
             this.stop();
           }
         }, timeoutMs);
@@ -744,9 +759,15 @@
         }
         const combined = (finalAccum + (finalAccum && interim ? " " : "") + interim).trim();
         if (combined && combined !== lastHeard) {
-          lastResultTs = Date.now();
+          const isFirstWords = !lastHeard;
+          const delta = combined.startsWith(lastHeard) ? combined.slice(lastHeard.length).trim() : combined;
           clearTimeout(this._initTimer);
-          armNoInstructionTimer();
+          // Only reset the 2.5s cutoff timer when new command/key words arrive (or on the first spoken words),
+          // so continuous non-command background speech still stops cleanly after 2.5 seconds.
+          if (isFirstWords || hasCommandOrKeySignal(delta)) {
+            lastResultTs = Date.now();
+            armNoInstructionTimer();
+          }
           lastHeard = combined;
           if (onInterim) onInterim(combined);
         }

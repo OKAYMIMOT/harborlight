@@ -195,6 +195,68 @@ def lookup_zip_location(zip_code: str) -> Optional[Dict[str, str]]:
         return {"city": "", "county": county}
     return None
 
+
+def _is_one_digit_subsequence(short4: str, full5: str) -> bool:
+    """Return True if full5 can be formed by inserting exactly 1 digit into short4."""
+    if len(short4) != 4 or len(full5) != 5:
+        return False
+    i = 0
+    for ch in full5:
+        if i < 4 and short4[i] == ch:
+            i += 1
+    return i == 4
+
+
+def predict_zip_code(
+    raw_digits: str,
+    county_hint: str = "",
+    city_hint: str = "",
+    known_zips: Optional[List[str]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Predict the closest 5-digit ZIP when ASR drops a single digit (4 digits heard)."""
+    digits = re.sub(r"\D", "", str(raw_digits or ""))
+    if len(digits) == 5:
+        loc = lookup_zip_location(digits) or {"city": "", "county": ""}
+        return {"zip_code": digits, "city": loc.get("city", ""), "county": loc.get("county", ""), "predicted": False}
+    if len(digits) != 4:
+        return None
+
+    freq: Dict[str, int] = {}
+    for kz in (known_zips or []):
+        k5 = re.sub(r"\D", "", str(kz or ""))[:5]
+        if len(k5) == 5:
+            freq[k5] = freq.get(k5, 0) + 1
+
+    pool = set(CA_ZIP_LOOKUP.keys()) | set(freq.keys())
+    c_hint = (county_hint or "").strip().lower()
+    city_h = (city_hint or "").strip().lower()
+    best_zip = None
+    best_score = -1
+
+    for cand in pool:
+        if not _is_one_digit_subsequence(digits, cand):
+            continue
+        loc = lookup_zip_location(cand) or {"city": "", "county": ""}
+        score = 10
+        if cand.startswith(digits):
+            score += 6
+        elif cand.endswith(digits):
+            score += 4
+        if cand in freq:
+            score += 14 + min(10, freq[cand])
+        if c_hint and loc.get("county", "").lower() == c_hint:
+            score += 50
+        if city_h and loc.get("city", "").lower() == city_h:
+            score += 50
+        if score > best_score:
+            best_score = score
+            best_zip = (cand, loc)
+
+    if best_zip:
+        cand, loc = best_zip
+        return {"zip_code": cand, "city": loc.get("city", ""), "county": loc.get("county", ""), "predicted": True}
+    return None
+
 CATEGORY_SHELF_LIFE_DAYS: Dict[str, Optional[int]] = {
     "canned": 365,
     "canned goods": 365,
