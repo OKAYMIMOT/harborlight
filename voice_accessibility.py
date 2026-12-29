@@ -1532,7 +1532,7 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
     norm = normalize_spoken_numbers_in_text(segment)
     date_info = parse_date_label(norm)
 
-    # Extract donor if "from <Donor>" (stop cleanly before numbers, clauses like "it was 200 cans", or dates)
+    # Extract donor if "from <Donor>" OR leading "<Donor> dropped off / brought / donated / gave us ..."
     donor = ""
     m_donor = re.search(
         r"\b(?:from|donated\s+by|de\s+parte\s+de)\s+([A-Za-z][A-Za-z0-9&'.\-\s]{1,40}?)"
@@ -1540,13 +1540,28 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
         norm,
         re.I,
     )
-    if m_donor:
+    m_lead_donor = None
+    if not m_donor:
+        m_lead_donor = re.match(
+            r"^\s*([A-Za-z][A-Za-z0-9&'.\-\s]{1,36}?)\s+(?:just\s+)?(?:dropped\s+off|brought\s+(?:in|us|over)|donated|gave\s+us|sent\s+(?:us|over)|delivered)\b",
+            norm,
+            re.I,
+        )
+        if m_lead_donor:
+            cand_d = m_lead_donor.group(1).strip()
+            if not re.fullmatch(r"(?:i|we|they|someone|somebody|a\s+donor|the\s+donor|a\s+neighbor|he|she)", cand_d, re.I):
+                donor = _apply_donor_alias(cand_d, aliases)
+            else:
+                m_lead_donor = None
+    else:
         donor = _apply_donor_alias(m_donor.group(1).strip(), aliases)
 
     # Strip date clause & donor clause before finding item name
     body = norm
     if m_donor:
         body = body[:m_donor.start()] + " " + body[m_donor.end():]
+    elif m_lead_donor:
+        body = body[m_lead_donor.end():].strip()
     body = re.sub(r"\b(?:best\s*by|best\s*before|use\s*by|sell\s*by|expir(?:es|ation)?|packed\s*on)\b.*$", "", body, flags=re.I).strip()
     body = re.sub(r"\s+(?:to|into|in|on|from)\s+(?:the\s+)?(?:inventory|stock|shelf|shelves|pantry|warehouse|storage)\b.*$", "", body, flags=re.I).strip()
     body = re.sub(r"\s+(?:please|thank\s+you|thanks)\b[.,!?]*$", "", body, flags=re.I).strip()
@@ -1760,7 +1775,7 @@ def classify_intent_scored(
     if re.search(r"\b(schedule|add|create|set\s+up|new|need)\s+(?:a\s+)?(?:home\s+)?delivery\b", low):
         bump("schedule_delivery", 17.5)
     if re.search(
-        r"\b(assign|send|give|change\s+(?:the\s+)?driver|reassign|put|have\s+[a-z]+(?:\s+[a-z]+)?\s+take)\b.*\b(deliver(?:y|ies)|stop|stops|unassigned|route)\b",
+        r"\b(assign|send|give|change\s+(?:the\s+)?driver|reassign|put|have\s+[a-z]+(?:\s+[a-z]+)?\s+(?:take|run|do|cover|handle|deliver))\b.*\b(deliver(?:y|ies)|stop|stops|runs?|unassigned|remaining|rest\s+of|route)\b",
         low,
     ) and not re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+my|finished\s+my|dropped\s+off\s+my)\b", low):
         bump("assign_delivery_driver", 17.5)
@@ -1779,7 +1794,7 @@ def classify_intent_scored(
         bump("set_monthly_budget", 19.0)
     if re.search(r"\b(confirm|approve|verify)\s+(?:the\s+|pending\s+)?(?:[a-z0-9&'.\-\s]{0,30})\s*receipt\b", low):
         bump("confirm_receipt", 18.5)
-    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|\$\d+)|cost\s+\$?\d+|\$\s*\d+)\b", low) and not re.search(r"\bbudget\b", low):
+    if re.search(r"\b(spent|paid|expense|bought\s+.*\s+(?:dollars|bucks|\$\d+)|cost\s+\$?\d+|\$\s*\d+|\d+\s+bucks\b)\b", low) and not re.search(r"\bbudget\b", low):
         bump("admin_expense", 16.0)
 
     # --- Inventory: Threshold, Lot Write-Off, Relative Adjust, New Item, Add Donor, Count, Receive, Donation, Needs, Bag Prep, Distribute ---
@@ -1821,9 +1836,9 @@ def classify_intent_scored(
             bump("returning_checkin", 15.5)
         else:
             bump("inventory_distribute", 15.5)
-    if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(
+    if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+(?:in|us)|gave\s+us|sent\s+(?:us|over)|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(
         r"\b(donated|donation)\b", low
-    ) or re.search(r"^[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:brought\s+in|dropped\s+off)\s+\d+", low):
+    ) or re.search(r"^[a-z][a-z0-9&'.\-]+(?:\s+[a-z0-9&'.\-]+){0,3}\s+(?:just\s+)?(?:brought\s+(?:in|us|over)|dropped\s+off|gave\s+us|sent\s+(?:us|over))\s+\d+", low):
         bump("donation_record", 16.0)
     if re.search(
         r"\b(received|receive|got\s+a\s+shipment|got\s+in|got\s+\d+\s+[a-z\s]{2,20}\s+in\b|"
@@ -1891,7 +1906,11 @@ def classify_intent_scored(
 
     # --- Predictive Slot-Signature & View Context Expectation ---
     # Even if ASR drops or mangles an opening verb ("add"), infer expected workflow from strong slot signatures
-    if re.search(r"\b\d{5}\b", low) and re.search(r"\b\d{1,2}\s+(?:people|persons|members|personas)\b", low) and not scores.get("new_household"):
+    if re.search(r"\b(first[\s-]?time\s+(?:visitor|neighbor|family|here)|brand\s+new\s+(?:family|neighbor|household)|create\s+(?:a\s+)?profile|put\s+[a-z]+(?:\s+[a-z]+)?\s+in\s+the\s+system)\b", low):
+        bump("new_household", 16.5)
+    if re.search(r"\b(?:is\s+here\s+to\s+pick\s+up|picking\s+up\s+(?:groceries|food|bags|their)|put\s+down\s+\d+\s+bags?\s+for|here\s+for\s+(?:their|his|her)\s+(?:food|bags|groceries))\b", low):
+        bump("returning_checkin", 16.0)
+    if (re.search(r"\b\d{5}\b", low) or re.search(r"\b(?:zip|postal|county)\b", low)) and re.search(r"\b(?:\d{1,2}\s+(?:people|persons|members|folks|mouths|in\s+the\s+home|of\s+them|of\s+us|personas)|(?:family|household|party)\s+of\s+\d{1,2})\b", low) and not scores.get("new_household"):
         bump("new_household", 14.5)
     if re.search(r"\bvolunteer\b", low) and not re.search(r"\bshift\b", low) and not re.search(r"^(?:who|how\s+many|show|open|take\s+me|go\s+to)\b", low):
         bump("manage_volunteer", 10.0)
@@ -2400,9 +2419,9 @@ def _extract_new_household_name(norm: str) -> Optional[str]:
             if cleaned:
                 return cleaned
 
-    # Pass 2: Trigger-followed phrasing (tolerates Web Speech API commas/periods after trigger!)
+    # Pass 2: Trigger-followed phrasing (tolerates Web Speech API commas/periods & casual speech!)
     trigger_patterns = [
-        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|new\s+intake|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|create(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|nuevo\s+hogar)[\s,.:]+(?:for[\s,.:]+|named[\s,.:]+|called[\s,.:]+|under[\s,.:]+|with[\s,.:]+|it(?:'s|\s+is)[\s,.:]+|is[\s,.:]+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
+        r"\b(?:new\s+household(?:\s+intake)?|household\s+intake|new\s+intake|brand\s+new\s+(?:family|household|neighbor)|first[\s-]?time\s+(?:visitor|neighbor|family)|create\s+(?:a\s+)?profile(?:\s+for)?|sign\s+up|register(?:\s+(?:a\s+)?new)?\s+(?:household|neighbor|family)|add(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|create(?:\s+(?:a\s+)?(?:new\s+)?)?(?:household|neighbor|family)|nuevo\s+hogar)[\s,.:]+(?:for[\s,.:]+|named[\s,.:]+|called[\s,.:]+|under[\s,.:]+|with[\s,.:]+|it(?:'s|\s+is)[\s,.:]+|is[\s,.:]+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
         r"\bintake[\s,.:]+(?:for[\s,.:]+)?(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})",
         r"\bfor[\s,.:]+(?:the\s+)?([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})\b",
     ]
@@ -2722,12 +2741,12 @@ def _extract_household_size(text: str) -> Optional[int]:
     # Explicit patterns: "4 people", "1 person", "household size 5", "household size to 5",
     # "number of people in the household is 4", "change people to 6", "there are 5", "family of 4"
     m_size = re.search(
-        r"\b(\d{1,2})\s+(?:people|persons?|members?|individuals?|in\s+the\s+(?:household|family)|of\s+us|total|personas)\b"
+        r"\b(\d{1,2})\s+(?:people|persons?|members?|individuals?|folks?|mouths?|in\s+the\s+(?:household|family|home)|of\s+(?:us|them)|total|personas)\b"
         r"|\b(?:family|household|party|size)\s+(?:of|is|to|at|has|with|=)\s*(\d{1,2})\b"
         r"|\b(?:household\s+size|family\s+size|size)\s*(?:is|of|to|at|=|:)?\s*(\d{1,2})\b"
-        r"|\b(?:number\s+of\s+)?(?:people|persons?|members?|individuals?)(?:\s+in\s+(?:the\s+)?(?:household|family))?\s*(?:is|are|to|at|of|=|:)?\s*(\d{1,2})\b"
-        r"|\b(?:add|set|change|update|make|put)\s+(?:the\s+)?(?:household\s+size|family\s+size|number\s+of\s+people|people(?:\s+in\s+(?:the\s+)?(?:household|family))?|size)\s+(?:to|is|at|as)?\s*(\d{1,2})\b"
-        r"|\bthere\s+(?:are|is|'s)\s+(\d{1,2})(?:\s+(?:of\s+us|people|persons?|members?|in\s+(?:the\s+)?(?:household|family)))?\b",
+        r"|\b(?:number\s+of\s+)?(?:people|persons?|members?|individuals?|folks?)(?:\s+in\s+(?:the\s+)?(?:household|family|home))?\s*(?:is|are|to|at|of|=|:)?\s*(\d{1,2})\b"
+        r"|\b(?:add|set|change|update|make|put)\s+(?:the\s+)?(?:household\s+size|family\s+size|number\s+of\s+people|people(?:\s+in\s+(?:the\s+)?(?:household|family|home))?|size)\s+(?:to|is|at|as)?\s*(\d{1,2})\b"
+        r"|\b(?:there\s+(?:are|is|'s)|(?:they(?:'ve|'re)?|family(?:'s)?)\s+(?:got|have))\s+(\d{1,2})(?:\s+(?:of\s+(?:us|them)|people|persons?|members?|folks?|in\s+(?:the\s+)?(?:household|family|home)))?\b",
         norm,
     )
     if m_size:
@@ -2735,7 +2754,7 @@ def _extract_household_size(text: str) -> Optional[int]:
         if 1 <= val <= 30:
             return val
     # Natural solo / couple expressions
-    if re.search(r"\b(just\s+me|only\s+me|by\s+myself|live\s+alone|living\s+alone|single\s+person)\b", norm):
+    if re.search(r"\b(just\s+(?:me|him|her|them|one|themselves)|only\s+(?:me|one)|by\s+(?:myself|himself|herself|themselves)|live\s+alone|living\s+alone|single\s+person)\b", norm):
         return 1
     if re.search(r"\b(me\s+and\s+my\s+(?:husband|wife|spouse|partner|son|daughter|mom|dad|mother|father|sister|brother)|just\s+(?:the\s+)?(?:2|two)\s+of\s+us)\b", norm):
         return 2
