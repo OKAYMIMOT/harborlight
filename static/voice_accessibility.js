@@ -442,7 +442,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, initialSpeechTimeoutMs = 5500, noInstructionTimeoutMs = 2500, vocabHints = [], currentView = "", allowShortAnswer = false, expectedFields = [], readyToConfirm = false, awaitingConfirm = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 2500, initialSpeechTimeoutMs = 5000, noInstructionTimeoutMs = 2500, vocabHints = [], currentView = "", allowShortAnswer = false, expectedFields = [], readyToConfirm = false, awaitingConfirm = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -469,8 +469,8 @@
       let endedWithError = false;
       let speaking = false;
       let timedOutNoInstruction = false;
-      const INITIAL_SPEECH_TIMEOUT_MS = Math.max(4500, Number(initialSpeechTimeoutMs || 5500));
-      const NO_INSTRUCTION_TIMEOUT_MS = Math.max(1500, Number(noInstructionTimeoutMs || (allowShortAnswer ? 2000 : 2500)));
+      const INITIAL_SPEECH_TIMEOUT_MS = Math.max(5000, Number(initialSpeechTimeoutMs || 5000));
+      const NO_INSTRUCTION_TIMEOUT_MS = Math.max(2500, Number(noInstructionTimeoutMs || 2500));
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
@@ -497,7 +497,47 @@
           return isFinalSegment ? 220 : 420;
         }
 
-        if (!allowShortAnswer) return null;
+        if (!allowShortAnswer) {
+          // Primary command early-stop: finish right away once all key information
+          // needed to fill in the task's inputs has clearly been heard.
+          const openDateOrClause = /(?:\b(?:best\s*by|use\s*by|sell\s*by|expir(?:es|ing|ation)?(?:\s+date)?|from|donated\s+by|zip(?:\s+code)?|family\s+of|household\s+of|named?|called|phone|at|for))\s*$/i.test(low);
+          if (openDateOrClause) return null;
+          const NUM_RE = /\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen|couple)\b/i;
+          const UNIT_RE = /\b(?:cans?|boxes?|pounds?|lbs?|bags?|cases?|bottles?|jars?|packs?|cartons?|gallons?|ounces?|oz|items?|pieces?|trays?|loaves?)\b/i;
+          const COMPLETE_DATE_RE = /\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?20\d{2}|\d{1,2}\/(?:\d{1,2}\/)?20\d{2}|20\d{2}-\d{1,2}-\d{1,2})\b/i;
+
+          // 1a. Navigation, quick shift/delivery actions, or read-only questions
+          if (/^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(low) ||
+              /^(?:clock\s+me\s+(?:in|out)|i'?m\s+here\s+for\s+my\s+shift|mark\s+my\s+delivery\s+delivered)$/i.test(low) ||
+              /^(?:how\s+many|what'?s|who\s+is|are\s+we\s+low).{5,}$/i.test(low)) {
+            return isFinalSegment ? 300 : 550;
+          }
+          // 1b. New household intake with name + 5-digit ZIP + household size
+          if (/\b\d{5}\b/.test(low) && (/\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:people|persons?|members?)\b/i.test(low) || /\b(?:family|household)\s+of\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(low))) {
+            return isFinalSegment ? 350 : 650;
+          }
+          // 1c. Inventory receive/count/donation with qty + unit + item AND (complete date OR explicit closing destination)
+          if (NUM_RE.test(low) && UNIT_RE.test(low) && (COMPLETE_DATE_RE.test(low) || /\b(?:to|into|in)\s+(?:the\s+)?(?:inventory|stock|pantry)\s*$/i.test(low))) {
+            return isFinalSegment ? 350 : 650;
+          }
+          // 1d. Bag preparation (e.g., "prepared 20 bags")
+          if (/\b(?:prepared|prepped|built|packed|made)\b/i.test(low) && NUM_RE.test(low) && /\bbags?\b/i.test(low)) {
+            return isFinalSegment ? 350 : 650;
+          }
+          // 1e. Give bags / returning check-in with bag or people count + name
+          if (/\b(?:give|gave|hand\s*out|check\s*in)\b/i.test(low) && NUM_RE.test(low) && /\b(?:bags?|people|persons?|members?)\b/i.test(low) && low.split(/\s+/).length >= 5) {
+            return isFinalSegment ? 380 : 700;
+          }
+          // 1f. Expense with dollar amount + vendor ("spent 45 dollars at Costco")
+          if (/\b(?:spent|paid|bought|expense)\b/i.test(low) && (/\$\s*\d+|\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?)\b/i.test(low)) && /\b(?:at|from|to)\s+[a-z]{2,}/i.test(low)) {
+            return isFinalSegment ? 380 : 700;
+          }
+          // 1g. Add volunteer with full First + Last name
+          if (/\b(?:new\s+volunteer|add\s+(?:a\s+)?(?:new\s+)?volunteer|register\s+(?:a\s+)?volunteer)\b/i.test(low) && /\b(?:volunteer|named?|called|name\s+is)\s+[a-z]{2,}\s+[a-z]{2,}/i.test(low)) {
+            return isFinalSegment ? 380 : 700;
+          }
+          return null;
+        }
 
         const NUMBER_WORD_RE = /\b(?:\d+(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen|couple)\b/i;
         const NAME_FIELDS = new Set(["primary_contact", "name", "household_id", "household_name", "volunteer_name", "contact_name", "recipient_name", "proxy_name"]);
@@ -600,7 +640,8 @@
         }, delayMs);
       };
 
-      // Patient initial wait (5.5s) before speaking starts; crisp silence cutoff (2.0-2.5s) once speech is underway.
+      // Patient initial wait (5.0s+) before speaking starts; 2.5s silence cutoff once speech is underway
+      // if no command keywords / complete task early-stop fired.
       const armNoInstructionTimer = () => {
         clearTimeout(this._noInstructionTimer);
         const timeoutMs = heardAnySpeech ? NO_INSTRUCTION_TIMEOUT_MS : INITIAL_SPEECH_TIMEOUT_MS;
@@ -620,32 +661,12 @@
       }, INITIAL_SPEECH_TIMEOUT_MS);
       armNoInstructionTimer();
 
-      // Smart Semantic End-of-Utterance (EOU) silence timer (capped strictly at 2.5s):
-      // - Complete, unambiguous command -> finish crisply (~1.4s)
-      // - Standard multi-word utterance -> balanced (~2.0s)
-      // - Trailing filler/open clause -> up to 2.5s max (never hangs past 2.5 seconds of silence)
+      // End-of-Utterance (EOU) silence timer:
+      // Waits a full 2.5 seconds of silence (no further command keywords) when
+      // smart early-stop hasn't already confirmed all key task fields are present.
       const scheduleSilenceStop = () => {
         clearTimeout(this._pauseTimer);
-        const trimmed = String(lastHeard || "").trim();
-        const unfinished = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|zip|zipcode|postal|named?|called|plus|also|then|household|households|family|families|intaking|intake|new|register|adding|check\s+in|volunteer)|[,;:])\s*$/i.test(trimmed);
-        const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
-        const looksCompleteCommand = !unfinished && (
-          /^(?:go\s+to|open|show(?:\s+me)?|take\s+me\s+to)\s+[a-z\s]{3,28}$/i.test(trimmed) ||
-          /^(?:clock\s+me\s+(?:in|out)|i'?m\s+here\s+for\s+my\s+shift|mark\s+my\s+delivery\s+delivered)$/i.test(trimmed) ||
-          /^(?:how\s+many|what'?s|who\s+is|are\s+we\s+low).{4,}$/i.test(trimmed) ||
-          (/\b\d{5}\b/.test(trimmed) && /\b\d{1,2}\s+(?:people|persons?|members?)\b/i.test(trimmed)) ||
-          (/\b(?:new\s+volunteer|add\s+(?:a\s+)?(?:new\s+)?volunteer)\b.*\b(?:name\s+is|named|called)\s+[a-z]+\s+[a-z]+/i.test(trimmed)) ||
-          (/\b(?:bags?|cans?|boxes?|pounds?|lbs?|dollars?|bucks?)\b/i.test(trimmed) && wordCount >= 4)
-        );
-        const userPrefBase = Math.max(1500, Math.min(NO_INSTRUCTION_TIMEOUT_MS, pauseToleranceMs || NO_INSTRUCTION_TIMEOUT_MS));
-        let waitMs;
-        if (unfinished || wordCount <= 2) {
-          waitMs = 2000;
-        } else if (looksCompleteCommand) {
-          waitMs = 950;
-        } else {
-          waitMs = Math.min(userPrefBase, 1350);
-        }
+        const waitMs = NO_INSTRUCTION_TIMEOUT_MS;
         this._pauseTimer = setTimeout(() => {
           if (this._active && heardAnySpeech && !speaking) this.stop();
         }, waitMs);
@@ -656,8 +677,8 @@
           if (onListening) onListening();
           this._startMeter(onLevels, () => {
             const msSinceResult = lastResultTs ? (Date.now() - lastResultTs) : 99999;
-            // NEVER cut off while SpeechRecognition is still actively writing the user's words!
-            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500 && msSinceResult > 1400) {
+            // Wait the full 2.5s of silence (no command keywords) before stopping via meter fallback.
+            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500 && msSinceResult >= NO_INSTRUCTION_TIMEOUT_MS) {
               silenceStopFired = true;
               this.stop();
             }
@@ -1563,8 +1584,9 @@
       this.setState("listening", listenMsg);
       this.adapter.start({
         lang: this.preferences.language || "en-US",
-        pauseToleranceMs: Math.min(2000, this.preferences.pause_tolerance_ms || 2000),
-        noInstructionTimeoutMs: autoTriggered ? 3500 : 5500,
+        pauseToleranceMs: 2500,
+        initialSpeechTimeoutMs: 5000,
+        noInstructionTimeoutMs: 2500,
         vocabHints: this.config?.vocabulary_hints || [],
         currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home",
         allowShortAnswer: true,
@@ -2380,7 +2402,9 @@
         this.setState("listening");
         this.adapter.start({
           lang: this.preferences.language || "en-US",
-          pauseToleranceMs: this.preferences.pause_tolerance_ms || 4000,
+          pauseToleranceMs: 2500,
+          initialSpeechTimeoutMs: 5000,
+          noInstructionTimeoutMs: 2500,
           vocabHints: this.config?.vocabulary_hints || [],
           currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || view,
           onListening: () => {
