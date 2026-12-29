@@ -487,15 +487,15 @@ body.graphite-subpage:not(.is-home-view) #content :is(#express-checkin-toggle,bu
 :is(#content,#modal,.auth-card) :is(button:not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.hl-suggest-row):not(.sm-choice-card):not(.hl-voice-cand-btn):not(.card),.btn):active{
  transform:translateY(1px)!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not(#hl-pilot-login),.btn:not(.secondary):not(.danger)),
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not(#hl-pilot-login),.btn:not(.secondary):not(.danger)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not([id="hl-pilot-login"]),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not([id="hl-pilot-login"]),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:var(--hl-beacon-gradient)!important;
  color:#fffbeb!important;
  border:1px solid rgba(217,155,78,.34)!important;
  box-shadow:inset 0 -2px 0 rgba(0,0,0,.32),inset 0 1px 0 rgba(255,248,230,.16),0 2px 6px rgba(24,18,12,.18)!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not(#hl-pilot-login),.btn:not(.secondary):not(.danger)):hover{
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card):not([id="hl-pilot-login"]),.btn:not(.secondary):not(.danger)):hover{
  background:var(--hl-beacon-gradient-hover)!important;
  border-color:rgba(245,180,96,.48)!important;
  box-shadow:inset 0 -2px 0 rgba(0,0,0,.36),inset 0 1px 0 rgba(255,248,230,.22),0 4px 10px rgba(24,18,12,.22)!important;
@@ -1117,8 +1117,8 @@ html body .auth-card button#hl-pilot-login:hover {
 }
 
 /* Stripe Tactile Press Green Outlined style for primary action buttons inside lists (matches Edit & Details) */
-html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]) {
-  background: #ffffff !important;
+html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(#__hl_never__):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]) {
+  background-color: #ffffff !important;
   background-image: none !important;
   color: #15803d !important;
   border: 1px solid #86c99b !important;
@@ -1126,8 +1126,8 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
   box-shadow: inset 0 -2px 0 rgba(21, 128, 61, 0.14), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
   font-weight: 500 !important;
 }
-html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]):hover {
-  background: #f0fdf4 !important;
+html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(#__hl_never__):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]):hover {
+  background-color: #f0fdf4 !important;
   background-image: none !important;
   color: #166534 !important;
   border-color: #15803d !important;
