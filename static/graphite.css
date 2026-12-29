@@ -435,7 +435,7 @@ body.graphite-subpage:not(.is-home-view) #modal-content .sm-flow h2#modal-title{
 #modal-content>:first-child:not(h2#modal-title):not(.sm-flow){padding-top:18px}
 
 /* Sign-in, registration & recovery screens: exact same opaque frosted glass panel as the Homepage (.bento-home). */
-body:has(#hl-login) .app-shell{display:none!important}
+body:has(#hl-login) .app-shell,body:has(#hl-login) .skip-link,body:has(.auth-backdrop) .skip-link{display:none!important}
 body.has-scenic-bg .auth-backdrop{background:rgba(17,34,29,.08)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 body.has-scenic-bg .auth-card{background:var(--hl-glass-shell-bg)!important;backdrop-filter:var(--hl-glass-shell-blur)!important;-webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;border:1px solid var(--hl-glass-shell-border)!important;box-shadow:var(--hl-glass-shell-shadow)!important;border-radius:22px!important}
 body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.94)!important;border:1.5px solid rgba(39,39,42,.24)!important;border-radius:10px!important;color:#18181b!important;font-size:17px!important;min-height:48px!important}
