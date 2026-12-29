@@ -402,7 +402,8 @@ def test_layer2_browser_4s_cutoff_and_no_relisten_after_task():
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
             page.wait_for_timeout(2900)
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic did not stop after 2.5s silence!"
-            assert "2.5 seconds" in page.locator("[data-va-status-msg]").inner_text().lower()
+            assert not page.locator("[data-va-panel]").is_visible(), "Dropdown must stay closed after silence timeout!"
+            assert page.locator("[data-va-mic-label]").inner_text() == "Harborlight Assistant"
 
             # 2) 2.5-second cutoff MUST still fire even when ignored background chatter arrives
             page.locator("[data-va-mic-btn]").click()

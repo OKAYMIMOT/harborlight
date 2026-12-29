@@ -1083,12 +1083,11 @@
         captionEl.textContent = "";
       }
 
-      // Keep UI ultra-clean: only expand drawer when actively listening (with live caption), reviewing a draft, or showing a status notice
+      // Keep UI ultra-clean: only expand drawer when actively listening (with live caption) or reviewing a valid draft
       const shouldExpand = Boolean(
         hasDraft ||
         listening ||
-        (processing && Boolean(captionEl?.textContent)) ||
-        (nextState !== "ready" && nextState !== "saved" && nextState !== "processing" && message)
+        (processing && Boolean(captionEl?.textContent))
       );
       this.showPanel(shouldExpand);
 
@@ -1163,6 +1162,21 @@
           await this.startCountingSession();
           return;
         }
+        // If speech wasn't understood and fell back to generic Pantry Help with no live answer/modal,
+        // quietly discard the draft and return straight to calm idle "Tap & speak" with NO dropdown.
+        const isUnrecognizedFallback =
+          draft.workflow_id === "operational_help" &&
+          !draft.fields?.live_answer &&
+          !draft.ui_action?.open_modal &&
+          (!draft.fields?.guidance || /^Tap any tile on Home, or speak a pantry task\.?$/i.test(String(draft.fields.guidance).trim()));
+        if (isUnrecognizedFallback) {
+          if (draft.draft_id) voiceApi(`/draft/${draft.draft_id}/cancel`, { method: "POST" }).catch(() => {});
+          this.activeDraft = null;
+          this._handsFreeActive = false;
+          clearTimeout(this._handsFreeTimer);
+          this.setState("ready", "");
+          return;
+        }
         this.activeDraft = draft;
         this.errorCountInView = 0;
         this._handsFreeActive = (sourceMode === "voice" && draft.workflow_id !== "operational_help");
@@ -1198,11 +1212,9 @@
           return;
         }
         this.errorCountInView++;
-        this.setState("not_saved", err.message);
-        if (this.errorCountInView >= 2 && this.preferences.difficulty_prompts_enabled) {
-          const tip = this.barEl?.querySelector("[data-va-help-offer]");
-          if (tip) tip.hidden = false;
-        }
+        this.activeDraft = null;
+        this._handsFreeActive = false;
+        this.setState("ready", "");
       }
     },
 
@@ -2145,14 +2157,14 @@
             }
             this._speculativePrepare(txt);
           },
-          onError: (code, friendly) => {
+          onError: (code) => {
             if (!valid()) return;
             this._preservingLiveMic = false;
             this._liveTranscript = "";
             this.captureEpoch++;
             const cap = getCaption();
             if (cap) { delete cap.dataset.hasWords; cap.textContent = ""; }
-            this.setState(code === "unsupported" ? "unavailable" : "stopped", friendly);
+            this.setState(code === "unsupported" ? "unavailable" : "ready", "");
           },
           onEnd: (capturedText, meta) => {
             if (!valid() || this.state !== "listening") return;
@@ -2168,12 +2180,7 @@
             } else {
               if (cap) cap.textContent = "";
               this._liveTranscript = "";
-              const msg = meta?.timedOutNoInstruction
-                ? "Stopped listening after 2.5 seconds of no instructions."
-                : (meta?.ignoredNoiseSegments
-                  ? "Ignored background chatter — tap Harborlight Assistant when ready."
-                  : "I didn't catch that — tap Harborlight Assistant and try again.");
-              this.setState("stopped", msg);
+              this.setState("ready", "");
             }
           },
         });
