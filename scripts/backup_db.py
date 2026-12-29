@@ -78,10 +78,26 @@ def create_backup(source: Path, destination: Path, overwrite: bool = False) -> N
     try:
         # SQLite's online backup API captures a consistent snapshot, including
         # committed transactions held in the WAL, without copying live DB files.
-        with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as src:
-            with contextlib.closing(sqlite3.connect(db_tmp_name, timeout=30)) as target:
-                src.backup(target, pages=256, sleep=0.05)
-                target.commit()
+        # Retry briefly on OperationalError (e.g. Windows WAL/SHM lock release
+        # immediately after an abrupt server shutdown or power loss).
+        last_err: Exception | None = None
+        for attempt in range(4):
+            try:
+                use_ro = attempt == 0
+                conn_arg = source.as_uri() + "?mode=ro" if use_ro else str(source)
+                with contextlib.closing(sqlite3.connect(conn_arg, uri=use_ro, timeout=30)) as src:
+                    with contextlib.closing(sqlite3.connect(db_tmp_name, timeout=30)) as target:
+                        src.backup(target, pages=256, sleep=0.05)
+                        target.commit()
+                last_err = None
+                break
+            except sqlite3.OperationalError as exc:
+                last_err = exc
+                if attempt < 3:
+                    import time
+                    time.sleep(0.25 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
 
         validate_database(Path(db_tmp_name))
         database_bytes = Path(db_tmp_name).read_bytes()
