@@ -107,25 +107,26 @@ def main():
             assert page.evaluate("JSON.parse(calls.find(c=>c[1]==='PATCH')[2]).field_updates.quantity")==25
             assert page.evaluate("JSON.parse(calls.find(c=>c[0].endsWith('/confirm'))[2]).revision")==2
             assert not page.locator("[data-va-panel]").is_visible()
-            # Start over discards only the unsaved draft, then starts listening again.
+            # Tapping the microphone bar while a draft is open updates the draft directly (no extra button needed).
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("emitSpeech()")
             page.locator("[data-va-mic-btn]").click()
             page.locator("[data-va-confirm-btn]").wait_for()
             page.locator("[data-va-mic-btn]").click()
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed")=="true"
-            assert page.evaluate("calls.filter(c=>c[0].endsWith('/cancel')).length")==1
             page.evaluate("emitSpeech()")
             page.locator("[data-va-mic-btn]").click()
+            page.wait_for_function("calls.filter(c=>c[1]==='PATCH').length>=2")
             page.locator("[data-va-confirm-btn]").wait_for()
             page.locator("[data-va-cancel-draft-btn]").click()
             assert not page.locator("[data-va-panel]").is_visible()
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/cancel')).length")==1
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==1
             # Navigation stops capture and ignores late speech callbacks.
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("window.dispatchEvent(new HashChangeEvent('hashchange'))")
             page.evaluate("emitSpeech(); rec.onend?.()")
-            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==3
+            assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==2
             # Unsupported microphones keep the manual pantry tiles available.
             page.evaluate("window.__hlVoiceController.adapter.isSupported=()=>false")
             page.locator("[data-va-mic-btn]").click()

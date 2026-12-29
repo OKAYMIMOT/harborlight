@@ -937,7 +937,6 @@ body.hl-voice-spotlight #content .hl-voice-bar {
   overflow:hidden;
   text-overflow:ellipsis;
 }
-#content .hl-voice-bar[data-restart="true"] .hl-voice-ribbon-sub,
 #content .hl-voice-bar[data-state="listening"] .hl-voice-ribbon-sub,
 #content .hl-voice-bar[data-state="processing"] .hl-voice-ribbon-sub {
   display:none!important;

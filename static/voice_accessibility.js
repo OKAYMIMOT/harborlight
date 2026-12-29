@@ -442,7 +442,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, noInstructionTimeoutMs = 2500, vocabHints = [], currentView = "", allowShortAnswer = false, expectedFields = [], readyToConfirm = false, awaitingConfirm = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, initialSpeechTimeoutMs = 5500, noInstructionTimeoutMs = 2500, vocabHints = [], currentView = "", allowShortAnswer = false, expectedFields = [], readyToConfirm = false, awaitingConfirm = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -469,7 +469,8 @@
       let endedWithError = false;
       let speaking = false;
       let timedOutNoInstruction = false;
-      const NO_INSTRUCTION_TIMEOUT_MS = Math.max(1200, Number(noInstructionTimeoutMs || (allowShortAnswer ? 2000 : 2500)));
+      const INITIAL_SPEECH_TIMEOUT_MS = Math.max(4500, Number(initialSpeechTimeoutMs || 5500));
+      const NO_INSTRUCTION_TIMEOUT_MS = Math.max(1500, Number(noInstructionTimeoutMs || (allowShortAnswer ? 2000 : 2500)));
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
@@ -514,10 +515,14 @@
               .replace(/[.,!?]+$/g, "")
               .trim();
             const tokens = stripped.split(/\s+/).filter((w) => /^[A-Za-z][A-Za-z'.-]*$/.test(w) && !NAME_STOPWORDS.has(w.toLowerCase()));
-            // 3+ name tokens (First + Middle + Last) -> immediate crisp stop
-            if (tokens.length >= 3) return isFinalSegment ? 260 : 460;
-            // 2 name tokens (First + Last) -> brief grace window in case Middle+Last is still being spoken
-            if (tokens.length === 2) return isFinalSegment ? 520 : 760;
+            const isMiddleInitial = tokens.length === 2 && /^[A-Za-z]\.?$/.test(tokens[1]);
+            const explicitMiddleCue = /\bmiddle\s+(?:name|initial)\b/i.test(t);
+            // 3+ name tokens (First + Middle/Initial + Last) -> immediate crisp stop
+            if (tokens.length >= 3) return isFinalSegment ? 220 : 400;
+            // Only keep waiting past 2 tokens if 2nd token is a single-letter initial (e.g. "Jason J.") or explicit middle-name cue
+            if (tokens.length === 2 && (isMiddleInitial || explicitMiddleCue)) return null;
+            // First + Last is complete -> stop crisply without waiting for a middle name
+            if (tokens.length === 2) return isFinalSegment ? 240 : 420;
             return null;
           }
           if (ZIP_FIELDS.has(field)) {
@@ -595,17 +600,16 @@
         }, delayMs);
       };
 
-      // Hard 2.5-second no-instruction watchdog:
-      // Stops listening after 2.5 seconds whenever no valid spoken instructions arrive
-      // (both initially and if only background noise/silence occurs).
+      // Patient initial wait (5.5s) before speaking starts; crisp silence cutoff (2.0-2.5s) once speech is underway.
       const armNoInstructionTimer = () => {
         clearTimeout(this._noInstructionTimer);
+        const timeoutMs = heardAnySpeech ? NO_INSTRUCTION_TIMEOUT_MS : INITIAL_SPEECH_TIMEOUT_MS;
         this._noInstructionTimer = setTimeout(() => {
           if (this._active) {
             if (!heardAnySpeech) timedOutNoInstruction = true;
             this.stop();
           }
-        }, NO_INSTRUCTION_TIMEOUT_MS);
+        }, timeoutMs);
       };
 
       this._initTimer = setTimeout(() => {
@@ -613,7 +617,7 @@
           timedOutNoInstruction = true;
           this.stop();
         }
-      }, NO_INSTRUCTION_TIMEOUT_MS);
+      }, INITIAL_SPEECH_TIMEOUT_MS);
       armNoInstructionTimer();
 
       // Smart Semantic End-of-Utterance (EOU) silence timer (capped strictly at 2.5s):
@@ -1252,6 +1256,11 @@
               ? (message || "Done!")
               : "Harborlight Assistant";
       }
+      if (subEl) {
+        subEl.textContent = hasDraft && !listening && !processing && !saved
+          ? "Tap microphone to update"
+          : "Tap to speak";
+      }
       if (actionEl) {
         actionEl.textContent = listening ? "Tap to stop" : "";
         actionEl.hidden = !actionEl.textContent;
@@ -1838,13 +1847,10 @@
           ${heard ? `<details class="hl-voice-heard"><summary>What I heard</summary><p>${esc(heard)}</p></details>` : ""}
           <div class="hl-voice-review-actions">
             <button type="button" class="hl-voice-confirm-btn" data-va-confirm-btn ${canConfirm ? "" : "disabled"}>${esc(d.workflow_id === "operational_help" ? (d.confirm_label || "Continue") : "Save")}</button>
-            ${d.workflow_id !== "operational_help" ? '<button type="button" class="hl-voice-followup-btn" data-va-followup-btn>Speak to update</button>' : ""}
             <button type="button" class="hl-voice-cancel-link" data-va-cancel-draft-btn>Cancel</button>
           </div>
         </div>
       `;
-
-      host.querySelector("[data-va-followup-btn]")?.addEventListener("click", () => this.startFollowUpVoice());
 
       host.querySelectorAll("[data-va-pick-field]").forEach((btn) => {
         btn.onclick = async () => {
@@ -2344,7 +2350,11 @@
           // Recover cleanly if UI state was stuck in listening after a view swap
           this.setState("ready", "");
         }
-        // The clearly labeled Start over action discards only the unsaved draft.
+        // When a draft is open, tapping the top microphone bar updates the draft directly!
+        if (this.activeDraft && this.activeDraft.workflow_id !== "operational_help") {
+          this.startFollowUpVoice();
+          return;
+        }
         if (this.activeDraft) this.cancelDraft();
         if (!this.adapter.isSupported()) {
           this.setState("unavailable", "Microphone speech is not supported in this browser. Use the pantry buttons below.");

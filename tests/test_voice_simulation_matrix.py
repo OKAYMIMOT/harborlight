@@ -397,19 +397,21 @@ def test_layer2_browser_4s_cutoff_and_no_relisten_after_task():
             page.evaluate("document.dispatchEvent(new Event('DOMContentLoaded'))")
             page.locator("[data-va-mic-btn]").wait_for()
 
-            # 1) 2.5-second no-instruction cutoff (pure silence)
+            # 1) Patient 5.5-second initial wait before speaking starts (still listening at 2.5s, stops cleanly by 5.8s)
             page.locator("[data-va-mic-btn]").click()
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true"
-            page.wait_for_timeout(2900)
-            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic did not stop after 2.5s silence!"
+            page.wait_for_timeout(2500)
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "true", "Mic closed too early before 5.5s initial wait!"
+            page.wait_for_timeout(3400)
+            assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic did not stop after 5.5s silence!"
             assert not page.locator("[data-va-panel]").is_visible(), "Dropdown must stay closed after silence timeout!"
             assert page.locator("[data-va-mic-label]").inner_text() == "Harborlight Assistant"
 
-            # 2) 2.5-second cutoff MUST still fire even when ignored background chatter arrives
+            # 2) Patient 5.5-second cutoff MUST still fire even when ignored background chatter arrives
             page.locator("[data-va-mic-btn]").click()
             page.wait_for_timeout(350)
             page.evaluate("window.emitResult(['um', 'uh'], true)")
-            page.wait_for_timeout(2600)
+            page.wait_for_timeout(5600)
             assert page.locator("[data-va-mic-btn]").get_attribute("aria-pressed") == "false", "Mic hung open after ignored background chatter!"
 
             # 3) Frontend ASR re-ranking prefers 'add volunteer' over 'out volunteer' + NO auto-relisten when task finishes
