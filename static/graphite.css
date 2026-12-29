@@ -1115,3 +1115,21 @@ html body .auth-card button#hl-pilot-login:hover {
   border-color: rgba(180, 83, 9, 0.42) !important;
   box-shadow: 0 4px 12px rgba(180, 83, 9, 0.16), inset 0 -2px 0 rgba(180, 83, 9, 0.16) !important;
 }
+
+/* Stripe Tactile Press Green Outlined style for primary action buttons inside lists (matches Edit & Details) */
+html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]) {
+  background: #ffffff !important;
+  background-image: none !important;
+  color: #15803d !important;
+  border: 1px solid #86c99b !important;
+  border-radius: 9px !important;
+  box-shadow: inset 0 -2px 0 rgba(21, 128, 61, 0.14), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+  font-weight: 500 !important;
+}
+html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .shift-card, .simple-card-list, .attention-list, .table-wrap) :is(button, .btn):not(.secondary):not(.danger):not(.close):not(.simple-tab):not(.bag-qty-btn):not(.shift-chip):not([data-edit-hh]):not([data-adjust]):not([data-edit-shift]):not([data-edit-contact]):not([data-edit-expense]):not([data-change-driver]):not([data-del-assign]):not([data-reset-week]):not([data-open-workflow]):hover {
+  background: #f0fdf4 !important;
+  background-image: none !important;
+  color: #166534 !important;
+  border-color: #15803d !important;
+  box-shadow: inset 0 -2px 0 rgba(21, 128, 61, 0.22), 0 2px 5px rgba(21, 128, 61, 0.10) !important;
+}
