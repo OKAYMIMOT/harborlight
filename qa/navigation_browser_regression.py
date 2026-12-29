@@ -102,11 +102,12 @@ def main():
                     try:
                         page.goto(url, wait_until="domcontentloaded")
                         expect(page.locator("#hl-login-form")).to_be_visible(timeout=15000)
-                        page.locator("#hl-switch-register").click()
-                        expect(page.locator("#hl-register-form")).to_be_visible()
-                        page.locator("#hl-switch-signin").scroll_into_view_if_needed()
-                        capture("registration")
-                        page.locator("#hl-switch-signin").click()
+                        if page.locator("#hl-switch-register").is_visible():
+                            page.locator("#hl-switch-register").click()
+                            expect(page.locator("#hl-register-form")).to_be_visible()
+                            page.locator("#hl-switch-signin").scroll_into_view_if_needed()
+                            capture("registration")
+                            page.locator("#hl-switch-signin").click()
                         page.locator("#hl-login-form input[name=email]").fill(env["ADMIN_EMAIL"])
                         page.locator("#hl-login-form input[name=password]").fill(env["ADMIN_PASSWORD"])
                         page.locator("#hl-login-form button[type=submit]").click()

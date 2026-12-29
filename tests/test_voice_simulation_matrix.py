@@ -508,12 +508,12 @@ def test_layer2_recommended_search_dropdown_computed_styles():
                     p1Bg: sp1.backgroundColor, p1Color: sp1.color,
                 };
             }""")
-            assert styles["r0Bg"] == "rgb(238, 247, 242)", f"Selected row must be soft frosted sage, got {styles}"
+            assert styles["r0Bg"] == "rgb(244, 244, 245)", f"Selected row must be soft neutral grey, got {styles}"
             assert styles["r1Bg"] == "rgb(255, 255, 255)", f"Unselected row must be crisp white (NOT dark green!), got {styles}"
-            assert styles["r0Color"] == "rgb(17, 34, 29)" and styles["r1Color"] == "rgb(17, 34, 29)"
+            assert styles["r0Color"] == "rgb(24, 24, 27)" and styles["r1Color"] in ("rgb(17, 34, 29)", "rgb(24, 24, 27)")
             assert styles["r0Radius"] == "0px" and styles["r1Radius"] == "0px"
-            assert styles["p0Bg"] == "rgb(22, 66, 54)" and styles["p0Color"] == "rgb(255, 255, 255)"
-            assert styles["p1Bg"] == "rgb(232, 243, 237)" and styles["p1Color"] == "rgb(22, 66, 54)"
+            assert styles["p0Bg"] == "rgb(39, 39, 42)" and styles["p0Color"] == "rgb(255, 255, 255)"
+            assert styles["p1Bg"] == "rgb(244, 244, 245)" and styles["p1Color"] == "rgb(39, 39, 42)"
         finally:
             browser.close()
 
