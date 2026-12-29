@@ -443,9 +443,9 @@ body.has-scenic-bg .auth-card label{color:#18181b!important;font-weight:650!impo
 body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#3f3f46!important;font-size:15px!important}
 body.has-scenic-bg .auth-card :is(button[type="submit"],#hl-pilot-login){min-height:50px!important;border-radius:10px!important;font-size:17px!important;font-weight:650!important}
 body.has-scenic-bg .auth-card #hl-pilot-login,
-.auth-card button#hl-pilot-login{background:#fef5eb!important;color:#18181b!important;border:1px solid rgba(180,83,9,.26)!important;border-left:5px solid #b45309!important;box-shadow:0 2px 8px rgba(180,83,9,.10),inset 0 -2px 0 rgba(180,83,9,.12)!important}
+.auth-card button#hl-pilot-login{background:#fef5eb!important;color:#18181b!important;border:1px solid rgba(180,83,9,.26)!important;box-shadow:0 2px 8px rgba(180,83,9,.10),inset 0 -2px 0 rgba(180,83,9,.12)!important}
 body.has-scenic-bg .auth-card #hl-pilot-login:hover,
-.auth-card button#hl-pilot-login:hover{background:#fdebd6!important;color:#18181b!important;border-color:rgba(180,83,9,.42)!important;border-left-color:#9a3412!important;box-shadow:0 4px 12px rgba(180,83,9,.16),inset 0 -2px 0 rgba(180,83,9,.16)!important}
+.auth-card button#hl-pilot-login:hover{background:#fdebd6!important;color:#18181b!important;border-color:rgba(180,83,9,.42)!important;box-shadow:0 4px 12px rgba(180,83,9,.16),inset 0 -2px 0 rgba(180,83,9,.16)!important}
 body.has-scenic-bg .auth-card #hl-demo-login{background:rgba(255,255,255,.92)!important;color:#27272a!important;border:1.5px solid rgba(39,39,42,.28)!important;border-radius:10px!important;min-height:50px!important;font-size:16px!important;font-weight:650!important}
 body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#f4f4f5!important;border-color:#27272a!important}
 
@@ -1096,7 +1096,7 @@ html body dialog#modal > form[method="dialog"] > button.close svg {
   }
 }
 
-/* Sign-in Launch Live Pilot button: warm cream surface with burnt-amber left accent bar, matching Sign in sizing */
+/* Sign-in Launch Live Pilot button: warm cream surface matching Sign in sizing */
 html body .auth-card button#hl-pilot-login {
   min-height: 50px !important;
   border-radius: 10px !important;
@@ -1106,7 +1106,6 @@ html body .auth-card button#hl-pilot-login {
   background-image: none !important;
   color: #18181b !important;
   border: 1px solid rgba(180, 83, 9, 0.26) !important;
-  border-left: 5px solid #b45309 !important;
   box-shadow: 0 2px 8px rgba(180, 83, 9, 0.10), inset 0 -2px 0 rgba(180, 83, 9, 0.12) !important;
 }
 html body .auth-card button#hl-pilot-login:hover {
@@ -1114,6 +1113,5 @@ html body .auth-card button#hl-pilot-login:hover {
   background-image: none !important;
   color: #18181b !important;
   border-color: rgba(180, 83, 9, 0.42) !important;
-  border-left-color: #9a3412 !important;
   box-shadow: 0 4px 12px rgba(180, 83, 9, 0.16), inset 0 -2px 0 rgba(180, 83, 9, 0.16) !important;
 }
