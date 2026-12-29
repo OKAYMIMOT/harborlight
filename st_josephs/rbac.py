@@ -190,6 +190,12 @@ def _sj_audit_hash(prev_hash: str, org_id: int, actor: str, action: str, target_
 def _audit(conn, org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: str = "") -> None:
     created_at = _now_iso()
     tid = str(target_id)
+    is_pg = bool(getattr(_m(), "DATABASE_URL", ""))
+    if is_pg:
+        try:
+            conn.execute("SAVEPOINT sp_sj_audit")
+        except Exception:
+            is_pg = False
     try:
         prev_row = conn.execute(
             "SELECT entry_hash FROM sj_audit_log WHERE org_id = ? ORDER BY id DESC LIMIT 1",
@@ -205,7 +211,11 @@ def _audit(conn, org_id: int, actor: str, action: str, target_type: str, target_
             """,
             (org_id, actor, action, target_type, tid, detail, created_at, prev_hash, entry_hash),
         )
+        if is_pg:
+            conn.execute("RELEASE SAVEPOINT sp_sj_audit")
     except Exception:
+        if is_pg:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_sj_audit")
         # Graceful fallback if a legacy Postgres deployment has not yet run the prev_hash/entry_hash migration
         conn.execute(
             """

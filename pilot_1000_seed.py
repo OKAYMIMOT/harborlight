@@ -370,7 +370,7 @@ def seed_pilot_1000_showcase(
         with m.connect() as c:
             if not m.DATABASE_URL:
                 c.execute("BEGIN IMMEDIATE")
-            m._ensure_distribution_snapshots_table(c)
+            has_snapshots = m._ensure_distribution_snapshots_table(c)
             if force_reset:
                 for tbl in (
                     "distribution_snapshots", "fulfillment_events", "fulfillment_allocations",
@@ -378,29 +378,46 @@ def seed_pilot_1000_showcase(
                     "donations", "donors", "messages", "requests",
                     "sj_visits", "sj_neighbor_authorizations", "sj_deliveries", "sj_eligibility_reviews",
                     "sj_households", "sj_inventory_lots", "sj_inventory_ledger", "sj_package_batches",
-                    "sj_pantry_needs", "sj_holiday_events", "sj_expenses", "sj_expense_budgets",
+                    "sj_pantry_needs", "sj_holiday_events", "sj_expenses", "sj_budgets",
                     "sj_contacts", "sj_rotating_bag_plans", "sj_eod_closeouts",
                 ):
+                    if m.DATABASE_URL:
+                        c.execute("SAVEPOINT sp_reset")
                     try:
                         c.execute(f"DELETE FROM {tbl} WHERE org_id=?", (org_id,))
+                        if m.DATABASE_URL:
+                            c.execute("RELEASE SAVEPOINT sp_reset")
                     except Exception:
-                        pass
+                        if m.DATABASE_URL:
+                            c.execute("ROLLBACK TO SAVEPOINT sp_reset")
 
-            # 0. Organization branding
-            try:
-                c.execute(
-                    "UPDATE organizations SET name=?, tagline=?, city_region=?, primary_color=?, accent_color=? WHERE id=?",
-                    (
-                        "Harborlight Live Pilot — 1,000-Household Pantry",
-                        "Live 1,000-Household / 2,000-Individual Single-Day Operations Pilot",
-                        "Big Bear & Mountain Valley, CA",
-                        "#164236",
-                        "#164236",
-                        org_id,
-                    ),
-                )
-            except Exception:
-                pass
+            def _pg_safe(fn):
+                if m.DATABASE_URL:
+                    c.execute("SAVEPOINT sp_opt")
+                try:
+                    fn()
+                    if m.DATABASE_URL:
+                        c.execute("RELEASE SAVEPOINT sp_opt")
+                except Exception:
+                    if m.DATABASE_URL:
+                        c.execute("ROLLBACK TO SAVEPOINT sp_opt")
+
+            # 0. Organization branding (SQLite dev only; Postgres runtime uses hl_create_pantry branding)
+            if not m.DATABASE_URL:
+                try:
+                    c.execute(
+                        "UPDATE organizations SET name=?, tagline=?, city_region=?, primary_color=?, accent_color=? WHERE id=?",
+                        (
+                            "Harborlight Live Pilot — 1,000-Household Pantry",
+                            "Live 1,000-Household / 2,000-Individual Single-Day Operations Pilot",
+                            "Big Bear & Mountain Valley, CA",
+                            "#164236",
+                            "#164236",
+                            org_id,
+                        ),
+                    )
+                except Exception:
+                    pass
 
             # 1. Volunteers & Staff (36 unique team members)
             people_map: dict[str, int] = {}
@@ -573,32 +590,34 @@ def seed_pilot_1000_showcase(
                 )
 
             # Rotating 4-week bag plans & Pantry needs list
-            for wk, extra in (
-                (1, "Canned Chicken Breast, Fresh Produce Bag (5 lb), Whole Wheat Bread Loaves"),
-                (2, "Chunk Light Tuna, Fresh Apples & Oranges (3 lb), Rolled Oats & Cereal"),
-                (3, "Peanut Butter (16 oz), Russet Potatoes & Onions (5 lb), Fresh Dozen Eggs"),
-                (4, "Spaghetti & Pasta (1 lb), Marinara Pasta Sauce, Shelf-Stable Milk (32 oz)"),
-            ):
-                c.execute(
-                    """INSERT INTO sj_rotating_bag_plans(org_id, week_number, title, items_json, notes, updated_by, updated_at)
-                       VALUES(?,?,?,?,?,?,?) ON CONFLICT(org_id, week_number) DO UPDATE SET title=excluded.title, items_json=excluded.items_json""",
-                    (org_id, wk, f"Week {wk} Rotating Pantry Bag",
-                     json.dumps({"core_items": [{"item_name": "Long-Grain White Rice (2 lb)", "quantity": 1}, {"item_name": "Canned Black Beans (15 oz)", "quantity": 2}], "rotating_items": [{"item_name": x.strip(), "quantity": 1} for x in extra.split(",")]}),
-                     "1-bag-per-person balanced nutrition plan", actor_email, now),
-                )
-            for item_nm, target, urgency in (
-                ("Shelf-Stable Milk (32 oz)", 400, "high"),
-                ("Infant Formula & Cereal", 120, "high"),
-                ("Fresh Produce Bag (5 lb)", 500, "high"),
-                ("Peanut Butter (16 oz)", 350, "medium"),
-                ("Fresh Dozen Eggs", 300, "high"),
-                ("Family Hygiene & Soap Kit", 200, "medium"),
-            ):
-                c.execute(
-                    """INSERT INTO sj_pantry_needs(org_id, item_name, target_quantity, priority, updated_by, updated_at)
-                       VALUES(?,?,?,?,?,?) ON CONFLICT(org_id, item_name) DO UPDATE SET target_quantity=excluded.target_quantity""",
-                    (org_id, item_nm, float(target), urgency, actor_email, now),
-                )
+            def _seed_plans_and_needs():
+                for wk, extra in (
+                    (1, "Canned Chicken Breast, Fresh Produce Bag (5 lb), Whole Wheat Bread Loaves"),
+                    (2, "Chunk Light Tuna, Fresh Apples & Oranges (3 lb), Rolled Oats & Cereal"),
+                    (3, "Peanut Butter (16 oz), Russet Potatoes & Onions (5 lb), Fresh Dozen Eggs"),
+                    (4, "Spaghetti & Pasta (1 lb), Marinara Pasta Sauce, Shelf-Stable Milk (32 oz)"),
+                ):
+                    c.execute(
+                        """INSERT INTO sj_rotating_bag_plans(org_id, week_number, title, items_json, notes, updated_by, updated_at)
+                           VALUES(?,?,?,?,?,?,?) ON CONFLICT(org_id, week_number) DO UPDATE SET title=excluded.title, items_json=excluded.items_json""",
+                        (org_id, wk, f"Week {wk} Rotating Pantry Bag",
+                         json.dumps({"core_items": [{"item_name": "Long-Grain White Rice (2 lb)", "quantity": 1}, {"item_name": "Canned Black Beans (15 oz)", "quantity": 2}], "rotating_items": [{"item_name": x.strip(), "quantity": 1} for x in extra.split(",")]}),
+                         "1-bag-per-person balanced nutrition plan", actor_email, now),
+                    )
+                for item_nm, target, urgency in (
+                    ("Shelf-Stable Milk (32 oz)", 400, "high"),
+                    ("Infant Formula & Cereal", 120, "high"),
+                    ("Fresh Produce Bag (5 lb)", 500, "high"),
+                    ("Peanut Butter (16 oz)", 350, "medium"),
+                    ("Fresh Dozen Eggs", 300, "high"),
+                    ("Family Hygiene & Soap Kit", 200, "medium"),
+                ):
+                    c.execute(
+                        """INSERT INTO sj_pantry_needs(org_id, item_name, target_quantity, priority, updated_by, updated_at)
+                           VALUES(?,?,?,?,?,?) ON CONFLICT(org_id, item_name) DO UPDATE SET target_quantity=excluded.target_quantity""",
+                        (org_id, item_nm, float(target), urgency, actor_email, now),
+                    )
+            _pg_safe(_seed_plans_and_needs)
 
             # 6. Insert all 1,000 Households (requests + sj_households for returning + distribution_snapshots for 420 served)
             sj_hh_ids: list[int] = []
@@ -616,7 +635,7 @@ def seed_pilot_1000_showcase(
                 ).fetchone()
                 rid = int(r_row["id"])
 
-                if h["idx"] < 420:
+                if has_snapshots and h["idx"] < 420:
                     # Mid-day served returning neighbor: immutable distribution_snapshot (1 bag per person)
                     c.execute(
                         """INSERT INTO distribution_snapshots
@@ -631,7 +650,7 @@ def seed_pilot_1000_showcase(
                            VALUES(?,?,?,?,?,?,?,?)""",
                         (org_id, rid, h["name"], h["household"], bag_id, h["household"], "Marcus Chen", f"{last_week}T10:15:00+00:00"),
                     )
-                elif h["is_returning"]:
+                elif has_snapshots and h["is_returning"]:
                     # Returning neighbor (not yet checked in today): prior week history so they show as returning
                     c.execute(
                         """INSERT INTO distribution_snapshots
@@ -735,14 +754,16 @@ def seed_pilot_1000_showcase(
                 )
 
             # 9. 30 Eligibility Reviews
-            for ei in range(30):
-                sj_hid = sj_hh_ids[90 + ei]
-                c.execute(
-                    """INSERT INTO sj_eligibility_reviews
-                       (org_id, household_id, status, reviewer, review_date, notes, created_at)
-                       VALUES(?,?,'eligible',?,?,'County residency & household size verified',?)""",
-                    (org_id, sj_hid, actor_email, today, now),
-                )
+            def _seed_eligibility():
+                for ei in range(30):
+                    sj_hid = sj_hh_ids[90 + ei]
+                    c.execute(
+                        """INSERT INTO sj_eligibility_reviews
+                           (org_id, household_id, status, reviewer, review_date, notes, created_at)
+                           VALUES(?,?,'eligible',?,?,'County residency & household size verified',?)""",
+                        (org_id, sj_hid, actor_email, today, now),
+                    )
+            _pg_safe(_seed_eligibility)
 
             # 10. 12 Varied Donors & 18 Donations (Monetary + Restricted + In-Kind)
             donor_specs = [
@@ -792,16 +813,16 @@ def seed_pilot_1000_showcase(
                 )
 
             # 11. Monthly Operating Budget ($14,500) & 14 Realistic Expenses with REAL Legible Itemized PNG Receipts
-            try:
-                from st_josephs_ops import _ensure_budget_table
-                _ensure_budget_table(c)
+            def _seed_budget():
+                if not m.DATABASE_URL:
+                    from st_josephs_ops import _ensure_budget_table
+                    _ensure_budget_table(c)
                 c.execute(
                     """INSERT INTO sj_budgets(org_id, monthly_budget, updated_by, updated_at)
                        VALUES(?,?,?,?) ON CONFLICT(org_id) DO UPDATE SET monthly_budget=excluded.monthly_budget""",
                     (org_id, 14500.0, actor_email, now),
                 )
-            except Exception:
-                pass
+            _pg_safe(_seed_budget)
             expense_specs = [
                 ("Regional Wholesale Grocers", "Food", 1842.50, "REC-P1K-001", "Card", [
                     ("650x White Rice (2 lb)", 715.00), ("800x Pinto Beans (15 oz)", 560.00), ("500x Marinara Sauce", 567.50)
@@ -899,16 +920,18 @@ def seed_pilot_1000_showcase(
                     (org_id, org_nm, nm, cat, em, ph, cat.lower(), notes, now),
                 )
 
-            for tpl, title, hdate, tgt in (
-                ("winter_holiday", "Winter Holiday Family Feast Box", (today_d + timedelta(days=18)).isoformat(), 450),
-                ("senior_basket", "Spring Senior Nutrition Basket", (today_d + timedelta(days=45)).isoformat(), 220),
-                ("school_break", "Back-to-School Kid Snack Pack", (today_d + timedelta(days=90)).isoformat(), 300),
-            ):
-                c.execute(
-                    """INSERT INTO sj_holiday_events(org_id, template_type, name, event_date, package_type, planned_packages, prepared_packages, distributed_packages, status, created_by, created_at)
-                       VALUES(?,?,?,?,?,?,0,0,'planned',?,?)""",
-                    (org_id, tpl, title, hdate, "Holiday Food Box", tgt, actor_email, now),
-                )
+            def _seed_holidays():
+                for tpl, title, hdate, tgt in (
+                    ("winter_holiday", "Winter Holiday Family Feast Box", (today_d + timedelta(days=18)).isoformat(), 450),
+                    ("senior_basket", "Spring Senior Nutrition Basket", (today_d + timedelta(days=45)).isoformat(), 220),
+                    ("school_break", "Back-to-School Kid Snack Pack", (today_d + timedelta(days=90)).isoformat(), 300),
+                ):
+                    c.execute(
+                        """INSERT INTO sj_holiday_events(org_id, template_type, name, event_date, package_type, planned_packages, prepared_packages, distributed_packages, status, created_by, created_at)
+                           VALUES(?,?,?,?,?,?,0,0,'planned',?,?)""",
+                        (org_id, tpl, title, hdate, "Holiday Food Box", tgt, actor_email, now),
+                    )
+            _pg_safe(_seed_holidays)
 
             for kind, recip, subj, body, st in (
                 ("email", "outreach@oakridge.invalid", "Thank you for 1,400 cans of black beans!", "Your congregation's donation is helping feed 1,000 households this week.", "Approved"),

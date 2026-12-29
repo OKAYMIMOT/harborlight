@@ -959,6 +959,7 @@ def auth_pilot_login(request:Request):
     except Exception as exc:
         import logging as _log
         _log.getLogger("harborlight.pilot").exception("Pilot 1000 showcase seed failed: %s",exc)
+        pilot_summary={"seeded":False,"error":f"{type(exc).__name__}: {str(exc)[:180]}"}
     response=JSONResponse({"email":user["email"],"role":user["role"],"sj_role":"director","csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False,"pilot_summary":pilot_summary})
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
