@@ -79,8 +79,8 @@ jobs:
           else
             python -m playwright install --with-deps chromium
           fi
-      - name: QA pytest regression and stress suite
-        run: python -m pytest qa/ qa/final_pantry_stress_test.py -q
+      - name: QA pytest regression, voice browser matrix, and stress suite
+        run: python -m pytest qa/ tests/test_voice_simulation_matrix.py qa/final_pantry_stress_test.py -q
       - name: Authenticated Chromium browser E2E
         run: python qa/browser_e2e.py
 
@@ -97,7 +97,7 @@ jobs:
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt pytest
       - name: Application tests suite
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ --ignore=tests/test_voice_simulation_matrix.py -q
       - name: Authentication and authorization integration
         run: python qa/auth_test.py
       - name: Privacy subject export and redaction integration
