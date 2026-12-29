@@ -1667,6 +1667,28 @@ def branded_pantry_entry(org_slug:str):
 def invite_accept_entry(token:str):
     return FileResponse("static/index.html",headers={"Cache-Control":"no-store"})
 
+def _ensure_invitations_table(c):
+    """Ensure organization_invitations exists on both SQLite and production PostgreSQL."""
+    ddl = """
+    CREATE TABLE IF NOT EXISTS organization_invitations(
+        id INTEGER PRIMARY KEY,
+        org_id BIGINT NOT NULL,
+        email TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'staff' CHECK(role IN ('admin','staff','volunteer','viewer')),
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at DOUBLE PRECISION NOT NULL,
+        accepted_at TEXT,
+        revoked_at TEXT,
+        invited_by TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """
+    if DATABASE_URL:
+        ddl_pg = ddl.replace("id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY")
+        c.raw.execute(ddl_pg)
+    else:
+        c.execute(ddl)
+
 @app.post("/api/admin/invites")
 def admin_create_invite(payload:dict,request:Request):
     u=getattr(request.state,"user",None)
@@ -1682,11 +1704,10 @@ def admin_create_invite(payload:dict,request:Request):
     tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
     expires_at=time.time()+72*3600
     now_ts=stamp()
-    from platform_core.memberships import ensure_platform_schema
     lookup_token=_auth_lookup.set(True)
     try:
         with connect() as c:
-            ensure_platform_schema(c)
+            _ensure_invitations_table(c)
             c.execute(
                 "INSERT INTO organization_invitations(org_id,email,role,token_hash,expires_at,invited_by,created_at) VALUES(?,?,?,?,?,?,?)",
                 (org_id,email,core_role,tok_hash,expires_at,(u["email"] if u else "admin"),now_ts),
@@ -1713,9 +1734,8 @@ def inspect_invite(token:str):
     tok_hash=hashlib.sha256(str(token or "").encode()).hexdigest()
     lookup_token=_auth_lookup.set(True)
     try:
-        from platform_core.memberships import ensure_platform_schema
         with connect() as c:
-            ensure_platform_schema(c)
+            _ensure_invitations_table(c)
             inv=c.execute(
                 "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
                 (tok_hash,),
@@ -1737,9 +1757,8 @@ def accept_invite(payload:dict,request:Request):
     now=time.time(); now_ts=stamp()
     lookup_token=_auth_lookup.set(True)
     try:
-        from platform_core.memberships import ensure_platform_schema
         with connect() as c:
-            ensure_platform_schema(c)
+            _ensure_invitations_table(c)
             inv=c.execute(
                 "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
                 (tok_hash,),

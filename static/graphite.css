@@ -1137,31 +1137,28 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
 /* Mobile & tablet viewport top-anchor fix: never clip top of Sign-in or Home/Assistant bar or leave bottom gap on iOS */
 .hl-scenic-bg {
   position: fixed !important;
-  inset: 0 !important;
-  width: 100% !important;
-  height: 100lvh !important;
-  min-height: 100dvh !important;
+  top: -120px !important;
+  left: -40px !important;
+  right: -40px !important;
+  bottom: -220px !important;
+  min-height: calc(100lvh + 340px) !important;
 }
 @media (max-width: 900px), (max-height: 820px) {
   body.is-home-view main#content,
   #content.is-home-view {
-    justify-content: flex-start !important;
+    display: block !important;
     min-height: 100dvh !important;
-    padding-top: max(14px, env(safe-area-inset-top)) !important;
-    padding-bottom: max(24px, env(safe-area-inset-bottom)) !important;
+    padding: max(14px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom)) !important;
   }
   .auth-backdrop {
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: flex-start !important;
-    align-items: center !important;
+    display: block !important;
     min-height: 100dvh !important;
-    padding-top: max(20px, env(safe-area-inset-top)) !important;
-    padding-bottom: max(24px, env(safe-area-inset-bottom)) !important;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom)) !important;
     overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
   }
   .auth-card {
-    margin-top: 0 !important;
-    margin-bottom: auto !important;
+    margin: 0 auto !important;
+    max-width: 440px !important;
   }
 }
