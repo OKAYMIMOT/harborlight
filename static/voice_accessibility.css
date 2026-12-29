@@ -817,19 +817,19 @@ html[data-va-reduced-motion="true"] *::after {
   box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 14px 30px rgba(15,12,10,.38)!important;
 }
 #content .hl-voice-bar[data-state="listening"] button.hl-voice-ribbon.bento-tile {
-  background:linear-gradient(118deg,#241c15 0%,#35271a 50%,#241c15 100%)!important;
-  border-color:rgba(253,224,71,.72)!important;
-  box-shadow:0 0 0 3px rgba(251,191,36,.52),0 12px 30px rgba(180,83,9,.40)!important;
+  background:linear-gradient(118deg,#1d1814 0%,#2a221c 50%,#1e1915 100%)!important;
+  border-color:rgba(251,191,36,.42)!important;
+  box-shadow:inset 0 1px 0 rgba(255,251,235,.20),0 0 0 1px rgba(251,191,36,.24),0 10px 28px rgba(180,83,9,.26)!important;
 }
 #content .hl-voice-bar[data-state="listening"] button.hl-voice-ribbon.bento-tile::before {
-  background:radial-gradient(ellipse 52% 76% at 28% 48%,rgba(253,224,71,.92) 0%,rgba(245,158,11,.56) 38%,rgba(234,88,12,.22) 62%,transparent 80%)!important;
-  filter:blur(16px)!important;
-  animation-duration:2.8s!important;
+  background:radial-gradient(ellipse 50% 72% at 28% 48%,rgba(245,158,11,.62) 0%,rgba(217,119,6,.34) 38%,rgba(180,83,9,.13) 60%,transparent 80%)!important;
+  filter:blur(22px)!important;
+  animation-duration:9.5s!important;
 }
 #content .hl-voice-bar[data-state="listening"] button.hl-voice-ribbon.bento-tile::after {
-  background:radial-gradient(ellipse 50% 70% at 72% 52%,rgba(255,251,235,.72) 0%,rgba(251,191,36,.48) 40%,rgba(217,119,6,.18) 64%,transparent 82%)!important;
-  filter:blur(20px)!important;
-  animation-duration:3.6s!important;
+  background:radial-gradient(ellipse 48% 66% at 72% 52%,rgba(253,224,71,.44) 0%,rgba(245,158,11,.26) 40%,rgba(180,83,9,.10) 62%,transparent 82%)!important;
+  filter:blur(26px)!important;
+  animation-duration:12s!important;
 }
 #content .hl-voice-ribbon-sub {
   display:block;

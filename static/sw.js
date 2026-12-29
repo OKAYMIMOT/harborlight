@@ -1,5 +1,5 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261228voiceOffline3";
+const CACHE_NAME = "harborlight-shell-v20261228voiceOffline4";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css?v=20261228voiceFix22",
@@ -13,7 +13,7 @@ const SHELL_ASSETS = [
   "/static/smart_workflows_ui.js?v=20261228phase4",
   "/static/favicon-mountain.svg",
   "/static/manifest.json",
-  "/static/voice_accessibility.css?v=20261228voiceOffline2",
+  "/static/voice_accessibility.css?v=20261228voiceOffline3",
   "/static/voice_accessibility.js?v=20261228voiceOffline2",
 ];
 

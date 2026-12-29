@@ -73,7 +73,7 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 ### Dark Aurora Harborlight Assistant, Frosted Search Dropdown & Refined Palette (2026-12-28)
 - **Harborlight Assistant Dark Aurora Bar (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
   - Renamed from "Speak to Harborlight" to **`Harborlight Assistant`** with a welcoming contextual subtitle, anti-aliased `3px` breathing sound bars, and a clean borderless line-art **`Try again`** icon (`22px`, `stroke-width="1.9"`, replacing "Start over").
-  - Rendered on a dark obsidian/espresso surface (`#1a1613` → `#26201b`) with a permanently alive golden-amber aurora wave (`hlAuroraDriftA`/`hlAuroraDriftB`) that intensifies and speeds up when tapped to speak (`[data-state="listening"]`).
+  - Rendered on a dark obsidian/espresso surface (`#1a1613` → `#26201b`) with a permanently alive golden-amber aurora wave (`hlAuroraDriftA`/`hlAuroraDriftB`) that slows down (`9.5s`/`12s`) and glows gently, subtly warmer when tapped to speak (`[data-state="listening"]`) for a calm, elder-friendly feel.
   - Strict **2.5-second silence cutoff** and no post-task relistening; `.hl-voice-confirm-btn` (`Go There` / `Save`) carries a crisp `2px` white bottom edge shadow (`inset 0 -2px 0 rgba(255,255,255,.88)`), while primary `#164236` buttons site-wide carry a subtle `1px` white bottom edge shadow.
 - **Updated Home Bento Tile Palette & Daily Overview Badge (`static/graphite.css`, `static/app.js`):**
   - **Receive donation**: Cobalt Blue (`#1d4ed8`); **Distribution**: Deep Berry (`#9d174d`); **Inventory**: Royal Purple (`#6d28d9`); **Volunteers**: Deep Teal (`#0f766e`); **Reports & money**: Deep Terracotta (`#822f12`).
