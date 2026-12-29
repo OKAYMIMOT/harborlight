@@ -314,6 +314,12 @@
   // SpeechAdapter Interface: Browser Web Speech API + Near-Field Noise Gate
   // -------------------------------------------------------------------------
 
+  const IS_IOS = typeof navigator !== "undefined" && (
+    /iPad|iPhone|iPod/i.test(navigator.userAgent || "")
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+  const IS_MOBILE = IS_IOS || (typeof navigator !== "undefined" && /Android|Mobile|Tablet/i.test(navigator.userAgent || ""));
+
   class WebSpeechAdapter {
     constructor() {
       this._rec = null;
@@ -461,8 +467,9 @@
       const rec = new SR();
       rec.lang = lang || "en-US";
       rec.interimResults = true;
-      rec.continuous = true;
-      rec.maxAlternatives = 5;
+      // Mobile browsers (iOS Safari/Chrome & Android Chrome) break or duplicate transcripts with continuous=true
+      rec.continuous = !IS_MOBILE;
+      rec.maxAlternatives = IS_MOBILE ? 1 : 5;
       this._rec = rec;
       this._active = true;
       const isCurrent = () => this._rec === rec;
@@ -699,14 +706,18 @@
       rec.onaudiostart = () => {
         if (isCurrent() && this._active) {
           if (onListening) onListening();
-          this._startMeter(onLevels, () => {
-            const msSinceResult = lastResultTs ? (Date.now() - lastResultTs) : 99999;
-            // Wait the full 2.5s of silence (no command keywords) before stopping via meter fallback.
-            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500 && msSinceResult >= NO_INSTRUCTION_TIMEOUT_MS) {
-              silenceStopFired = true;
-              this.stop();
-            }
-          });
+          // CRITICAL iOS FIX: On iOS/iPadOS (Safari & Chrome for iOS), calling getUserMedia()
+          // concurrently with webkitSpeechRecognition steals the hardware mic and kills recognition.
+          if (!IS_IOS) {
+            this._startMeter(onLevels, () => {
+              const msSinceResult = lastResultTs ? (Date.now() - lastResultTs) : 99999;
+              // Wait the full 2.5s of silence (no command keywords) before stopping via meter fallback.
+              if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500 && msSinceResult >= NO_INSTRUCTION_TIMEOUT_MS) {
+                silenceStopFired = true;
+                this.stop();
+              }
+            });
+          }
         }
       };
 
@@ -729,6 +740,40 @@
       rec.onresult = (ev) => {
         if (!isCurrent()) return;
         let interim = "";
+        // On mobile (iOS WebKit & Android Chrome), ev.results often re-emits cumulative transcripts from index 0;
+        // rebuild finalAccum cleanly from ev.results to prevent duplicated words.
+        if (IS_MOBILE) {
+          let mobileFinal = "";
+          for (let i = 0; i < ev.results.length; i++) {
+            const alts = pickBestResultAlternatives(ev.results[i], vocabHints, currentView);
+            if (!alts.length) continue;
+            const best = alts[0];
+            const text = best.transcript;
+            if (!text) continue;
+            if (ev.results[i].isFinal) {
+              const isRamblingChatter = isPureBackgroundChatter(text) && (!allowShortAnswer || text.split(/\s+/).length >= 5);
+              if (isRamblingChatter && !mobileFinal) {
+                ignoredNoiseSegments++;
+                if (onNoiseIgnored) onNoiseIgnored(text);
+                continue;
+              }
+              heardAnySpeech = true;
+              mobileFinal = mobileFinal && text.toLowerCase().startsWith(mobileFinal.toLowerCase())
+                ? text
+                : (mobileFinal ? mobileFinal + " " + text : text);
+              altBuckets = [alts.slice(0, 3).map(a => a.transcript)];
+            } else {
+              const isRamblingInterim = isPureBackgroundChatter(text) && (!allowShortAnswer || text.split(/\s+/).length >= 5);
+              if (!isRamblingInterim || mobileFinal) {
+                heardAnySpeech = true;
+                interim = interim && text.toLowerCase().startsWith(interim.toLowerCase())
+                  ? text
+                  : (interim ? interim + " " + text : text);
+              }
+            }
+          }
+          finalAccum = mobileFinal;
+        } else {
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           const alts = pickBestResultAlternatives(ev.results[i], vocabHints, currentView);
           if (!alts.length) continue;
@@ -756,6 +801,7 @@
               interim = (interim ? interim + " " : "") + text;
             }
           }
+        }
         }
         const combined = (finalAccum + (finalAccum && interim ? " " : "") + interim).trim();
         if (combined && combined !== lastHeard) {
