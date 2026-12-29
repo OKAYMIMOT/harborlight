@@ -444,8 +444,8 @@ def test_layer2_browser_4s_cutoff_and_no_relisten_after_task():
             page.locator("[data-va-mic-btn]").click()
             page.evaluate("window.emitResult(['add volunteer'], true)")
             page.locator("[data-va-mic-btn]").click()
-            # Wait for auto-follow-up to open mic for the missing name
-            page.wait_for_function(f"window.srStartCount === {starts_inc + 2}", timeout=3000)
+            # Wait for auto-follow-up to open mic for the missing name (allows 2.5s end-of-command silence + follow-up delay)
+            page.wait_for_function(f"window.srStartCount === {starts_inc + 2}", timeout=4500)
             page.evaluate("window.emitResult(['Susan Brooks'], true)")
             page.evaluate("window.activeRec.stop()")
             page.wait_for_function("document.querySelector('[data-va-edit-field=\"name\"]')?.value === 'Susan Brooks'")
