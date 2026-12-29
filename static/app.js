@@ -204,7 +204,7 @@ async function showInviteAccept(token){
     };
   }catch(err){showLogin();const box=document.getElementById("hl-login-error");if(box)box.textContent=err.message}
 }
-async function initAuth(){const invMatch=location.pathname.match(/^\/invite\/([^/?#]+)/i);if(invMatch){await showInviteAccept(invMatch[1]);return}const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});const d=await r.json();demoLoginEnabled=r.ok&&d.demo_login_enabled===true;pilotLoginEnabled=r.ok&&d.pilot_login_enabled===true;if(!d.authenticated){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});window.HarborlightSafeguards?.renderPilotBannerAndBuildStamp?.(d);applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;window.HarborlightOffline?.setScope(d);loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}setTimeout(()=>{["home","households","distribution","inventory","volunteers","reports","contacts"].forEach(prefetchView);api("/assist/donations/suggest").then(res=>{try{const c=JSON.parse(localStorage.getItem("hl_assist_cache_v1")||"{}");c["/api/assist/donations/suggest"]={ts:Date.now(),data:res};localStorage.setItem("hl_assist_cache_v1",JSON.stringify(c))}catch(_){}}).catch(()=>{})},350)}catch(e){authReady=false;showLogin()}}
+async function initAuth(){const invMatch=location.pathname.match(/^\/invite\/([^/?#]+)/i);if(invMatch){await showInviteAccept(invMatch[1]);return}const resetToken=new URLSearchParams(location.search).get("reset_token");if(resetToken){history.replaceState(null,"",location.pathname);showPasswordReset(resetToken);return}try{const r=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});const d=await r.json();demoLoginEnabled=r.ok&&d.demo_login_enabled===true;pilotLoginEnabled=r.ok&&d.pilot_login_enabled===true;if(!d.authenticated){authReady=false;++_renderSeq;clearTenantCaches();content.replaceChildren();if($("#hl-logout"))$("#hl-logout").hidden=true;await loadPreLoginPantryBranding();showLogin();return}csrfToken=d.csrf_token||"";currentUserRole=d.role||"staff";currentPantryRole=d.sj_role||(currentUserRole==="admin"?"director":"intake_staff");currentMfaEnabled=!!d.mfa_enabled;applyPantryBranding(d.branding||{org_name:d.org_name,org_slug:d.org_slug});window.HarborlightSafeguards?.renderPilotBannerAndBuildStamp?.(d);applyRoleWorkspaceUI();const prof=getWorkspaceProfile();const rawHash=location.hash?location.hash.slice(1):"";if(!rawHash||!isViewAllowed(rawHash)){view=prof.defaultView;if(location.hash!=="#"+view)location.hash="#"+view}installLogout(d.email||"");if(d.mfa_enrollment_required){await requireAdminMfaEnrollment();return}authReady=true;window.HarborlightOffline?.setScope(d);try{const cached=window.HarborlightOffline?.getAllCachedReads?.()||{};const now=Date.now();for(const [k,v] of Object.entries(cached)){if(v&&v.data!==undefined&&now-(v.ts||0)<1800000&&!apiCache.has(k)){apiCache.set(k,{ts:v.ts||0,data:v.data,stale:true})}}}catch(_){}loadWorkspaceSwitcher();if(location.hash){syncViewFromHash()}else{render()}setTimeout(()=>{const views=["home","households","distribution","inventory","volunteers","reports","contacts"].filter(v=>v!==view);views.forEach((v,idx)=>setTimeout(()=>prefetchView(v),idx*350));},1800)}catch(e){authReady=false;showLogin()}}
 const apiCache=new Map(),apiInflight=new Map();
 function invalidateCacheFor(path){
 const p=String(path||"");
@@ -944,63 +944,12 @@ if(!sameView&&content){content.classList.remove("hl-view-enter");void content.of
 };
 
 if(view==="home"){
-const [r,i,p,s,donors,summary,attn,sjHome]=await Promise.all([
-isViewAllowed("households")?api("/requests").catch(()=>[]):Promise.resolve([]),
-isViewAllowed("inventory")?api("/inventory").catch(()=>[]):Promise.resolve([]),
-isViewAllowed("volunteers")?api("/people").catch(()=>[]):Promise.resolve([]),
-isViewAllowed("volunteers")?api("/shifts").catch(()=>[]):Promise.resolve([]),
-isViewAllowed("inventory")?api("/donors").catch(()=>[]):Promise.resolve([]),
-api("/reports/summary?period=today").catch(()=>null),
-Promise.race([api("/attention-queue").catch(()=>({items:[],active_count:0,dismissed_count:0})),new Promise(res=>setTimeout(()=>res({items:[],active_count:0,dismissed_count:0}),1500))]),
-api("/st-josephs/home").catch(()=>({priorities:{}}))
-]);
-applyViewShell();
-// Each view loads its own resources; avoid speculative privileged requests.
-const today=todayIso();
-const m=summary?.metrics||{};
-const sjP=sjHome?.priorities||{};
-const householdsToday=m.households_served??0;
-const individualsToday=m.individuals_served??0;
-const distributionsToday=m.total_distributions??0;
-const pendingList=pendingRequestRows(r);
-const openRequests=pendingList.length;
-const urgentOpenRequests=pendingList.filter(x=>String(x.urgency||"").toLowerCase()==="urgent").length;
-const donationsToday=m.donations_count??0;
-const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.available_quantity??x.quantity??0)<=Number(x.reorder_at??x.reorder_level??5));
-const expiringCount=Number(sjP.food_expiring_soon||0);
-const receiptsCount=Number(sjP.receipts_to_confirm||0);
-const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
-
-const bentoAttentionRows=[];
-if(expiringCount>0&&isViewAllowed("inventory")){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
-}
-if(receiptsCount>0&&isViewAllowed("reports")){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">View &rsaquo;</a></li>');
-}
-if(lowStockItems.length>0&&isViewAllowed("inventory")){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
-}
-if(deliveriesWaiting>0&&isViewAllowed("distribution")){
-bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
-}
-if(!bentoAttentionRows.length){
-bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>No attention items in your workspace.</span></li>');
-}
-
 const canDist=isViewAllowed("distribution");
 const canInv=isViewAllowed("inventory");
 const canVol=isViewAllowed("volunteers");
 const canRep=isViewAllowed("reports");
 const canContacts=isViewAllowed("contacts");
 const canHH=isViewAllowed("households");
-const activeAttnAlerts=(expiringCount>0&&canInv?1:0)+(receiptsCount>0&&canRep?1:0)+(lowStockItems.length>0&&canInv?1:0)+(deliveriesWaiting>0&&canDist?1:0);
-const bentoAttentionHtml=
-'<div class="bento-attention'+(activeAttnAlerts>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
-'<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
-'<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
-'</div>';
-
 const bentoHomeHtml=
 '<section class="bento-home" aria-label="'+esc(currentOrgName||"Food Pantry")+' Home">'+
 '<div class="bento-grid">'+
@@ -1039,12 +988,67 @@ const bentoHomeHtml=
 '</div>'+
 '</section>';
 
-const attnItems=(attn.items||[]).map(item=>{
-const openBtn=item.action==="open_workflow"&&item.record_id
-?'<button type="button" class="secondary" data-open-workflow="'+item.record_id+'">Open record</button>'
-:'<a class="btn secondary" href="#'+esc(item.nav_view||"home")+'">Open '+esc(item.nav_view||"section")+'</a>';
-return '<li class="attention-item sev-'+esc(item.severity||"medium")+'"><div><strong>'+esc(item.title)+'</strong><div class="muted">'+esc(item.explanation)+'</div></div><div class="attention-actions">'+openBtn+'<button type="button" class="secondary" data-attn-dismiss="'+esc(item.item_key)+'">Dismiss</button></div></li>';
+// Paint Home Bento + Harborlight Assistant IMMEDIATELY (0ms wait for network!)
+applyViewShell();
+if(renderSeq!==_renderSeq||!authReady)return;
+if(!sameView||!content.querySelector(".bento-home")){
+content.innerHTML=bentoHomeHtml+'<details id="home-daily-overview" class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"><svg class="hl-nav-chevron" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></span></summary><div class="ui-state state-empty" style="padding:14px">Loading today&rsquo;s summary&hellip;</div></details>';
+bindLargeTextToggles(content);
+content.querySelectorAll('.bento-tile[href^="#"]').forEach(a=>{
+const target=a.getAttribute("href").slice(1);
+a.addEventListener("pointerenter",()=>prefetchView(target),{passive:true});
+a.addEventListener("focus",()=>prefetchView(target),{passive:true});
 });
+if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal([],[])}};
+}
+
+const [r,i,s,summary,sjHome]=await Promise.all([
+canHH?api("/requests").catch(()=>[]):Promise.resolve([]),
+canInv?api("/inventory").catch(()=>[]):Promise.resolve([]),
+canVol?api("/shifts").catch(()=>[]):Promise.resolve([]),
+api("/reports/summary?period=today").catch(()=>null),
+api("/st-josephs/home").catch(()=>({priorities:{}}))
+]);
+const donors=[];
+if(renderSeq!==_renderSeq||!authReady)return;
+const today=todayIso();
+const m=summary?.metrics||{};
+const sjP=sjHome?.priorities||{};
+const householdsToday=m.households_served??0;
+const individualsToday=m.individuals_served??0;
+const distributionsToday=m.total_distributions??0;
+const pendingList=pendingRequestRows(r);
+const openRequests=pendingList.length;
+const urgentOpenRequests=pendingList.filter(x=>String(x.urgency||"").toLowerCase()==="urgent").length;
+const donationsToday=m.donations_count??0;
+const lowStockItems=(Array.isArray(i)?i:[]).filter(x=>Number(x.available_quantity??x.quantity??0)<=Number(x.reorder_at??x.reorder_level??5));
+const expiringCount=Number(sjP.food_expiring_soon||0);
+const receiptsCount=Number(sjP.receipts_to_confirm||0);
+const deliveriesWaiting=Number(sjP.deliveries_waiting_assignment||0);
+
+const bentoAttentionRows=[];
+if(expiringCount>0&&canInv){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+expiringCount+'</strong> '+(expiringCount===1?'item':'items')+' expiring soon</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
+}
+if(receiptsCount>0&&canRep){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+receiptsCount+'</strong> '+(receiptsCount===1?'receipt':'receipts')+' to confirm</span><a class="bento-look-btn" href="#reports">View &rsaquo;</a></li>');
+}
+if(lowStockItems.length>0&&canInv){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+lowStockItems.length+'</strong> '+(lowStockItems.length===1?'item':'items')+' low in stock</span><a class="bento-look-btn" href="#inventory">View &rsaquo;</a></li>');
+}
+if(deliveriesWaiting>0&&canDist){
+bentoAttentionRows.push('<li class="bento-attention-row"><span><strong>'+deliveriesWaiting+'</strong> '+(deliveriesWaiting===1?'delivery':'deliveries')+' waiting for a driver</span><a class="bento-look-btn" href="#distribution">View &rsaquo;</a></li>');
+}
+if(!bentoAttentionRows.length){
+bentoAttentionRows.push('<li class="bento-attention-row bento-attention-row--empty"><span>No attention items in your workspace.</span></li>');
+}
+
+const activeAttnAlerts=(expiringCount>0&&canInv?1:0)+(receiptsCount>0&&canRep?1:0)+(lowStockItems.length>0&&canInv?1:0)+(deliveriesWaiting>0&&canDist?1:0);
+const bentoAttentionHtml=
+'<div class="bento-attention'+(activeAttnAlerts>0?' has-alerts':'')+'" aria-label="Needs your attention">'+
+'<div class="bento-attention-head"><span class="attn-alert-icon" aria-hidden="true">!</span><h3 class="bento-attention-title">Needs your attention</h3></div>'+
+'<ul class="bento-attention-list" tabindex="0" aria-label="Pantry attention items">'+bentoAttentionRows.join("")+'</ul>'+
+'</div>';
 
 const serverToday=summary?.period_start||today;
 const todayShifts=s.filter(x=>x.shift_date===serverToday||x.shift_date===today||!x.shift_date);
@@ -1052,32 +1056,12 @@ const shiftRows=(todayShifts.length?todayShifts:s).map(x=>'<li class="home-shift
 
 const clickableMetric=(key,label,value,sub)=>'<button type="button" class="card card-clickable" data-stat-card="'+key+'"><div class="card-top-row"><div class="label">'+label+'</div><span class="card-chevron" aria-hidden="true">&rsaquo;</span></div><div class="metric">'+value+'</div><div class="muted">'+sub+'</div></button>';
 const activityHtml='<section class="panel"><div class="panel-head"><h2>Today\'s Activity</h2></div><div class="grid">'+clickableMetric("households","Households served today",householdsToday,"Unique households")+clickableMetric("individuals","Individuals served today",individualsToday,"Total people in households")+clickableMetric("distributions","Distributions completed today",distributionsToday,"Completed food packages")+clickableMetric("pending","Pending requests",openRequests,urgentOpenRequests+" urgent")+clickableMetric("donations","Donations recorded today",donationsToday,"Logged donations")+'</div></section>';
-
-const homeChatHtml='<section class="panel" id="home-chat-panel" aria-label="Ask Harborlight" style="padding:18px 22px">'+
-'<form id="home-chat-form" style="display:flex;flex-direction:column;gap:10px">'+
-'<label for="home-chat-input" style="font-size:17px;font-weight:800;color:var(--ink)">Need quick help? Type or speak in plain English</label>'+
-'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch">'+
-'<input id="home-chat-input" type="text" placeholder="Example: What items are low in stock? or Received 20 cans of soup" autocomplete="off" style="flex:1;min-width:240px;min-height:50px;font-size:16px;padding:10px 16px" required>'+
-'<button type="submit" id="home-chat-send" style="min-height:50px;padding:0 24px;font-size:16px">Send</button>'+
-'<button type="button" id="home-chat-voice" class="secondary" style="min-height:50px;padding:0 18px;font-size:16px">Voice</button>'+
-'</div>'+
-'<div id="home-chat-voice-status" class="muted" style="font-size:13.5px" aria-live="polite"></div>'+
-'<div id="home-chat-log" style="display:flex;flex-direction:column;gap:10px" aria-live="polite"></div>'+
-'</form>'+
-'</section>';
-
-const attentionBody=attnItems.length
-?'<ul class="attention-list">'+attnItems.join("")+'</ul>'
-:'<div class="ui-state state-success">No active attention items right now. All monitored queues look healthy.</div>';
-const attentionAction=attn.dismissed_count?'<button type="button" class="secondary" id="show-dismissed-attn">Show dismissed ('+attn.dismissed_count+')</button>':"";
-const attentionHtml=panel("Needs Attention ("+(attn.active_count||0)+")",attentionBody,attentionAction);
 const scheduleHtml='<section class="panel schedule-panel"><div class="panel-head"><h2>Today\'s Volunteer Schedule</h2></div><ul class="home-shift-list" aria-label="Volunteer schedule">'+shiftRows+'</ul></section>';
 
 const attnBadge=activeAttnAlerts>0?' <span class="home-glance-badge">Needs Attention ('+activeAttnAlerts+')</span>':'';
-const moreDetailsHtml='<details class="simple-more home-today-details"><summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"><svg class="hl-nav-chevron" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml+'</details>';
-
-if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=bentoHomeHtml+moreDetailsHtml;
-bindLargeTextToggles(content);
+const detailsEl=document.getElementById("home-daily-overview");
+const overviewInner='<summary class="hl-disclosure"><span class="hl-disclosure-title">Daily Overview'+attnBadge+'</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Show</span><span class="hl-disclosure-open">Hide</span><span class="hl-disclosure-chevron"><svg class="hl-nav-chevron" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></span></summary>'+bentoAttentionHtml+activityHtml+scheduleHtml;
+if(detailsEl){detailsEl.innerHTML=overviewInner}else{content.innerHTML=bentoHomeHtml+'<details id="home-daily-overview" class="simple-more home-today-details">'+overviewInner+'</details>';bindLargeTextToggles(content);}
 if($("#tile-receive-donation"))$("#tile-receive-donation").onclick=()=>{if(window.HarborlightSmart?.openSmartDonationFlow){window.HarborlightSmart.openSmartDonationFlow()}else{openReceiveDonationModal(i,donors)}};
 
 const openStatModal=(statKey)=>{

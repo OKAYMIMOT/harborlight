@@ -233,6 +233,8 @@
 
   const PURE_CHATTER_RE = /^(?:(?:um+|uh+|uhh+|er+|erm+|hmm+|oh+|ah+|well|hey|hi|hello|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|how's\s+it\s+going|thank\s+you(?:\s+so\s+much)?|thanks(?:\s+a\s+lot)?|you'?re\s+welcome|excuse\s+me|pardon\s+me|sorry|i'?m\s+sorry|hold\s+on(?:\s+a\s+sec(?:ond)?)?|one\s+sec(?:ond)?|just\s+a\s+(?:sec(?:ond)?|moment|minute)|wait\s+a\s+(?:sec(?:ond)?|minute)|bless\s+you|have\s+a\s+(?:good|nice|great)\s+day|see\s+you(?:\s+later)?|bye|goodbye|okay|ok|alright|yeah|yes|no|nope|sure|right|here\s+you\s+go|over\s+here|come\s+on\s+in|step\s+right\s+up|please|ma'?am|sir|hon|honey|dear)[,!.\s]*)+$/i;
 
+  const SPOKEN_NUM_OR_CTRL_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|half|quarter|dozen|save|confirm|cancel|restart|redo|undo|delete|remove|edit|change|update|go\s+back|start\s+over|scratch\s+that|yes|no|county|zip|postal|bag|bags|can|cans|box|boxes|pound|pounds|lb|lbs|case|cases)\b/i;
+
   function isPureBackgroundChatter(text) {
     const clean = String(text || "").trim();
     if (!clean) return true;
@@ -243,7 +245,11 @@
       return false;
     }
     DOMAIN_LEXICON_RE.lastIndex = 0;
-    return PURE_CHATTER_RE.test(clean);
+    if (PURE_CHATTER_RE.test(clean)) return true;
+    // Long rambling room/TV speech (>= 6 words) with zero numbers, zero pantry keywords, and zero control words
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length >= 6 && !SPOKEN_NUM_OR_CTRL_RE.test(clean)) return true;
+    return false;
   }
 
   function scoreAsrAlternative(transcript, confidence, vocabHints, currentView = "") {
@@ -344,14 +350,16 @@
     }
     _isLikelyDistantNoise(confidence) {
       // Never block when acoustic meter isn't active (e.g., stubbed tests or mic permission without WebAudio).
-      if (!this._meterReady) return false;
+      if (!this._meterReady || this._calibratedFrames < 12) return false;
       const msSinceNearField = this._lastNearFieldTs ? (Date.now() - this._lastNearFieldTs) : 99999;
-      // Never drop active speech; only reject trailing distant TV chatter after >2.4s of near-field silence
-      if (this._userHasSpokenNearField && msSinceNearField > 2400) return true;
-      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.50;
-      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.32;
-      if (veryLowConf && msSinceNearField > 1400) return true;
-      return lowConf && msSinceNearField > 1800 && this._peakSnr < 1.55;
+      // Reject room/TV speech if NO near-field voice has crossed the mic energy gate at all
+      if (!this._userHasSpokenNearField && msSinceNearField > 1400) return true;
+      // Reject trailing distant TV/room chatter after >1.8s of near-field silence
+      if (this._userHasSpokenNearField && msSinceNearField > 1800) return true;
+      const lowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.55;
+      const veryLowConf = typeof confidence === "number" && confidence > 0 && confidence < 0.36;
+      if (veryLowConf && msSinceNearField > 1200) return true;
+      return lowConf && msSinceNearField > 1400 && this._peakSnr < 1.65;
     }
     _startMeter(onLevels, onNearFieldSilence) {
       if (!navigator.mediaDevices?.getUserMedia) return;
@@ -368,7 +376,7 @@
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
           channelCount: 1,
         },
       };
@@ -713,7 +721,8 @@
           const text = best.transcript;
           if (!text) continue;
           if (ev.results[i].isFinal) {
-            if (!allowShortAnswer && (this._isLikelyDistantNoise(best.confidence) || (isPureBackgroundChatter(text) && !finalAccum))) {
+            const isRamblingChatter = isPureBackgroundChatter(text) && (!allowShortAnswer || text.split(/\s+/).length >= 5);
+            if (this._isLikelyDistantNoise(best.confidence) || (isRamblingChatter && !finalAccum)) {
               ignoredNoiseSegments++;
               if (onNoiseIgnored) onNoiseIgnored(text);
               continue;
@@ -722,11 +731,12 @@
             finalAccum = (finalAccum ? finalAccum + " " : "") + text;
             altBuckets.push(alts.slice(0, 3).map(a => a.transcript));
           } else {
-            if (!allowShortAnswer && this._isLikelyDistantNoise(best.confidence)) {
+            if (this._isLikelyDistantNoise(best.confidence)) {
               ignoredNoiseSegments++;
               continue;
             }
-            if (allowShortAnswer || !isPureBackgroundChatter(text) || finalAccum) {
+            const isRamblingInterim = isPureBackgroundChatter(text) && (!allowShortAnswer || text.split(/\s+/).length >= 5);
+            if (!isRamblingInterim || finalAccum) {
               heardAnySpeech = true;
               interim = (interim ? interim + " " : "") + text;
             }
@@ -898,7 +908,7 @@
       const NO_INSTRUCTION_TIMEOUT_MS = 2500;
 
       navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 },
       }).catch(() => navigator.mediaDevices.getUserMedia({ audio: true })).then(stream => {
         if (!this._active || this._aborted) {
           stream.getTracks().forEach(t => t.stop());
@@ -1322,6 +1332,7 @@
 
     async submitTranscript(transcript, viewName, sourceMode = "voice", alternatives = []) {
       let clean = String(transcript || "").trim();
+      if (clean) this._lastHeardTranscript = clean;
       const RESTART_ONLY_RE = /^(?:restart|start\s+over|go\s+back|redo|do\s+over|scratch\s+that|try\s+again|clear\s+that|reset|begin\s+again|i\s+messed\s+up|messed\s+up|never\s*mind\s+(?:start\s+over|restart|go\s+back|try\s+again)|reiniciar|empezar\s+de\s+nuevo)[.!?]*$/i;
       const MID_RESTART_SPLIT_RE = /\b(?:scratch\s+that|start\s+over|restart|go\s+back|do\s+over|try\s+again|i\s+messed\s+up|messed\s+up)\b[,.\s]*/i;
       if (clean && RESTART_ONLY_RE.test(clean)) {
@@ -1888,7 +1899,13 @@
       }
 
       const canConfirm = d.workflow_id === "operational_help" || d.ready_to_confirm;
-      const heard = this.barEl?.querySelector("[data-va-caption]")?.textContent || "";
+      const heard = (
+        this.barEl?.querySelector("[data-va-caption]")?.textContent?.trim()
+        || this._lastHeardTranscript
+        || d.transcript
+        || d.raw_transcript
+        || ""
+      ).trim();
       host.innerHTML = `
         <div class="hl-voice-review" role="region" aria-label="Review voice draft">
           <div class="hl-voice-review-head">
@@ -1896,7 +1913,7 @@
               <p class="hl-voice-review-hint">Not saved yet — check the details, tap any field to change it, then tap Save.</p></div>
           </div>
           ${bodyHtml}
-          ${heard ? `<details class="hl-voice-heard"><summary>What I heard</summary><p>${esc(heard)}</p></details>` : ""}
+          <details class="hl-voice-heard"><summary>What I heard</summary><p>${esc(heard || "No speech transcript recorded yet.")}</p></details>
           <div class="hl-voice-review-actions">
             <button type="button" class="hl-voice-confirm-btn" data-va-confirm-btn ${canConfirm ? "" : "disabled"}>${esc(d.workflow_id === "operational_help" ? (d.confirm_label || "Continue") : "Save")}</button>
             <button type="button" class="hl-voice-cancel-link" data-va-cancel-draft-btn>Cancel</button>

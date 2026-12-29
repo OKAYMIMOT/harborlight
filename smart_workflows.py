@@ -78,7 +78,122 @@ CA_ZIP_LOOKUP: Dict[str, Dict[str, str]] = {
     "90001": {"city": "Los Angeles", "county": "Los Angeles"},
     "92801": {"city": "Anaheim", "county": "Orange"},
     "92101": {"city": "San Diego", "county": "San Diego"},
+    # Additional California exact ZIPs (Central Valley, Eastern Sierra, SoCal, Bay Area)
+    "93215": {"city": "Delano", "county": "Kern"},
+    "93216": {"city": "Delano", "county": "Kern"},
+    "93203": {"city": "Arvin", "county": "Kern"},
+    "93206": {"city": "Buttonwillow", "county": "Kern"},
+    "93220": {"city": "Edison", "county": "Kern"},
+    "93224": {"city": "Fellows", "county": "Kern"},
+    "93225": {"city": "Frazier Park", "county": "Kern"},
+    "93238": {"city": "Kernville", "county": "Kern"},
+    "93240": {"city": "Lake Isabella", "county": "Kern"},
+    "93241": {"city": "Lamont", "county": "Kern"},
+    "93249": {"city": "Lost Hills", "county": "Kern"},
+    "93250": {"city": "McFarland", "county": "Kern"},
+    "93251": {"city": "McKittrick", "county": "Kern"},
+    "93252": {"city": "Maricopa", "county": "Kern"},
+    "93255": {"city": "Onyx", "county": "Kern"},
+    "93263": {"city": "Shafter", "county": "Kern"},
+    "93268": {"city": "Taft", "county": "Kern"},
+    "93280": {"city": "Wasco", "county": "Kern"},
+    "93283": {"city": "Weldon", "county": "Kern"},
+    "93285": {"city": "Wofford Heights", "county": "Kern"},
+    "93301": {"city": "Bakersfield", "county": "Kern"},
+    "93304": {"city": "Bakersfield", "county": "Kern"},
+    "93305": {"city": "Bakersfield", "county": "Kern"},
+    "93306": {"city": "Bakersfield", "county": "Kern"},
+    "93307": {"city": "Bakersfield", "county": "Kern"},
+    "93308": {"city": "Bakersfield", "county": "Kern"},
+    "93309": {"city": "Bakersfield", "county": "Kern"},
+    "93311": {"city": "Bakersfield", "county": "Kern"},
+    "93312": {"city": "Bakersfield", "county": "Kern"},
+    "93313": {"city": "Bakersfield", "county": "Kern"},
+    "93314": {"city": "Bakersfield", "county": "Kern"},
+    "93501": {"city": "Mojave", "county": "Kern"},
+    "93505": {"city": "California City", "county": "Kern"},
+    "93527": {"city": "Inyokern", "county": "Kern"},
+    "93555": {"city": "Ridgecrest", "county": "Kern"},
+    "93561": {"city": "Tehachapi", "county": "Kern"},
+    "93514": {"city": "Bishop", "county": "Inyo"},
+    "93513": {"city": "Big Pine", "county": "Inyo"},
+    "93526": {"city": "Independence", "county": "Inyo"},
+    "93545": {"city": "Lone Pine", "county": "Inyo"},
+    "93546": {"city": "Mammoth Lakes", "county": "Mono"},
+    "93517": {"city": "Bridgeport", "county": "Mono"},
+    "93541": {"city": "Lee Vining", "county": "Mono"},
+    "93230": {"city": "Hanford", "county": "Kings"},
+    "93245": {"city": "Lemoore", "county": "Kings"},
+    "93212": {"city": "Corcoran", "county": "Kings"},
+    "93257": {"city": "Porterville", "county": "Tulare"},
+    "93274": {"city": "Tulare", "county": "Tulare"},
+    "93277": {"city": "Visalia", "county": "Tulare"},
+    "93291": {"city": "Visalia", "county": "Tulare"},
+    "93292": {"city": "Visalia", "county": "Tulare"},
+    "93219": {"city": "Earlimart", "county": "Tulare"},
+    "93247": {"city": "Lindsay", "county": "Tulare"},
+    "93221": {"city": "Exeter", "county": "Tulare"},
+    "93210": {"city": "Coalinga", "county": "Fresno"},
+    "93701": {"city": "Fresno", "county": "Fresno"},
+    "93720": {"city": "Fresno", "county": "Fresno"},
+    "93612": {"city": "Clovis", "county": "Fresno"},
+    "93534": {"city": "Lancaster", "county": "Los Angeles"},
+    "93550": {"city": "Palmdale", "county": "Los Angeles"},
 }
+
+# 3-digit ZIP prefix fallback covering all California regions & major US metros
+# so any valid ZIP code automatically resolves its county even outside local service areas.
+ZIP3_COUNTY_LOOKUP: Dict[str, str] = {
+    **{str(p): "Los Angeles" for p in range(900, 919)},
+    "919": "San Diego", "920": "San Diego", "921": "San Diego",
+    "922": "Riverside",
+    "923": "San Bernardino", "924": "San Bernardino",
+    "925": "Riverside",
+    "926": "Orange", "927": "Orange", "928": "Orange",
+    "930": "Ventura", "931": "Santa Barbara",
+    "932": "Tulare", "933": "Kern", "934": "San Luis Obispo",
+    "935": "Kern", "936": "Fresno", "937": "Fresno", "938": "Fresno",
+    "939": "Monterey", "940": "San Mateo", "941": "San Francisco",
+    "942": "Sacramento", "943": "Santa Clara", "944": "San Mateo",
+    "945": "Alameda", "946": "Alameda", "947": "Alameda",
+    "948": "Contra Costa", "949": "Marin",
+    "950": "Santa Clara", "951": "Santa Clara",
+    "952": "San Joaquin", "953": "Stanislaus", "954": "Sonoma",
+    "955": "Humboldt", "956": "Sacramento", "957": "Sacramento", "958": "Sacramento",
+    "959": "Butte", "960": "Shasta", "961": "Placer",
+    # Neighboring & major US metros
+    "890": "Clark", "891": "Clark", "894": "Washoe", "895": "Washoe",
+    "850": "Maricopa", "851": "Pinal", "852": "Maricopa", "853": "Maricopa", "857": "Pima",
+    "972": "Multnomah", "981": "King", "841": "Salt Lake", "802": "Denver",
+    "770": "Harris", "752": "Dallas", "787": "Travis", "606": "Cook",
+    "100": "New York", "101": "New York", "102": "New York", "112": "Kings",
+    "331": "Miami-Dade", "303": "Fulton", "021": "Suffolk", "191": "Philadelphia",
+}
+
+CA_COUNTIES: Tuple[str, ...] = (
+    "Alameda", "Alpine", "Amador", "Butte", "Calaveras", "Colusa", "Contra Costa",
+    "Del Norte", "El Dorado", "Fresno", "Glenn", "Humboldt", "Imperial", "Inyo",
+    "Kern", "Kings", "Lake", "Lassen", "Los Angeles", "Madera", "Marin", "Mariposa",
+    "Mendocino", "Merced", "Modoc", "Mono", "Monterey", "Napa", "Nevada", "Orange",
+    "Placer", "Plumas", "Riverside", "Sacramento", "San Benito", "San Bernardino",
+    "San Diego", "San Francisco", "San Joaquin", "San Luis Obispo", "San Mateo",
+    "Santa Barbara", "Santa Clara", "Santa Cruz", "Shasta", "Sierra", "Siskiyou",
+    "Solano", "Sonoma", "Stanislaus", "Sutter", "Tehama", "Trinity", "Tulare",
+    "Tuolumne", "Ventura", "Yolo", "Yuba",
+)
+
+
+def lookup_zip_location(zip_code: str) -> Optional[Dict[str, str]]:
+    """Resolve city/county for a 5-digit ZIP code, including counties outside local service area."""
+    z5 = re.sub(r"[\s\-]", "", str(zip_code or ""))[:5]
+    if len(z5) != 5 or not z5.isdigit():
+        return None
+    if z5 in CA_ZIP_LOOKUP:
+        return dict(CA_ZIP_LOOKUP[z5])
+    county = ZIP3_COUNTY_LOOKUP.get(z5[:3])
+    if county:
+        return {"city": "", "county": county}
+    return None
 
 CATEGORY_SHELF_LIFE_DAYS: Dict[str, Optional[int]] = {
     "canned": 365,

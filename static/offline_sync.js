@@ -6,7 +6,32 @@
   const LEGACY = "hl_offline_queue_v1";
   let scope = null;
   let readScope = null;
+  let readMapCache = null;
+  let readFlushTimer = null;
   let flushing = false;
+  function loadReadMap() {
+    if (!readScope) return {};
+    if (readMapCache && readMapCache._scope === readScope) return readMapCache.map;
+    let map = {};
+    try {
+      const raw = localStorage.getItem(readScope) || sessionStorage.getItem(readScope);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") map = parsed;
+      }
+    } catch (_) {}
+    readMapCache = { _scope: readScope, map };
+    return map;
+  }
+  function scheduleReadFlush() {
+    if (readFlushTimer || !readScope) return;
+    const targetScope = readScope;
+    readFlushTimer = setTimeout(() => {
+      readFlushTimer = null;
+      if (!readMapCache || readMapCache._scope !== targetScope) return;
+      try { localStorage.setItem(targetScope, JSON.stringify(readMapCache.map)); } catch (_) {}
+    }, 500);
+  }
   function scopeFor(identity) {
     if (!identity?.authenticated || identity.mfa_enrollment_required ||
         identity.user_id == null || identity.org_id == null) return null;
@@ -20,6 +45,10 @@
     return /^\d+$/.test(user) && /^\d+$/.test(org) ? READ_PREFIX + org + "_" + user : null;
   }
   function clearReadCache(key = readScope) {
+    if (!key || (readMapCache && readMapCache._scope === key)) {
+      readMapCache = null;
+      if (readFlushTimer) { clearTimeout(readFlushTimer); readFlushTimer = null; }
+    }
     try {
       if (key) {
         localStorage.removeItem(key);
@@ -38,21 +67,26 @@
     if (!readScope || !path || data === undefined) return;
     if (!/^\/(requests|inventory|people|shifts|donors|st-josephs\/|reports\/summary|attention-queue|voice\/config)/.test(path)) return;
     try {
-      const raw = localStorage.getItem(readScope);
-      const map = raw ? JSON.parse(raw) : {};
+      const map = loadReadMap();
       map[path] = { ts: Date.now(), data };
-      localStorage.setItem(readScope, JSON.stringify(map));
+      scheduleReadFlush();
     } catch (_) {}
   }
   function getCachedRead(path) {
     if (!readScope || !path) return null;
     try {
-      const raw = localStorage.getItem(readScope) || sessionStorage.getItem(readScope);
-      if (!raw) return null;
-      const map = JSON.parse(raw);
+      const map = loadReadMap();
       return map && map[path] ? map[path].data : null;
     } catch (_) {
       return null;
+    }
+  }
+  function getAllCachedReads() {
+    if (!readScope) return {};
+    try {
+      return { ...loadReadMap() };
+    } catch (_) {
+      return {};
     }
   }
   function read(key = scope) {
@@ -170,5 +204,5 @@
   if("serviceWorker" in navigator)window.addEventListener("load",()=>{
     navigator.serviceWorker.register("/static/sw.js").catch(()=>{});renderBanner();
   });
-  window.HarborlightOffline={setScope,clearCurrentScope,enqueue,flushQueue,cacheRead,getCachedRead,clearReadCache,count:()=>safeRead().length};
+  window.HarborlightOffline={setScope,clearCurrentScope,enqueue,flushQueue,cacheRead,getCachedRead,getAllCachedReads,clearReadCache,count:()=>safeRead().length};
 })();

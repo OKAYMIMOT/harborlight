@@ -30,7 +30,7 @@ from local_voice_engine import (
     parse_with_local_llm,
     transcribe_audio_locally,
 )
-from smart_workflows import CA_ZIP_LOOKUP
+from smart_workflows import CA_COUNTIES, CA_ZIP_LOOKUP, lookup_zip_location
 from st_josephs_ops import (
     ROLE_PERMISSIONS,
     BudgetUpdateRequest,
@@ -1305,7 +1305,7 @@ def normalize_spoken_numbers_in_text(text: str) -> str:
         flags=re.I,
     )
     s = re.sub(
-        rf"\b(another|plus|not|actually|spent|paid|budget\s+to|minimum\s+to|to)\s+({num_words})\b",
+        rf"\b(another|plus|not|actually|spent|paid|budget\s+to|minimum\s+to|to|(?:household|family|party)\s+(?:size\s+)?(?:of|is|to|at|has|with)?|size\s*(?:of|is|to|at)?|there\s+(?:are|is|'s))\s+({num_words})\b",
         lambda m: f"{m.group(1)} {parse_spoken_number(m.group(2))}",
         s,
         flags=re.I,
@@ -1532,9 +1532,14 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
     norm = normalize_spoken_numbers_in_text(segment)
     date_info = parse_date_label(norm)
 
-    # Extract donor if "from <Donor>"
+    # Extract donor if "from <Donor>" (stop cleanly before numbers, clauses like "it was 200 cans", or dates)
     donor = ""
-    m_donor = re.search(r"\b(?:from|donated\s+by|de\s+parte\s+de)\s+([A-Za-z0-9&'.\-\s]{2,45}?)(?:[.,;]|$|\s+(?:best|use|sell|expir))", norm, re.I)
+    m_donor = re.search(
+        r"\b(?:from|donated\s+by|de\s+parte\s+de)\s+([A-Za-z][A-Za-z0-9&'.\-\s]{1,40}?)"
+        r"(?=[.,;!?]|$|\s+\d|\s+(?:best|use|sell|expir|it\s+(?:was|is|'s)|they\s+(?:gave|brought|dropped|donated|sent|delivered)|that\s+(?:was|is|has|had)|with\s+\d|of\s+\d|for\s+\d|and\s+\d|containing|donating|giving|bringing|delivering)\b)",
+        norm,
+        re.I,
+    )
     if m_donor:
         donor = _apply_donor_alias(m_donor.group(1).strip(), aliases)
 
@@ -1545,7 +1550,9 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
     body = re.sub(r"\b(?:best\s*by|best\s*before|use\s*by|sell\s*by|expir(?:es|ation)?|packed\s*on)\b.*$", "", body, flags=re.I).strip()
     body = re.sub(r"\s+(?:to|into|in|on|from)\s+(?:the\s+)?(?:inventory|stock|shelf|shelves|pantry|warehouse|storage)\b.*$", "", body, flags=re.I).strip()
     body = re.sub(r"\s+(?:please|thank\s+you|thanks)\b[.,!?]*$", "", body, flags=re.I).strip()
-    body = re.sub(r"^(?:i\s+|we\s+)?(?:counted|count|have|got\s+in|got|received|receive|logged|distributed|gave\s+out|give\s+out|handed\s+out|dropped\s+off|brought\s+in|stock\s+check|inventory\s+check|there\s+are|add|another|plus|cont[eé]|recib[ií]|tenemos)\s+", "", body, flags=re.I).strip()
+    body = re.sub(r"^(?:i\s+|we\s+)?(?:counted|count|have|got\s+in|got|received|receive|record|log|logged|distributed|gave\s+out|give\s+out|handed\s+out|dropped\s+off|brought\s+in|stock\s+check|inventory\s+check|there\s+are|add|another|plus|cont[eé]|recib[ií]|tenemos)\s+", "", body, flags=re.I).strip()
+    body = re.sub(r"^(?:a\s+|an\s+|the\s+)?(?:food\s+)?donation(?:\s+(?:of|with|for))?\s*", "", body, flags=re.I).strip()
+    body = re.sub(r"^(?:it\s+(?:was|is)|it's|they\s+(?:gave|brought|dropped\s+off|donated|sent|delivered)(?:\s+us)?|that\s+(?:was|is|has|had))\s+", "", body, flags=re.I).strip()
 
     unit_pat = "|".join(sorted(_UNIT_CANONICAL.keys(), key=len, reverse=True))
     m_qu = re.search(rf"\b(\d+(?:\.\d+)?)\s+({unit_pat})\b(?:\s+(?:of|de)\s+)?(.*)", body, re.I)
@@ -1567,6 +1574,8 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
         else:
             item_name = re.sub(r"[.,;!?]+$", "", body).strip()
 
+    if item_name and re.fullmatch(r"(?:a\s+|an\s+|the\s+)?(?:food\s+)?(?:donation|food|items?|goods?)", item_name, re.I):
+        item_name = ""
     if item_name:
         item_name = _apply_product_alias(item_name, aliases)
 
@@ -2245,7 +2254,7 @@ def _search_active_lots(conn, org_id: int, text: str = "") -> List[Dict[str, Any
 
 
 _NAME_STOP_WORDS = {
-    "that", "this", "it", "its", "it's", "there", "they", "their", "them",
+    "that", "this", "it", "its", "it's", "there", "there's", "they", "their", "them",
     "he", "him", "his", "she", "her", "hers", "my", "mine", "our", "ours",
     "your", "yours", "me", "us", "who", "whom", "whose", "which", "when",
     "where", "why", "how", "what", "if", "then", "than", "because", "but",
@@ -2316,7 +2325,7 @@ def _clean_extracted_name(raw: str, extra_stops: Optional[set] = None) -> Option
     stop_all = _NAME_STOP_WORDS | (extra_stops or set())
     # Stop at punctuation or any digit/field-keyword/conversational boundary
     s = re.split(
-        r"[,.;:!?]|\b(?:that|who|when|where|while|because|if|with|has|have|is|are|was|were|he's|she's|it's|they're|you're|zip|postal|county|city|phone|number|email|role|driver|delivery|warehouse|inventory|distribution|available|availability|people|persons|members|family\s+of|household\s+of|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a|as\s+an|to\s+the\s+directory)\b|\d",
+        r"[,.;:!?]|\b(?:that|who|when|where|while|because|if|with|has|have|is|are|was|were|he's|she's|it's|they're|you're|there's|there\s+is|there\s+are|they\s+have|zip|postal|county|city|phone|number|email|role|driver|delivery|warehouse|inventory|distribution|available|availability|people|persons|members|family\s+of|household\s+of|family\s+size|household\s+size|in\s+the\s+household|living\s+in|lives\s+in|from\s+zip|and\s+the|as\s+a|as\s+an|to\s+the\s+directory)\b|\d",
         raw,
         maxsplit=1,
         flags=re.I,
@@ -2852,24 +2861,37 @@ def _parse_workflow_fields(
         if z:
             fields["zip_code"] = z
             statuses["zip_code"] = "provided"
-            if z[:5] in CA_ZIP_LOOKUP:
-                fields["city"] = CA_ZIP_LOOKUP[z[:5]]["city"]
-                statuses["city"] = "verified_record"
-                fields["county"] = CA_ZIP_LOOKUP[z[:5]]["county"]
-                statuses["county"] = "verified_record"
+            zloc = lookup_zip_location(z[:5])
+            if zloc:
+                if zloc.get("city"):
+                    fields["city"] = zloc["city"]
+                    statuses["city"] = "verified_record"
+                if zloc.get("county"):
+                    fields["county"] = zloc["county"]
+                    statuses["county"] = "verified_record"
         else:
             statuses["zip_code"] = "missing"
             clarifications.append({"field": "zip_code", "question": "What is their ZIP or postal code?", "options": []})
 
         # Explicit county override (guard against TV/sports chatter like "Entire First Half")
         _BAD_COUNTY_WORDS = {"entire", "first", "second", "third", "fourth", "half", "quarter", "game", "sports", "guys", "business", "news", "show", "check", "intake", "volunteer"}
-        m_county = re.search(r"\b([A-Za-z][A-Za-z\s]{1,30}?)\s+County\b", norm, re.I)
+        m_county = (
+            re.search(r"\b([A-Za-z][A-Za-z\s]{1,30}?)\s+County\b", norm, re.I)
+            or re.search(r"\bcounty\s+(?:is\s+|of\s+)?([A-Za-z][A-Za-z\s]{1,24}?)(?:\s*(?:,|and|zip|postal|\d|people|persons|members|household|family|$))", norm, re.I)
+        )
         if m_county:
             cand_county = m_county.group(1).strip().title()
-            if not any(w in _BAD_COUNTY_WORDS for w in cand_county.lower().split()):
+            if cand_county and not any(w in _BAD_COUNTY_WORDS for w in cand_county.lower().split()):
                 fields["county"] = cand_county
                 statuses["county"] = "provided"
         elif "county" not in fields:
+            # Also match any California county name spoken without the word "County" (e.g. "in Kern", "from Fresno")
+            for cname in sorted(CA_COUNTIES, key=len, reverse=True):
+                if re.search(r"\b(?:in|from|lives?\s+in|living\s+in|located\s+in)\s+" + re.escape(cname) + r"\b", norm, re.I):
+                    fields["county"] = cname
+                    statuses["county"] = "provided"
+                    break
+        if "county" not in fields:
             statuses["county"] = "missing"
             clarifications.append({"field": "county", "question": "Which county do they live in?", "options": []})
 
@@ -4293,12 +4315,15 @@ def create_voice_draft(payload: VoiceDraftCreateRequest, request: Request):
                         field_status[k] = "provided"
                         if workflow_id == "new_household" and k == "zip_code":
                             z5 = re.sub(r"[\s\-]", "", str(v))[:5]
-                            if z5 in CA_ZIP_LOOKUP:
+                            zloc = lookup_zip_location(z5)
+                            if zloc:
                                 fields["zip_code"] = z5
-                                fields["city"] = CA_ZIP_LOOKUP[z5]["city"]
-                                fields["county"] = CA_ZIP_LOOKUP[z5]["county"]
-                                field_status["city"] = "verified_record"
-                                field_status["county"] = "verified_record"
+                                if zloc.get("city"):
+                                    fields["city"] = zloc["city"]
+                                    field_status["city"] = "verified_record"
+                                if zloc.get("county"):
+                                    fields["county"] = zloc["county"]
+                                    field_status["county"] = "verified_record"
                 # Recompute clarifications after local LLM fill
                 guided_p = {s["field"]: s["prompt"] for s in wf_meta.get("guided_steps", []) if isinstance(s, dict) and s.get("field")}
                 clarifications = [
@@ -4449,11 +4474,14 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                 if z_upd:
                     fields["zip_code"] = z_upd
                     field_status["zip_code"] = "provided"
-                    if z_upd[:5] in CA_ZIP_LOOKUP:
-                        fields["city"] = CA_ZIP_LOOKUP[z_upd[:5]]["city"]
-                        field_status["city"] = "verified_record"
-                        fields["county"] = CA_ZIP_LOOKUP[z_upd[:5]]["county"]
-                        field_status["county"] = "verified_record"
+                    zloc = lookup_zip_location(z_upd[:5])
+                    if zloc:
+                        if zloc.get("city"):
+                            fields["city"] = zloc["city"]
+                            field_status["city"] = "verified_record"
+                        if zloc.get("county"):
+                            fields["county"] = zloc["county"]
+                            field_status["county"] = "verified_record"
                 if has_explicit_name_intent or not fields.get("primary_contact"):
                     explicit_name = _extract_new_household_name(corr)
                     if explicit_name:
@@ -4591,12 +4619,15 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                             field_status[k] = "provided"
                             if workflow_id == "new_household" and k == "zip_code":
                                 z5 = re.sub(r"[\s\-]", "", str(v))[:5]
-                                if z5 in CA_ZIP_LOOKUP:
+                                zloc = lookup_zip_location(z5)
+                                if zloc:
                                     fields["zip_code"] = z5
-                                    fields["city"] = CA_ZIP_LOOKUP[z5]["city"]
-                                    fields["county"] = CA_ZIP_LOOKUP[z5]["county"]
-                                    field_status["city"] = "verified_record"
-                                    field_status["county"] = "verified_record"
+                                    if zloc.get("city"):
+                                        fields["city"] = zloc["city"]
+                                        field_status["city"] = "verified_record"
+                                    if zloc.get("county"):
+                                        fields["county"] = zloc["county"]
+                                        field_status["county"] = "verified_record"
 
         # Apply explicit field updates (reject unknown fields!)
         for k, v in payload.field_updates.items():
