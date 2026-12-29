@@ -1,16 +1,16 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-20261229sixpillars1";
+const CACHE_NAME = "harborlight-shell-20261229signin2";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css?v=20261229polish1",
-  "/static/graphite.css?v=20261229sixpillars1",
-  "/static/voice_accessibility.css?v=20261229voicefix1",
+  "/static/styles.css?v=20261229signin2",
+  "/static/graphite.css?v=20261229signin2",
+  "/static/voice_accessibility.css?v=20261229signin2",
   "/static/i18n.js?v=20261226b",
   "/static/offline_sync.js?v=20261229sixpillars1",
   "/static/scenic_backgrounds.js?v=20261229polish1",
   "/static/graphite.js?v=20261228phase4",
   "/static/js/core_utils.js?v=20261228phase4",
-  "/static/app.js?v=20261229sixpillars1",
+  "/static/app.js?v=20261229signin2",
   "/static/st_josephs_ui.js?v=20261229sixpillars1",
   "/static/smart_workflows_ui.js?v=20261228pilot1",
   "/static/voice_accessibility.js?v=20261229voicefix3",
