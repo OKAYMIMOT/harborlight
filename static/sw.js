@@ -17,7 +17,7 @@ const SHELL_ASSETS = [
   "/static/favicon-64.png",
   "/static/favicon.svg?v=lighthouse-rounded1",
   "/static/harborlight-logo-256.png?v=lighthouse-rounded1",
-  "/static/harborlight-signin.svg?v=lighthouse-white1",
+  "/static/harborlight-signin.svg?v=lighthouse-transparent1",
   "/static/favicon-192.png?v=lighthouse-rounded1",
   "/static/favicon-512.png?v=lighthouse-rounded1",
   "/static/manifest.json",
