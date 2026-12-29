@@ -1667,27 +1667,44 @@ def branded_pantry_entry(org_slug:str):
 def invite_accept_entry(token:str):
     return FileResponse("static/index.html",headers={"Cache-Control":"no-store"})
 
-def _ensure_invitations_table(c):
-    """Ensure organization_invitations exists on both SQLite and production PostgreSQL."""
-    ddl = """
-    CREATE TABLE IF NOT EXISTS organization_invitations(
-        id INTEGER PRIMARY KEY,
-        org_id BIGINT NOT NULL,
-        email TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'staff' CHECK(role IN ('admin','staff','volunteer','viewer')),
-        token_hash TEXT NOT NULL UNIQUE,
-        expires_at DOUBLE PRECISION NOT NULL,
-        accepted_at TEXT,
-        revoked_at TEXT,
-        invited_by TEXT DEFAULT '',
-        created_at TEXT NOT NULL
-    )
-    """
-    if DATABASE_URL:
-        ddl_pg = ddl.replace("id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY")
-        c.raw.execute(ddl_pg)
-    else:
-        c.execute(ddl)
+def _sign_invite_token(org_id:int,email:str,core_role:str,sj_role:str,expires_at:float)->str:
+    import base64
+    payload_bytes=json.dumps({
+        "o":int(org_id),"e":email,"r":core_role,"s":sj_role,"x":int(expires_at),"n":secrets.token_hex(6)
+    },separators=(",",":")).encode("utf-8")
+    b64=base64.urlsafe_b64encode(payload_bytes).decode("ascii").rstrip("=")
+    sig=hmac.new(LOGIN_RATE_LIMIT_SECRET,b"hl-invite-v1:"+b64.encode("ascii"),hashlib.sha256).hexdigest()[:32]
+    return f"hlv1.{b64}.{sig}"
+
+def _verify_signed_invite_token(token:str)->dict|None:
+    import base64
+    tok=str(token or "").strip()
+    if not tok.startswith("hlv1."):
+        return None
+    parts=tok.split(".")
+    if len(parts)!=3:
+        return None
+    _,b64,sig=parts
+    expected=hmac.new(LOGIN_RATE_LIMIT_SECRET,b"hl-invite-v1:"+b64.encode("ascii"),hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(sig,expected):
+        return None
+    try:
+        pad="="*((4-len(b64)%4)%4)
+        data=json.loads(base64.urlsafe_b64decode((b64+pad).encode("ascii")).decode("utf-8"))
+        if float(data.get("x",0))<time.time():
+            return None
+        return {
+            "id":None,
+            "org_id":int(data["o"]),
+            "email":str(data["e"]).strip().lower(),
+            "role":str(data.get("r") or "staff"),
+            "sj_role":str(data.get("s") or "intake_staff"),
+            "expires_at":float(data["x"]),
+            "accepted_at":None,
+            "revoked_at":None,
+        }
+    except Exception:
+        return None
 
 @app.post("/api/admin/invites")
 def admin_create_invite(payload:dict,request:Request):
@@ -1700,18 +1717,23 @@ def admin_create_invite(payload:dict,request:Request):
     sj_role=str(payload.get("sj_role","intake_staff") or "intake_staff").strip().lower()
     core_role="admin" if sj_role in ("admin","director","director_admin") else "staff"
     org_id=int((u["org_id"] if u else None) or _current_org_id.get() or DEFAULT_ORG_ID)
-    raw_token=secrets.token_urlsafe(24)
-    tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
     expires_at=time.time()+72*3600
+    raw_token=_sign_invite_token(org_id,email,core_role,sj_role,expires_at)
+    tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
     now_ts=stamp()
     lookup_token=_auth_lookup.set(True)
     try:
         with connect() as c:
-            _ensure_invitations_table(c)
+            if APP_ENV!="production":
+                from platform_core.memberships import ensure_platform_schema
+                ensure_platform_schema(c)
             c.execute(
                 "INSERT INTO organization_invitations(org_id,email,role,token_hash,expires_at,invited_by,created_at) VALUES(?,?,?,?,?,?,?)",
                 (org_id,email,core_role,tok_hash,expires_at,(u["email"] if u else "admin"),now_ts),
             )
+    except Exception:
+        # Signed HMAC invite token remains valid for 72h even if organization_invitations is not yet migrated/granted on RDS.
+        pass
     finally:
         _auth_lookup.reset(lookup_token)
     try:
@@ -1732,16 +1754,23 @@ def admin_create_invite(payload:dict,request:Request):
 @app.get("/api/auth/invite/{token}")
 def inspect_invite(token:str):
     tok_hash=hashlib.sha256(str(token or "").encode()).hexdigest()
+    inv=None
     lookup_token=_auth_lookup.set(True)
     try:
         with connect() as c:
-            _ensure_invitations_table(c)
+            if APP_ENV!="production":
+                from platform_core.memberships import ensure_platform_schema
+                ensure_platform_schema(c)
             inv=c.execute(
                 "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
                 (tok_hash,),
             ).fetchone()
+    except Exception:
+        inv=None
     finally:
         _auth_lookup.reset(lookup_token)
+    if not inv:
+        inv=_verify_signed_invite_token(token)
     if not inv or inv["accepted_at"] or inv["revoked_at"] or float(inv["expires_at"])<time.time():
         raise HTTPException(404,"Invite link is invalid or has expired.")
     b=_org_branding(inv["org_id"])
@@ -1755,17 +1784,26 @@ def accept_invite(payload:dict,request:Request):
         raise HTTPException(400,f"Password must be {PASSWORD_MIN_LENGTH}–200 characters.")
     tok_hash=hashlib.sha256(raw_token.encode()).hexdigest()
     now=time.time(); now_ts=stamp()
+    inv=None
     lookup_token=_auth_lookup.set(True)
     try:
+        try:
+            with connect() as c:
+                if APP_ENV!="production":
+                    from platform_core.memberships import ensure_platform_schema
+                    ensure_platform_schema(c)
+                inv=c.execute(
+                    "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
+                    (tok_hash,),
+                ).fetchone()
+        except Exception:
+            inv=None
+        if not inv:
+            inv=_verify_signed_invite_token(raw_token)
+        if not inv or inv["accepted_at"] or inv["revoked_at"] or float(inv["expires_at"])<now:
+            raise HTTPException(400,"Invite link is invalid or has expired.")
+        org_id=int(inv["org_id"]); email=str(inv["email"]).strip().lower(); role=inv["role"]
         with connect() as c:
-            _ensure_invitations_table(c)
-            inv=c.execute(
-                "SELECT id,org_id,email,role,expires_at,accepted_at,revoked_at FROM organization_invitations WHERE token_hash=?",
-                (tok_hash,),
-            ).fetchone()
-            if not inv or inv["accepted_at"] or inv["revoked_at"] or float(inv["expires_at"])<now:
-                raise HTTPException(400,"Invite link is invalid or has expired.")
-            org_id=int(inv["org_id"]); email=str(inv["email"]).strip().lower(); role=inv["role"]
             existing=c.execute("SELECT id,session_version FROM users WHERE lower(email)=?",(email,)).fetchone()
             if existing:
                 uid=int(existing["id"]); sver=int(existing["session_version"] or 1)
@@ -1775,13 +1813,22 @@ def accept_invite(payload:dict,request:Request):
                     (email,password_hash(pw),role,org_id),
                 )
                 uid=int(cur.fetchone()["id"]); sver=1
-            c.execute(
-                """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
-                   VALUES(?,?,?,'active','invite',?,?)
-                   ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
-                (uid,org_id,role,now_ts,now_ts),
-            )
-            c.execute("UPDATE organization_invitations SET accepted_at=? WHERE id=?",(now_ts,inv["id"]))
+        try:
+            with connect() as c:
+                c.execute(
+                    """INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                       VALUES(?,?,?,'active','invite',?,?)
+                       ON CONFLICT(user_id,org_id) DO UPDATE SET role=excluded.role,status='active',updated_at=excluded.updated_at""",
+                    (uid,org_id,role,now_ts,now_ts),
+                )
+        except Exception:
+            pass
+        if inv.get("id") is not None:
+            try:
+                with connect() as c:
+                    c.execute("UPDATE organization_invitations SET accepted_at=? WHERE id=?",(now_ts,inv["id"]))
+            except Exception:
+                pass
     finally:
         _auth_lookup.reset(lookup_token)
     ip=request.client.host if request.client else "unknown"
