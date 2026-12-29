@@ -743,11 +743,24 @@ def record_flow_telemetry(payload: TelemetryIn, request: Request):
 # SM-01: 10-Second Undo Support
 # ---------------------------------------------------------------------------
 
+_UNDO_TABLE_PERMS = {
+    "sj_visits": "visits:write",
+    "sj_inventory_lots": "inventory:write",
+    "sj_expenses": "expenses:write",
+    "sj_contacts": "contacts:write",
+    "sj_households": "households:write",
+    "requests": "households:write",
+}
+
+
 @router.post("/api/assist/undo/register")
 def register_undo_action(payload: UndoRegisterIn, request: Request):
     """Register a 10-second reversible action token (SM-01)."""
     ensure_smart_workflow_tables()
-    role = _require_role_perm(request, "home:read")
+    req_perm = _UNDO_TABLE_PERMS.get(payload.target_table)
+    if not req_perm:
+        raise HTTPException(400, "This table does not support automatic undo.")
+    role = _require_role_perm(request, req_perm)
     org_id = _org_id(request)
     actor = _actor(request)
     token = f"undo_{secrets.token_hex(8)}"
@@ -770,11 +783,9 @@ def register_undo_action(payload: UndoRegisterIn, request: Request):
 def execute_undo_action(undo_token: str, request: Request):
     """Undo a recently saved reversible action within its undo window."""
     ensure_smart_workflow_tables()
-    role = _require_role_perm(request, "home:read")
     org_id = _org_id(request)
     actor = _actor(request)
     m = _m()
-    allowed_tables = {"sj_visits", "sj_inventory_lots", "sj_expenses", "sj_contacts", "sj_households", "requests"}
     with m.connect() as c:
         row = c.execute(
             "SELECT * FROM smart_undo_log WHERE org_id = ? AND undo_token = ?",
@@ -783,11 +794,15 @@ def execute_undo_action(undo_token: str, request: Request):
         if not row:
             raise HTTPException(404, "Undo action not found.")
         rec = dict(row)
+        tbl = rec["target_table"]
+        req_perm = _UNDO_TABLE_PERMS.get(tbl)
+        if not req_perm:
+            raise HTTPException(400, "This action cannot be undone automatically.")
+        role = _require_role_perm(request, req_perm)
+        if role != "director" and str(rec.get("created_by") or "") != actor:
+            raise HTTPException(403, "You can only undo actions that you created.")
         if rec["undone"]:
             return {"undone": True, "already_undone": True}
-        tbl = rec["target_table"]
-        if tbl not in allowed_tables:
-            raise HTTPException(400, "This action cannot be undone automatically.")
         if rec["undo_action"] == "delete":
             c.execute(f"DELETE FROM {tbl} WHERE id = ? AND org_id = ?", (rec["target_id"], org_id))
         c.execute("UPDATE smart_undo_log SET undone = 1 WHERE id = ?", (rec["id"],))

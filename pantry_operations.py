@@ -317,6 +317,24 @@ def guided_checkin_distribution(
                     "UPDATE food_inventory_lots SET quantity_remaining = quantity_remaining - ? WHERE id = ?",
                     (qty, line.lot_id),
                 )
+            else:
+                # Enforce food-safety gate even when lot_id is omitted
+                item_lots = c.execute(
+                    "SELECT * FROM food_inventory_lots WHERE item_id = ? AND org_id = ? AND quantity_remaining > 0 ORDER BY COALESCE(expires_at, '9999-12-31') ASC, id ASC",
+                    (line.item_id, org_id),
+                ).fetchall()
+                if item_lots:
+                    safe_qty = 0
+                    first_err = None
+                    for candidate_lot in item_lots:
+                        try:
+                            _assert_lot_distributable(c, org_id, candidate_lot)
+                            safe_qty += int(candidate_lot["quantity_remaining"] or 0)
+                        except HTTPException as exc:
+                            if first_err is None:
+                                first_err = exc
+                    if safe_qty < qty:
+                        raise first_err or HTTPException(409, "No safe, non-expired lot stock available for this item.")
 
             new_on_hand = on_hand - qty
             c.execute(

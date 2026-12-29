@@ -9,23 +9,43 @@
 
   async function sjFetch(path, options = {}) {
     const method = String(options.method || "GET").toUpperCase();
+    const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
     const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && typeof window.__hlGetCsrfToken === "function") {
+    if (isMutation && typeof window.__hlGetCsrfToken === "function") {
       const tok = window.__hlGetCsrfToken();
       if (tok && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = tok;
     }
-    const res = await fetch(`${API}${path}`, Object.assign({ credentials: "same-origin" }, options, { headers }));
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 403 && !options._csrfRetried && String(data.detail || "").toLowerCase().includes("csrf") && typeof window.__hlRefreshCsrfToken === "function") {
-      const fresh = await window.__hlRefreshCsrfToken();
-      if (fresh) {
-        return sjFetch(path, Object.assign({}, options, { _csrfRetried: true, headers: Object.assign({}, options.headers || {}, { "X-CSRF-Token": fresh }) }));
+    const idemKey = isMutation && method !== "DELETE"
+      ? (headers["Idempotency-Key"] || ("sj-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)))
+      : null;
+    if (idemKey) headers["Idempotency-Key"] = idemKey;
+    const fullApiPath = "/st-josephs" + path;
+    try {
+      const res = await fetch(`${API}${path}`, Object.assign({ credentials: "same-origin" }, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && !options._csrfRetried && String(data.detail || "").toLowerCase().includes("csrf") && typeof window.__hlRefreshCsrfToken === "function") {
+        const fresh = await window.__hlRefreshCsrfToken();
+        if (fresh) {
+          return sjFetch(path, Object.assign({}, options, { _csrfRetried: true, headers: Object.assign({}, options.headers || {}, { "X-CSRF-Token": fresh }) }));
+        }
       }
+      if (!res.ok) {
+        throw new Error(data.detail || `Request failed (${res.status})`);
+      }
+      if (method === "GET") window.HarborlightOffline?.cacheRead?.(fullApiPath, data);
+      return data;
+    } catch (err) {
+      const transient = err instanceof TypeError || /network|failed to fetch|timeout/i.test(String(err?.message || ""));
+      if (transient && method === "GET") {
+        const cached = window.HarborlightOffline?.getCachedRead?.(fullApiPath);
+        if (cached !== null && cached !== undefined) return cached;
+      }
+      if (transient && isMutation && window.HarborlightOffline && idemKey) {
+        window.HarborlightOffline.enqueue(fullApiPath, method, options.body || "{}", idemKey);
+        return { ok: true, queued_offline: true };
+      }
+      throw err;
     }
-    if (!res.ok) {
-      throw new Error(data.detail || `Request failed (${res.status})`);
-    }
-    return data;
   }
 
   function showToast(msg) {
@@ -147,14 +167,31 @@
     });
   }
 
-  function openNeighborPickupForm() {
+  async function openNeighborPickupForm() {
+    let sjHouseholds = [];
+    try {
+      const res = await sjFetch("/households/search?q=");
+      sjHouseholds = Array.isArray(res?.households) ? res.households : [];
+    } catch (_) {}
+    const hhOptions = sjHouseholds.map((h) =>
+      `<option value="${h.id}">${(h.full_name || "Household #" + h.id).replace(/</g, "&lt;")} (Household of ${h.household_size || 1})</option>`
+    ).join("");
+    const hhFieldHtml = sjHouseholds.length
+      ? `<label>Select Household
+          <select name="household_id" required>
+            <option value="">Choose a homebound household…</option>
+            ${hhOptions}
+          </select>
+        </label>`
+      : `<label>Household ID <input name="household_id" type="number" min="1" required></label>`;
     openModal(
       "Authorized Neighbor Pickup",
-      `<form id="sj-np-form" style="display:grid;gap:8px">
-        <label>Household ID <input name="household_id" type="number" min="1" required></label>
-        <label>Authorized Representative Name <input name="representative_name" required></label>
-        <label>Authorization Details <input name="authorization_details" placeholder="Signed proxy form"></label>
-        <label>Packages Provided <input name="package_quantity" type="number" min="1" value="1" required></label>
+      `<form id="sj-np-form" style="display:grid;gap:10px">
+        ${hhFieldHtml}
+        <label>Authorized Helper / Proxy Name <input name="representative_name" placeholder="Name of friend, family member, or neighbor picking up" required></label>
+        <label>Authorization Details <input name="authorization_details" placeholder="Signed proxy form or phone confirmation"></label>
+        <label>Bags Provided <input name="package_quantity" type="number" min="1" value="1" required></label>
+        <p class="muted" style="margin:0;font-size:14px">Note: The helper picking up is never counted as a food recipient — only the homebound household is counted.</p>
         <div style="display:flex;gap:8px"><button type="submit">Verify &amp; Record Pickup</button><button type="button" class="secondary" id="sj-back">Back</button></div>
       </form>`
     );
@@ -171,6 +208,11 @@
             authorization_details: fd.get("authorization_details") || "",
           }),
         });
+        if (auth?.queued_offline) {
+          showToast("Offline — neighbor pickup saved locally and will sync when signal returns.");
+          closeModal();
+          return;
+        }
         const pickup = await sjFetch("/neighbor-pickups", {
           method: "POST",
           body: JSON.stringify({
@@ -178,7 +220,7 @@
             package_quantity: Number(fd.get("package_quantity")),
           }),
         });
-        showToast(`Recorded neighbor pickup (Visit #${pickup.visit_id})`);
+        showToast(pickup?.queued_offline ? "Offline — neighbor pickup queued for sync." : `Recorded neighbor pickup (Visit #${pickup.visit_id})`);
         closeModal();
       } catch (err) {
         showToast(err.message);
@@ -573,7 +615,7 @@
             <strong id="sj-exp-filename">Receipt attached</strong>
             <span id="sj-exp-ocr-status" class="muted">Saved for Director reference &amp; automatically attached to Expense Reports.</span>
           </div>
-          <button type="button" class="secondary" id="sj-exp-clear-photo" style="min-height:38px;padding:6px 12px;font-size:13.5px">Remove</button>
+          <button type="button" class="secondary" id="sj-exp-clear-photo" style="min-height:44px;padding:8px 14px;font-size:14px">Remove</button>
         </div>
         <label>If no receipt, why? (optional) <input name="no_receipt_reason" placeholder="Leave blank if photo attached"></label>
         <div style="display:flex;gap:10px;margin-top:6px"><button type="submit" style="min-height:50px">Save Expense</button><button type="button" class="secondary" id="sj-cancel-exp" style="min-height:50px">Cancel</button></div>
@@ -620,8 +662,51 @@
       if (prev) prev.src = receiptDataUrl;
       if (fname) fname.textContent = displayName || "Receipt photo attached";
       if (wrap) wrap.style.display = "flex";
-      if (ocrStatus) ocrStatus.textContent = "Receipt photo attached — ready to save with this expense.";
+      if (ocrStatus) ocrStatus.textContent = "Reading receipt details automatically…";
       if (typeof window.__hlResetMobileZoom === "function") window.__hlResetMobileZoom();
+      // Auto-extract receipt fields via backend OCR (pre-fills empty fields for human confirmation)
+      const form = document.getElementById("sj-exp-form");
+      if (form && navigator.onLine !== false) {
+        const mime = (dataUrl.match(/^data:([^;]+);/) || [])[1] || "image/jpeg";
+        sjFetch("/ai/receipt-ocr-upload", {
+          method: "POST",
+          body: JSON.stringify({ filename: displayName || "receipt.jpg", mime_type: mime, image_base64: dataUrl }),
+        }).then((ocr) => {
+          if (!ocr || ocr.queued_offline) {
+            if (ocrStatus) ocrStatus.textContent = "Receipt photo attached — ready to save with this expense.";
+            return;
+          }
+          let filled = [];
+          if (ocr.vendor && form.elements.vendor && !form.elements.vendor.value.trim()) {
+            form.elements.vendor.value = ocr.vendor;
+            filled.push("store");
+          }
+          if (ocr.total != null && form.elements.amount && !form.elements.amount.value.trim()) {
+            form.elements.amount.value = Number(ocr.total).toFixed(2);
+            filled.push("amount");
+          }
+          if (ocr.purchase_date && form.elements.purchase_date) {
+            form.elements.purchase_date.value = ocr.purchase_date;
+            filled.push("date");
+          }
+          if (ocr.category && form.elements.category) {
+            form.elements.category.value = ocr.category;
+          }
+          if (ocr.purpose && form.elements.purpose && !form.elements.purpose.value.trim()) {
+            form.elements.purpose.value = ocr.purpose;
+            filled.push("purpose");
+          }
+          if (ocrStatus) {
+            ocrStatus.textContent = filled.length
+              ? `Auto-filled ${filled.join(", ")} from receipt — please review and click Save Expense.`
+              : "Receipt photo attached — review details and click Save Expense.";
+          }
+        }).catch(() => {
+          if (ocrStatus) ocrStatus.textContent = "Receipt photo attached — ready to save with this expense.";
+        });
+      } else if (ocrStatus) {
+        ocrStatus.textContent = "Receipt photo attached — ready to save with this expense.";
+      }
     }
 
     document.getElementById("sj-btn-take-photo")?.addEventListener("click", async () => {

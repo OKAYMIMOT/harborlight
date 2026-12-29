@@ -2147,8 +2147,7 @@ def add_request(x:Intake,request:Request):
 
 @app.get("/api/requests/by-qr/{qr_token}")
 def get_request_by_qr(qr_token:str,request:Request):
-    if _request_pantry_role(request)=="delivery_volunteer":
-        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role does not have access to household pantry cards.")
     tok=str(qr_token or "").strip().upper()
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     try:
@@ -2190,21 +2189,24 @@ def get_household_pantry_card(rid:int,request:Request):
 
 @app.get("/api/requests/{rid}/workflow")
 def get_request_workflow(rid:int,request:Request,include_archived:bool=False):
-    if _request_pantry_role(request)=="delivery_volunteer":
-        raise HTTPException(403,"Delivery drivers only have access to their assigned delivery stops.")
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role does not have access to household workflow records.")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     request_row=one("SELECT * FROM requests WHERE id=? AND org_id=?",(rid,org_id))
     if not request_row or (not include_archived and request_row.get("status")=="Archived"):
         raise HTTPException(404,"Request not found.")
-    if not _is_admin_user(request):
+    is_adm=_is_admin_user(request)
+    if not is_adm:
         request_row=_redact_request_pii(request_row)
     assessments=query("SELECT * FROM request_assessments WHERE request_id=? AND org_id=? ORDER BY id DESC",(rid,org_id))
     allocations=query("SELECT a.*,i.name item_name,i.unit FROM fulfillment_allocations a JOIN inventory i ON i.id=a.item_id WHERE a.request_id=? AND a.org_id=? ORDER BY a.id DESC",(rid,org_id))
     events=query("SELECT * FROM fulfillment_events WHERE request_id=? AND org_id=? ORDER BY id DESC",(rid,org_id))
+    if not is_adm:
+        assessments=[{**a,"notes":""} for a in assessments]
     return {"request":request_row,"assessments":assessments,"allocations":allocations,"events":events}
 
 @app.patch("/api/requests/{rid}")
 def update_request(rid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot modify household records.")
     allowed={"status","urgency","follow_up","notes","name","household","need","phone","email"}
     changes={k:v for k,v in payload.items() if k in allowed}
     if not changes:raise HTTPException(400,"No permitted fields supplied.")
@@ -2251,10 +2253,12 @@ def update_request(rid:int,payload:dict,request:Request):
             changes["updated_at"]=stamp()
             statement=",".join(f"{key}=?" for key in changes)
             c.execute(f"UPDATE requests SET {statement} WHERE id=?",(*changes.values(),rid))
-    return one("SELECT * FROM requests WHERE id=?",(rid,))
+    updated_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    return updated_row if _is_admin_user(request) else _redact_request_pii(updated_row)
 
 @app.post("/api/requests/{rid}/assign")
 def assign_request(rid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot assign household requests.")
     person_id=payload.get("person_id")
     if person_id not in (None,""):
         try:person_id=int(person_id)
@@ -2273,10 +2277,12 @@ def assign_request(rid:int,payload:dict,request:Request):
         assigned=person["name"] if person else ""
         c.execute("UPDATE requests SET assigned_to=?,updated_at=? WHERE id=?",(assigned,stamp(),rid))
         _record_fulfillment_event(c,rid,"Assignment changed",("Assigned to "+assigned) if assigned else "Assignment cleared.",actor,org_id)
-    return one("SELECT * FROM requests WHERE id=?",(rid,))
+    updated_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    return updated_row if _is_admin_user(request) else _redact_request_pii(updated_row)
 
 @app.post("/api/requests/{rid}/assessment")
 def assess_request(rid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff"},"Your role cannot record household assessments.")
     result=str(payload.get("result","")).strip()
     if result not in ("Approved","Follow-up required","Not eligible"):raise HTTPException(400,"Assessment result must be Approved, Follow-up required, or Not eligible.")
     notes=str(payload.get("notes","")).strip()
@@ -2297,10 +2303,12 @@ def assess_request(rid:int,payload:dict,request:Request):
         _record_fulfillment_event(c,rid,"Assessment recorded",result+((": "+notes) if notes else ""),actor,org_id)
         if next_status!=current["status"]:
             _record_fulfillment_event(c,rid,"Status changed",f"Request status changed from {current['status']} to {next_status}.",actor,org_id)
-    return {"request":one("SELECT * FROM requests WHERE id=?",(rid,)),"assessment":one("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))}
+    req_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    return {"request":req_row if _is_admin_user(request) else _redact_request_pii(req_row),"assessment":one("SELECT * FROM request_assessments WHERE request_id=? ORDER BY id DESC LIMIT 1",(rid,))}
 
 @app.post("/api/requests/{rid}/allocations")
 def reserve_request_allocation(rid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot reserve inventory for requests.")
     try:item_id=int(payload.get("item_id"));quantity=int(payload.get("quantity"))
     except (TypeError,ValueError):raise HTTPException(400,"Choose an inventory item and a whole-number quantity.")
     if quantity<1 or quantity>100000:raise HTTPException(400,"Quantity must be between 1 and 100,000.")
@@ -2324,6 +2332,7 @@ def reserve_request_allocation(rid:int,payload:dict,request:Request):
 
 @app.delete("/api/requests/{rid}/allocations/{allocation_id}")
 def cancel_request_allocation(rid:int,allocation_id:int,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot cancel inventory reservations.")
     actor=(getattr(request.state,"user",None) or {}).get("email","local-development")
     org_id=_current_org_id.get() or DEFAULT_ORG_ID
     with connect() as c:
@@ -2419,6 +2428,9 @@ def quick_distribute_to_household(rid:int,payload:dict,request:Request):
         reserved=c.execute("SELECT COALESCE(SUM(quantity),0) AS total FROM fulfillment_allocations WHERE item_id=? AND status='Reserved'",(item_id,)).fetchone()["total"]
         available=int(item["quantity"])-int(reserved)
         if quantity>available:raise HTTPException(409,f"Only {max(0,available)} {item['unit']} of {item['name']} available.")
+        # Enforce server-side food-safety lot checks (blocks expired, quarantined, recalled, pending stock)
+        from st_josephs_ops import consume_safe_lots_fefo
+        consume_safe_lots_fefo(c,org_id,str(item["name"]),float(quantity),f"request:{req['ref']}",actor,now)
         new_qty=int(item["quantity"])-quantity
         c.execute("UPDATE inventory SET quantity=?,updated_at=? WHERE id=?",(new_qty,now,item_id))
         c.execute("INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
@@ -2488,6 +2500,7 @@ def void_last_distribution(rid:int,request:Request):
 
 @app.post("/api/requests/{rid}/fulfill")
 def fulfill_request(rid:int,payload:dict,request:Request):
+    _require_pantry_roles(request,{"director","director_admin","intake_staff","distribution_volunteer"},"Your role cannot fulfill household requests.")
     note=str(payload.get("note","")).strip()
     service_only=payload.get("service_only",False)
     if not isinstance(service_only,bool):raise HTTPException(400,"service_only must be a boolean.")
@@ -2518,7 +2531,8 @@ def fulfill_request(rid:int,payload:dict,request:Request):
                       (allocation["item_id"],-allocation["quantity"],"Request fulfillment",f"Request {request_row['ref']}: {note}",now,org_id))
         c.execute("UPDATE requests SET status='Fulfilled',updated_at=? WHERE id=?",(now,rid))
         _record_fulfillment_event(c,rid,"Fulfillment completed",("Service-only: " if service_only else "")+note,actor,org_id)
-    return one("SELECT * FROM requests WHERE id=?",(rid,))
+    req_row=one("SELECT * FROM requests WHERE id=?",(rid,))
+    return req_row if _is_admin_user(request) else _redact_request_pii(req_row)
 
 @app.get("/api/inventory")
 def get_inventory():return query("SELECT i.*,COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) AS reserved_quantity,CASE WHEN i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0)<0 THEN 0 ELSE i.quantity-COALESCE((SELECT SUM(a.quantity) FROM fulfillment_allocations a WHERE a.item_id=i.id AND a.status='Reserved'),0) END AS available_quantity FROM inventory i WHERE i.org_id=? ORDER BY i.name",(_current_org_id.get() or DEFAULT_ORG_ID,))
@@ -2866,12 +2880,31 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo",start_date:s
     with connect() as c:
         service_sizes, _, _, units_distributed = service_report_totals(c, org_id, start_date, end_date)
     served_ids = {int(key.split(":")[1]) for key in service_sizes if key.startswith("req:")}
+    served_sj_ids = {int(key.split(":")[1]) for key in service_sizes if key.startswith("sj:")}
     served_rows = [row for row in rows if int(row["id"]) in served_ids]
     total_hh = fulfilled_hh = len(service_sizes)
     total_ind = sum(service_sizes.values())
     children=sum(int(r.get("children_count") or 0) for r in served_rows)
     adults=sum(int(r.get("adults_count") or 0) for r in served_rows)
     seniors=sum(int(r.get("seniors_count") or 0) for r in served_rows)
+    # Include sj_households demographic fallback & county/ZIP geographic breakdown for TEFAP / Feeding America
+    by_county:dict[str,int]={}
+    by_zip:dict[str,int]={}
+    if served_sj_ids:
+        with connect() as c:
+            sj_hh_rows=c.execute("SELECT id,household_size,county,zip_code FROM sj_households WHERE org_id=?",(org_id,)).fetchall()
+        for sh in sj_hh_rows:
+            if int(sh["id"]) in served_sj_ids:
+                cnty=str(sh["county"] or "Unspecified").strip() or "Unspecified"
+                zp=str(sh["zip_code"] or "Unspecified").strip() or "Unspecified"
+                by_county[cnty]=by_county.get(cnty,0)+1
+                by_zip[zp]=by_zip.get(zp,0)+1
+    unclassified_ind=max(0,total_ind-(children+adults+seniors))
+    if unclassified_ind>0:
+        adults+=unclassified_ind
+    # Feeding America standard conversion: ~15 lbs per standard household food bag / 1.2 lbs per meal
+    estimated_pounds=round(float(units_distributed)*15.0,1)
+    meal_equivalents=round(estimated_pounds/1.2)
     diet_counts={}
     for r in served_rows:
         try:
@@ -2899,9 +2932,42 @@ def get_regional_grant_pack(request:Request,template:str="intl_ngo",start_date:s
             "adults_served":adults,
             "seniors_served":seniors,
             "units_distributed":units_distributed,
+            "estimated_pounds_distributed":estimated_pounds,
+            "meal_equivalents":meal_equivalents,
             "dietary_accommodations":diet_counts,
+            "households_by_county":by_county,
+            "households_by_zip":by_zip,
         },
     }
+
+@app.get("/api/reports/grant-pack.csv")
+def export_regional_grant_pack_csv(request:Request,template:str="us_tefap",start_date:str="",end_date:str=""):
+    """Download zero-PII Feeding America / TEFAP / regional grant compliance summary as CSV."""
+    pack=get_regional_grant_pack(request=request,template=template,start_date=start_date,end_date=end_date)
+    met=pack["metrics"]
+    buf=io.StringIO()
+    w=csv.writer(buf)
+    w.writerow(["Pantry","Template","Generated At","Start Date","End Date","Metric","Value"])
+    for label,val in [
+        ("Unique Households Served",met["unique_households"]),
+        ("Total Individuals Served",met["total_individuals"]),
+        ("Children Served",met["children_served"]),
+        ("Adults Served",met["adults_served"]),
+        ("Seniors Served",met["seniors_served"]),
+        ("Food Bags / Units Distributed",met["units_distributed"]),
+        ("Estimated Pounds Distributed (lbs)",met["estimated_pounds_distributed"]),
+        ("Feeding America Meal Equivalents",met["meal_equivalents"]),
+    ]:
+        w.writerow([pack["pantry_name"],pack["template_name"],pack["generated_at"],start_date or "All-time",end_date or "Today",label,val])
+    for cnty,cnt in sorted(met.get("households_by_county",{}).items()):
+        w.writerow([pack["pantry_name"],pack["template_name"],pack["generated_at"],start_date or "All-time",end_date or "Today",f"County: {cnty}",cnt])
+    for zp,cnt in sorted(met.get("households_by_zip",{}).items()):
+        w.writerow([pack["pantry_name"],pack["template_name"],pack["generated_at"],start_date or "All-time",end_date or "Today",f"ZIP: {zp}",cnt])
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition":f'attachment; filename="harborlight-{pack["template"]}-report.csv"'},
+    )
 
 @app.patch("/api/platform/pantries/{org_id}/status")
 def platform_set_pantry_status(org_id:int,payload:dict,request:Request):
@@ -2971,11 +3037,14 @@ def _compute_report_data()->dict:
         elif x["delta"]>0 and any(k in r_low for k in _return_kw):
             distributed=max(0,distributed-x["delta"])
     received=sum(x["delta"] for x in movements if x["delta"]>0 and not any(k in str(x.get("reason") or "").lower() for k in _return_kw))
-    # Canonical unique households served (matching /api/st-josephs/reports/summary)
+    # Canonical unique households served (exact parity with service_report_totals)
     canonical_unique_hh=done
     try:
-        sj_extra=one("SELECT COUNT(DISTINCT household_id) AS cnt FROM sj_visits WHERE org_id=? AND COALESCE(status,'completed')!='voided'",(org_id,))
-        canonical_unique_hh=done+int((sj_extra or {}).get("cnt") or 0)
+        from st_josephs_ops import ensure_st_josephs_tables, service_report_totals
+        ensure_st_josephs_tables()
+        with connect() as c:
+            svc_sizes, _, _, _ = service_report_totals(c, org_id)
+        canonical_unique_hh=len(svc_sizes)
     except Exception:
         pass
     urgent=query("SELECT id,ref,need,urgency,status,created_at FROM requests WHERE org_id=? AND urgency='Urgent' AND status NOT IN ('Fulfilled','Archived') ORDER BY created_at",(org_id,))

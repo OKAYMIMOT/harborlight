@@ -3236,8 +3236,9 @@ def _parse_workflow_fields(
             target_view = "#households"
             if "households:read" in perms:
                 today_s = date.today().isoformat()
-                vrow = conn.execute("SELECT COUNT(DISTINCT household_id) AS hh, COALESCE(SUM(individuals_served),0) AS ppl, COALESCE(SUM(package_quantity),0) AS bags FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today_s)).fetchone()
-                hh_n, ppl_n, bag_n = int(vrow["hh"] or 0), int(vrow["ppl"] or 0), int(vrow["bags"] or 0)
+                from st_josephs_ops import service_report_totals
+                svc_sizes, _, _, bag_n = service_report_totals(conn, org_id, today_s, today_s)
+                hh_n, ppl_n = len(svc_sizes), sum(svc_sizes.values())
                 live_answer = f"Today: {hh_n} household(s) served, {ppl_n} total people, {bag_n} bag(s) given."
                 guidance = live_answer
         elif re.search(r"\b(what(?:'s|\s+is)\s+low|low\s+(?:in\s+)?stock|running\s+low|show\s+low\s+stock)\b", low):

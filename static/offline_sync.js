@@ -22,11 +22,14 @@
   function clearReadCache(key = readScope) {
     try {
       if (key) {
+        localStorage.removeItem(key);
         sessionStorage.removeItem(key);
       } else {
-        for (let i = sessionStorage.length - 1; i >= 0; i--) {
-          const k = sessionStorage.key(i);
-          if (k && k.startsWith(READ_PREFIX)) sessionStorage.removeItem(k);
+        for (const store of [localStorage, sessionStorage]) {
+          for (let i = store.length - 1; i >= 0; i--) {
+            const k = store.key(i);
+            if (k && k.startsWith(READ_PREFIX)) store.removeItem(k);
+          }
         }
       }
     } catch (_) {}
@@ -35,16 +38,16 @@
     if (!readScope || !path || data === undefined) return;
     if (!/^\/(requests|inventory|people|shifts|donors|st-josephs\/|reports\/summary|attention-queue|voice\/config)/.test(path)) return;
     try {
-      const raw = sessionStorage.getItem(readScope);
+      const raw = localStorage.getItem(readScope);
       const map = raw ? JSON.parse(raw) : {};
       map[path] = { ts: Date.now(), data };
-      sessionStorage.setItem(readScope, JSON.stringify(map));
+      localStorage.setItem(readScope, JSON.stringify(map));
     } catch (_) {}
   }
   function getCachedRead(path) {
     if (!readScope || !path) return null;
     try {
-      const raw = sessionStorage.getItem(readScope);
+      const raw = localStorage.getItem(readScope) || sessionStorage.getItem(readScope);
       if (!raw) return null;
       const map = JSON.parse(raw);
       return map && map[path] ? map[path].data : null;
@@ -107,12 +110,12 @@
       btn.type="button";btn.className="secondary";btn.id="hl-sync-now-btn";
       btn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px";btn.textContent="Sync Now";
       btn.onclick=()=>flushQueue();el.appendChild(btn);
-      if(items.some(i=>i.last_error===409)){
+      if(items.some(i=>i.last_error&&i.last_error!=="network_or_storage")){
         const dropBtn=document.createElement("button");
         dropBtn.type="button";dropBtn.className="secondary";dropBtn.id="hl-discard-conflict-btn";
-        dropBtn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px;margin-left:8px";dropBtn.textContent="Discard Conflicting Item";
+        dropBtn.style.cssText="min-height:44px;padding:8px 12px;font-size:14px;margin-left:8px";dropBtn.textContent="Discard Failed Item";
         dropBtn.onclick=()=>{
-          try{write(scope,read(scope).filter(x=>x.last_error!==409));}catch(_){}
+          try{write(scope,read(scope).filter(x=>!x.last_error||x.last_error==="network_or_storage"));}catch(_){}
         };
         el.appendChild(dropBtn);
       }

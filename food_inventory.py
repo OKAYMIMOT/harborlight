@@ -730,7 +730,7 @@ def _assert_lot_distributable(c, org_id: int, lot) -> None:
             )
     try:
         fs_lot = c.execute(
-            "SELECT status FROM food_safety_lots WHERE org_id=? AND lot_code=?",
+            "SELECT status FROM food_safety_lots WHERE org_id=? AND lot_number=?",
             (org_id, lot["lot_code"]),
         ).fetchone()
         if fs_lot and str(fs_lot["status"] or "").strip().lower() in {

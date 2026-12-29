@@ -58,6 +58,12 @@ def global_search(
     limit: int = Query(20, ge=1, le=50),
 ):
     m = _m()
+    role = m._request_pantry_role(request) if hasattr(m, "_request_pantry_role") else "director"
+    if role == "delivery_volunteer":
+        raise HTTPException(403, "Delivery drivers only have access to their assigned delivery stops.")
+    is_admin = m._is_admin_user(request) if hasattr(m, "_is_admin_user") else False
+    can_read_households = role in {"director", "director_admin", "intake_staff", "distribution_volunteer"}
+    can_read_donors = role in {"director", "director_admin", "finance_staff", "partner_auditor"}
     org_id = _org_id()
     term = (q or "").strip()
     if len(term) < 2:
@@ -71,16 +77,30 @@ def global_search(
     per_group = max(3, min(10, limit // 2))
     results: list[dict[str, Any]] = []
 
-    # 1. Households & Assistance Requests
-    reqs = m.query(
-        """SELECT id, ref, name, household, need, urgency, status, created_at
-           FROM requests
-           WHERE org_id = ?
-             AND (lower(name) LIKE ? OR lower(ref) LIKE ? OR lower(need) LIKE ?
-                  OR lower(status) LIKE ? OR lower(notes) LIKE ?)
-           ORDER BY id DESC LIMIT ?""",
-        (org_id, like, like, like, like, like, per_group),
-    )
+    # 1. Households & Assistance Requests (never search private notes for non-admins)
+    if can_read_households:
+        if is_admin:
+            reqs = m.query(
+                """SELECT id, ref, name, household, need, urgency, status, created_at
+                   FROM requests
+                   WHERE org_id = ? AND COALESCE(status,'') != 'Archived'
+                     AND (lower(name) LIKE ? OR lower(ref) LIKE ? OR lower(need) LIKE ?
+                          OR lower(status) LIKE ? OR lower(notes) LIKE ?)
+                   ORDER BY id DESC LIMIT ?""",
+                (org_id, like, like, like, like, like, per_group),
+            )
+        else:
+            reqs = m.query(
+                """SELECT id, ref, name, household, need, urgency, status, created_at
+                   FROM requests
+                   WHERE org_id = ? AND COALESCE(status,'') != 'Archived'
+                     AND (lower(name) LIKE ? OR lower(ref) LIKE ? OR lower(need) LIKE ?
+                          OR lower(status) LIKE ?)
+                   ORDER BY id DESC LIMIT ?""",
+                (org_id, like, like, like, like, per_group),
+            )
+    else:
+        reqs = []
     for r in reqs:
         results.append(
             {
@@ -123,7 +143,7 @@ def global_search(
             }
         )
 
-    # 3. Donors
+    # 3. Donors (restricted to finance/director/auditor roles)
     donors = m.query(
         """SELECT id, name, donor_type, contribution, last_gift
            FROM donors
@@ -131,7 +151,7 @@ def global_search(
              AND (lower(name) LIKE ? OR lower(donor_type) LIKE ? OR lower(contribution) LIKE ?)
            ORDER BY name LIMIT ?""",
         (org_id, like, like, like, per_group),
-    )
+    ) if can_read_donors else []
     for d in donors:
         results.append(
             {
@@ -147,7 +167,7 @@ def global_search(
             }
         )
 
-    # 4. Donations
+    # 4. Donations (restricted to finance/director/auditor roles)
     donations = m.query(
         """SELECT dn.id, dn.receipt_ref, dn.donation_type, dn.amount, dn.currency,
                   dn.received_at, dn.in_kind_description, dn.acknowledgement_status,
@@ -159,7 +179,7 @@ def global_search(
                   OR lower(dn.notes) LIKE ? OR lower(d.name) LIKE ?)
            ORDER BY dn.id DESC LIMIT ?""",
         (org_id, like, like, like, like, per_group),
-    )
+    ) if can_read_donors else []
     for g in donations:
         detail = g["in_kind_description"] or f"{g['amount']} {g['currency']}"
         results.append(
@@ -620,6 +640,12 @@ def create_nl_draft(payload: dict, request: Request):
     from ai_operations import detect_and_sanitize_injection
 
     m = _m()
+    if hasattr(m, "_require_pantry_roles"):
+        m._require_pantry_roles(
+            request,
+            {"director", "director_admin", "intake_staff", "distribution_volunteer", "inventory_staff"},
+            "Your role cannot create assistant action drafts.",
+        )
     org_id = _org_id()
     instruction = str(payload.get("instruction", "")).strip()
     source = str(payload.get("source", "text")).strip().lower()
@@ -686,6 +712,12 @@ def create_nl_draft(payload: dict, request: Request):
 @router.post("/api/assistant/nl-confirm")
 def confirm_nl_draft(payload: dict, request: Request):
     m = _m()
+    if hasattr(m, "_require_pantry_roles"):
+        m._require_pantry_roles(
+            request,
+            {"director", "director_admin", "intake_staff", "distribution_volunteer", "inventory_staff"},
+            "Your role cannot confirm assistant actions.",
+        )
     org_id = _org_id()
     draft_token = str(payload.get("draft_token", "")).strip()
     confirmed = payload.get("confirmed") is True
@@ -1005,8 +1037,14 @@ def cancel_nl_draft(payload: dict):
 
 
 @router.get("/api/attention-queue")
-def get_attention_queue(include_dismissed: bool = False):
+def get_attention_queue(request: Request, include_dismissed: bool = False):
     m = _m()
+    if hasattr(m, "_require_pantry_roles"):
+        m._require_pantry_roles(
+            request,
+            {"director", "director_admin", "intake_staff", "distribution_volunteer", "inventory_staff", "volunteer_coordinator", "finance_staff"},
+            "Your role does not have access to the pantry attention queue.",
+        )
     org_id = _org_id()
     now_dt = datetime.now(timezone.utc).replace(tzinfo=None)
     now_iso = now_dt.isoformat(timespec="seconds") + "Z"
@@ -1512,8 +1550,12 @@ def reports_summary(
     end_date: str = Query(""),
 ):
     m = _m()
-    if hasattr(m, "_request_pantry_role") and m._request_pantry_role(request) == "delivery_volunteer":
-        raise HTTPException(403, "Delivery drivers do not have access to pantry reports.")
+    if hasattr(m, "_require_pantry_roles"):
+        m._require_pantry_roles(
+            request,
+            {"director", "director_admin", "finance_staff", "partner_auditor", "intake_staff"},
+            "Your role does not have access to pantry reports.",
+        )
     org_id = _org_id()
     p_start, p_end, p_label = _resolve_period(period, start_date, end_date)
 
@@ -1545,19 +1587,30 @@ def reports_summary(
     total_distributions = total_visits
 
     all_open = m.query(
-        "SELECT id, urgency FROM requests WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled')",
+        "SELECT id, urgency FROM requests WHERE org_id = ? AND status NOT IN ('Fulfilled', 'Cancelled', 'Archived')",
         (org_id,),
     )
     open_requests = len(all_open)
     urgent_open = sum(1 for r in all_open if r["urgency"] == "Urgent")
 
     moves = m.query(
-        """SELECT delta FROM movements
+        """SELECT delta, reason FROM movements
            WHERE org_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?""",
         (org_id, p_start, p_end),
     )
-    food_received = sum(int(x["delta"]) for x in moves if int(x["delta"]) > 0)
-    food_distributed = sum(abs(int(x["delta"])) for x in moves if int(x["delta"]) < 0)
+    _non_dist = ("recall", "expir", "write-off", "writeoff", "damag", "quarantin", "spoil", "discard", "scrap", "packed bag ingredients")
+    _non_recv = ("return", "void", "revers", "undeliver", "prepared bag", "built bag")
+    food_received = 0
+    food_distributed = 0
+    for x in moves:
+        delta = int(x["delta"] or 0)
+        r_low = str(x.get("reason") or "").lower()
+        if delta < 0 and not any(k in r_low for k in _non_dist):
+            food_distributed += abs(delta)
+        elif delta > 0 and any(k in r_low for k in ("return", "void", "revers", "undeliver")):
+            food_distributed = max(0, food_distributed - delta)
+        elif delta > 0 and not any(k in r_low for k in _non_recv):
+            food_received += delta
 
     inv_rows = m.query(
         """SELECT i.quantity, i.reorder_at,

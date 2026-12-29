@@ -33,49 +33,13 @@ def get_grant_summary(request: Request):
         or {"cnt": 0}
     )["cnt"]
 
-    # Compute canonical unique households & unique individuals from immutable distribution_snapshots + sj_visits
-    unique_hh = 0
-    unique_people = 0
-    try:
-        snaps = query(
-            "SELECT request_id, household_size_at_distribution FROM distribution_snapshots WHERE org_id=? AND voided_at IS NULL ORDER BY id ASC",
-            (org_id,),
-        )
-        req_sizes: dict[int, int] = {}
-        for s in snaps:
-            rid = int(s["request_id"])
-            if rid not in req_sizes:
-                req_sizes[rid] = int(s["household_size_at_distribution"] or 1)
-        unique_hh += len(req_sizes)
-        unique_people += sum(req_sizes.values())
-    except Exception:
-        pass
-    try:
-        sj_rows = query(
-            """SELECT v.household_id, COALESCE(h.household_size, 1) AS hh_size
-               FROM sj_visits v LEFT JOIN sj_households h ON h.id=v.household_id AND h.org_id=v.org_id
-               WHERE v.org_id=? AND COALESCE(v.status,'completed')!='voided' ORDER BY v.id ASC""",
-            (org_id,),
-        )
-        sj_sizes: dict[int, int] = {}
-        for r in sj_rows:
-            hid = int(r["household_id"])
-            if hid not in sj_sizes:
-                sj_sizes[hid] = int(r["hh_size"] or 1)
-        unique_hh += len(sj_sizes)
-        unique_people += sum(sj_sizes.values())
-    except Exception:
-        pass
-
-    if unique_hh == 0 and fulfilled_req > 0:
-        unique_hh = fulfilled_req
-        unique_people = (
-            one(
-                "SELECT COALESCE(SUM(household), 0) AS total FROM requests WHERE org_id=? AND status IN ('Fulfilled','Completed')",
-                (org_id,),
-            )
-            or {"total": 0}
-        )["total"]
+    # Compute canonical unique households & unique individuals via shared service_report_totals (exact parity)
+    from st_josephs_ops import ensure_st_josephs_tables, service_report_totals
+    ensure_st_josephs_tables()
+    with m.connect() as c:
+        service_sizes, _, _, _ = service_report_totals(c, org_id)
+    unique_hh = len(service_sizes)
+    unique_people = sum(service_sizes.values())
 
     try:
         low_stock = query(

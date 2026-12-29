@@ -381,7 +381,7 @@ body.graphite-subpage:not(.is-home-view) #content details.simple-more>.table-wra
 #content .bento-attention-row:first-child{padding-top:0!important}
 #content .bento-attention-row:last-child{padding-bottom:0!important}
 #content .bento-attention-row>span{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
-#content .bento-look-btn{flex:0 0 auto;display:inline-flex!important;align-items:center!important;justify-content:center!important;min-height:36px!important;white-space:nowrap!important;padding:6px 13px!important;border-radius:9px!important;background:#ffffff!important;color:#27272a!important;border:1px solid rgba(39,39,42,.26)!important;box-shadow:inset 0 -2px 0 rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)!important;font-size:14px!important;font-weight:500!important;text-decoration:none!important;transition:background .15s ease,border-color .15s ease,transform .12s ease!important}
+#content .bento-look-btn{flex:0 0 auto;display:inline-flex!important;align-items:center!important;justify-content:center!important;min-height:44px!important;white-space:nowrap!important;padding:8px 14px!important;border-radius:9px!important;background:#ffffff!important;color:#27272a!important;border:1px solid rgba(39,39,42,.26)!important;box-shadow:inset 0 -2px 0 rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)!important;font-size:14.5px!important;font-weight:500!important;text-decoration:none!important;transition:background .15s ease,border-color .15s ease,transform .12s ease!important}
 #content .bento-look-btn:hover{background:#fafafa!important;border-color:#27272a!important}
 #content .bento-look-btn:active{transform:translateY(1px)!important}
 #content .card-top-row>.label{min-width:0;overflow-wrap:anywhere}
@@ -613,7 +613,7 @@ body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
 #content .del-stop-actions{width:100%!important;display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:8px!important;padding-top:8px!important;margin-top:0!important;border-top:1px solid #dce6e0!important}
 #content .del-stop-status{flex:0 0 auto}
 #content .del-stop-btns{width:100%!important;display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:8px!important;flex-wrap:wrap!important;margin-left:0!important}
-#content .del-stop-btns button{min-height:42px!important;padding:6px 14px!important;white-space:nowrap!important;flex:0 0 auto!important}
+#content .del-stop-btns button{min-height:44px!important;padding:8px 16px!important;white-space:nowrap!important;flex:0 0 auto!important}
 /* Clean, unmistakable dropdown selects with visible chevron and matching 10px corners. */
 :is(#content,#modal,.auth-card) select{
  appearance:none!important;
@@ -637,8 +637,8 @@ body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
  width:auto!important;
  min-width:190px!important;
  max-width:100%!important;
- min-height:42px!important;
- height:42px!important;
+ min-height:44px!important;
+ height:44px!important;
 }
 
 /* Crisp, instant-feeling GPU-accelerated modal & view entrance animations. */

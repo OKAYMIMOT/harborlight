@@ -586,6 +586,18 @@ def consume_safe_lots_fefo(
 
     safe_lots = []
     unsafe_reasons: set[str] = set()
+    # Cross-check food_safety_lots recall/quarantine registry so recalls in either table block distribution
+    try:
+        fs_blocked = c.execute(
+            """SELECT status FROM food_safety_lots
+               WHERE org_id=? AND lower(product_name)=lower(?)
+                 AND lower(status) IN ('quarantined','recalled','expired','disposed','blocked')""",
+            (org_id, nm),
+        ).fetchall()
+        for fsr in fs_blocked:
+            unsafe_reasons.add(str(fsr["status"] or "recalled").lower())
+    except Exception:
+        pass
     for lot in all_lots:
         st = str(lot["inspection_status"] or "").lower()
         ub = str(lot["use_by_date"] or "").strip()
@@ -778,7 +790,7 @@ def search_households(request: Request, q: str = Query(default="")):
 
 @router.patch("/households/{household_id}")
 def update_household(household_id: int, payload: HouseholdUpdateRequest, request: Request):
-    _require_permission(request, "households:write")
+    caller_role = _require_permission(request, "households:write")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
@@ -807,7 +819,11 @@ def update_household(household_id: int, payload: HouseholdUpdateRequest, request
             ),
         )
         updated = c.execute("SELECT * FROM sj_households WHERE id=?", (household_id,)).fetchone()
-    return dict(updated)
+    res = dict(updated)
+    if "pii:read" not in ROLE_PERMISSIONS.get(caller_role, set()):
+        res["contact_info"] = ""
+        res["notes"] = ""
+    return res
 
 
 @router.post("/visits")
@@ -870,7 +886,7 @@ def create_visit(payload: VisitCreateRequest, request: Request):
 
 @router.get("/households/{household_id}/history")
 def household_history(household_id: int, request: Request):
-    _require_permission(request, "households:read")
+    caller_role = _require_permission(request, "households:read")
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     m = _m()
@@ -882,7 +898,11 @@ def household_history(household_id: int, request: Request):
             "SELECT * FROM sj_visits WHERE household_id=? AND org_id=? ORDER BY id DESC",
             (household_id, org_id),
         ).fetchall()
-    return {"household": dict(hh), "visits": [dict(v) for v in visits]}
+    hh_dict = dict(hh)
+    if "pii:read" not in ROLE_PERMISSIONS.get(caller_role, set()):
+        hh_dict["contact_info"] = ""
+        hh_dict["notes"] = ""
+    return {"household": hh_dict, "visits": [dict(v) for v in visits]}
 
 
 # ---------------------------------------------------------------------------
@@ -1430,6 +1450,12 @@ def void_delivery(delivery_id: int, payload: VoidRecordRequest, request: Request
             raise HTTPException(409, "Delivery is already voided.")
         if d["visit_id"]:
             c.execute("UPDATE sj_visits SET status='voided' WHERE id=? AND org_id=?", (d["visit_id"], org_id))
+        returned_qty = 0
+        if d["stock_allocation_json"]:
+            try:
+                returned_qty = _return_delivery_stock(c, org_id, d, actor, now_s)
+            except HTTPException:
+                returned_qty = 0
         if payload.correction and isinstance(payload.correction, dict):
             corr = payload.correction
             assigned = str(corr.get("assigned_volunteer", d["assigned_volunteer"]) or "").strip()
@@ -1856,6 +1882,27 @@ def create_package_batch(payload: PackageBatchRequest, request: Request):
             "INSERT INTO movements(item_id,delta,reason,note,created_at,org_id) VALUES(?,?,?,?,?,?)",
             (inv_id, int(payload.prepared_qty), "Prepared household bags", f"Prepared by {actor}", now_s, org_id),
         )
+        # If lot-level tracking exists for this package type, record an accepted lot for the freshly prepared batch
+        has_lots = c.execute(
+            "SELECT 1 FROM sj_inventory_lots WHERE org_id=? AND lower(item_name)=lower(?) LIMIT 1",
+            (org_id, pkg_name),
+        ).fetchone()
+        if has_lots:
+            c.execute(
+                """INSERT INTO sj_inventory_lots
+                   (org_id, source_type, donor_or_vendor, item_name, category, quantity, available_quantity, unit,
+                    received_date, inspection_status, recorded_by, created_at)
+                   VALUES (?, 'prepared', 'Pantry Prep', ?, 'Prepared Bags', ?, ?, 'bags', ?, 'accepted', ?, ?)""",
+                (
+                    org_id,
+                    pkg_name,
+                    float(payload.prepared_qty),
+                    float(payload.prepared_qty),
+                    pdate,
+                    actor,
+                    now_s,
+                ),
+            )
     return {"id": batch_id or 1, "inventory_id": inv_id, "package_type": payload.package_type, "prepared_qty": payload.prepared_qty, "remaining_qty": payload.prepared_qty}
 
 
@@ -2625,7 +2672,7 @@ def download_expenses_report_pdf(request: Request):
     summary = expenses_summary(request)
     with m.connect() as c:
         rows = c.execute(
-            "SELECT purchase_date, vendor, category, amount, purpose, receipt_ref, review_status, receipt_image_data FROM sj_expenses WHERE org_id=? ORDER BY purchase_date DESC, id DESC",
+            "SELECT purchase_date, vendor, category, amount, purpose, receipt_ref, review_status, receipt_image_data FROM sj_expenses WHERE org_id=? AND review_status != 'voided' ORDER BY purchase_date DESC, id DESC",
             (org_id,),
         ).fetchall()
 
@@ -2891,7 +2938,12 @@ async def ai_food_photo_upload(payload: AiImageUploadRequest, request: Request):
         content = base64.b64decode(b64)
     except Exception:
         raise HTTPException(422, "Invalid base64 image payload.")
-    saved_path = _save_restricted_upload(payload.filename, content)
+    try:
+        from object_storage import store_tenant_media
+        media_res = store_tenant_media(_org_id(request), payload.filename or "receipt.jpg", content, category="receipts")
+        saved_path = media_res.get("storage_url") or media_res.get("media_key") or _save_restricted_upload(payload.filename, content)
+    except Exception:
+        saved_path = _save_restricted_upload(payload.filename, content)
     prompt = (
         "Identify every food item visible in this photo and count the quantity of each item. "
         "Group identical items together. If a printed date label is clearly legible on a package, read the exact label prefix "
@@ -3061,7 +3113,12 @@ async def ai_bag_count_upload(payload: AiImageUploadRequest, request: Request):
         content = base64.b64decode(b64)
     except Exception:
         raise HTTPException(422, "Invalid base64 image payload.")
-    saved_path = _save_restricted_upload(payload.filename, content)
+    try:
+        from object_storage import store_tenant_media
+        media_res = store_tenant_media(_org_id(request), payload.filename or "receipt.jpg", content, category="receipts")
+        saved_path = media_res.get("storage_url") or media_res.get("media_key") or _save_restricted_upload(payload.filename, content)
+    except Exception:
+        saved_path = _save_restricted_upload(payload.filename, content)
     prompt = (
         "Count the prepared food pantry bags visible in this photo. Return strict JSON with keys: "
         "estimated_bag_count (integer or null if unclear), confidence ('high', 'medium', 'low', or 'manual_review_required')."
@@ -3100,7 +3157,12 @@ async def ai_receipt_ocr_upload(payload: AiImageUploadRequest, request: Request)
         content = base64.b64decode(b64)
     except Exception:
         raise HTTPException(422, "Invalid base64 image payload.")
-    saved_path = _save_restricted_upload(payload.filename, content)
+    try:
+        from object_storage import store_tenant_media
+        media_res = store_tenant_media(_org_id(request), payload.filename or "receipt.jpg", content, category="receipts")
+        saved_path = media_res.get("storage_url") or media_res.get("media_key") or _save_restricted_upload(payload.filename, content)
+    except Exception:
+        saved_path = _save_restricted_upload(payload.filename, content)
     prompt = (
         "Extract readable receipt fields for a food pantry purchase. Return strict JSON with keys: "
         "vendor (string or null), purchase_date (YYYY-MM-DD or null), subtotal (number or null), "
@@ -3388,9 +3450,7 @@ def get_director_home(request: Request):
         unassigned_deliveries = c.execute(
             "SELECT COUNT(*) AS cnt FROM sj_deliveries WHERE org_id=? AND status='waiting_for_assignment'", (org_id,)
         ).fetchone()["cnt"]
-        todays_visits = c.execute(
-            "SELECT COUNT(*) AS cnt FROM sj_visits WHERE org_id=? AND visit_date=?", (org_id, today)
-        ).fetchone()["cnt"]
+        _, todays_visits, _, _ = service_report_totals(c, org_id, today, today)
         receipts_to_confirm = c.execute(
             "SELECT COUNT(*) AS cnt FROM sj_expenses WHERE org_id=? AND review_status != 'voided' AND (review_status='pending_receipt' OR (receipt_ref='' AND review_status!='confirmed'))",
             (org_id,),
@@ -3785,7 +3845,7 @@ def _compute_eod_closeout(c, org_id: int, closeout_date: str, counts=None) -> Di
     ) if reconciled else None
     deliveries_units = int(c.execute(
         """SELECT COALESCE(SUM(v.package_quantity),0) AS s FROM sj_visits v
-           WHERE v.org_id=? AND v.visit_date=? AND v.status='completed' AND v.service_method='volunteer_delivery'""",
+           WHERE v.org_id=? AND v.visit_date=? AND v.status='completed' AND v.service_method IN ('volunteer_delivery','home_delivery')""",
         (org_id, closeout_date),
     ).fetchone()["s"])
     exp_row = c.execute(
