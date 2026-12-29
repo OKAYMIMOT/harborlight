@@ -597,7 +597,7 @@ async def security_auth_audit(request:Request,call_next):
     cid=resolve_correlation_id(request.headers.get("X-Correlation-ID") or request.headers.get("X-Request-ID"))
     cid_token=correlation_id_var.set(cid)
     try:
-        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/auth/invite/accept","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/") and not path.startswith("/api/public/pantry/") and not path.startswith("/api/public/media/") and not path.startswith("/api/auth/invite/"):
+        if not AUTH_DISABLED and path.startswith("/api/") and path not in ("/api/health","/api/health/live","/api/health/ready","/api/auth/login","/api/auth/register-pantry","/api/auth/demo-login","/api/auth/pilot-login","/api/auth/me","/api/auth/password-reset/request","/api/auth/password-reset/confirm","/api/auth/invite/accept","/api/integrations/movingon/webhook") and not path.startswith("/api/public/intake/") and not path.startswith("/api/public/pantry/") and not path.startswith("/api/public/media/") and not path.startswith("/api/auth/invite/"):
             raw=request.cookies.get("hl_session",""); token_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else ""
             lookup_token=_auth_lookup.set(True)
             try: session=one("SELECT s.*,s.org_id AS session_org_id,u.email,u.role,u.active,u.org_id AS user_org_id,u.mfa_enabled,u.session_version AS current_session_version FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",(token_hash,)) if token_hash else None
@@ -619,7 +619,7 @@ async def security_auth_audit(request:Request,call_next):
                     resp.headers["X-Correlation-ID"]=cid
                     return resp
             mfa_setup_paths=("/api/auth/mfa/setup","/api/auth/mfa/confirm","/api/auth/logout")
-            is_demo_walkthrough=_demo_preview_enabled() and str(session.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL
+            is_demo_walkthrough=(_demo_preview_enabled() and str(session.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL) or (_pilot_showcase_enabled() and str(session.get("email","")).lower()==PILOT_SHOWCASE_EMAIL)
             if MFA_REQUIRED_FOR_ADMINS and active_role=="admin" and not session["mfa_enabled"] and not is_demo_walkthrough and path not in mfa_setup_paths:
                 resp=_apply_security_headers(JSONResponse({
                     "detail":"Administrator multi-factor authentication enrollment is required.",
@@ -711,6 +711,72 @@ def auth_login(payload:dict,request:Request):
     return response
 DEMO_WALKTHROUGH_EMAIL="director@stjosephs-demo.invalid"
 DEMO_WALKTHROUGH_SLUG="st-josephs-demo-pantry"
+PILOT_SHOWCASE_EMAIL="pilot-director@harborlight-pilot.local"
+PILOT_SHOWCASE_SLUG="harborlight-pilot-1000"
+
+def _pilot_showcase_enabled()->bool:
+    raw=os.environ.get("PILOT_SHOWCASE_ENABLED","").strip().lower()
+    if raw in ("1","true","yes","on"):return True
+    if raw in ("0","false","no","off"):return False
+    return True
+
+def _ensure_isolated_pilot_showcase_user()->dict|None:
+    """Create or return the isolated 1,000-household Live Pilot organization & director account."""
+    lookup_token=_auth_lookup.set(True)
+    try:
+        existing=one("SELECT * FROM users WHERE lower(email)=lower(?) AND active=1 LIMIT 1",(PILOT_SHOWCASE_EMAIL,))
+        if existing:
+            return existing
+    finally:
+        _auth_lookup.reset(lookup_token)
+    created=stamp()
+    pw_hash=password_hash(secrets.token_urlsafe(24))
+    branding=(
+        "Harborlight Live Pilot — 1,000-Household Pantry",
+        created,
+        "Live 1,000-Household / 2,000-Individual Single-Day Operations Pilot",
+        "Big Bear & Mountain Valley, CA",
+        "#164236",
+        "#164236",
+        "en",
+        "USD",
+        "$",
+        "imperial",
+        "US",
+    )
+    lookup_token=_auth_lookup.set(True)
+    try:
+        with connect() as c:
+            if not DATABASE_URL:
+                c.execute("BEGIN IMMEDIATE")
+            org_row=c.execute("SELECT id FROM organizations WHERE slug=?",(PILOT_SHOWCASE_SLUG,)).fetchone()
+            if org_row and org_row["id"] is not None:
+                org_id=int(org_row["id"])
+            elif DATABASE_URL and APP_ENV=="production":
+                row=c.execute("SELECT public.hl_create_pantry(?,?,?,?,?,?,?,?,?,?,?,?) AS id",(PILOT_SHOWCASE_SLUG,*branding)).fetchone()
+                org_id=int(row["id"])
+            else:
+                row=c.execute("""INSERT INTO organizations(slug,name,created_at,tagline,city_region,
+                    primary_color,accent_color,default_language,currency_code,currency_symbol,unit_system,country_code)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO NOTHING RETURNING id""",
+                    (PILOT_SHOWCASE_SLUG,*branding)).fetchone()
+                if row and row["id"] is not None:
+                    org_id=int(row["id"])
+                else:
+                    org_id=int(c.execute("SELECT id FROM organizations WHERE slug=?",(PILOT_SHOWCASE_SLUG,)).fetchone()["id"])
+            if DATABASE_URL:
+                c.execute("SELECT set_config('app.current_org_id', ?, true)",(str(org_id),))
+            u_row=c.execute("SELECT * FROM users WHERE lower(email)=lower(?) LIMIT 1",(PILOT_SHOWCASE_EMAIL,)).fetchone()
+            if not u_row:
+                uid=c.execute("""INSERT INTO users(email,password_hash,role,active,org_id)
+                    VALUES(?,?,'admin',1,?) RETURNING id""",(PILOT_SHOWCASE_EMAIL,pw_hash,org_id)).fetchone()["id"]
+                c.execute("""INSERT INTO organization_memberships(user_id,org_id,role,status,created_by,created_at,updated_at)
+                             VALUES(?,?,'admin','active','pilot-showcase',?,?)
+                             ON CONFLICT(user_id,org_id) DO NOTHING""",(uid,org_id,created,created))
+                u_row=c.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone()
+            return dict(u_row) if u_row else None
+    finally:
+        _auth_lookup.reset(lookup_token)
 
 def _demo_preview_enabled()->bool:
     raw=os.environ.get("DEMO_PREVIEW_ENABLED","").strip().lower()
@@ -870,6 +936,42 @@ def auth_demo_login(request:Request):
     response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
     return response
+
+@app.post("/api/auth/pilot-login")
+def auth_pilot_login(request:Request):
+    """Sign into the isolated 1,000-Household / 2,000-Individual Live Pilot Showcase organization."""
+    if not _pilot_showcase_enabled():raise HTTPException(404,"Not found")
+    user=_ensure_isolated_pilot_showcase_user()
+    if not user:raise HTTPException(500,"Unable to initialize live pilot workspace.")
+    ip=request.client.host if request.client else "unknown"
+    ip_bucket=_login_bucket("ip",ip)
+    token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24)
+    org_token=_current_org_id.set(user["org_id"])
+    now=time.time()
+    user_agent=request.headers.get("user-agent","")
+    try:
+        run("INSERT INTO sessions(token_hash,user_id,expires,csrf,org_id,created_at,last_seen_at,ip_hash,user_agent_hash,session_version) VALUES(?,?,?,?,?,?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],now+SESSION_HOURS*3600,csrf,user["org_id"],now,now,ip_bucket,_login_bucket("user-agent",user_agent),user["session_version"]))
+    finally: _current_org_id.reset(org_token)
+    pilot_summary={}
+    try:
+        from pilot_1000_seed import seed_pilot_1000_showcase
+        pilot_summary=seed_pilot_1000_showcase(int(user["org_id"]),actor_email=str(user["email"]))
+    except Exception as exc:
+        import logging as _log
+        _log.getLogger("harborlight.pilot").exception("Pilot 1000 showcase seed failed: %s",exc)
+    response=JSONResponse({"email":user["email"],"role":user["role"],"sj_role":"director","csrf_token":csrf,"mfa_enabled":bool(user.get("mfa_enabled")),"mfa_enrollment_required":False,"pilot_summary":pilot_summary})
+    response.set_cookie("hl_session",token,httponly=True,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    response.set_cookie("hl_csrf",csrf,httponly=False,secure=COOKIE_SECURE,samesite="strict",max_age=SESSION_HOURS*3600,path="/")
+    return response
+
+@app.post("/api/pilot/reset-showcase")
+def reset_pilot_showcase(request:Request):
+    """Reset the isolated 1,000-household Pilot Showcase back to its clean mid-day starting state."""
+    u=getattr(request.state,"user",None)
+    if not u or str(u.get("email","")).lower()!=PILOT_SHOWCASE_EMAIL:
+        raise HTTPException(403,"Reset is only permitted inside the isolated Live Pilot Showcase organization.")
+    from pilot_1000_seed import seed_pilot_1000_showcase
+    return seed_pilot_1000_showcase(int(u["org_id"]),actor_email=str(u["email"]),force_reset=True)
 @app.post("/api/auth/register-pantry")
 def auth_register_pantry(payload:dict,request:Request):
     """Self-service multi-pantry onboarding: creates a brand-new isolated organization + admin user + active session."""
@@ -1100,12 +1202,12 @@ def auth_me(request:Request):
     now=time.time()
     if (not u or not u["active"] or u["expires"]<now
             or u["session_version"]!=u["current_session_version"]
-            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled(),"build":build}
+            or now-u["last_seen_at"]>SESSION_IDLE_MINUTES*60):return {"authenticated":False,"demo_login_enabled":_demo_preview_enabled(),"pilot_login_enabled":_pilot_showcase_enabled(),"build":build}
     if now-u["last_seen_at"]>300:
         touch_ctx=_current_org_id.set(active_org_id)
         try: run("UPDATE sessions SET last_seen_at=? WHERE token_hash=?",(now,h))
         finally: _current_org_id.reset(touch_ctx)
-    is_demo_walkthrough=_demo_preview_enabled() and str(u.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL
+    is_demo_walkthrough=(_demo_preview_enabled() and str(u.get("email","")).lower()==DEMO_WALKTHROUGH_EMAIL) or (_pilot_showcase_enabled() and str(u.get("email","")).lower()==PILOT_SHOWCASE_EMAIL)
     enrollment_required=bool(MFA_REQUIRED_FOR_ADMINS and u["role"]=="admin" and not u["mfa_enabled"] and not is_demo_walkthrough)
     try:
         from st_josephs_ops import get_user_pantry_role, get_org_safeguards
