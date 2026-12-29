@@ -70,6 +70,13 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
 
 
+### Live 1,000-Household Pilot Sign-In Entry & Root Service Worker (2026-12-29)
+- **Sign-In Live Pilot Button (`static/app.js`, `main.py`, `pilot_1000_seed.py`):**
+  - Replaced legacy demo preview (`DEMO_PREVIEW_ENABLED=false`, `/api/auth/demo-login` → `404`) with a dedicated, isolated **"Launch Live Pilot (1,000 Households · 2,000 People)"** secondary button (`#hl-pilot-login`, crisp pine-tinted border, live loading feedback) backed by `POST /api/auth/pilot-login` into its own PostgreSQL RLS tenant (`harborlight-pilot-1000`).
+  - Dynamically renders crisp, legible itemized PNG grocery receipts (`render_itemized_receipt_png`) for pilot expenses so receipt viewing and PDF/CSV exports mirror real pantry operations.
+- **Root Service Worker & Cache Alignment (`main.py`, `static/sw.js`, `static/index.html`):**
+  - Served `/sw.js` at root with `Service-Worker-Allowed: /` and `Cache-Control: no-cache`, with `SHELL_ASSETS` synced directly to `static/index.html` (`app.js?v=pilot1k_v1`).
+
 ### Finalized Harborlight Identity: Figtree, Velvet Plum & Amber + Subtle Muted Stripe Tactile Press, Modern Sleek Lighthouse Icon & Emerald Save Glow (2026-12-28 Final)
 - **Typography (`static/index.html`, `static/graphite.css`):**
   - Switched site-wide to **`Figtree`** (`400`/`500`/`600`/`700`) via `--hl-font-family` across every page, heading, modal, card, and button (including `1-Tap Check In` / `Express 1-Tap` parity).
