@@ -12,9 +12,17 @@ from fastapi.testclient import TestClient
 import main
 
 
-def test_monday_household_lifecycle_and_delete():
-    prev_auth = main.AUTH_DISABLED
-    main.AUTH_DISABLED = False
+def test_monday_household_lifecycle_and_delete(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "AUTH_DISABLED", False)
+    monkeypatch.setattr(main, "APP_ENV", "development")
+    monkeypatch.setattr(main, "SEED_DEMO_DATA", True)
+    monkeypatch.setenv("DEMO_PREVIEW_ENABLED", "true")
+    monkeypatch.setattr(main, "DB", str(tmp_path / "monday-readiness.db"))
+    main.init()
+    main.run(
+        "INSERT INTO users(email,password_hash,role,active,org_id) VALUES(?,?,?,1,?)",
+        ("monday-admin@test.local", main.password_hash("Monday-Test-Pass-2026!"), "admin", main.DEFAULT_ORG_ID),
+    )
     try:
         client = TestClient(main.app)
         login = client.post("/api/auth/demo-login", json={})
@@ -64,7 +72,7 @@ def test_monday_household_lifecycle_and_delete():
         assert deleted.status_code == 200, deleted.text
         assert client.get(f"/api/requests/{rid}/workflow").status_code == 404
     finally:
-        main.AUTH_DISABLED = prev_auth
+        pass
 
 
 def test_monday_ui_polish_and_csrf_forwarding():

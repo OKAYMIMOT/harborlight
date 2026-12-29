@@ -10,7 +10,7 @@ Unifies the daily Big Bear Food Pantry workflows over Harborlight's canonical mo
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -400,6 +400,7 @@ def get_director_home(request: Request) -> Dict[str, Any]:
     m = _m()
     org_id = _org_id(request)
     today_iso = date.today().isoformat()
+    utc_today_iso = datetime.now(timezone.utc).date().isoformat()
     attention = get_inventory_needs_attention(request, near_expiry_days=7)
 
     with m.connect() as c:
@@ -417,8 +418,8 @@ def get_director_home(request: Request) -> Dict[str, Any]:
         )
         today_distributions = int(
             c.execute(
-                "SELECT COUNT(*) AS cnt FROM pantry_distributions WHERE org_id = ? AND substr(created_at,1,10) = ?",
-                (org_id, today_iso),
+                "SELECT COUNT(*) AS cnt FROM pantry_distributions WHERE org_id = ? AND substr(created_at,1,10) IN (?, ?)",
+                (org_id, today_iso, utc_today_iso),
             ).fetchone()["cnt"]
         )
         today_volunteers = int(
@@ -692,8 +693,11 @@ def get_daily_summary_report(
     m = _m()
     org_id = _org_id(request)
     today_iso = date.today().isoformat()
+    utc_today_iso = datetime.now(timezone.utc).date().isoformat()
     s_date = (start_date or today_iso)[:10]
     e_date = (end_date or today_iso)[:10]
+    ts_s_date = min(s_date, utc_today_iso) if not start_date else s_date
+    ts_e_date = max(e_date, utc_today_iso) if not end_date else e_date
 
     with m.connect() as c:
         visits_count = int(
@@ -711,19 +715,19 @@ def get_daily_summary_report(
         dist_units = int(
             c.execute(
                 "SELECT COALESCE(SUM(quantity_provided), 0) AS qty FROM pantry_distributions WHERE org_id = ? AND substr(created_at,1,10) BETWEEN ? AND ?",
-                (org_id, s_date, e_date),
+                (org_id, ts_s_date, ts_e_date),
             ).fetchone()["qty"]
         )
         recv_units = int(
             c.execute(
                 "SELECT COALESCE(SUM(delta_on_hand), 0) AS qty FROM food_inventory_ledger WHERE org_id = ? AND tx_type = 'RECEIVE' AND substr(created_at,1,10) BETWEEN ? AND ?",
-                (org_id, s_date, e_date),
+                (org_id, ts_s_date, ts_e_date),
             ).fetchone()["qty"]
         )
         donations_posted = int(
             c.execute(
                 "SELECT COUNT(*) AS cnt FROM donation_receipts WHERE org_id = ? AND status = 'Inventory Posted' AND substr(inventory_posted_at,1,10) BETWEEN ? AND ?",
-                (org_id, s_date, e_date),
+                (org_id, ts_s_date, ts_e_date),
             ).fetchone()["cnt"]
         )
 

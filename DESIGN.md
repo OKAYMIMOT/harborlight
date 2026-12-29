@@ -70,6 +70,19 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
 
 
+### Finalized Harborlight Identity: Figtree, Deep Dark Beacon + Stripe Tactile Press, Beacon Line Tower Icon & 83px Assistant (2026-12-28 Late)
+- **Typography (`static/index.html`, `static/graphite.css`):**
+  - Switched site-wide to **`Figtree`** (`400`/`500`/`600`/`700`) via `--hl-font-family` across every page, heading, modal, card, and button (including `1-Tap Check In` / `Express 1-Tap` parity).
+- **Unified Deep Dark Beacon + Stripe Tactile Press Button System (`static/graphite.css`, `static/voice_accessibility.css`):**
+  - **Harborlight Assistant Panel & All Primary Buttons / Active Tabs / Save**: Unified `--hl-beacon-panel-gradient` / `--hl-beacon-gradient` (`linear-gradient(112deg, #120e0b 0%, #201710 56%, #3a2714 100%)`, hover `#0d0a08 → #1a120c → #312010`) with a subtle `2px` bottom press ledge (`translateY(1px)` on `:active`).
+  - **Secondary / Edit / Danger Buttons & Daily Overview `View ›`**: Crisp white **Stripe Tactile Press** (`1px` charcoal/terracotta/coral borders, `9px` radius, `inset 0 -2px 0` press ledge).
+  - **Subpage & Daily Overview Cards**: Warm espresso (`#3b2a1c`) Left Accent Stripe on `.simple-row-card`, `.shift-card`, and `.home-shift-row`; Main Menu Bento Dashboard colors preserved unchanged.
+- **Minimalistic Beacon Line Tower Brand Icon & Charcoal Window Bar (`static/favicon.*`, `static/harborlight-logo-256.png`, `static/manifest.json`, `static/app.js`):**
+  - Replaced all SVGs, PNGs (`32/64/180/256/512`), and multi-size `favicon.ico` with the minimalistic **Beacon Line Tower** on `#18181b`.
+  - Window `theme-color` set to Charcoal Grey (`#222226`) across `index.html`, `manifest.json`, and `app.js`.
+- **83px (`+7px`) Harborlight Assistant, Aligned Mic Icon, Uniform Lighter Spotlight & Intelligent Early-Stop (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
+  - Assistant panel height set to `83px`, horizontal padding `17px` (`33px` icon centerline aligned with all Bento icons below), uniform lighter dark-blur Spotlight (`rgba(18,16,14,.56)` backdrop + `rgba(255,255,255,.14)` frosted pane veil + `opacity: .34` / `brightness(.58)` / `blur(3.5px)`), and workflow-aware early-stop on `"Speak to update"` (2s no-command timeout + instant completion once a direct command or final required slot like First+Last / First+Middle+Last name is heard).
+
 ### Plus Jakarta Sans, Linear Obsidian + Outlined Ghost Buttons, Layered Frosted Glass & Immersive Spotlight Harborlight Assistant (2026-12-28 Evening)
 - **Site-Wide Typography (`static/index.html`, `static/graphite.css`):**
   - Switched globally to **`Plus Jakarta Sans`** (`400`/`500`/`600` calm weights, refined negative heading tracking, antialiased rendering) across every page, subpage, modal, and list.

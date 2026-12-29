@@ -1309,7 +1309,11 @@ def auth_change_password(payload:dict,request:Request):
 @app.get("/api/auth/workspaces")
 def auth_workspaces(request:Request):
     u=getattr(request.state,"user",None)
-    if not u:raise HTTPException(401,"Authentication required.")
+    if not u:
+        if AUTH_DISABLED:
+            b=_org_branding(DEFAULT_ORG_ID)
+            return {"workspaces":[{"org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"role":"admin","active":True}],"active_org_id":b["org_id"]}
+        raise HTTPException(401,"Authentication required.")
     active_org_id=int(u["org_id"])
     lookup_token=_auth_lookup.set(True)
     try:

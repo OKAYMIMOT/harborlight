@@ -27,8 +27,12 @@ client = TestClient(main.app)
 
 
 @pytest.fixture(autouse=True)
-def _enable_test_auth_bypass(monkeypatch):
+def _enable_test_auth_bypass(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "AUTH_DISABLED", True)
+    monkeypatch.setattr(main, "DB", str(tmp_path / "st-josephs-pr01-pr23.db"))
+    main.init()
+    import st_josephs_ops as sj
+    sj.ensure_st_josephs_tables()
 
 
 def _headers(role: str = "director", actor: str = "director@stjosephs.local") -> dict[str, str]:

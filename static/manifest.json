@@ -5,12 +5,18 @@
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f7f5",
-  "theme_color": "#153c32",
+  "theme_color": "#222226",
   "icons": [
     {
-      "src": "/static/favicon-mountain.svg",
+      "src": "/static/favicon.svg?v=20261228beacon1",
       "sizes": "any",
       "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/favicon-512.png?v=20261228beacon1",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

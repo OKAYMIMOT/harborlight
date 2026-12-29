@@ -1,7 +1,9 @@
 name: CD - Build & Push to ECR
 
 on:
-  push:
+  workflow_run:
+    workflows: ["Harborlight CI"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -17,13 +19,18 @@ permissions:
 
 jobs:
   build-and-push:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     env:
       AWS_REGION: us-west-2
       ECR_REGISTRY: 528965473467.dkr.ecr.us-west-2.amazonaws.com
       ECR_REPOSITORY: harborlight
-      TARGET_SHA: ${{ github.sha }}
+      TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Checkout main commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

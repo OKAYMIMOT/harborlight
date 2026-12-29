@@ -442,7 +442,7 @@
         this._rafId = requestAnimationFrame(tick);
       }).catch(() => {});
     }
-    start({ lang = "en-US", pauseToleranceMs = 4000, vocabHints = [], currentView = "", allowShortAnswer = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
+    start({ lang = "en-US", pauseToleranceMs = 4000, noInstructionTimeoutMs = 2500, vocabHints = [], currentView = "", allowShortAnswer = false, expectedFields = [], readyToConfirm = false, awaitingConfirm = false, onListening, onLevels, onInterim, onFinal, onNoiseIgnored, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
@@ -469,12 +469,130 @@
       let endedWithError = false;
       let speaking = false;
       let timedOutNoInstruction = false;
-      const NO_INSTRUCTION_TIMEOUT_MS = 2500;
+      const NO_INSTRUCTION_TIMEOUT_MS = Math.max(1200, Number(noInstructionTimeoutMs || (allowShortAnswer ? 2000 : 2500)));
 
       const clearTimers = () => {
         clearTimeout(this._pauseTimer);
         clearTimeout(this._initTimer);
         clearTimeout(this._noInstructionTimer);
+        clearTimeout(this._earlyStopTimer);
+      };
+
+      // Intelligent workflow slot-completion evaluator for "Speak to update" & follow-ups.
+      // Returns a crisp stop delay in ms once the spoken text satisfies a command or
+      // all remaining required field(s) (e.g., First+Last or First+Middle+Last name),
+      // or null if more speech is still expected.
+      const evaluateSmartEarlyStop = (rawText, isFinalSegment) => {
+        const t = String(rawText || "").trim();
+        if (!t) return null;
+        const low = t.toLowerCase().replace(/[.,!?]+$/g, "").trim();
+        const trailingOpen = /(?:\b(?:and|or|with|of|by|for|to|at|on|um+|uh+|uhh+|erm+|hmm+|like|the|a|an|from|in|is|are|named?|called|plus|also|then)|[,;:])\s*$/i.test(t);
+        if (trailingOpen) return null;
+
+        // 1. Direct control commands (Save / Confirm / Cancel / Stop)
+        if (/^(?:cancel|never\s*mind|stop|discard|start\s+over|cancelar)$/.test(low) ||
+            (awaitingConfirm && /^(?:no|nope|don'?t\s+save)$/.test(low)) ||
+            (readyToConfirm && /^(?:save|save\s+it|confirm|confirm\s+it|yes|yes\s+save(?:\s+it)?|yes\s+confirm|looks\s+good|submit|go\s+ahead|correct|that'?s\s+right|yep|yeah|s[ií]|guardar|confirmar)$/.test(low))) {
+          return isFinalSegment ? 220 : 420;
+        }
+
+        if (!allowShortAnswer) return null;
+
+        const NUMBER_WORD_RE = /\b(?:\d+(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen|couple)\b/i;
+        const NAME_FIELDS = new Set(["primary_contact", "name", "household_id", "household_name", "volunteer_name", "contact_name", "recipient_name", "proxy_name"]);
+        const NUM_FIELDS = new Set(["household_size", "individuals_served", "bag_quantity", "prepared_qty", "quantity", "target_quantity", "amount"]);
+        const ZIP_FIELDS = new Set(["zip_code", "zip"]);
+        const PHONE_FIELDS = new Set(["phone", "contact_info"]);
+        const UNIT_FIELDS = new Set(["unit"]);
+        const NAME_STOPWORDS = new Set(["the", "a", "an", "my", "their", "his", "her", "name", "is", "it", "its", "it's", "for", "neighbor", "household", "family", "volunteer", "person", "called", "named", "change", "update", "set", "to", "make", "put", "add", "check", "in"]);
+
+        const checkField = (field) => {
+          if (NAME_FIELDS.has(field)) {
+            const stripped = t
+              .replace(/^(?:(?:change|update|set|make|put)\s+)?(?:(?:the|their|his|her|neighbor'?s|household'?s|volunteer'?s)\s+)?(?:full\s+)?name\s+(?:is|to)\s+/i, "")
+              .replace(/^(?:it'?s|this\s+is|for|called|named)\s+/i, "")
+              .replace(/[.,!?]+$/g, "")
+              .trim();
+            const tokens = stripped.split(/\s+/).filter((w) => /^[A-Za-z][A-Za-z'.-]*$/.test(w) && !NAME_STOPWORDS.has(w.toLowerCase()));
+            // 3+ name tokens (First + Middle + Last) -> immediate crisp stop
+            if (tokens.length >= 3) return isFinalSegment ? 260 : 460;
+            // 2 name tokens (First + Last) -> brief grace window in case Middle+Last is still being spoken
+            if (tokens.length === 2) return isFinalSegment ? 520 : 760;
+            return null;
+          }
+          if (ZIP_FIELDS.has(field)) {
+            const digits = t.replace(/\D/g, "");
+            if (/\b\d{5}\b/.test(t) || digits.length >= 5) return isFinalSegment ? 260 : 460;
+            return null;
+          }
+          if (PHONE_FIELDS.has(field)) {
+            const digits = t.replace(/\D/g, "");
+            if (digits.length >= 10) return isFinalSegment ? 300 : 500;
+            return null;
+          }
+          if (NUM_FIELDS.has(field)) {
+            if (NUMBER_WORD_RE.test(t)) return isFinalSegment ? 420 : 650;
+            return null;
+          }
+          if (UNIT_FIELDS.has(field)) {
+            if (/\b(?:cans?|boxes?|pounds?|lbs?|bags?|cases?|bottles?|jars?|packs?|cartons?|gallons?|ounces?|oz|each|items?|pieces?|trays?|loaves?)\b/i.test(t)) {
+              return isFinalSegment ? 320 : 520;
+            }
+            return null;
+          }
+          if (field === "shift_action") {
+            if (/\b(?:check\s*in|check\s*out|clock\s*in|clock\s*out|arrived|here|leaving|done|start|end)\b/i.test(t)) {
+              return isFinalSegment ? 320 : 520;
+            }
+            return null;
+          }
+          if (field === "status") {
+            if (/\b(?:out\s+for\s+delivery|delivered|unable\s+to\s+deliver|couldn'?t\s+deliver|completed|pending)\b/i.test(t)) {
+              return isFinalSegment ? 320 : 520;
+            }
+            return null;
+          }
+          if (field === "date_value") {
+            if (/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|none|no\s+date)\b/i.test(t)) {
+              return isFinalSegment ? 460 : 700;
+            }
+            return null;
+          }
+          // Generic text field (county, item_name, vendor, donor_or_vendor, category, package_type, role)
+          const words = low.split(/\s+/).filter(Boolean);
+          if (words.length >= 1 && isFinalSegment) return 580;
+          return null;
+        };
+
+        const needed = Array.isArray(expectedFields) ? expectedFields.filter(Boolean) : [];
+        if (needed.length > 0) {
+          let maxWait = 0;
+          for (const f of needed) {
+            const w = checkField(f);
+            if (w == null) return null;
+            if (w > maxWait) maxWait = w;
+          }
+          return maxWait;
+        }
+
+        // Ready-to-confirm follow-up edit (no missing fields): crisp stop once a self-contained update is final
+        const words = low.split(/\s+/).filter(Boolean);
+        if (isFinalSegment && words.length >= 2) {
+          return 580;
+        }
+        return null;
+      };
+
+      const scheduleSmartEarlyStop = (rawText, isFinalSegment) => {
+        clearTimeout(this._earlyStopTimer);
+        const delayMs = evaluateSmartEarlyStop(rawText, isFinalSegment);
+        if (delayMs == null) return;
+        this._earlyStopTimer = setTimeout(() => {
+          if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired) {
+            silenceStopFired = true;
+            this.stop();
+          }
+        }, delayMs);
       };
 
       // Hard 2.5-second no-instruction watchdog:
@@ -605,6 +723,9 @@
           this.stop();
           return;
         }
+        if (combined) {
+          scheduleSmartEarlyStop(combined, !interim && Boolean(finalAccum));
+        }
         if (!speaking && heardAnySpeech) scheduleSilenceStop();
       };
 
@@ -679,6 +800,7 @@
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
       clearTimeout(this._noInstructionTimer);
+      clearTimeout(this._earlyStopTimer);
       this._stopMeter();
       this._active = false;
       if (this._rec) {
@@ -689,6 +811,7 @@
       clearTimeout(this._pauseTimer);
       clearTimeout(this._initTimer);
       clearTimeout(this._noInstructionTimer);
+      clearTimeout(this._earlyStopTimer);
       this._stopMeter();
       this._active = false;
       if (this._rec) {
@@ -1041,6 +1164,7 @@
 
     stopAllCapture(force = false) {
       if (!force && this._preservingLiveMic) return;
+      this._lastMicTapTs = 0;
       clearTimeout(this._handsFreeTimer);
       if (force) this._handsFreeActive = false;
       this._preservingLiveMic = false;
@@ -1096,6 +1220,7 @@
 
     setState(nextState, message) {
       this.state = nextState;
+      if (nextState === "ready" || nextState === "unavailable") this._lastMicTapTs = 0;
       clearTimeout(this._autoCollapseTimer);
       if (!this.barEl) return;
       const bar = this.barEl;
@@ -1142,9 +1267,9 @@
       }
 
       const currentViewNow = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
-      // Never show the review dropdown on the main #home dashboard — workflows auto-navigate to their subpage
+      // Never show the review dropdown on the main #home dashboard when SPA router auto-navigates to subpages
       const shouldExpand = Boolean(
-        (hasDraft && currentViewNow !== "home") ||
+        (hasDraft && (currentViewNow !== "home" || typeof window.render !== "function")) ||
         listening ||
         (processing && Boolean(captionEl?.textContent))
       );
@@ -1423,13 +1548,18 @@
       const listenMsg = awaitingConfirm
         ? "Listening — say 'Save' to confirm, 'Cancel' to discard, or speak a change…"
         : (promptText || d.clarifications?.[0]?.question || "Speak the detail to add or change…");
+      const expectedFields = (d.clarifications || []).map((c) => c.field).filter(Boolean);
       this.setState("listening", listenMsg);
       this.adapter.start({
         lang: this.preferences.language || "en-US",
-        pauseToleranceMs: Math.min(4000, this.preferences.pause_tolerance_ms || 4000),
+        pauseToleranceMs: Math.min(2000, this.preferences.pause_tolerance_ms || 2000),
+        noInstructionTimeoutMs: 2000,
         vocabHints: this.config?.vocabulary_hints || [],
         currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home",
         allowShortAnswer: true,
+        expectedFields,
+        readyToConfirm: Boolean(d.ready_to_confirm),
+        awaitingConfirm: Boolean(awaitingConfirm),
         onLevels: levels => {
           if (!valid()) return;
           const bars = bar.querySelectorAll(".hl-voice-wave i");
@@ -1459,10 +1589,10 @@
           resetFollowupBtn();
           const clean = String(capturedText || "").trim();
           if (!clean) {
-            // Stop hands-free loop cleanly after 2.5 seconds of silence — never loop forever
+            // Stop hands-free loop cleanly after 2 seconds of silence — never loop forever
             this._handsFreeActive = false;
             const quietMsg = meta?.timedOutNoInstruction
-              ? "Stopped listening after 2.5 seconds of no instructions — tap Speak to update or Save when ready."
+              ? "Stopped listening after 2 seconds of no commands — tap Speak to update or Save when ready."
               : "No change heard — tap Speak to update again or edit any box.";
             this.setState(d.ready_to_confirm ? "review" : "clarification", quietMsg);
             return;
