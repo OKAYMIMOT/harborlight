@@ -3,8 +3,8 @@
 
 **Target Organization:** St. Joseph's Food Pantry (Big Bear, California)  
 **Repository:** `https://github.com/OKAYMIMOT/harborlight`  
-**Live Production URL:** `https://harborlightpantry.com` (`build.commit_sha: 0693ab6`, `v=20261229polish1`, `pilot_mode: true`)  
-**Status:** Engineering & Ops Complete (PR-00..PR-23, Codex Acceptance Fixes, Voice Continuity, 4-Phase Modularization PR #101–#104, Live RDS Migration, Live S3 Backup & Restore Drill, Mentor Hardening, 1,000-HH Pilot Showcase, Power-Outage Sync/Restore, and Mobile Keyboard/Modal/Scenic Polish) · Awaiting St. Joseph's Director, Partner & Legal Sign-Off  
+**Live Production URL:** `https://harborlightpantry.com` (`build.commit_sha: 345df31`, `v=20261229sixpillars1`, `pilot_mode: true`)  
+**Status:** Engineering & Ops Complete (PR-00..PR-23, Codex Acceptance Fixes, Voice Continuity, 4-Phase Modularization PR #101–#104, Live RDS Migration, Live S3 Backup & Restore Drill, Mentor Hardening, 1,000-HH Pilot Showcase, Power-Outage Sync/Restore, Mobile Keyboard/Modal/Scenic Polish, and Six-Pillar End-to-End Hardening & Independent Verification) · Awaiting St. Joseph's Director, Partner & Legal Sign-Off  
 **Last Updated:** 2026-12-29
 
 ---
@@ -56,6 +56,12 @@ Harborlight is the simple, reliable daily operating system for St. Joseph's Food
 - **Phase 4 (PR #104):** `static/js/core_utils.js` extracted from `static/app.js`, cache-busters bumped to `v=20261228phase4` in `static/index.html` and `static/sw.js`.
 - **Voice Continuity & Accessibility:** Continuous listening preserved across speculative navigation (`#home` → `#households`), dynamic `barEl` binding, `5.2s` intake EOU patience, `tryStart(3)` subpage mic restart, and Chromium Playwright verification across 5 viewports.
 - **Mobile Keyboard, Canonical Modal Close & Overscroll Hardening (Completed 2026-12-29, `0693ab6`):** Canonical immutable `40×40px` square modal `×` close button across every view/viewport, `visualViewport` mobile keyboard-aware modal positioning (`hl-kb-open` + `interactive-widget=resizes-content`), `.hl-scenic-bg` overscroll/bleed protection (`100lvh + 300px`, `#1a2c24` fallback), and mobile UI polish across Households, Distribution, Reports, Inventory, and Settings (`v=20261229polish1`, `674/674` pytest passing, live on `https://harborlightpantry.com`).
+- **Six-Pillar End-to-End Hardening & Independent Verification (Completed 2026-12-29, `345df31`):**
+  - Unified `/api/st-josephs/home`, Voice Q&A, `/api/report`, `/api/impact/grant-summary`, and `/api/reports/summary` onto canonical `service_report_totals()` with zero double-counting and exact cross-endpoint parity; restored bags on delivery void and wired "Couldn't Deliver" to `/deliveries/{id}/exception` (`return_bags_to_stock: true`).
+  - Closed server-side food-safety bypass on `quick-distribute`, cross-checked `food_safety_lots` recalls in `consume_safe_lots_fefo()`, recorded accepted lots on `create_package_batch`, and kept recalled/rejected lots visible and labeled in Inventory.
+  - Hardened RBAC & PII redaction across `/api/requests/*`, `/api/st-josephs/households/{id}/history`, `/api/search`, `/api/attention-queue`, `/api/assistant/nl-draft|confirm`, `/api/reports/summary`, and `/api/assist/undo/*`.
+  - Expanded offline queuing to proxy pickups/visits/St. Joseph's modals, persisted scoped offline read cache in `localStorage` across tab closes in dead zones, upgraded Neighbor Pickup to a household dropdown selector, raised delivery/action touch targets to `44px+`, wired Receipt OCR auto-fill (`store_tenant_media`), excluded voided expenses from Expense PDF, and added Feeding America / TEFAP pounds, meal equivalents, county/ZIP breakdowns, and `GET /api/reports/grant-pack.csv`.
+  - Verified with fresh independent 6-pillar E2E suite (`qa/test_six_pillars_e2e_verification.py`, `6/6 passed`, zero SQL shortcuts, 4 real authenticated roles), `Harborlight CI` (`52596226624`), `CD - Build & Push to ECR` (`52596839778`), and live production `https://harborlightpantry.com` (`345df31`, `v=20261229sixpillars1`).
 - **Live Production Verification & DR:**
   - Encrypted S3 backup verified inside VPC (`harborlight-verified-backup:2`, `s3://harborlight-prod-backups-528965473467/harborlight/database/harborlight-20261228T210609780496Z-f28f2ad1.enc`).
   - Controlled operational RDS schema migration & least-privilege runtime grants verified (`harborlight-db-init:5`, `exitCode: 0`).
