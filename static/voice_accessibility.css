@@ -809,18 +809,19 @@ body.hl-voice-spotlight .main-column {
   position:relative;
   z-index:46;
 }
-body.hl-voice-spotlight main#content {
+body.hl-voice-spotlight main#content,
+body.hl-voice-spotlight.has-scenic-bg main#content,
+body.hl-voice-spotlight.graphite-subpage.has-scenic-bg:not(.is-home-view) main#content {
   position:relative;
   z-index:47;
-  background:transparent!important;
+  background:rgba(14,11,8,.42)!important;
+  border-color:rgba(255,255,255,.08)!important;
   box-shadow:none!important;
-  border-color:transparent!important;
-  backdrop-filter:none!important;
-  -webkit-backdrop-filter:none!important;
+  transition:background .45s cubic-bezier(.4,0,.2,1),border-color .45s cubic-bezier(.4,0,.2,1)!important;
 }
 body.hl-voice-spotlight main#content > *:not(.hl-voice-bar) {
-  opacity:.14!important;
-  filter:brightness(.42)!important;
+  opacity:.22!important;
+  filter:brightness(.38) blur(3.5px)!important;
   pointer-events:none!important;
   transition:opacity .45s cubic-bezier(.4,0,.2,1),filter .45s cubic-bezier(.4,0,.2,1)!important;
 }
