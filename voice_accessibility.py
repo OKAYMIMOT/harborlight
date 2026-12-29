@@ -1661,13 +1661,13 @@ def classify_intent_scored(
 
     # --- New Household Registration ---
     if re.search(
-        r"\b(new\s+(?:household|neighbor|family|intake)|"
+        r"\b(new\s+(?:household|neighbor|family|person|intake)|"
         r"(?:household|neighbor|family)\s+intake|"
         r"(?:do|start|begin|open|create)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:household\s+)?intake|"
         r"intake\s+(?:for|a\s+new|new|household|neighbor|family)\b|"
-        r"register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"register\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family|person)|"
         r"register\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,2}\s+as\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
-        r"add\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
+        r"add\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family|person)|"
         r"create\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
         r"sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
         r"first[\s-]?time\s+(?:neighbor|family|household|visitor)|nuevo\s+hogar)\b",
@@ -1678,7 +1678,8 @@ def classify_intent_scored(
     # --- Returning Household Check-In ---
     if re.search(
         r"\b(check\s*in|checking\s+in|chicken\s+[a-z]+|sign\s+in|arrived(?:\s+for\s+pickup)?|just\s+walked\s+in|walked\s+in|"
-        r"just\s+got\s+here|is\s+here\s+for\s+(?:food|pickup|bags?)|here\s+for\s+food|stopped\s+by|"
+        r"just\s+got\s+here|is\s+here\s+for\s+(?:food|groceries|pickup|bags?)|here\s+for\s+(?:food|groceries)|stopped\s+by|"
+        r"is\s+back(?:\s+again)?\s+for|came\s+by\s+to\s+pick\s+up|log\s+(?:a\s+)?visit\s+for|"
         r"pickup\s+for|picking\s+up\s+for)\b",
         low,
     ) and not re.search(r"\bshift\b", low):
@@ -1730,10 +1731,10 @@ def classify_intent_scored(
         r"\bstart\s+(?:a\s+)?new\s+week\b", low
     ):
         bump("reset_weekly_deliveries", 18.5)
-    if re.search(r"\b(schedule|add|create|set\s+up|new)\s+(?:a\s+)?(?:home\s+)?delivery\b", low):
+    if re.search(r"\b(schedule|add|create|set\s+up|new|need)\s+(?:a\s+)?(?:home\s+)?delivery\b", low):
         bump("schedule_delivery", 17.5)
     if re.search(
-        r"\b(assign|send|give|change\s+(?:the\s+)?driver|reassign|put)\b.*\b(deliver(?:y|ies)|stop|stops|unassigned|route)\b",
+        r"\b(assign|send|give|change\s+(?:the\s+)?driver|reassign|put|have\s+[a-z]+(?:\s+[a-z]+)?\s+take)\b.*\b(deliver(?:y|ies)|stop|stops|unassigned|route)\b",
         low,
     ) and not re.search(r"\b(my\s+(?:current\s+)?delivery|mark\s+my|finished\s+my|dropped\s+off\s+my)\b", low):
         bump("assign_delivery_driver", 17.5)
@@ -1772,7 +1773,7 @@ def classify_intent_scored(
     ) and not re.search(r"\b(needs?\s+list|lot|donated|from\s+[a-z])\b", low):
         bump("inventory_adjust", 15.5)
 
-    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|out\s+of\s+[a-z]|we\s+need(?:\s+more)?)\b", low) and not re.search(r"^(?:what|which|show|open)\b", low):
+    if re.search(r"\b(needs?\s+list|running\s+low\s+on|almost\s+out\s+of|out\s+of\s+[a-z]|we\s+need(?:\s+more)?)\b", low) and not re.search(r"^(?:what|which|show|open)\b|\bdelivery\b", low):
         bump("pantry_needs", 15.0)
     if re.search(r"\b(prepared|prepped|built|packed|assembled|made)\s+\d+", low) and re.search(r"\bbags?\b", low):
         bump("bag_preparation", 16.5)
@@ -1784,9 +1785,9 @@ def classify_intent_scored(
             bump("inventory_distribute", 15.5)
     if (re.search(r"\b(received|donated|donation|dropped\s+off|brought\s+in|recib[ií])\b", low) and re.search(r"\bfrom\b", low)) or re.search(
         r"\b(donated|donation)\b", low
-    ):
+    ) or re.search(r"^[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:brought\s+in|dropped\s+off)\s+\d+", low):
         bump("donation_record", 16.0)
-    if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|brought\s+in|recib[ií])\b", low):
+    if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|got\s+\d+\s+[a-z\s]{2,20}\s+in\b|put\s+\d+\s+[a-z\s]{2,25}\s+into\s+inventory|brought\s+in|recib[ií])\b", low):
         bump("inventory_receive", 14.0)
     if re.search(r"\b(counted|count|stock\s+check|inventory\s+check|we\s+have|there\s+are|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low) and not re.search(r"^(?:how\s+many|what)\b", low):
         bump("inventory_count", 14.0)
@@ -2979,7 +2980,7 @@ def _parse_workflow_fields(
     # 5. Bag Preparation (VA-08)
     # -----------------------------------------------------------------------
     elif workflow_id == "bag_preparation":
-        m_qty = re.search(r"\b(\d{1,4})\s+(?:general\s+|standard\s+|regular\s+|senior\s+)?bags?\b", low)
+        m_qty = re.search(r"\b(\d{1,4})\s+(?:general\s+|standard\s+|regular\s+|senior\s+|food\s+|grocery\s+|groceries\s+|pantry\s+)?bags?\b", low)
         if m_qty:
             fields["prepared_qty"] = int(m_qty.group(1))
             statuses["prepared_qty"] = "provided"

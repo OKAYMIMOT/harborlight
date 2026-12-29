@@ -1061,13 +1061,32 @@
       this.state = "ready";
       this.barEl?.remove();
       this.barEl = null;
+      document.body?.classList.remove("hl-voice-spotlight");
       try { sessionStorage.removeItem("hl_va_cfg_v1"); } catch (_) {}
+    },
+
+    _syncSpotlight(active) {
+      if (!document.body) return;
+      if (active) {
+        if (!document.querySelector(".hl-voice-spotlight-backdrop")) {
+          const bd = document.createElement("div");
+          bd.className = "hl-voice-spotlight-backdrop";
+          bd.setAttribute("aria-hidden", "true");
+          document.body.appendChild(bd);
+        }
+        document.body.classList.add("hl-voice-spotlight");
+      } else {
+        document.body.classList.remove("hl-voice-spotlight");
+      }
     },
 
     showPanel(show = true) {
       const panel = this.barEl?.querySelector("[data-va-panel]");
       if (panel) panel.hidden = !show;
       this.barEl?.querySelector("[data-va-mic-btn]")?.setAttribute("aria-expanded", String(show));
+      const curView = (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home";
+      const spotlightOn = Boolean(show && (this.activeDraft || this.activeSession) && curView !== "home");
+      this._syncSpotlight(spotlightOn);
     },
 
     setState(nextState, message) {

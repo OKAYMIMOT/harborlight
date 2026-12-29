@@ -428,22 +428,22 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
 }
 
 /* Site-wide Earthy Mountain + Soft Sage Tint Clean Rounded (10px) button & select system (matching Volunteers & Shifts). */
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
  border-radius:10px!important;
  font-weight:600!important;
  font-size:15.5px!important;
  letter-spacing:0!important;
  transition:background .15s ease,border-color .15s ease,box-shadow .15s ease!important;
 }
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
  border:1px solid #164236!important;
  box-shadow:inset 0 -1px 0 rgba(255,255,255,.85),0 2px 4px rgba(15,23,42,.10)!important;
 }
-:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
+:is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
  background:#0f3128!important;
  border-color:#0f3128!important;
  box-shadow:inset 0 -1px 0 #ffffff,0 3px 6px rgba(15,23,42,.14)!important;
