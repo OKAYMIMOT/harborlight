@@ -3,9 +3,9 @@
 
 **Target Organization:** St. Joseph's Food Pantry (Big Bear, California)  
 **Repository:** `https://github.com/OKAYMIMOT/harborlight`  
-**Live Production URL:** `https://harborlightpantry.com` (`build.commit_sha: 0345e53`, `v=20261228phase4`, `pilot_mode: true`)  
-**Status:** Engineering & Ops Complete (PR-00..PR-23, Codex Acceptance Fixes, Voice Continuity, 4-Phase Modularization PR #101–#104, Live RDS Migration, Live S3 Backup & Restore Drill) · Awaiting St. Joseph's Director, Partner & Legal Sign-Off  
-**Last Updated:** 2026-12-28
+**Live Production URL:** `https://harborlightpantry.com` (`build.commit_sha: 0693ab6`, `v=20261229polish1`, `pilot_mode: true`)  
+**Status:** Engineering & Ops Complete (PR-00..PR-23, Codex Acceptance Fixes, Voice Continuity, 4-Phase Modularization PR #101–#104, Live RDS Migration, Live S3 Backup & Restore Drill, Mentor Hardening, 1,000-HH Pilot Showcase, Power-Outage Sync/Restore, and Mobile Keyboard/Modal/Scenic Polish) · Awaiting St. Joseph's Director, Partner & Legal Sign-Off  
+**Last Updated:** 2026-12-29
 
 ---
 
@@ -55,6 +55,7 @@ Harborlight is the simple, reliable daily operating system for St. Joseph's Food
 - **Phase 3 (PR #103):** `voice_pkg/schemas.py` & `smart_workflows_pkg/schemas.py` behind `voice_accessibility.py` and `smart_workflows.py` facades.
 - **Phase 4 (PR #104):** `static/js/core_utils.js` extracted from `static/app.js`, cache-busters bumped to `v=20261228phase4` in `static/index.html` and `static/sw.js`.
 - **Voice Continuity & Accessibility:** Continuous listening preserved across speculative navigation (`#home` → `#households`), dynamic `barEl` binding, `5.2s` intake EOU patience, `tryStart(3)` subpage mic restart, and Chromium Playwright verification across 5 viewports.
+- **Mobile Keyboard, Canonical Modal Close & Overscroll Hardening (Completed 2026-12-29, `0693ab6`):** Canonical immutable `40×40px` square modal `×` close button across every view/viewport, `visualViewport` mobile keyboard-aware modal positioning (`hl-kb-open` + `interactive-widget=resizes-content`), `.hl-scenic-bg` overscroll/bleed protection (`100lvh + 300px`, `#1a2c24` fallback), and mobile UI polish across Households, Distribution, Reports, Inventory, and Settings (`v=20261229polish1`, `674/674` pytest passing, live on `https://harborlightpantry.com`).
 - **Live Production Verification & DR:**
   - Encrypted S3 backup verified inside VPC (`harborlight-verified-backup:2`, `s3://harborlight-prod-backups-528965473467/harborlight/database/harborlight-20261228T210609780496Z-f28f2ad1.enc`).
   - Controlled operational RDS schema migration & least-privilege runtime grants verified (`harborlight-db-init:5`, `exitCode: 0`).

@@ -1,5 +1,10 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-29 (Mid-Day) — OKF Summary: Canonical 40×40 Square Modal Close Buttons, Mobile Keyboard Viewport Positioning, Scenic Overscroll Hardening, Power-Outage Sync/Restore & Deep-Dive UI Polish (`dd94b4a` → `0693ab6`)
+- **Power-Outage Sync & Backup Recovery (`dd94b4a`)**: Added `qa/test_power_outage_sync_restore.py`, fixed `package-batches`/`inventory` offline queueing, and hardened SQLite WAL backup recovery (`scripts/backup_db.py`).
+- **Canonical 40×40 Square Modal Close Buttons & Mobile Keyboard / Background Hardening (`0693ab6`)**: Locked immutable `40×40px` square `×` close buttons across all modals/viewports, added `visualViewport` keyboard-aware modal positioning (`hl-kb-open`, `interactive-widget=resizes-content`), extended `.hl-scenic-bg` (`100lvh + 300px`, `#1a2c24` fallback, `overscroll-behavior-y: none`) to eliminate iOS white-box bleed, and polished mobile Households buttons, Reports active periods, Distribution KPI grid symmetry, mobile placeholders, and Settings table containment (`v=20261229polish1`).
+- **Verification**: 41-screen Desktop + Mobile + Keyboard Playwright sweep (0 issues), `674/674` pytest (`qa/` + `tests/`), CI (`52581205752`) & CD (`52581957420`) green, and live production artifact `0693ab6` verified directly at `https://harborlightpantry.com`.
+
 ## 2026-12-29 — OKF Summary: Independent Mentor Readiness Security Hardening, Dual SHA-256 Audit Chains, Live 1,000-Household / 2,000-Individual Pilot Showcase Button & Start-to-Finish Full-Day API Simulation (`0c5211f` → `7bd4578`)
 - **Security, RBAC, Privacy & Technical Hardening (`0c5211f`, `95a58aa`)**:
   - Removed unauthenticated `/big-bear` mount (`404` live) and prod `demo-login` (`404` live); closed all 12 RBAC bypasses & 2 PII leaks (cross-driver delivery exception isolation, volunteer `notes` redaction, `shifts:manage`/`shifts:checkin`/`eod:write` permissions, `org_id` + snapshot parity on `impact/grant-summary`, zero-PII `/api/report`, and `pantry/reports/daily-summary` canonical parity).
