@@ -473,7 +473,7 @@ WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "route": "#distribution",
         "required_permissions": ["deliveries:assign"],
         "required_fields": ["assigned_volunteer"],
-        "optional_fields": ["delivery_id", "assign_all_unassigned", "household_name", "driver_name"],
+        "optional_fields": ["delivery_id", "assign_all_unassigned", "assign_all_open", "delivery_scope", "household_name", "driver_name"],
         "sensitive_fields": ["household_name"],
         "confirm_label": "Assign Driver",
         "example_prompt": "Assign Marcus to all unassigned deliveries.",
@@ -3662,19 +3662,47 @@ def _parse_workflow_fields(
     # -----------------------------------------------------------------------
     elif workflow_id == "assign_delivery_driver":
         vols = _search_volunteers(conn, org_id, norm)
+        driver_matched_name = ""
         if len(vols) >= 1 and (len(vols) == 1 or vols[0]["match_score"] >= 0.90):
             fields["assigned_volunteer"] = vols[0]["email"] or vols[0]["person_name"]
             fields["driver_name"] = vols[0]["person_name"]
+            driver_matched_name = vols[0]["person_name"]
             statuses["assigned_volunteer"] = "verified_record"
         else:
             statuses["assigned_volunteer"] = "missing"
             clarifications.append({"field": "assigned_volunteer", "question": "Which delivery driver should be assigned?", "options": vols})
 
-        if re.search(r"\b(all\s+unassigned|all\s+open|every\s+unassigned|remaining\s+deliveries)\b", low):
+        is_remaining_batch = bool(re.search(
+            r"\b(?:(?:all\s+)?(?:the\s+)?(?:remaining|unassigned|waiting|leftover)\s+(?:household\s+)?(?:deliveries|stops|ones)|rest\s+of\s+(?:the\s+)?(?:household\s+)?(?:deliveries|stops)|all\s+unassigned|every\s+unassigned|all\s+remaining)\b",
+            low,
+        ))
+        is_all_batch = (not is_remaining_batch) and bool(re.search(
+            r"\b(?:all\s+(?:of\s+)?(?:the\s+)?(?:open\s+)?(?:household\s+)?(?:deliveries|stops)|every\s+(?:open\s+)?(?:household\s+)?(?:delivery|stop)|all\s+open|all\s+of\s+them)\b",
+            low,
+        ))
+        if is_remaining_batch:
+            all_open = _search_open_deliveries(conn, org_id, "")
+            waiting = [d for d in all_open if not d.get("assigned_volunteer") or d.get("status") == "waiting_for_assignment"]
             fields["assign_all_unassigned"] = True
+            fields["delivery_scope"] = f"All {len(waiting)} remaining unassigned deliveries"
             statuses["assign_all_unassigned"] = "provided"
+            statuses["delivery_scope"] = "verified_record"
+            if not waiting:
+                warnings.append("No remaining unassigned deliveries found.")
+        elif is_all_batch:
+            all_open = _search_open_deliveries(conn, org_id, "")
+            fields["assign_all_open"] = True
+            fields["delivery_scope"] = f"All {len(all_open)} open deliveries"
+            statuses["assign_all_open"] = "provided"
+            statuses["delivery_scope"] = "verified_record"
+            if not all_open:
+                warnings.append("No open deliveries found to assign.")
         else:
-            dels = _search_open_deliveries(conn, org_id, norm)
+            # Strip the matched driver's name before searching household deliveries to avoid last-name collisions
+            del_query = norm
+            if driver_matched_name:
+                del_query = re.sub(re.escape(driver_matched_name), " ", del_query, flags=re.I)
+            dels = _search_open_deliveries(conn, org_id, del_query)
             candidates = dels
             if len(dels) >= 1 and (len(dels) == 1 or dels[0]["match_score"] >= 0.85):
                 fields["delivery_id"] = dels[0]["delivery_id"]
@@ -3682,7 +3710,7 @@ def _parse_workflow_fields(
                 statuses["delivery_id"] = "verified_record"
             elif len(dels) > 1:
                 statuses["delivery_id"] = "ambiguous"
-                clarifications.append({"field": "delivery_id", "question": "Select which delivery stop to assign:", "options": dels})
+                clarifications.append({"field": "delivery_id", "question": "Select which delivery stop to assign (or say 'all deliveries' / 'remaining deliveries'):", "options": dels})
             else:
                 warnings.append("No open deliveries found to assign.")
 
@@ -4516,6 +4544,37 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                     if c_clean and re.match(r"^[A-Za-z][A-Za-z\s'-]{1,32}$", c_clean) and len(c_clean.split()) <= 3 and not any(w in _bad_cw for w in c_clean.lower().split()):
                         fields["county"] = c_clean.title()
                         field_status["county"] = "provided"
+            elif workflow_id == "assign_delivery_driver":
+                low_corr = corr.lower()
+                if re.search(r"\b(?:(?:all\s+)?(?:the\s+)?(?:remaining|unassigned|waiting|leftover)\s*(?:household\s+)?(?:deliveries|stops|ones)?|rest\s+of\s+(?:the\s+)?(?:household\s+)?(?:deliveries|stops|them)|all\s+unassigned|all\s+remaining)\b", low_corr):
+                    all_open = _search_open_deliveries(conn, org_id, "")
+                    waiting = [d for d in all_open if not d.get("assigned_volunteer") or d.get("status") == "waiting_for_assignment"]
+                    fields["assign_all_unassigned"] = True
+                    fields.pop("assign_all_open", None)
+                    fields.pop("delivery_id", None)
+                    fields["delivery_scope"] = f"All {len(waiting)} remaining unassigned deliveries"
+                    field_status["assign_all_unassigned"] = "provided"
+                    field_status["delivery_scope"] = "verified_record"
+                    clarifications = [cl for cl in clarifications if cl.get("field") != "delivery_id"]
+                elif re.search(r"\b(?:all\s+(?:of\s+)?(?:the\s+)?(?:open\s+)?(?:household\s+)?(?:deliveries|stops|them)|every\s+(?:open\s+)?(?:household\s+)?(?:delivery|stop|one)|all\s+open)\b", low_corr):
+                    all_open = _search_open_deliveries(conn, org_id, "")
+                    fields["assign_all_open"] = True
+                    fields.pop("assign_all_unassigned", None)
+                    fields.pop("delivery_id", None)
+                    fields["delivery_scope"] = f"All {len(all_open)} open deliveries"
+                    field_status["assign_all_open"] = "provided"
+                    field_status["delivery_scope"] = "verified_record"
+                    clarifications = [cl for cl in clarifications if cl.get("field") != "delivery_id"]
+                else:
+                    dels_upd = _search_open_deliveries(conn, org_id, corr)
+                    if dels_upd and dels_upd[0]["match_score"] >= 0.85:
+                        fields["delivery_id"] = dels_upd[0]["delivery_id"]
+                        fields["household_name"] = dels_upd[0]["household_name"]
+                        fields.pop("assign_all_open", None)
+                        fields.pop("assign_all_unassigned", None)
+                        fields.pop("delivery_scope", None)
+                        field_status["delivery_id"] = "verified_record"
+                        clarifications = [cl for cl in clarifications if cl.get("field") != "delivery_id"]
             elif workflow_id == "manage_volunteer":
                 explicit_vol = _extract_volunteer_name(corr)
                 if explicit_vol:
@@ -5156,10 +5215,26 @@ def _commit_canonical_workflow(workflow_id: str, fields: Dict[str, Any], request
 
     if workflow_id == "assign_delivery_driver":
         driver = str(fields["assigned_volunteer"]).strip()
+        if fields.get("assign_all_open"):
+            with m.connect() as c:
+                open_rows = c.execute(
+                    "SELECT id FROM sj_deliveries WHERE org_id=? AND status NOT IN ('delivered','cancelled')",
+                    (org_id,),
+                ).fetchall()
+            updated = []
+            for u in open_rows:
+                updated.append(
+                    update_delivery_status(
+                        int(u["id"]),
+                        DeliveryStatusUpdateRequest(status="assigned", assigned_volunteer=driver),
+                        request,
+                    )
+                )
+            return {"canonical_action": "deliveries_batch_assigned", "scope": "all_open", "assigned_count": len(updated), "driver": driver}
         if fields.get("assign_all_unassigned"):
             with m.connect() as c:
                 unassigned = c.execute(
-                    "SELECT id FROM sj_deliveries WHERE org_id=? AND (assigned_volunteer='' OR status='waiting_for_assignment')",
+                    "SELECT id FROM sj_deliveries WHERE org_id=? AND (assigned_volunteer='' OR status='waiting_for_assignment') AND status NOT IN ('delivered','cancelled')",
                     (org_id,),
                 ).fetchall()
             updated = []
@@ -5171,7 +5246,7 @@ def _commit_canonical_workflow(workflow_id: str, fields: Dict[str, Any], request
                         request,
                     )
                 )
-            return {"canonical_action": "deliveries_batch_assigned", "assigned_count": len(updated), "driver": driver}
+            return {"canonical_action": "deliveries_batch_assigned", "scope": "remaining_unassigned", "assigned_count": len(updated), "driver": driver}
         did = int(fields["delivery_id"])
         res = update_delivery_status(did, DeliveryStatusUpdateRequest(status="assigned", assigned_volunteer=driver), request)
         return {"canonical_action": "delivery_driver_assigned", "delivery": res}
