@@ -229,9 +229,23 @@ body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box
 body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
 #content .bento-attention-head{margin-bottom:6px!important}
 #content .bento-attention-title{margin:0!important}
-#content .attn-alert-icon{background:#dc4c4c!important;color:#fff!important}
+#content .attn-alert-icon{background:#dc4c4c!important;color:#fff!important;box-shadow:none!important;filter:none!important}
+body.is-home-view .home-today-details .bento-attention{background:#fffafa!important;border:1.5px solid #efd5d5!important;border-left:4px solid #dc4c4c!important}
 #content .card{background:rgba(255,255,255,.8)!important;backdrop-filter:blur(10px) saturate(120%)!important;-webkit-backdrop-filter:blur(10px) saturate(120%)!important;border:1px solid rgba(255,255,255,.8)!important}
 #content .card .muted{color:#2f3e3a!important}
+/* Daily Overview — Today's Activity Option C: Soft Pastel Wash + Crisp 4px Left Accent Stripe */
+#content button.card.card-clickable[data-stat-card]{border-radius:12px!important;box-shadow:0 2px 7px rgba(17,34,29,.05)!important;transition:transform .15s ease,box-shadow .15s ease!important}
+#content button.card.card-clickable[data-stat-card]:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(17,34,29,.09)!important}
+#content button.card.card-clickable[data-stat-card="households"]{background:#f3f9f6!important;border:1.5px solid #d3e5dc!important;border-left:4px solid #1b4d3e!important}
+#content button.card.card-clickable[data-stat-card="households"] .metric{color:#164236!important}
+#content button.card.card-clickable[data-stat-card="individuals"]{background:#f2f9f8!important;border:1.5px solid #cde5e2!important;border-left:4px solid #0f766e!important}
+#content button.card.card-clickable[data-stat-card="individuals"] .metric{color:#0f5f58!important}
+#content button.card.card-clickable[data-stat-card="distributions"]{background:#fcf4f7!important;border:1.5px solid #eed2de!important;border-left:4px solid #9d174d!important}
+#content button.card.card-clickable[data-stat-card="distributions"] .metric{color:#831843!important}
+#content button.card.card-clickable[data-stat-card="pending"]{background:#fef8f0!important;border:1.5px solid #f1dcc0!important;border-left:4px solid #b45309!important}
+#content button.card.card-clickable[data-stat-card="pending"] .metric{color:#92400e!important}
+#content button.card.card-clickable[data-stat-card="donations"]{background:#f3f7fe!important;border:1.5px solid #d4e2fa!important;border-left:4px solid #1d4ed8!important}
+#content button.card.card-clickable[data-stat-card="donations"] .metric{color:#1e40af!important}
 /* One 48px accessible, sharp sign-out control on all pages. */
 .workspace-account #hl-logout:not([hidden]){width:48px!important;height:48px!important;min-width:48px!important;min-height:48px!important;padding:0!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;color:#34584b!important;background:rgba(255,255,255,.96)!important;border:1px solid #a6b5ad!important;border-radius:5px!important;box-shadow:none!important}
 .workspace-account #hl-logout:focus-visible{outline:3px solid #1f66a0!important;outline-offset:3px!important}
