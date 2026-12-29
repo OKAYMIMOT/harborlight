@@ -778,33 +778,54 @@ html[data-va-reduced-motion="true"] *::after {
 }
 #content .hl-voice-bar button.hl-voice-cand-btn strong {color:#1e1915!important}
 #content .hl-voice-bar button.hl-voice-cand-btn span:last-child {color:#92400e!important}
-/* Immersive Spotlight Mode: gently dims the surrounding page while working in the Harborlight Assistant dropdown */
+/* Immersive Spotlight Mode: gently dims the surrounding page while keeping Harborlight Assistant 100% crisp & clickable */
 .hl-voice-spotlight-backdrop {
   position:fixed;
   inset:0;
   z-index:40;
-  background:rgba(16,12,8,.56);
+  background:rgba(16,12,8,.52);
   backdrop-filter:blur(2.5px);
   -webkit-backdrop-filter:blur(2.5px);
   opacity:0;
-  pointer-events:none;
+  pointer-events:none!important;
   transition:opacity .75s cubic-bezier(.4,0,.2,1);
 }
 body.hl-voice-spotlight .hl-voice-spotlight-backdrop {
   opacity:1;
+  pointer-events:none!important;
   transition:opacity .45s cubic-bezier(.4,0,.2,1);
 }
-body.hl-voice-spotlight main#content {
+body.hl-voice-spotlight .app-shell {
   position:relative;
   z-index:45;
 }
-body.hl-voice-spotlight main#content > *:not(.hl-voice-bar) {
+body.hl-voice-spotlight .sidebar {
   opacity:.24!important;
   filter:brightness(.62)!important;
   pointer-events:none!important;
   transition:opacity .45s cubic-bezier(.4,0,.2,1),filter .45s cubic-bezier(.4,0,.2,1)!important;
 }
-main#content > *:not(.hl-voice-bar) {
+body.hl-voice-spotlight .main-column {
+  position:relative;
+  z-index:46;
+}
+body.hl-voice-spotlight main#content {
+  position:relative;
+  z-index:47;
+  background:transparent!important;
+  box-shadow:none!important;
+  border-color:transparent!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}
+body.hl-voice-spotlight main#content > *:not(.hl-voice-bar) {
+  opacity:.22!important;
+  filter:brightness(.58)!important;
+  pointer-events:none!important;
+  transition:opacity .45s cubic-bezier(.4,0,.2,1),filter .45s cubic-bezier(.4,0,.2,1)!important;
+}
+main#content > *:not(.hl-voice-bar),
+.sidebar {
   transition:opacity .75s cubic-bezier(.4,0,.2,1),filter .75s cubic-bezier(.4,0,.2,1);
 }
 body.hl-voice-spotlight #content .hl-voice-bar {

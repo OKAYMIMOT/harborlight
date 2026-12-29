@@ -153,6 +153,8 @@ TRAINING_CORPUS: List[Tuple[str, str, str, Dict[str, Any]]] = [
     ("We just got 50 pounds of potatoes donated by Rotary Club", "inventory", "donation_record", {"quantity": 50.0}),
     ("Stater Bros brought in 24 boxes of cereal", "inventory", "donation_record", {"quantity": 24.0}),
     ("Put 18 jars of peanut butter into inventory", "inventory", "inventory_receive", {"quantity": 18.0}),
+    ("Add 20 cans of soup to the inventory", "home", "inventory_receive", {"quantity": 20.0}),
+    ("Adding cans of soup to the inventory", "inventory", "inventory_receive", {}),
     ("We just got 12 cases of water in", "inventory", "inventory_receive", {"quantity": 12.0}),
     ("I counted 45 cans of green beans on shelf A", "inventory", "inventory_count", {"quantity": 45.0}),
     ("There are 22 boxes of mac and cheese left on the shelf", "inventory", "inventory_count", {"quantity": 22.0}),

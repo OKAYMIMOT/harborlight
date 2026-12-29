@@ -1787,8 +1787,14 @@ def classify_intent_scored(
         r"\b(donated|donation)\b", low
     ) or re.search(r"^[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+){0,3}\s+(?:brought\s+in|dropped\s+off)\s+\d+", low):
         bump("donation_record", 16.0)
-    if re.search(r"\b(received|receive|got\s+a\s+shipment|got\s+in|got\s+\d+\s+[a-z\s]{2,20}\s+in\b|put\s+\d+\s+[a-z\s]{2,25}\s+into\s+inventory|brought\s+in|recib[ií])\b", low):
-        bump("inventory_receive", 14.0)
+    if re.search(
+        r"\b(received|receive|got\s+a\s+shipment|got\s+in|got\s+\d+\s+[a-z\s]{2,20}\s+in\b|"
+        r"(?:add|adding|put|putting|log|logging)\s+(?:\d+\s+)?(?:more\s+)?(?:cans?|boxes?|bags?|lbs?|pounds?|jars?|bottles?|packs?|cases?)\s+of\b|"
+        r"(?:add|adding|put|putting)\s+(?:\d+\s+)?[a-z\s]{2,25}\s+(?:to|into)\s+(?:the\s+)?(?:inventory|stock|shelves?)|"
+        r"brought\s+in|recib[ií])\b",
+        low,
+    ) and not re.search(r"\b(needs?\s+list|new\s+(?:food\s+|inventory\s+)?item)\b", low):
+        bump("inventory_receive", 15.8)
     if re.search(r"\b(counted|count|stock\s+check|inventory\s+check|we\s+have|there\s+are|cont[eé]|on\s+the\s+shelf|in\s+stock)\b", low) and not re.search(r"^(?:how\s+many|what)\b", low):
         bump("inventory_count", 14.0)
     if re.search(r"\b(gave\s+out|distributed)\b", low):
