@@ -1,5 +1,31 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-29 (Afternoon) — OKF Summary: Six-Pillar End-to-End Hardening, Independent 6-Pillar Acceptance Suite, RBAC/PII Redaction, Food-Safety Gates, Offline Sync, Receipt OCR Auto-Fill & TEFAP CSV Export (`345df31`, `v=20261229sixpillars1`)
+- **Pillar 1 — Unified Ledger & Zero-Double-Counting Report Parity (`st_josephs_ops.py`, `main.py`, `director_intelligence.py`, `impact_reporting.py`, `voice_accessibility.py`)**:
+  - Unified `GET /api/st-josephs/home` and Voice Q&A (*"how many families served today?"*) onto canonical `service_report_totals()` so `give-bags` and `quick-distribute` are always counted.
+  - Eliminated double-counting in `GET /api/report` and `GET /api/impact/grant-summary` by delegating to `service_report_totals()`.
+  - Fixed `GET /api/reports/summary` to exclude write-offs, recalls, expired removals, packed-bag ingredient deductions, and voided/returned bags from `food_received`/`food_distributed`, and excluded `Archived` requests from `open_requests`.
+  - Fixed `POST /api/st-josephs/deliveries/{id}/void` to restore deducted bags via `_return_delivery_stock()` and fixed `POST /api/st-josephs/deliveries/{id}/exception` to return bags once without double-returning.
+- **Pillar 2 — Food Safety Hard Blocks & Recalled Lot Visibility (`main.py`, `st_josephs_ops.py`, `food_inventory.py`, `pantry_operations.py`, `static/app.js`)**:
+  - Enforced `consume_safe_lots_fefo()` on `POST /api/requests/{rid}/quick-distribute` (closing server-side expired/quarantined/recalled bypass), cross-checked `food_safety_lots` inside `consume_safe_lots_fefo()`, fixed `lot_code` → `lot_number` in `food_inventory.py`, and enforced lot checks when `lot_id` is omitted in `pantry_operations.py`.
+  - Updated `create_package_batch` to record an accepted `sj_inventory_lots` entry when lot tracking exists for that package type so historical expired lots never permanently block fresh bags.
+  - Kept recalled and rejected lots visible and clearly labeled (`Recalled — Do not give` / `Rejected — Do not give`) in the Inventory expiration panel (`static/app.js`).
+- **Pillar 3 — Strict RBAC & Family PII Protection (`main.py`, `st_josephs_ops.py`, `director_intelligence.py`, `smart_workflows.py`)**:
+  - Enforced pantry role checks and `_redact_request_pii()` across `PATCH /api/requests/{rid}`, `POST /api/requests/{rid}/assign`, `/assessment`, `/allocations`, `/fulfill`, `GET /api/requests/by-qr/{qr_token}`, and `GET /api/requests/{rid}/workflow`.
+  - Redacted `contact_info` and `notes` for roles lacking `pii:read` on `GET /api/st-josephs/households/{id}/history` and `PATCH /api/st-josephs/households/{id}`.
+  - Enforced role scoping and non-admin note protection on `GET /api/search`, `GET /api/attention-queue`, `POST /api/assistant/nl-draft`, `POST /api/assistant/nl-confirm`, and `GET /api/reports/summary`.
+  - Hardened `POST /api/assist/undo/register` and `POST /api/assist/undo/{token}` with per-table write permissions and creator/director ownership checks.
+- **Pillar 4 — Homebound Proxy Pickups, Deliveries & Offline Resilience (`static/app.js`, `static/st_josephs_ui.js`, `static/offline_sync.js`)**:
+  - Wired **"Couldn't Deliver"** to `POST /api/st-josephs/deliveries/{id}/exception` (`return_bags_to_stock: true, reopen_request: true`) so undelivered bags return to stock automatically.
+  - Expanded offline queuing in `app.js` and `sjFetch()` to cover `neighbor-pickups`, `neighbor-authorizations`, `visits`, `give-general-bags`, and all St. Joseph's modals; switched scoped offline read cache from `sessionStorage` to `localStorage` (still strictly scoped per `org_id + user_id` and cleared on logout) so drivers retain routes across tab closes in dead zones, plus added **"Discard Failed Item"** for non-409 queue errors.
+- **Pillar 5 — Elder-Friendly Accessibility & Simplified Controls (`static/st_josephs_ui.js`, `static/graphite.css`)**:
+  - Replaced raw numeric Household ID entry in **Authorized Neighbor Pickup** with a household `<select>` dropdown selector; raised delivery stop buttons, driver selects, `.bento-look-btn`, and `#sj-exp-clear-photo` to `min-height: 44px+`.
+- **Pillar 6 — Receipt OCR Auto-Fill, Expense PDF Parity & Feeding America / TEFAP CSV (`static/st_josephs_ui.js`, `st_josephs_ops.py`, `main.py`)**:
+  - Wired `POST /api/st-josephs/ai/receipt-ocr-upload` into the Expense modal to auto-fill store, amount, date, category, and purpose for human confirmation and persisted uploads via `store_tenant_media()`.
+  - Excluded voided expenses (`review_status != 'voided'`) from `GET /api/st-josephs/expenses/report.pdf`, included both `volunteer_delivery` and `home_delivery` in `_compute_eod_closeout()`, and enhanced `GET /api/reports/grant-pack` + added `GET /api/reports/grant-pack.csv` with Feeding America / TEFAP estimated pounds, meal equivalents, complete demographics, and county/ZIP breakdowns.
+- **Independent Verification & Live Deployment (`qa/test_six_pillars_e2e_verification.py`, `345df31`)**:
+  - Authored and passed a fresh independent 6-pillar E2E verification suite (`6/6 passed`, zero SQL shortcuts, real authenticated sessions across 4 roles), `Harborlight CI` (`52596226624`, all 4 jobs green), `CD - Build & Push to ECR` (`52596839778`), and live verification on `https://harborlightpantry.com` (`commit_sha: 345df31`, `v=20261229sixpillars1`, `harborlight-shell-20261229sixpillars1`).
+
 ## 2026-12-29 (Mid-Day) — OKF Summary: Canonical 40×40 Square Modal Close Buttons, Mobile Keyboard Viewport Positioning, Scenic Overscroll Hardening, Power-Outage Sync/Restore & Deep-Dive UI Polish (`dd94b4a` → `0693ab6`)
 - **Power-Outage Offline Sync & Encrypted Backup Restore (`dd94b4a`)**:
   - Added `qa/test_power_outage_sync_restore.py`, fixed `package-batches` and `inventory` offline queueing in `static/app.js`, and hardened post-crash SQLite WAL backup recovery in `scripts/backup_db.py`.

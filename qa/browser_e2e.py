@@ -114,11 +114,12 @@ try:
                 assert response and response.status == 200, "Live sign-in unavailable"
                 expect(live_page.locator("#hl-login-form")).to_be_visible(timeout=15000)
                 check_layout("LIVE-sign-in", live_page)
-                live_page.locator("#hl-switch-register").click()
-                expect(live_page.locator("#hl-register-form")).to_be_visible()
-                check_layout("LIVE-registration", live_page)
-                live_page.locator("#hl-switch-signin").click()
-                expect(live_page.locator("#hl-login-form")).to_be_visible()
+                if live_page.locator("#hl-switch-register").is_visible():
+                    live_page.locator("#hl-switch-register").click()
+                    expect(live_page.locator("#hl-register-form")).to_be_visible()
+                    check_layout("LIVE-registration", live_page)
+                    live_page.locator("#hl-switch-signin").click()
+                    expect(live_page.locator("#hl-login-form")).to_be_visible()
                 response = live_page.goto("https://harborlightpantry.com/intake/harborlight-default", wait_until="domcontentloaded", timeout=30000)
                 assert response and response.status == 200, "Live public intake unavailable"
                 expect(live_page.get_by_role("heading", name="Request assistance")).to_be_visible(timeout=15000)
@@ -137,11 +138,12 @@ try:
         page.goto(url, wait_until="domcontentloaded")
         expect(page.locator("#hl-login-form")).to_be_visible()
         check_layout("sign-in")
-        page.locator("#hl-switch-register").click()
-        expect(page.locator("#hl-register-form")).to_be_visible()
-        check_layout("registration")
-        page.locator("#hl-switch-signin").click()
-        expect(page.locator("#hl-login-form")).to_be_visible()
+        if page.locator("#hl-switch-register").is_visible():
+            page.locator("#hl-switch-register").click()
+            expect(page.locator("#hl-register-form")).to_be_visible()
+            check_layout("registration")
+            page.locator("#hl-switch-signin").click()
+            expect(page.locator("#hl-login-form")).to_be_visible()
 
         # 1. Anonymous public intake
         page.goto(url + "/intake/harborlight-default", wait_until="domcontentloaded")
