@@ -731,6 +731,49 @@ def get_daily_summary_report(
             ).fetchone()["cnt"]
         )
 
+        # Reconcile with canonical distribution_snapshots / sj_visits / sj_inventory_lots when pantry_* tables are unused
+        if visits_count == 0 and dist_units == 0:
+            try:
+                snap_row = dict(c.execute(
+                    """SELECT COUNT(*) AS visits, COUNT(DISTINCT request_id) AS uniq_hh,
+                              COALESCE(SUM(COALESCE(quantity, 1)), 0) AS units
+                       FROM distribution_snapshots
+                       WHERE org_id = ? AND voided_at IS NULL AND substr(created_at,1,10) BETWEEN ? AND ?""",
+                    (org_id, ts_s_date, ts_e_date),
+                ).fetchone() or {})
+                sj_row = dict(c.execute(
+                    """SELECT COUNT(*) AS visits, COUNT(DISTINCT household_id) AS uniq_hh,
+                              COALESCE(SUM(COALESCE(package_quantity, 1)), 0) AS units
+                       FROM sj_visits
+                       WHERE org_id = ? AND COALESCE(status, 'completed') != 'voided'
+                         AND visit_date BETWEEN ? AND ?""",
+                    (org_id, s_date, e_date),
+                ).fetchone() or {})
+                c_visits = int(snap_row.get("visits") or 0) + int(sj_row.get("visits") or 0)
+                c_uniq = int(snap_row.get("uniq_hh") or 0) + int(sj_row.get("uniq_hh") or 0)
+                c_units = int(snap_row.get("units") or 0) + int(sj_row.get("units") or 0)
+                if c_visits > 0 or c_units > 0:
+                    visits_count = c_visits
+                    unique_households = c_uniq
+                    dist_units = c_units
+            except Exception:
+                pass
+        if recv_units == 0:
+            try:
+                lot_row = dict(c.execute(
+                    """SELECT COALESCE(SUM(quantity), 0) AS qty,
+                              SUM(CASE WHEN source_type = 'donated' THEN 1 ELSE 0 END) AS don_cnt
+                       FROM sj_inventory_lots
+                       WHERE org_id = ? AND substr(created_at,1,10) BETWEEN ? AND ?""",
+                    (org_id, ts_s_date, ts_e_date),
+                ).fetchone() or {})
+                if float(lot_row.get("qty") or 0) > 0:
+                    recv_units = int(round(float(lot_row["qty"])))
+                    if donations_posted == 0:
+                        donations_posted = int(lot_row.get("don_cnt") or 0)
+            except Exception:
+                pass
+
     attention = get_inventory_needs_attention(request, near_expiry_days=7)
     return {
         "generated_at": m.stamp(),

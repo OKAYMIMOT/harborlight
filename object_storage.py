@@ -33,8 +33,31 @@ _MIME_BY_EXT = {
 MAX_MEDIA_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
+def _active_s3_bucket() -> str:
+    return os.getenv("S3_MEDIA_BUCKET", "").strip() or S3_MEDIA_BUCKET
+
+
+def get_media_storage_status() -> dict:
+    """Report whether tenant receipt/branding media uses durable S3 or ephemeral local container disk."""
+    bucket = _active_s3_bucket()
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    durable = bool(bucket)
+    warning = (
+        "S3_MEDIA_BUCKET is not configured in production; uploaded receipt photos are stored on ephemeral container disk and will be lost on redeploy."
+        if (app_env in ("production", "prod", "staging") and not durable)
+        else ""
+    )
+    return {
+        "mode": "s3" if durable else "ephemeral_local_disk",
+        "bucket_configured": durable,
+        "durable": durable,
+        "warning": warning,
+    }
+
+
 def _s3_client():
-    if not S3_MEDIA_BUCKET:
+    bucket = _active_s3_bucket()
+    if not bucket:
         return None
     try:
         import boto3  # type: ignore
@@ -93,7 +116,7 @@ def store_tenant_media(org_id: int, category: str, data_url: str) -> str:
     s3 = _s3_client()
     if s3 is not None:
         s3.put_object(
-            Bucket=S3_MEDIA_BUCKET,
+            Bucket=_active_s3_bucket(),
             Key=key,
             Body=blob,
             ContentType=content_type,
@@ -122,7 +145,7 @@ def load_tenant_media(org_id: int, media_key: str, *, branding_only: bool = Fals
 
     s3 = _s3_client()
     if s3 is not None:
-        obj = s3.get_object(Bucket=S3_MEDIA_BUCKET, Key=clean_key)
+        obj = s3.get_object(Bucket=_active_s3_bucket(), Key=clean_key)
         data = obj["Body"].read()
         ctype = obj.get("ContentType") or _MIME_BY_EXT.get(Path(clean_key).suffix.lower(), "application/octet-stream")
         return data, ctype

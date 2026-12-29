@@ -408,10 +408,24 @@ def get_liveness_status() -> dict[str, Any]:
 
 
 def get_readiness_status() -> tuple[bool, dict[str, Any]]:
-    """Readiness check verifying DB connectivity, schema migrations, and config."""
+    """Readiness check verifying DB connectivity, schema migrations, media storage, voice STT, and config."""
     db_health = check_database_health()
     migration_health = check_migration_health()
     config_health = validate_startup_config()
+    try:
+        from object_storage import get_media_storage_status
+        media_status = get_media_storage_status()
+    except Exception:
+        media_status = {"mode": "unknown", "bucket_configured": False, "durable": False, "warning": ""}
+    try:
+        import importlib.util
+        whisper_installed = importlib.util.find_spec("faster_whisper") is not None
+    except Exception:
+        whisper_installed = False
+    voice_stt_status = {
+        "mode": "local_whisper" if whisper_installed else "browser_web_speech_api",
+        "server_whisper_installed": whisper_installed,
+    }
 
     ready = (
         db_health["status"] == "ok"
@@ -423,11 +437,13 @@ def get_readiness_status() -> tuple[bool, dict[str, Any]]:
         "checks": {
             "database": db_health,
             "migrations": migration_health,
+            "media_storage": media_status,
+            "voice_transcription": voice_stt_status,
             "configuration": {
                 "status": "ok" if config_health["valid"] else "unhealthy",
                 "environment": config_health["environment"],
                 "error_count": len(config_health["errors"]),
-                "warning_count": len(config_health["warnings"]),
+                "warning_count": len(config_health["warnings"]) + (1 if media_status.get("warning") else 0),
             },
         },
     }

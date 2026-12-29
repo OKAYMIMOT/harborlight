@@ -1524,9 +1524,20 @@ def admin_audit(request:Request):
 def admin_audit_verify(request:Request):
     u=getattr(request.state,"user",None)
     if not AUTH_DISABLED and (not u or u["role"]!="admin"):raise HTTPException(403,"Administrator access required.")
-    result=verify_audit_chain(u["org_id"] if u else DEFAULT_ORG_ID)
+    org_id=u["org_id"] if u else DEFAULT_ORG_ID
+    result=verify_audit_chain(org_id)
     if not result["valid"]:
         raise HTTPException(409,{"message":"Audit chain integrity check failed.","checked":result["checked"],"failed_entry_id":result["failed_entry_id"]})
+    try:
+        from st_josephs.rbac import verify_sj_audit_chain
+        sj_result=verify_sj_audit_chain(org_id)
+        if not sj_result["valid"]:
+            raise HTTPException(409,{"message":"Operational sj_audit_log chain integrity check failed.","checked":sj_result["checked"],"failed_entry_id":sj_result["failed_entry_id"]})
+        result={**result,"sj_audit":sj_result}
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     return result
 
 

@@ -93,7 +93,9 @@ def ensure_st_josephs_tables() -> None:
                 target_type TEXT NOT NULL,
                 target_id TEXT NOT NULL,
                 detail TEXT DEFAULT '',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                prev_hash TEXT DEFAULT '',
+                entry_hash TEXT DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS sj_role_assignments (
@@ -461,6 +463,34 @@ def ensure_st_josephs_tables() -> None:
             c.execute("ALTER TABLE sj_households ADD COLUMN dietary_restrictions TEXT DEFAULT ''")
         if "substitution_notes" not in hh_cols:
             c.execute("ALTER TABLE sj_households ADD COLUMN substitution_notes TEXT DEFAULT ''")
+        sj_audit_cols = {col[0] for col in c.execute("SELECT * FROM sj_audit_log LIMIT 0").description}
+        if "prev_hash" not in sj_audit_cols:
+            c.execute("ALTER TABLE sj_audit_log ADD COLUMN prev_hash TEXT DEFAULT ''")
+        if "entry_hash" not in sj_audit_cols:
+            c.execute("ALTER TABLE sj_audit_log ADD COLUMN entry_hash TEXT DEFAULT ''")
+        if not m.DATABASE_URL:
+            c.execute(
+                """CREATE TRIGGER IF NOT EXISTS sj_audit_log_no_update
+                   BEFORE UPDATE ON sj_audit_log
+                   BEGIN SELECT RAISE(ABORT, 'sj_audit_log is append-only'); END"""
+            )
+            c.execute(
+                """CREATE TRIGGER IF NOT EXISTS sj_audit_log_no_delete
+                   BEFORE DELETE ON sj_audit_log
+                   BEGIN SELECT RAISE(ABORT, 'sj_audit_log is append-only'); END"""
+            )
+        else:
+            c.raw.execute(
+                """CREATE OR REPLACE FUNCTION sj_audit_log_immutable() RETURNS trigger AS $$
+                   BEGIN RAISE EXCEPTION 'sj_audit_log is append-only'; END;
+                   $$ LANGUAGE plpgsql"""
+            )
+            c.raw.execute("DROP TRIGGER IF EXISTS sj_audit_log_no_mutate ON sj_audit_log")
+            c.raw.execute(
+                """CREATE TRIGGER sj_audit_log_no_mutate
+                   BEFORE UPDATE OR DELETE ON sj_audit_log
+                   FOR EACH ROW EXECUTE FUNCTION sj_audit_log_immutable()"""
+            )
         for statement in (
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_status ON sj_deliveries(org_id, status)",
             "CREATE INDEX IF NOT EXISTS idx_sj_deliveries_org_vol ON sj_deliveries(org_id, assigned_volunteer)",

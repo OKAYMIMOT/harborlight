@@ -181,11 +181,75 @@ def _require_permission(request: Request, permission: str) -> str:
     return role
 
 
+def _sj_audit_hash(prev_hash: str, org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: str, created_at: str) -> str:
+    import hashlib
+    payload = f"{prev_hash}|{int(org_id)}|{actor}|{action}|{target_type}|{target_id}|{detail}|{created_at}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _audit(conn, org_id: int, actor: str, action: str, target_type: str, target_id: str, detail: str = "") -> None:
-    conn.execute(
-        """
-        INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (org_id, actor, action, target_type, str(target_id), detail, _now_iso()),
-    )
+    created_at = _now_iso()
+    tid = str(target_id)
+    try:
+        prev_row = conn.execute(
+            "SELECT entry_hash FROM sj_audit_log WHERE org_id = ? ORDER BY id DESC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+        prev_dict = dict(prev_row) if prev_row is not None else {}
+        prev_hash = str(prev_dict.get("entry_hash") or "") or "GENESIS"
+        entry_hash = _sj_audit_hash(prev_hash, org_id, actor, action, target_type, tid, detail, created_at)
+        conn.execute(
+            """
+            INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at, prev_hash, entry_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (org_id, actor, action, target_type, tid, detail, created_at, prev_hash, entry_hash),
+        )
+    except Exception:
+        # Graceful fallback if a legacy Postgres deployment has not yet run the prev_hash/entry_hash migration
+        conn.execute(
+            """
+            INSERT INTO sj_audit_log (org_id, actor, action, target_type, target_id, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (org_id, actor, action, target_type, tid, detail, created_at),
+        )
+
+
+def verify_sj_audit_chain(org_id: int) -> Dict[str, Any]:
+    """Verify the per-organization SHA-256 hash chain for sj_audit_log."""
+    m = _m()
+    with m.connect() as c:
+        try:
+            rows = c.execute(
+                """SELECT id, org_id, actor, action, target_type, target_id, detail, created_at, prev_hash, entry_hash
+                   FROM sj_audit_log WHERE org_id = ? ORDER BY id ASC""",
+                (org_id,),
+            ).fetchall()
+        except Exception:
+            return {"valid": True, "checked": 0, "failed_entry_id": None, "chained": False}
+    prev_hash = "GENESIS"
+    checked = 0
+    for row in rows:
+        r = dict(row)
+        eh = str(r.get("entry_hash") or "")
+        ph = str(r.get("prev_hash") or "")
+        if not eh:
+            # Legacy pre-chain row
+            continue
+        expected_prev = prev_hash
+        expected_hash = _sj_audit_hash(
+            expected_prev,
+            int(r["org_id"]),
+            str(r["actor"]),
+            str(r["action"]),
+            str(r["target_type"]),
+            str(r["target_id"]),
+            str(r.get("detail") or ""),
+            str(r["created_at"]),
+        )
+        if ph != expected_prev or eh != expected_hash:
+            return {"valid": False, "checked": checked, "failed_entry_id": int(r["id"]), "chained": True}
+        prev_hash = eh
+        checked += 1
+    return {"valid": True, "checked": checked, "failed_entry_id": None, "chained": True}
