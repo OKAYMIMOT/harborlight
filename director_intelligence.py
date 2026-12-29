@@ -1517,6 +1517,12 @@ def reports_summary(
     org_id = _org_id()
     p_start, p_end, p_label = _resolve_period(period, start_date, end_date)
 
+    from st_josephs_ops import ensure_st_josephs_tables, service_report_totals, _utc_bounds_for_local_dates
+
+    start_utc, end_utc = _utc_bounds_for_local_dates(p_start, p_end)
+    start_iso = start_utc.strftime("%Y-%m-%dT%H:%M:%S") if start_utc else f"{p_start}T00:00:00"
+    end_iso = end_utc.strftime("%Y-%m-%dT%H:%M:%S") if end_utc else f"{p_end}T23:59:59"
+
     reqs = m.query(
         """SELECT id, name, household, need, status, urgency, created_at, updated_at
            FROM requests
@@ -1524,11 +1530,12 @@ def reports_summary(
              AND (
                (substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?)
                OR (substr(updated_at, 1, 10) >= ? AND substr(updated_at, 1, 10) <= ?)
+               OR (created_at >= ? AND created_at <= ?)
+               OR (updated_at >= ? AND updated_at <= ?)
              )""",
-        (org_id, p_start, p_end, p_start, p_end),
+        (org_id, p_start, p_end, p_start, p_end, start_iso, end_iso, start_iso, end_iso),
     )
     fulfilled = [r for r in reqs if r["status"] == "Fulfilled"]
-    from st_josephs_ops import ensure_st_josephs_tables, service_report_totals
 
     ensure_st_josephs_tables()
     with m.connect() as c:
