@@ -8,13 +8,13 @@
   "theme_color": "#222226",
   "icons": [
     {
-      "src": "/static/favicon-192.png?v=lighthouse-white1",
+      "src": "/static/favicon-192.png?v=lighthouse-rounded1",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/static/favicon-512.png?v=lighthouse-white1",
+      "src": "/static/favicon-512.png?v=lighthouse-rounded1",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
