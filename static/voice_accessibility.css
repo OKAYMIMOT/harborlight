@@ -950,15 +950,15 @@ html[data-va-reduced-motion="true"] #content .hl-voice-bar button.hl-voice-ribbo
 html[data-va-reduced-motion="true"] #content .hl-voice-bar button.hl-voice-ribbon.bento-tile::after,
 html[data-va-reduced-motion="true"] #content .hl-voice-bar .hl-voice-wave i { animation:none!important; }
 #content .hl-voice-orb {
-  width:28px;
-  height:28px;
+  width:30px;
+  height:30px;
   border-radius:0;
   background:transparent;
   border:0;
   color:#ffffff;
   box-shadow:none;
 }
-#content .hl-voice-orb svg {width:24px;height:24px}
+#content .hl-voice-orb svg {width:30px!important;height:30px!important}
 #content .hl-voice-orb .hl-voice-stop-icon,
 #content .hl-voice-ribbon .hl-voice-live-dot {display:none}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb {

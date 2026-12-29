@@ -34,6 +34,8 @@ body.graphite-subpage:not(.is-home-view) .graphite-heading{background:transparen
 body.graphite-subpage:not(.is-home-view) .graphite-heading .subpage-back-row{margin:0!important;display:flex;align-items:center}
 /* Plain-text navigation, deliberately independent of the legacy glass pill. */
 #content a.home-return-link,#content a.home-return-link:link,#content a.home-return-link:visited,#content a.home-return-link:hover,#content a.home-return-link:active{appearance:none!important;display:inline-flex!important;align-items:center!important;justify-content:flex-start!important;width:auto!important;min-width:48px!important;min-height:48px!important;padding:0!important;margin:0!important;background:none!important;background-color:transparent!important;border:none!important;border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:none!important;color:#0d2b22!important;font-size:17px!important;font-weight:700!important;line-height:1.3;text-decoration:none!important}
+#content a.home-return-link,#content a.home-return-link:link,#content a.home-return-link:visited,#content a.home-return-link:hover,#content a.home-return-link:active{display:inline-flex!important;align-items:center!important;gap:4px!important;line-height:1.2!important}
+#content a.home-return-link .hl-nav-chevron{display:block;flex:none}
 #content a.home-return-link:hover{color:#061a14!important}
 #content a.home-return-link::before,#content a.home-return-link::after{content:none!important;display:none!important}
 #content a.home-return-link:focus-visible{outline:3px solid #2563eb!important;outline-offset:3px!important}
@@ -346,12 +348,13 @@ body.graphite-subpage:not(.is-home-view) #content details.simple-more>summary.hl
 #modal details>summary.hl-disclosure::before,#modal details>summary.hl-disclosure::after,
 body.graphite-subpage:not(.is-home-view) #content details.simple-more>summary.hl-disclosure::after{content:none!important;display:none!important}
 .hl-disclosure-title{min-width:0;overflow-wrap:anywhere}
-.hl-disclosure-action{display:inline-flex!important;justify-content:flex-end;align-items:center;gap:7px;white-space:nowrap;flex:none;color:var(--pine);font-size:15px;font-weight:600;line-height:1.35}
-.hl-disclosure-chevron{display:block;flex:0 0 8px;width:8px;height:8px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg);margin:0 3px 0 0}
+.hl-disclosure-action{display:inline-flex!important;justify-content:flex-end;align-items:center;gap:4px;white-space:nowrap;flex:none;color:var(--pine);font-size:15px;font-weight:500;line-height:1}
+.hl-disclosure-chevron{display:inline-flex;align-items:center;justify-content:center;flex:none;width:17px;height:17px;border:0;transform:none;margin:0;transition:transform .2s ease}
+.hl-disclosure-chevron svg{display:block;width:17px;height:17px}
 .hl-disclosure-open{display:none!important}
 details[open]>summary.hl-disclosure .hl-disclosure-closed{display:none!important}
 details[open]>summary.hl-disclosure .hl-disclosure-open{display:inline!important}
-details[open]>summary.hl-disclosure .hl-disclosure-chevron{transform:rotate(135deg);margin-top:-4px}
+details[open]>summary.hl-disclosure .hl-disclosure-chevron{transform:rotate(90deg);margin-top:0}
 #content summary.hl-disclosure:focus-visible,#modal summary.hl-disclosure:focus-visible{outline:3px solid #2563eb!important;outline-offset:2px}
 #content details.simple-more[open]>summary.hl-disclosure{border-bottom:1px solid var(--border);margin-bottom:12px}
 body.graphite-subpage:not(.is-home-view) #content details.simple-more[open]>*:not(summary){min-width:0;max-width:calc(100% - 24px);box-sizing:border-box}
