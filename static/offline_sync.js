@@ -2,14 +2,55 @@
 (function () {
   "use strict";
   const PREFIX = "hl_offline_queue_v2_";
+  const READ_PREFIX = "hl_offline_read_v1_";
   const LEGACY = "hl_offline_queue_v1";
   let scope = null;
+  let readScope = null;
   let flushing = false;
   function scopeFor(identity) {
     if (!identity?.authenticated || identity.mfa_enrollment_required ||
         identity.user_id == null || identity.org_id == null) return null;
     const user = String(identity.user_id), org = String(identity.org_id);
     return /^\d+$/.test(user) && /^\d+$/.test(org) ? PREFIX + org + "_" + user : null;
+  }
+  function readScopeFor(identity) {
+    if (!identity?.authenticated || identity.mfa_enrollment_required ||
+        identity.user_id == null || identity.org_id == null) return null;
+    const user = String(identity.user_id), org = String(identity.org_id);
+    return /^\d+$/.test(user) && /^\d+$/.test(org) ? READ_PREFIX + org + "_" + user : null;
+  }
+  function clearReadCache(key = readScope) {
+    try {
+      if (key) {
+        sessionStorage.removeItem(key);
+      } else {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith(READ_PREFIX)) sessionStorage.removeItem(k);
+        }
+      }
+    } catch (_) {}
+  }
+  function cacheRead(path, data) {
+    if (!readScope || !path || data === undefined) return;
+    if (!/^\/(requests|inventory|people|shifts|donors|st-josephs\/|reports\/summary|attention-queue|voice\/config)/.test(path)) return;
+    try {
+      const raw = sessionStorage.getItem(readScope);
+      const map = raw ? JSON.parse(raw) : {};
+      map[path] = { ts: Date.now(), data };
+      sessionStorage.setItem(readScope, JSON.stringify(map));
+    } catch (_) {}
+  }
+  function getCachedRead(path) {
+    if (!readScope || !path) return null;
+    try {
+      const raw = sessionStorage.getItem(readScope);
+      if (!raw) return null;
+      const map = JSON.parse(raw);
+      return map && map[path] ? map[path].data : null;
+    } catch (_) {
+      return null;
+    }
   }
   function read(key = scope) {
     if (!key) return [];
@@ -25,7 +66,14 @@
     localStorage.setItem(key, JSON.stringify(items));
     if (scope === key) renderBanner();
   }
-  function setScope(identity) {scope = scopeFor(identity);renderBanner()}
+  function setScope(identity) {
+    const nextRead = readScopeFor(identity);
+    if (readScope && readScope !== nextRead) clearReadCache(readScope);
+    if (!nextRead) clearReadCache(null);
+    scope = scopeFor(identity);
+    readScope = nextRead;
+    renderBanner();
+  }
   function enqueue(path, method, body, idempotencyKey) {
     if (!scope) throw Error("Offline update was not saved. Sign in and retry.");
     if (!idempotencyKey) throw Error("Offline update requires a unique operation ID.");
@@ -71,6 +119,7 @@
     }
   }
   function clearCurrentScope() {
+    clearReadCache(readScope);
     if (!scope) return;
     try { localStorage.removeItem(scope); } catch (_) {}
     renderBanner();
@@ -118,5 +167,5 @@
   if("serviceWorker" in navigator)window.addEventListener("load",()=>{
     navigator.serviceWorker.register("/static/sw.js").catch(()=>{});renderBanner();
   });
-  window.HarborlightOffline={setScope,clearCurrentScope,enqueue,flushQueue,count:()=>safeRead().length};
+  window.HarborlightOffline={setScope,clearCurrentScope,enqueue,flushQueue,cacheRead,getCachedRead,clearReadCache,count:()=>safeRead().length};
 })();

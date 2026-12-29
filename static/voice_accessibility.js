@@ -90,6 +90,130 @@
   }
 
   // -------------------------------------------------------------------------
+  // In-Browser Offline Voice Parser Fallback (Zero-Reception / Power-Outage)
+  // Parses core pantry tasks directly in the browser when offline and queues
+  // them via window.HarborlightOffline.enqueue() for automatic resync.
+  // -------------------------------------------------------------------------
+
+  const OFFLINE_ZIP_MAP = {
+    "92314": { city: "Big Bear City", county: "San Bernardino" },
+    "92315": { city: "Big Bear Lake", county: "San Bernardino" },
+    "92333": { city: "Fawnskin", county: "San Bernardino" },
+    "92386": { city: "Sugarloaf", county: "San Bernardino" },
+    "92352": { city: "Lake Arrowhead", county: "San Bernardino" },
+  };
+
+  function parseOfflineVoiceDraft(transcript, viewName) {
+    const raw = String(transcript || "").trim();
+    const norm = raw.replace(/^(?:out|at|ad|had)\s+(?=(?:a\s+)?(?:new\s+)?(?:volunteer|household|neighbor|family|donor))/i, "add ");
+    const normLow = norm.toLowerCase();
+    const draftId = newId("vaoff");
+
+    if (/\b(?:add|register|new)\s+(?:a\s+)?(?:new\s+)?volunteer\b|\bvolunteer\s+intake\b/i.test(normLow) || (viewName === "volunteers" && /\bvolunteer\b/i.test(normLow))) {
+      const mName = norm.match(/(?:named|called|name\s+is|volunteer)[\s,.:]+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,2})/i);
+      const name = mName ? mName[1].replace(/\b(delivery|driver|warehouse|intake|phone|email)\b.*/i, "").trim() : "";
+      const role = /\bdriver|deliver/i.test(normLow) ? "Delivery Driver" : (/\bwarehouse|inventory/i.test(normLow) ? "Warehouse / Inventory Volunteer" : "Food Distribution Volunteer");
+      const mPh = norm.match(/(\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})/);
+      const fields = { name, role, ...(mPh ? { phone: mPh[1].trim() } : {}) };
+      const clarifications = name ? [] : [{ field: "name", question: "What is the volunteer's full name?", options: [] }];
+      return {
+        draft_id: draftId, revision: 1, workflow_id: "manage_volunteer", workflow_title: "Add Volunteer (Offline Queue)",
+        fields, field_status: { name: name ? "provided" : "missing", role: "provided" },
+        clarifications, candidates: [], warnings: ["Offline mode — will sync automatically when connected."],
+        ready_to_confirm: clarifications.length === 0, _offline_local: true,
+      };
+    }
+
+    if (/\b(?:prepared|prepped|built|packed|made)\s+\d+/i.test(normLow) && /\bbags?\b/i.test(normLow)) {
+      const mQty = normLow.match(/\b(\d{1,4})\b/);
+      const qty = mQty ? Number(mQty[1]) : "";
+      const fields = { prepared_qty: qty, package_type: "Standard Household Bag" };
+      const clarifications = qty ? [] : [{ field: "prepared_qty", question: "How many bags were prepared?", options: [] }];
+      return {
+        draft_id: draftId, revision: 1, workflow_id: "bag_preparation", workflow_title: "Record Bag Preparation (Offline Queue)",
+        fields, field_status: { prepared_qty: qty ? "provided" : "missing" },
+        clarifications, candidates: [], warnings: ["Offline mode — will sync automatically when connected."],
+        ready_to_confirm: clarifications.length === 0, _offline_local: true,
+      };
+    }
+
+    const mName = norm.match(/(?:named|called|name\s+is|new\s+household|household\s+intake|intake\s+for)[\s,.:]+([A-Za-z][A-Za-z'-]+(?:\s+[A-Za-z][A-Za-z'-]+){0,3})/i);
+    const primary_contact = mName ? mName[1].replace(/\b(zip|county|people|persons|family|phone)\b.*/i, "").trim() : "";
+    const mZip = norm.match(/\b(\d{5})\b/);
+    const zip_code = mZip ? mZip[1] : "";
+    const zInfo = OFFLINE_ZIP_MAP[zip_code] || {};
+    const mSize = normLow.match(/\b(\d{1,2})\s+(?:people|persons|members)\b|(?:family|household)\s+of\s+(\d{1,2})\b/);
+    const household_size = mSize ? Number(mSize[1] || mSize[2]) : "";
+    const fields = {
+      primary_contact,
+      zip_code,
+      county: zInfo.county || "San Bernardino",
+      ...(zInfo.city ? { city: zInfo.city } : {}),
+      household_size,
+    };
+    const clarifications = [];
+    if (!primary_contact) clarifications.push({ field: "primary_contact", question: "What is the neighbor's full name?", options: [] });
+    if (!zip_code) clarifications.push({ field: "zip_code", question: "What is their ZIP code?", options: [] });
+    if (!household_size) clarifications.push({ field: "household_size", question: "How many people live in this household?", options: [] });
+    return {
+      draft_id: draftId, revision: 1, workflow_id: "new_household", workflow_title: "Register New Household (Offline Queue)",
+      fields,
+      field_status: {
+        primary_contact: primary_contact ? "provided" : "missing",
+        zip_code: zip_code ? "provided" : "missing",
+        county: "provided",
+        household_size: household_size ? "provided" : "missing",
+      },
+      clarifications, candidates: [], warnings: ["Offline mode — will sync automatically when connected."],
+      ready_to_confirm: clarifications.length === 0, _offline_local: true,
+    };
+  }
+
+  function queueOfflineDraftCommit(d) {
+    if (!window.HarborlightOffline?.enqueue) {
+      throw new Error("Offline queue unavailable — please retry when connected.");
+    }
+    const f = d.fields || {};
+    if (d.workflow_id === "new_household") {
+      window.HarborlightOffline.enqueue("/st-josephs/households", "POST", JSON.stringify({
+        primary_contact: String(f.primary_contact || "").trim(),
+        county: String(f.county || "San Bernardino").trim(),
+        zip_code: String(f.zip_code || "").trim(),
+        contact_info: String(f.contact_info || "").trim(),
+        household_size: Number(f.household_size || 1),
+        notes: String(f.notes || "").trim(),
+      }), newId("off_hh"));
+      window.HarborlightOffline.enqueue("/requests", "POST", JSON.stringify({
+        name: String(f.primary_contact || "").trim(),
+        household: Number(f.household_size || 1),
+        need: "Food",
+        urgency: "Standard",
+        phone: String(f.contact_info || "").trim(),
+        notes: [f.city, f.county, f.zip_code].filter(Boolean).join(", "),
+      }), newId("off_req"));
+      return true;
+    }
+    if (d.workflow_id === "manage_volunteer") {
+      window.HarborlightOffline.enqueue("/people", "POST", JSON.stringify({
+        name: String(f.name || "").trim(),
+        role: String(f.role || "Food Distribution Volunteer"),
+        phone: String(f.phone || ""),
+        email: String(f.email || ""),
+        status: "Active",
+      }), newId("off_vol"));
+      return true;
+    }
+    if (d.workflow_id === "bag_preparation") {
+      window.HarborlightOffline.enqueue("/st-josephs/packages", "POST", JSON.stringify({
+        package_type: String(f.package_type || "Standard Household Bag"),
+        prepared_qty: Number(f.prepared_qty || 1),
+      }), newId("off_pkg"));
+      return true;
+    }
+    throw new Error("This workflow requires a connection to confirm.");
+  }
+
+  // -------------------------------------------------------------------------
   // Pillar 1: Active Speaker Isolation, Adaptive Noise Floor & ASR Re-Ranking
   // -------------------------------------------------------------------------
 
@@ -1064,6 +1188,15 @@
         }
       } catch (err) {
         if (requestEpoch !== this.requestEpoch) return;
+        const isNetErr = navigator.onLine === false || err instanceof TypeError || /failed to fetch|network|offline/i.test(String(err?.message || ""));
+        if (isNetErr && window.HarborlightOffline) {
+          const offDraft = parseOfflineVoiceDraft(clean, viewName);
+          this.activeDraft = offDraft;
+          this.errorCountInView = 0;
+          this.setState(offDraft.ready_to_confirm ? "review" : "clarification", offDraft.clarifications?.[0]?.question || "Offline draft ready — tap Save to queue for sync.");
+          this.renderDraftReview();
+          return;
+        }
         this.errorCountInView++;
         this.setState("not_saved", err.message);
         if (this.errorCountInView >= 2 && this.preferences.difficulty_prompts_enabled) {
@@ -1521,6 +1654,17 @@
             const epoch = this.requestEpoch;
             const expected = Object.assign({}, d.fields, updates);
             const previousWarnings = JSON.stringify(d.warnings || []);
+            if (d._offline_local) {
+              const merged = Object.assign({}, d.fields, updates);
+              const reqs = d.workflow_id === "new_household" ? ["primary_contact", "zip_code", "household_size"] : (d.workflow_id === "manage_volunteer" ? ["name"] : ["prepared_qty"]);
+              const clars = reqs.filter(k => !merged[k]).map(k => ({ field: k, question: `Please provide ${k.replace(/_/g, " ")}.`, options: [] }));
+              this.activeDraft = Object.assign({}, d, { revision: d.revision + 1, fields: merged, clarifications: clars, ready_to_confirm: clars.length === 0 });
+              this.renderDraftReview();
+              if (clars.length) {
+                this.setState("clarification", clars[0].question);
+                return;
+              }
+            } else {
             inputs.forEach(input => input.disabled = true);
             host.querySelectorAll("button").forEach(button => button.disabled = true);
             this.setState("processing", "Checking your changes…");
@@ -1550,6 +1694,7 @@
               host.querySelectorAll("button").forEach(button => button.disabled = false);
               this.setState("not_saved", err.message);
               return;
+            }
             }
           }
           await this.confirmDraft();
@@ -1607,6 +1752,18 @@
           this._applyPendingUiAction();
         }
         return;
+      }
+      if (d._offline_local) {
+        try {
+          queueOfflineDraftCommit(d);
+          this.activeDraft = null;
+          this.renderDraftReview();
+          this.setState("saved", `${d.workflow_title} queued offline — will sync automatically when connected.`);
+          return { ok: true, queued_offline: true };
+        } catch (err) {
+          this.setState("not_saved", err.message);
+          return;
+        }
       }
       try {
         this.confirming = true;

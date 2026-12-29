@@ -132,7 +132,7 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
     for `org_id` with zero duplicates across all tables.
     """
     import main as m
-    from st_josephs_ops import ensure_st_josephs_tables, _ensure_budget_table
+    from st_josephs_ops import ensure_st_josephs_tables, _ensure_budget_table, _pantry_local_date
 
     if not m.DATABASE_URL:
         try:
@@ -140,12 +140,13 @@ def seed_st_josephs_demo_replica(org_id: int, actor_email: str = "demo@harborlig
         except Exception:
             pass
     now = m.stamp()
-    today = date.today().isoformat()
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
-    exp_good = (date.today() + timedelta(days=180)).isoformat()
-    exp_mid = (date.today() + timedelta(days=120)).isoformat()
-    exp_urgent = (date.today() + timedelta(days=2)).isoformat()
-    exp_past = (date.today() - timedelta(days=4)).isoformat()
+    today_d = date.fromisoformat(_pantry_local_date())
+    today = today_d.isoformat()
+    tomorrow = (today_d + timedelta(days=1)).isoformat()
+    exp_good = (today_d + timedelta(days=180)).isoformat()
+    exp_mid = (today_d + timedelta(days=120)).isoformat()
+    exp_urgent = (today_d + timedelta(days=2)).isoformat()
+    exp_past = (today_d - timedelta(days=4)).isoformat()
 
     org_token = m._current_org_id.set(org_id)
     try:

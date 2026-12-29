@@ -2219,7 +2219,7 @@ def create_expense(payload: ExpenseCreateRequest, request: Request):
     ensure_st_josephs_tables()
     org_id = _org_id(request)
     actor = _actor(request)
-    pdate = payload.purchase_date or date.today().isoformat()
+    pdate = payload.purchase_date or _pantry_local_date()
     idem_key = _extract_idem_key(request, payload.idempotency_key)
     m = _m()
     now_s = _now_iso()

@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import httpx
 
 DEFAULT_OLLAMA_URL = os.getenv("HARBORLIGHT_LOCAL_LLM_URL", "http://127.0.0.1:11434").strip()
-DEFAULT_OLLAMA_MODEL = os.getenv("HARBORLIGHT_LOCAL_LLM_MODEL", "qwen3:8b").strip()
+DEFAULT_OLLAMA_MODEL = os.getenv("HARBORLIGHT_LOCAL_LLM_MODEL", "qwen2.5:3b").strip()
 LOCAL_LLM_ENABLED = os.getenv("HARBORLIGHT_LOCAL_LLM_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 LOCAL_WHISPER_MODEL = os.getenv("HARBORLIGHT_LOCAL_STT_MODEL", "tiny.en").strip()
 
@@ -198,7 +198,6 @@ def parse_with_local_llm(
     payload = {
         "model": model_name,
         "stream": False,
-        "think": False,
         "keep_alive": "15m",
         "format": "json",
         "options": {"temperature": 0, "num_predict": 120},
@@ -207,6 +206,8 @@ def parse_with_local_llm(
             {"role": "user", "content": user_msg},
         ],
     }
+    if model_name.lower().startswith("qwen3"):
+        payload["think"] = False
 
     try:
         with httpx.Client(timeout=timeout_s) as client:
