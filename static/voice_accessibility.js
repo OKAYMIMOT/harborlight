@@ -2176,7 +2176,7 @@
               <span data-va-mic-label>Harborlight Assistant</span>
               <span class="hl-voice-live-dot" aria-hidden="true"></span>
             </span>
-            <span class="hl-voice-ribbon-sub" data-va-mic-sub>Tap &amp; speak — e.g. "${esc(tip)}"</span>
+            <span class="hl-voice-ribbon-sub" data-va-mic-sub>Tap to speak</span>
           </span>
           <span class="hl-voice-mic-action" data-va-mic-action hidden></span>
           <span class="hl-voice-wave" aria-hidden="true">${[12,22,34,46,30,42,20,14,26,16].map((h,i)=>`<i style="--wave-height:${h}px;--wave-delay:${i*0.09}s"></i>`).join("")}</span>
