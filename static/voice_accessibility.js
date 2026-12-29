@@ -447,6 +447,7 @@
         onError && onError("unsupported", "Microphone speech is not supported in this browser. You can use the pantry buttons below.");
         return false;
       }
+      const hadPreviousRec = Boolean(this._rec);
       this.cancel();
       const rec = new SR();
       rec.lang = lang || "en-US";
@@ -456,6 +457,8 @@
       this._rec = rec;
       this._active = true;
       const isCurrent = () => this._rec === rec;
+      const startedAt = Date.now();
+      let silenceStopFired = false;
       let finalAccum = "";
       let lastHeard = "";
       let altBuckets = [];
@@ -528,7 +531,8 @@
         if (isCurrent() && this._active) {
           if (onListening) onListening();
           this._startMeter(onLevels, () => {
-            if (isCurrent() && this._active && heardAnySpeech) {
+            if (isCurrent() && this._active && heardAnySpeech && !silenceStopFired && (Date.now() - startedAt) > 1500) {
+              silenceStopFired = true;
               this.stop();
             }
           });
@@ -647,7 +651,7 @@
           if (retryLeft > 0 && isCurrent() && this._active) {
             setTimeout(() => {
               if (isCurrent() && this._active) tryStart(retryLeft - 1);
-            }, 140);
+            }, 180);
             return true;
           }
           clearTimers();
@@ -657,6 +661,13 @@
           return false;
         }
       };
+      // If a previous SpeechRecognition instance was just aborted, give Chrome 180ms to release the audio singleton cleanly
+      if (hadPreviousRec) {
+        setTimeout(() => {
+          if (isCurrent() && this._active) tryStart(3);
+        }, 180);
+        return true;
+      }
       return tryStart(3);
     }
     stop() {
@@ -1115,13 +1126,15 @@
       );
       this.showPanel(shouldExpand);
 
-      // Smoothly return to calm idle ribbon after "Done!" confirmation
+      // Smoothly fade back to calm warm-espresso ribbon after "Done!" confirmation
       if (saved) {
+        this._savedMessage = message || "Done!";
         this._autoCollapseTimer = setTimeout(() => {
           if (this.state === "saved" && !this.activeDraft && !this.activeSession) {
+            this._savedMessage = "";
             this.setState("ready", "");
           }
-        }, 2600);
+        }, 2800);
       }
     },
 
@@ -2129,6 +2142,7 @@
       const tip = (VIEW_TIPS[view] || VIEW_TIPS.home)[0];
       bar.innerHTML = `
         <button type="button" class="hl-voice-ribbon bento-tile" data-va-mic-btn aria-pressed="false" aria-expanded="false" aria-controls="va-voice-panel">
+          <span class="hl-voice-saved-overlay" aria-hidden="true"></span>
           <span class="hl-voice-orb" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="2" width="6" height="12" rx="3"/>
@@ -2163,6 +2177,9 @@
 
       const start = () => {
         if (this.confirming || this.state === "processing") return;
+        const nowTs = Date.now();
+        if (this._lastMicTapTs && (nowTs - this._lastMicTapTs) < 320) return;
+        this._lastMicTapTs = nowTs;
         // If actively listening (including during "Speak to update"), stop cleanly
         // and apply the spoken update WITHOUT cancelling the active draft!
         if (this.state === "listening") {
@@ -2249,14 +2266,18 @@
       mic.onclick = start;
       const preservedState = keepLiveMic
         ? "listening"
-        : (this.activeDraft
-          ? ((this.activeDraft.clarifications && this.activeDraft.clarifications.length) ? "clarification" : "review")
-          : (this.activeSession ? "review" : "ready"));
+        : (this.state === "saved" && !this.activeDraft && !this.activeSession
+          ? "saved"
+          : (this.activeDraft
+            ? ((this.activeDraft.clarifications && this.activeDraft.clarifications.length) ? "clarification" : "review")
+            : (this.activeSession ? "review" : "ready")));
       const preservedMsg = keepLiveMic
         ? "Listening — keep speaking, tap when finished."
-        : (this.activeDraft
-          ? ((this.activeDraft.clarifications && this.activeDraft.clarifications[0]?.question) || "")
-          : (this.activeSession ? "Review and tap Confirm to save." : ""));
+        : (preservedState === "saved"
+          ? (this._savedMessage || "Saved.")
+          : (this.activeDraft
+            ? ((this.activeDraft.clarifications && this.activeDraft.clarifications[0]?.question) || "")
+            : (this.activeSession ? "Review and tap Confirm to save." : "")));
       this.setState(preservedState, preservedMsg);
       if (keepLiveMic && this._liveTranscript) {
         const cap = bar.querySelector("[data-va-caption]");

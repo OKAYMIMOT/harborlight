@@ -659,8 +659,21 @@ html[data-va-reduced-motion="true"] *::after {
   animation-delay: var(--wave-delay);
 }
 #content .hl-voice-bar[data-state="saved"] button.hl-voice-ribbon.bento-tile {
-  background: linear-gradient(110deg, #065f46, #047857) !important;
-  border-color: rgba(167, 243, 208, 0.7) !important;
+  border-color: rgba(167, 243, 208, 0.72) !important;
+}
+#content .hl-voice-bar .hl-voice-saved-overlay {
+  position: absolute !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+  border-radius: inherit !important;
+  background: linear-gradient(110deg, #065f46 0%, #047857 100%) !important;
+  opacity: 0 !important;
+  transition: opacity 1.3s cubic-bezier(.4, 0, .2, 1) !important;
+}
+#content .hl-voice-bar[data-state="saved"] .hl-voice-saved-overlay {
+  opacity: 1 !important;
+  transition: opacity .45s ease !important;
 }
 @keyframes hlRibbonWave { from { transform: scaleY(.3); opacity: .55; } to { transform: scaleY(1.1); opacity: 1; } }
 
