@@ -6,24 +6,12 @@ on:
 
 permissions:
   contents: read
+
 jobs:
-  test:
+  lint-security-build:
+    name: Lint, Security, Terraform & Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: harborlight_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: harborlight-postgres-ci-password
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d harborlight_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -33,18 +21,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
-      - name: Install runtime and audit tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y curl ca-certificates gnupg
-          sudo install -d /usr/share/postgresql-common/pgdg
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
-          python -m pip install -r requirements.txt pip-audit playwright bandit pytest
-      - name: Install Chromium for browser tests
-        run: python -m playwright install --with-deps chromium
+      - name: Install audit tools
+        run: python -m pip install -r requirements.txt pip-audit bandit
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.9.8
@@ -53,19 +31,6 @@ jobs:
       - name: Terraform validation
         working-directory: infra/aws/terraform
         run: terraform init -backend=false && terraform validate
-      - name: Build production container image
-        run: docker build --tag harborlight-ci:${GITHUB_SHA} .
-      - name: Configure non-superuser PostgreSQL roles for RLS tests
-        env:
-          PGPASSWORD: harborlight-postgres-ci-password
-        run: |
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE harborlight LOGIN PASSWORD 'harborlight-ci-password' CREATEDB NOBYPASSRLS;
-          CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;
-          ALTER DATABASE harborlight_test OWNER TO harborlight;
-          GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
-          SQL
-
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.txt
       - name: Static Python security analysis
@@ -74,8 +39,65 @@ jobs:
         run: python -m py_compile main.py resource_coordination.py audit_replication.py impact_reporting.py pilot_sandbox.py smart_fulfillment.py smart_intake.py sms_notifications.py scripts/initialize_schema.py scripts/container_healthcheck.py scripts/recover_admin_mfa.py scripts/grant_runtime_permissions.py scripts/backup_db.py scripts/restore_db.py scripts/pg_backup.py scripts/pg_restore.py scripts/s3_backup.py scripts/restore_s3_backup.py scripts/grant_backup_permissions.py qa/test_recover_admin_mfa.py qa/postgres_backup_role_test.py qa/test_pg_backup.py qa/test_s3_backup.py qa/test_committed_app.py qa/test_production_guard.py qa/test_security_headers.py qa/test_admin_bootstrap_logging.py qa/postgres_production_runtime_test.py qa/auth_test.py qa/audit_integrity_test.py qa/audit_startup_integrity_test.py qa/mfa_test.py qa/password_recovery_test.py qa/login_rate_limit_test.py qa/backup_test.py qa/concurrency_test.py qa/browser_e2e.py qa/postgres_runtime_test.py scripts/migrate_sqlite_to_postgres.py scripts/create_organization.py qa/postgres_migration_recovery_test.py qa/privacy_controls_test.py qa/fulfillment_workflow_test.py qa/ai_intake_resource_matching_test.py qa/communications_delivery_test.py qa/operations_status_test.py qa/end_to_end_operational_test.py
       - name: Frontend syntax
         run: node --check static/app.js && node --check static/offline_sync.js && node --check static/public-intake.js && node --check static/pilot_ui.js && node qa/offline_replay_regression.cjs && node --check static/graphite.js && node --check static/st_josephs_ui.js && node qa/ui_workspace_regression.cjs
-      - name: API regression suite
-        run: python -m pytest qa/ tests/ qa/final_pantry_stress_test.py -q
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build production container image (cached)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          tags: harborlight-ci:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  qa-and-browser:
+    name: QA Suite & Browser E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python test and browser dependencies
+        run: python -m pip install -r requirements.txt playwright pytest
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+      - name: Install Chromium for browser tests
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
+      - name: QA pytest regression and stress suite
+        run: python -m pytest qa/ qa/final_pantry_stress_test.py -q
+      - name: Authenticated Chromium browser E2E
+        run: python qa/browser_e2e.py
+
+  tests-and-integration:
+    name: Unit, Workflow & Integration Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements.txt pytest
+      - name: Application tests suite
+        run: python -m pytest tests/ -q
       - name: Authentication and authorization integration
         run: python qa/auth_test.py
       - name: Privacy subject export and redaction integration
@@ -104,8 +126,67 @@ jobs:
         run: python qa/communications_delivery_test.py
       - name: Readiness and operations status integration
         run: python qa/operations_status_test.py
-      - name: Authenticated Chromium browser E2E
-        run: python qa/browser_e2e.py
+
+  postgres-rls-and-recovery:
+    name: PostgreSQL, RLS & Backup/Restore Drills
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: harborlight_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: harborlight-postgres-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d harborlight_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PostgreSQL 16 client and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          python -m pip install -r requirements.txt playwright
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+      - name: Install Chromium for browser tests
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
+      - name: Configure non-superuser PostgreSQL roles for RLS tests
+        env:
+          PGPASSWORD: harborlight-postgres-ci-password
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE harborlight LOGIN PASSWORD 'harborlight-ci-password' CREATEDB NOBYPASSRLS;
+          CREATE ROLE harborlight_backup LOGIN PASSWORD 'harborlight-backup-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;
+          ALTER DATABASE harborlight_test OWNER TO harborlight;
+          GRANT CONNECT ON DATABASE harborlight_test TO harborlight_backup;
+          SQL
       - name: PostgreSQL application runtime integration
         env:
           DATABASE_URL: postgresql://harborlight:harborlight-ci-password@localhost:5432/harborlight_test
