@@ -452,15 +452,15 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
- background:#164236!important;
- color:#fff!important;
- border:1.5px solid #164236!important;
- box-shadow:none!important;
+ background:linear-gradient(180deg,#27272a 0%,#18181b 100%)!important;
+ color:#ffffff!important;
+ border:1px solid rgba(255,255,255,.12)!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 4px 12px rgba(24,24,27,.20)!important;
 }
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
- background:#0f3128!important;
- border-color:#0f3128!important;
- box-shadow:none!important;
+ background:linear-gradient(180deg,#323236 0%,#1f1f23 100%)!important;
+ border-color:rgba(255,255,255,.18)!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 6px 16px rgba(24,24,27,.26)!important;
 }
 /* Clean frosted Recommended Matches search dropdown (high specificity, placed after global button system) */
 #content #reqSearchSuggest.hl-suggest-box{margin-top:8px;background:rgba(255,255,255,.98)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(22,66,54,.16)!important;border-radius:14px!important;box-shadow:0 12px 30px rgba(17,34,29,.12)!important;overflow:hidden}
@@ -515,20 +515,20 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-su
 :is(#content,#modal) button.sm-choice-card .sm-choice-cta,
 #content button.hl-voice-cand-btn span:last-child{color:#164236!important;font-weight:600!important;font-size:15px!important;white-space:nowrap}
 #modal-content .sm-flow h2#modal-title{margin:0 -18px 16px!important;padding:6px 68px 14px 18px!important;min-height:0!important;background:transparent!important}
-/* Style 4 Outlined Ghost secondary / check-in / details buttons site-wide */
+/* Style 4 Outlined Ghost secondary buttons paired with Linear Obsidian */
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]){
  background:transparent!important;
- color:#164236!important;
- border:1.5px solid #9ab4a7!important;
+ color:#27272a!important;
+ border:1.5px solid rgba(39,39,42,.30)!important;
  box-shadow:none!important;
  font-weight:500!important;
 }
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn):hover,
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]):hover{
- background:rgba(22,66,54,.06)!important;
- border-color:#164236!important;
+ background:rgba(24,24,27,.06)!important;
+ border-color:#27272a!important;
 }
 /* Style 4 Outlined Ghost Terracotta for Edit / Adjust / Change actions site-wide */
 body.graphite-subpage:not(.is-home-view) #content :is(button[data-edit-hh],button[data-adjust],button[data-edit-shift],button[data-edit-contact],button[data-edit-expense],button[data-change-driver],button[data-del-assign],button[data-reset-week],#reset-deliveries-week-btn){
@@ -562,11 +562,11 @@ body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{
  box-shadow:0 4px 12px rgba(220,38,38,.26)!important;
 }
 body.graphite-subpage:not(.is-home-view) #content .simple-tab.is-active{
- background:#164236!important;
+ background:linear-gradient(180deg,#27272a 0%,#18181b 100%)!important;
  color:#ffffff!important;
- border-color:#164236!important;
- box-shadow:0 1px 2px rgba(15,23,42,.08)!important;
- font-weight:600!important;
+ border-color:#18181b!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 2px 6px rgba(24,24,27,.18)!important;
+ font-weight:500!important;
 }
 /* Delivery stop card: clean header with top-right status pill, compact meta, and single-row inline action bar. */
 #content .del-stop-card{flex-direction:column!important;align-items:stretch!important;gap:8px!important;padding:12px 16px!important}
