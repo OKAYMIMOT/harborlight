@@ -348,7 +348,7 @@ def seed_pilot_1000_showcase(
     org_token = m._current_org_id.set(org_id)
     try:
         # Fast idempotency check: if already seeded with >= 1000 pilot households and not resetting, return immediately
-        existing_cnt = int((m.one("SELECT COUNT(*) AS c FROM requests WHERE org_id=? AND ref LIKE 'HL-P1K-%'", (org_id,)) or {}).get("c") or 0)
+        existing_cnt = int((m.one("SELECT COUNT(*) AS c FROM requests WHERE org_id=? AND ref LIKE ?", (org_id, "HL-P1K-%")) or {}).get("c") or 0)
         if existing_cnt >= 1000 and not force_reset:
             return {"seeded": False, "already_populated": True, "households": existing_cnt, "individuals": 2000}
 
