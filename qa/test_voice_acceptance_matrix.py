@@ -20,7 +20,7 @@ def test_voice_workflows_require_authorized_session_and_explicit_confirmation():
             headers=admin_headers,
         )
         assert configured.status_code == 200
-        assert len(WORKFLOW_REGISTRY) == 32
+        assert len(WORKFLOW_REGISTRY) == 33
 
         for role in ROLE_PERMISSIONS:
             if role == "director":
