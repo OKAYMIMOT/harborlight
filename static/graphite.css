@@ -226,7 +226,9 @@ body.is-home-view .home-today-details{width:100%!important;box-sizing:border-box
   body.is-home-view .bento-grid .bento-tile--settings{grid-column:span 1!important;min-height:92px!important;padding:14px 12px!important}
   body.is-home-view .home-today-details{padding:4px 14px!important}
 }
-body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;box-shadow:var(--hl-glass-card-shadow)!important;border-radius:16px!important}
+body.has-scenic-bg.is-home-view #content :is(.home-today-details,.panel){background:rgba(255,255,255,.54)!important;backdrop-filter:blur(14px) saturate(130%)!important;-webkit-backdrop-filter:blur(14px) saturate(130%)!important;border:1px solid rgba(255,255,255,.76)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 24px rgba(17,34,29,.08)!important;border-radius:16px!important}
+body.has-scenic-bg:not(.is-home-view) #content :is(.panel,.subpage-shell,.simple-more){background:rgba(255,255,255,.54)!important;backdrop-filter:blur(14px) saturate(130%)!important;-webkit-backdrop-filter:blur(14px) saturate(130%)!important;border:1px solid rgba(255,255,255,.76)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 24px rgba(17,34,29,.08)!important;border-radius:16px!important}
+body.has-scenic-bg:not(.is-home-view) #content :is(.shift-card,.simple-row-card){background:rgba(255,255,255,.84)!important}
 #content .bento-attention-head{margin-bottom:6px!important}
 #content .bento-attention-title{margin:0!important}
 #content .attn-alert-icon{background:#dc4c4c!important;color:#fff!important;box-shadow:none!important;filter:none!important}
@@ -290,31 +292,31 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearch{width:100%!importan
 body.graphite-subpage:not(.is-home-view) #content #reqSearch::placeholder{color:#4e5f55;opacity:1}
 
 
-/* Harborlight typography: calm, consistent, readable and touch-friendly across every page, modal, and workflow. */
-html,body,dialog,#modal,#modal *,button,input,select,textarea,option,summary{font-family:"Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,Arial,sans-serif!important}
-html,body{font-weight:400;letter-spacing:normal}
-#content :is(h1,h2,h3,h4),#modal :is(h1,h2,h3,h4){font-weight:650!important;letter-spacing:-.012em;line-height:1.25}
+/* Harborlight typography: Plus Jakarta Sans — clean, calm, refined 500/600 weights across every page, modal, and list. */
+html,body,dialog,#modal,#modal *,button,input,select,textarea,option,summary{font-family:"Plus Jakarta Sans",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif!important}
+html,body{font-weight:400;letter-spacing:normal;-webkit-font-smoothing:antialiased}
+#content :is(h1,h2,h3,h4),#modal :is(h1,h2,h3,h4){font-weight:600!important;letter-spacing:-.018em;line-height:1.25}
 #content :is(h2,.simple-page-title),#modal h2{font-size:23px!important}
 #content :is(h3,h4),#modal h3{font-size:18px!important}
-#content :is(label,.simple-row-title),#modal label{font-weight:600!important;letter-spacing:normal}
+#content :is(label,.simple-row-title),#modal label{font-weight:500!important;letter-spacing:normal}
 #content :is(.simple-row-meta,.muted),#modal .muted{line-height:1.45}
-#content :is(button,.btn),#modal :is(button,.btn){font-size:16px!important;font-weight:600!important;letter-spacing:normal!important;line-height:1.3;text-transform:none}
-#content :is(button:not(.bento-tile):not(.card):not(.simple-tab),.btn),#modal :is(button:not(.card):not(.simple-tab):not(.close),.btn){border-radius:10px!important;min-height:48px}
-#content :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea),#modal :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){font-size:16px;line-height:1.4}
+#content :is(button,.btn),#modal :is(button,.btn){font-size:15px!important;font-weight:500!important;letter-spacing:-.005em!important;line-height:1.3;text-transform:none}
+#content :is(button:not(.bento-tile):not(.card):not(.simple-tab),.btn),#modal :is(button:not(.card):not(.simple-tab):not(.close),.btn){border-radius:9px!important;min-height:46px}
+#content :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea),#modal :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){font-size:15.5px;line-height:1.4}
 #content .bento-grid .bento-tile{border-radius:16px!important;box-shadow:0 2px 5px rgba(17,34,29,.11)!important;gap:8px}
-#content .bento-grid .bento-tile-title{font-family:inherit;font-size:20px!important;font-weight:650!important;letter-spacing:normal!important;line-height:1.25;overflow-wrap:normal}
-#content .bento-grid .bento-tile--hero .bento-tile-title{font-size:20px!important;font-weight:650!important}
+#content .bento-grid .bento-tile-title{font-family:inherit;font-size:19.5px!important;font-weight:600!important;letter-spacing:-.012em!important;line-height:1.25;overflow-wrap:normal}
+#content .bento-grid .bento-tile--hero .bento-tile-title{font-size:19.5px!important;font-weight:600!important}
 #content .bento-grid .bento-tile-icon svg{width:30px!important;height:30px!important}
 #content .bento-grid .bento-tile-text{margin-top:4px}
 #content .bento-grid .bento-tile--settings .bento-tile-text{margin-top:0}
 #content .bento-grid .bento-attention{border-radius:8px}
-#content .bento-attention-title{font-size:18px!important;font-weight:650!important}
-#content .home-today-title,#content .home-today-toggle{font-size:17px;font-weight:600}
-body.graphite-subpage:not(.is-home-view) .graphite-heading :is(.simple-page-title,h2){font-size:clamp(23px,4vw,27px)!important;font-weight:650!important;letter-spacing:-.015em}
-body.graphite-subpage:not(.is-home-view) .simple-row-title{font-size:18px!important;font-weight:650!important;letter-spacing:normal}
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button,.btn){font-weight:600!important;font-size:16px!important}
-body.graphite-subpage:not(.is-home-view) #content .intake-search label{font-weight:600!important}
-body.graphite-subpage:not(.is-home-view) .graphite-overview strong{font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#content .bento-attention-title{font-size:18px!important;font-weight:600!important}
+#content .home-today-title,#content .home-today-toggle{font-size:16.5px;font-weight:500}
+body.graphite-subpage:not(.is-home-view) .graphite-heading :is(.simple-page-title,h2){font-size:clamp(22px,4vw,26px)!important;font-weight:600!important;letter-spacing:-.02em}
+body.graphite-subpage:not(.is-home-view) .simple-row-title{font-size:17.5px!important;font-weight:600!important;letter-spacing:-.01em}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button,.btn){font-weight:500!important;font-size:15px!important}
+body.graphite-subpage:not(.is-home-view) #content .intake-search label{font-weight:500!important}
+body.graphite-subpage:not(.is-home-view) .graphite-overview strong{font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 @media(max-width:650px){
  #content .bento-grid .bento-tile,
  #content .bento-grid .bento-tile--hero,
@@ -436,26 +438,26 @@ body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;
  dialog#modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 
-/* Site-wide Earthy Mountain + Soft Sage Tint Clean Rounded (10px) button & select system (matching Volunteers & Shifts). */
+/* Site-wide Style 4: Outlined Ghost + Solid Primary (9px radius, 1.5px precision borders, calm 500 weight). */
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.sm-choice-card):not(.card),.btn){
- border-radius:10px!important;
- font-weight:600!important;
- font-size:15.5px!important;
- letter-spacing:0!important;
- transition:background .15s ease,border-color .15s ease,box-shadow .15s ease!important;
+ border-radius:9px!important;
+ font-weight:500!important;
+ font-size:15px!important;
+ letter-spacing:-.005em!important;
+ transition:background .15s ease,border-color .15s ease,color .15s ease!important;
 }
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)),
 :is(#content,#modal) :is(.bag-qty-btn.is-selected,.shift-chip.is-selected){
  background:#164236!important;
  color:#fff!important;
- border:1px solid #164236!important;
- box-shadow:inset 0 -1px 0 rgba(255,255,255,.85),0 2px 4px rgba(15,23,42,.10)!important;
+ border:1.5px solid #164236!important;
+ box-shadow:none!important;
 }
 :is(#content,#modal,.auth-card) :is(button:not(.hl-voice-confirm-btn):not(.hl-voice-followup-btn):not(.hl-voice-cancel-link):not(.hl-voice-cand-btn):not(.hl-suggest-row):not(.hl-btn-assign):not(.secondary):not(.danger):not(.bento-tile):not(.simple-tab):not(.close):not(.auth-link-btn):not(.bento-look-btn):not(.bag-qty-btn):not(.shift-chip):not(.sm-choice-card):not(.sm-undo-btn):not(.sm-practice-exit):not(.card),.btn:not(.secondary):not(.danger)):hover{
  background:#0f3128!important;
  border-color:#0f3128!important;
- box-shadow:inset 0 -1px 0 #ffffff,0 3px 6px rgba(15,23,42,.14)!important;
+ box-shadow:none!important;
 }
 /* Clean frosted Recommended Matches search dropdown (high specificity, placed after global button system) */
 #content #reqSearchSuggest.hl-suggest-box{margin-top:8px;background:rgba(255,255,255,.98)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(22,66,54,.16)!important;border-radius:14px!important;box-shadow:0 12px 30px rgba(17,34,29,.12)!important;overflow:hidden}
@@ -510,46 +512,47 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-su
 :is(#content,#modal) button.sm-choice-card .sm-choice-cta,
 #content button.hl-voice-cand-btn span:last-child{color:#164236!important;font-weight:600!important;font-size:15px!important;white-space:nowrap}
 #modal-content .sm-flow h2#modal-title{margin:0 -18px 16px!important;padding:6px 68px 14px 18px!important;min-height:0!important;background:transparent!important}
-/* Soft Sage Tint secondary / check-in / details buttons site-wide */
+/* Style 4 Outlined Ghost secondary / check-in / details buttons site-wide */
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]){
- background:#e7f3ed!important;
- color:#144536!important;
- border:1px solid #9fc6b6!important;
- box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
- font-weight:600!important;
+ background:transparent!important;
+ color:#164236!important;
+ border:1.5px solid #9ab4a7!important;
+ box-shadow:none!important;
+ font-weight:500!important;
 }
 :is(#content,#modal,.auth-card) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn):hover,
 body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(.secondary,button[data-open-workflow]):hover{
- background:#d5eae0!important;
+ background:rgba(22,66,54,.06)!important;
  border-color:#164236!important;
 }
-/* Warm Terracotta Tint for Edit / Adjust / Change actions site-wide (matching Edit Shift) */
+/* Style 4 Outlined Ghost Terracotta for Edit / Adjust / Change actions site-wide */
 body.graphite-subpage:not(.is-home-view) #content :is(button[data-edit-hh],button[data-adjust],button[data-edit-shift],button[data-edit-contact],button[data-edit-expense],button[data-change-driver],button[data-del-assign],button[data-reset-week],#reset-deliveries-week-btn){
- background:#fdf4ee!important;
+ background:transparent!important;
  color:#9a3412!important;
- border:1px solid #e6b89c!important;
- border-radius:10px!important;
- box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
- font-weight:600!important;
+ border:1.5px solid #d9a482!important;
+ border-radius:9px!important;
+ box-shadow:none!important;
+ font-weight:500!important;
 }
 body.graphite-subpage:not(.is-home-view) #content :is(button[data-edit-hh],button[data-adjust],button[data-edit-shift],button[data-edit-contact],button[data-edit-expense],button[data-change-driver],button[data-del-assign],button[data-reset-week],#reset-deliveries-week-btn):hover{
- background:#fae6d8!important;
- border-color:#d99b76!important;
+ background:rgba(154,52,18,.06)!important;
+ border-color:#9a3412!important;
 }
+/* Style 4 Outlined Ghost Coral-Red for Danger / Write Off / Delete actions site-wide */
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn),
 :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn){
- background:#fef2f2!important;
+ background:transparent!important;
  color:#b91c1c!important;
- border:1px solid #fca5a5!important;
- box-shadow:0 1px 2px rgba(15,23,42,.05)!important;
- font-weight:600!important;
+ border:1.5px solid #e29b9b!important;
+ box-shadow:none!important;
+ font-weight:500!important;
 }
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn):hover,
 :is(#content,#modal) :is(button.danger,.btn.danger):not(#settings-signout-btn):hover{
- background:#fee2e2!important;
- border-color:#ef4444!important;
+ background:rgba(185,28,28,.06)!important;
+ border-color:#b91c1c!important;
 }
 body.graphite-subpage:not(.is-home-view) #content #settings-signout-btn{
  font-weight:600!important;

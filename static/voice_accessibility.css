@@ -754,10 +754,10 @@ html[data-va-reduced-motion="true"] *::after {
 #content .hl-voice-heard summary {display:list-item!important;min-height:44px;cursor:pointer;padding:9px 0;color:#784514;font-weight:600}
 #content .hl-voice-heard p {margin:0 0 8px;overflow-wrap:anywhere}
 #content .hl-voice-review-actions {border:0;padding:0;gap:10px;flex-wrap:wrap}
-#content .hl-voice-review-actions .hl-voice-confirm-btn {flex:1 1 180px;min-width:0;min-height:48px!important;border-radius:10px!important;font-size:16px!important;background:linear-gradient(118deg,#3b2a1c 0%,#583b21 52%,#3f2c1c 100%)!important;color:#ffffff!important;border:1px solid rgba(217,119,6,.48)!important;box-shadow:inset 0 -2px 0 rgba(255,255,255,.88),0 2px 6px rgba(36,24,14,.22)!important}
+#content .hl-voice-review-actions .hl-voice-confirm-btn {flex:1 1 180px;min-width:0;min-height:46px!important;border-radius:9px!important;font-size:15px!important;font-weight:500!important;background:linear-gradient(118deg,#3b2a1c 0%,#583b21 52%,#3f2c1c 100%)!important;color:#ffffff!important;border:1.5px solid rgba(217,119,6,.48)!important;box-shadow:inset 0 -2px 0 rgba(255,255,255,.88),0 2px 6px rgba(36,24,14,.22)!important}
 #content .hl-voice-review-actions .hl-voice-confirm-btn:hover {background:linear-gradient(118deg,#2e2015 0%,#4b3119 52%,#332316 100%)!important;border-color:rgba(245,158,11,.65)!important;box-shadow:inset 0 -2px 0 #ffffff,0 4px 10px rgba(36,24,14,.28)!important}
-#content .hl-voice-review-actions button.hl-voice-followup-btn {flex:0 1 auto;min-height:48px!important;padding:8px 16px!important;border-radius:10px!important;border:1.5px solid #dfbc86!important;background:#fdf3e3!important;color:#78350f!important;font-size:15.5px!important;font-weight:600!important;cursor:pointer;box-shadow:0 1px 2px rgba(28,20,12,.06)!important}
-#content .hl-voice-review-actions button.hl-voice-followup-btn:hover {background:#fae6c7!important;border-color:#b46918!important;color:#5c280b!important}
+#content .hl-voice-review-actions button.hl-voice-followup-btn {flex:0 1 auto;min-height:46px!important;padding:8px 16px!important;border-radius:9px!important;border:1.5px solid #c99652!important;background:transparent!important;color:#78350f!important;font-size:15px!important;font-weight:500!important;cursor:pointer;box-shadow:none!important}
+#content .hl-voice-review-actions button.hl-voice-followup-btn:hover {background:rgba(180,105,24,.08)!important;border-color:#92400e!important;color:#5c280b!important}
 #content .hl-voice-review-actions .hl-voice-cancel-link {flex:0 0 auto;min-height:48px!important;min-width:84px;padding:8px 12px!important;border:0!important;background:transparent!important;box-shadow:none!important;color:#784514!important;font-size:16px!important;font-weight:600!important;text-decoration:underline;text-underline-offset:3px}
 #content .hl-voice-review-actions .hl-voice-cancel-link:hover {background:rgba(180,105,24,.08)!important}
 #content .hl-voice-panel .hl-voice-status {color:#784514;font-weight:500}
@@ -778,14 +778,14 @@ html[data-va-reduced-motion="true"] *::after {
 }
 #content .hl-voice-bar button.hl-voice-cand-btn strong {color:#1e1915!important}
 #content .hl-voice-bar button.hl-voice-cand-btn span:last-child {color:#92400e!important}
-/* Immersive Spotlight Mode: gently dims the surrounding page while keeping Harborlight Assistant 100% crisp & clickable */
+/* Immersive Spotlight Mode: rich dark dim around the surrounding page while keeping Harborlight Assistant 100% crisp & clickable */
 .hl-voice-spotlight-backdrop {
   position:fixed;
   inset:0;
   z-index:40;
-  background:rgba(16,12,8,.52);
-  backdrop-filter:blur(2.5px);
-  -webkit-backdrop-filter:blur(2.5px);
+  background:rgba(10,8,6,.74);
+  backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px);
   opacity:0;
   pointer-events:none!important;
   transition:opacity .75s cubic-bezier(.4,0,.2,1);
@@ -800,8 +800,8 @@ body.hl-voice-spotlight .app-shell {
   z-index:45;
 }
 body.hl-voice-spotlight .sidebar {
-  opacity:.24!important;
-  filter:brightness(.62)!important;
+  opacity:.16!important;
+  filter:brightness(.44)!important;
   pointer-events:none!important;
   transition:opacity .45s cubic-bezier(.4,0,.2,1),filter .45s cubic-bezier(.4,0,.2,1)!important;
 }
@@ -819,8 +819,8 @@ body.hl-voice-spotlight main#content {
   -webkit-backdrop-filter:none!important;
 }
 body.hl-voice-spotlight main#content > *:not(.hl-voice-bar) {
-  opacity:.22!important;
-  filter:brightness(.58)!important;
+  opacity:.14!important;
+  filter:brightness(.42)!important;
   pointer-events:none!important;
   transition:opacity .45s cubic-bezier(.4,0,.2,1),filter .45s cubic-bezier(.4,0,.2,1)!important;
 }

@@ -838,23 +838,9 @@
     window.__hlSafeguards = safeguards;
     window.__hlBuildMeta = build;
 
-    // 1. Pilot Mode — Fictional Data Only banner
-    const host = document.querySelector(".main-column");
-    let banner = document.getElementById("hl-pilot-banner");
-    if (host && build.pilot_mode !== false) {
-      if (!banner) {
-        banner = document.createElement("div");
-        banner.id = "hl-pilot-banner";
-        banner.setAttribute("role", "note");
-        banner.style.cssText = "background:#fffbeb;border-bottom:1px solid #f59e0b;color:#78350f;padding:6px 14px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap";
-        host.insertBefore(banner, host.firstChild);
-      }
-      const ver = build.version || "dev";
-      const sha = build.commit_sha || "dev";
-      banner.innerHTML = `<span>PILOT MODE — Fictional Data Only. Do not enter real beneficiary or donor data.</span><span id="hl-build-stamp-top" style="font-family:monospace;font-weight:600;font-size:12px;opacity:.9">Build ${esc(ver)} · ${esc(sha)}</span>`;
-    } else if (banner) {
-      banner.remove();
-    }
+    // 1. Top pilot banner removed for a clean, uncluttered header
+    const existingBanner = document.getElementById("hl-pilot-banner");
+    if (existingBanner) existingBanner.remove();
 
     // 2. Sidebar Build / Commit SHA stamp
     const sideBottom = document.querySelector(".sidebar-bottom");
