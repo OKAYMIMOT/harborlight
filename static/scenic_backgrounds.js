@@ -174,6 +174,7 @@
     const container = getContainer();
     const layerA = getLayer("a");
     const layerB = getLayer("b");
+    document.documentElement.classList.remove("has-scenic-bg");
     document.body.classList.remove("has-scenic-bg");
     if (container) container.dataset.mode = "plain";
     if (layerA) {
@@ -265,6 +266,7 @@
         pendingSceneIndex = null;
         container.dataset.mode = readPref().mode;
         container.dataset.sceneId = scene.id;
+        document.documentElement.classList.add("has-scenic-bg");
         document.body.classList.add("has-scenic-bg");
       })
       .catch(() => {

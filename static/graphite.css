@@ -50,7 +50,7 @@ body.graphite-subpage:not(.is-home-view) .graphite-overview>div+div{border-left:
 body.graphite-subpage:not(.is-home-view) .graphite-overview strong{display:block;font-size:28px;line-height:1.15;letter-spacing:-.03em;color:#11221d}
 body.graphite-subpage:not(.is-home-view) .graphite-overview span{display:block;color:var(--muted);font-size:15px;font-weight:500;margin-top:4px}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-suggest-row),.btn,.simple-tab,.bag-qty-btn,summary,select,input,textarea){border-radius:10px!important}
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-suggest-row),.btn){min-height:48px!important;font-size:16px!important;font-weight:650!important;padding:10px 16px!important;box-shadow:none!important;text-transform:none!important;letter-spacing:0!important}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button:not(.hl-suggest-row):not(.close),.btn){min-height:48px!important;font-size:16px!important;font-weight:650!important;padding:10px 16px!important;box-shadow:none!important;text-transform:none!important;letter-spacing:0!important}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) button:not(.secondary):not(.danger):not(.simple-tab):not(.close):not(.bag-qty-btn):not(.hl-suggest-row){background:#164236;color:#fff}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) button:not(.secondary):not(.danger):not(.simple-tab):not(.close):not(.bag-qty-btn):not(.hl-suggest-row):hover{background:#103229}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary){background:rgba(255,255,255,.92)!important;color:#164236!important;border:1.5px solid #93a69c!important}
@@ -91,9 +91,9 @@ dialog#modal::backdrop{background:rgba(17,34,29,.36)!important;backdrop-filter:b
 dialog#modal #modal-content{padding:0 18px 20px!important}
 dialog#modal #modal-content h2#modal-title{background:transparent!important;color:#11221d!important;border-bottom:1px solid rgba(22,66,54,.12)!important;border-radius:0!important;margin:0 -18px 16px!important;padding:16px 72px 16px 20px!important;min-height:68px!important;display:flex!important;align-items:center!important;font-size:22px!important;line-height:1.25}
 dialog#modal>form[method=dialog]{margin:0!important;padding:0!important;height:0!important}
-dialog#modal>form[method=dialog] .close{position:absolute!important;top:14px!important;right:14px!important;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;max-width:36px!important;max-height:36px!important;aspect-ratio:1/1!important;padding:0!important;margin:0!important;display:grid!important;place-items:center!important;border-radius:10px!important;background:rgba(255,255,255,.94)!important;color:#27272a!important;border:1px solid rgba(39,39,42,.18)!important;box-shadow:0 1px 3px rgba(0,0,0,.06)!important;z-index:5!important}
-dialog#modal>form[method=dialog] .close:hover{background:#f4f4f5!important;border-color:rgba(39,39,42,.36)!important;color:#111113!important}
-dialog#modal>form[method=dialog] .close svg{width:16px!important;height:16px!important;display:block!important}
+dialog#modal>form[method=dialog] .close{position:absolute!important;top:14px!important;right:14px!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;max-width:40px!important;max-height:40px!important;aspect-ratio:1/1!important;padding:0!important;margin:0!important;box-sizing:border-box!important;flex:none!important;display:grid!important;place-items:center!important;border-radius:10px!important;background:rgba(255,255,255,.96)!important;color:#1f2937!important;border:1px solid rgba(39,39,42,.16)!important;box-shadow:0 2px 8px rgba(17,34,29,.10)!important;z-index:51!important}
+dialog#modal>form[method=dialog] .close:hover{background:#f4f4f5!important;border-color:rgba(39,39,42,.34)!important;color:#111113!important}
+dialog#modal>form[method=dialog] .close svg{width:16px!important;height:16px!important;display:block!important;pointer-events:none!important}
 dialog#modal :is(.panel,.card){background:rgba(244,248,245,.82)!important;border:1px solid rgba(22,66,54,.12)!important;border-radius:12px!important;box-shadow:none!important}
 dialog#modal :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){background:rgba(255,255,255,.96)!important;border:1.5px solid #8ea398!important;border-radius:10px!important;color:#11221d!important;min-height:48px;font-size:17px!important}
 dialog#modal form.fields{gap:14px!important}
@@ -113,11 +113,12 @@ body.graphite-subpage:not(.is-home-view) [hidden]{display:none!important}
  body.graphite-subpage:not(.is-home-view) .simple-row-main{flex:1 1 100%!important}
  body.graphite-subpage:not(.is-home-view) .simple-row-actions{width:100%!important;justify-content:flex-start!important}
  body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(button,.btn){font-size:15px!important;padding:8px 10px!important}
- body.graphite-subpage:not(.is-home-view) .simple-row-actions button[data-quick-give]{flex:1 1 150px}
- body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(button[data-edit-hh],button[data-open-workflow]){border:0!important;text-decoration:underline;text-underline-offset:3px}
+ body.graphite-subpage:not(.is-home-view) .simple-row-actions button[data-quick-give],
+ body.graphite-subpage:not(.is-home-view) .simple-row-actions button[data-express-give]{flex:1 1 100%}
+ body.graphite-subpage:not(.is-home-view) #content .simple-row-actions :is(button[data-edit-hh],button[data-open-workflow]){flex:1 1 calc(50% - 6px)!important;text-decoration:none!important;border:1.5px solid #9bb0a5!important}
  body.graphite-subpage:not(.is-home-view) .simple-tabs{flex-wrap:wrap}
  body.graphite-subpage:not(.is-home-view) #modal-content{padding:0 14px 16px!important}
- body.graphite-subpage:not(.is-home-view) #modal-content h2#modal-title{margin:0 -14px 16px!important;padding-left:14px!important}
+ body.graphite-subpage:not(.is-home-view) #modal-content h2#modal-title{margin:0 -14px 16px!important;padding:16px 68px 16px 14px!important}
 }
 @media(prefers-reduced-motion:reduce){body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::before,body.graphite-subpage:not(.is-home-view) :is(#content,#modal) *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 /* Home dashboard: original 4-column desktop Bento (2-col tablet/mobile), top-aligned with tall rounded tiles matching the reference proportions. */
@@ -390,11 +391,15 @@ body.graphite-subpage:not(.is-home-view) #content details.simple-more>.table-wra
 :is(#content,#modal) .sm-choice-cta{flex:0 0 auto;white-space:nowrap}
 
 
-/* All shared dialogs: close stays topmost, including while scrolling. */
+/* All shared dialogs: close stays topmost, including while scrolling — exact 40x40 rounded square site-wide. */
 #modal>form[method="dialog"]{position:sticky!important;top:0;z-index:50!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;pointer-events:none}
-#modal>form[method="dialog"]>button.close{position:absolute!important;top:14px!important;right:14px!important;float:none!important;display:grid!important;place-items:center!important;z-index:51!important;pointer-events:auto!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;padding:0!important;margin:0!important;border-radius:10px!important;cursor:pointer}
-#modal>form[method="dialog"]>button.close svg{pointer-events:none;display:block;width:20px;height:20px}
-#modal #modal-title{margin-right:0;padding-right:64px;min-height:48px;overflow-wrap:anywhere}
+body #modal>form[method="dialog"]>button.close,
+#modal>form[method="dialog"]>button.close{position:absolute!important;top:14px!important;right:14px!important;float:none!important;display:grid!important;place-items:center!important;z-index:51!important;pointer-events:auto!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;max-width:40px!important;max-height:40px!important;aspect-ratio:1/1!important;box-sizing:border-box!important;flex:none!important;padding:0!important;margin:0!important;border-radius:10px!important;background:rgba(255,255,255,.96)!important;color:#1f2937!important;border:1px solid rgba(39,39,42,.16)!important;box-shadow:0 2px 8px rgba(17,34,29,.10)!important;cursor:pointer}
+body #modal>form[method="dialog"]>button.close:hover,
+#modal>form[method="dialog"]>button.close:hover{background:#f4f4f5!important;border-color:rgba(39,39,42,.34)!important;color:#111113!important}
+body #modal>form[method="dialog"]>button.close svg,
+#modal>form[method="dialog"]>button.close svg{pointer-events:none!important;display:block!important;width:16px!important;height:16px!important}
+#modal #modal-title{margin-right:0;padding-right:68px!important;min-height:48px;overflow-wrap:anywhere}
 
 /* Production responsive polish; no fixed demo phone width or fake data. */
 #content .graphite-heading .subpage-back-row{justify-content:space-between;align-items:center;gap:12px}
@@ -1009,4 +1014,80 @@ body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-
 }
 ::-webkit-scrollbar-corner {
   background:transparent;
+}
+
+/* ==========================================================================
+   Mobile Keyboard-Aware Modal Positioning, Clean KPI Grids & Zero-Overflow Polish
+   ========================================================================== */
+html.hl-kb-open dialog#modal[open],
+body.hl-kb-open dialog#modal[open] {
+  position: fixed !important;
+  top: calc(var(--hl-vv-top, 0px) + 8px) !important;
+  bottom: auto !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  margin: 0 !important;
+  max-height: calc(var(--hl-vvh, 50dvh) - 16px) !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  animation: none !important;
+}
+html.hl-kb-open .auth-backdrop,
+body.hl-kb-open .auth-backdrop {
+  max-height: var(--hl-vvh, 100dvh) !important;
+  top: var(--hl-vv-top, 0px) !important;
+  bottom: auto !important;
+  padding-bottom: 24px !important;
+}
+
+/* Canonical immutable 40x40 square modal close button across EVERY page, viewport & state */
+html body dialog#modal > form[method="dialog"] > button.close {
+  position: absolute !important;
+  top: 14px !important;
+  right: 14px !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+  aspect-ratio: 1 / 1 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  flex: none !important;
+  display: grid !important;
+  place-items: center !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, .96) !important;
+  color: #1f2937 !important;
+  border: 1px solid rgba(39, 39, 42, .16) !important;
+  box-shadow: 0 2px 8px rgba(17, 34, 29, .10) !important;
+  z-index: 51 !important;
+}
+html body dialog#modal > form[method="dialog"] > button.close svg {
+  width: 16px !important;
+  height: 16px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+/* Ensure odd-count KPI strips (e.g., 3 cards on Distribution) stay balanced on mobile */
+@media (max-width: 720px) {
+  #content .simple-kpi-strip > .simple-kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  #content .panel,
+  #content .simple-more {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  #content .table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }

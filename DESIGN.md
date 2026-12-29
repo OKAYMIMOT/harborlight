@@ -134,3 +134,25 @@ Harborlight is built for non-technical food pantry directors and rotating commun
     - **Edit / Adjust / Change actions** (`Edit Shift`, `Edit`, `Adjust`, `Change Driver`, `Reset for New Week`): Warm terracotta tint (`#fdf4ee`, `#9a3412` text, `#e6b89c` border)
     - **Positive / Secondary / Attendance / Delivery completion** (`Check In`, `Delivered`, `Details`, `Speak to update`, secondary buttons): Soft Sage Tint (`#e7f3ed`, `#144536` text, `#9fc6b6` border)
     - **Status pills** (`pill--success`, `pill--warning`, `pill--info`, `pill--danger`): High-contrast WCAG AA+ semantic tones.
+
+---
+
+## 2026-12-29 — Canonical Modal Close Button, Mobile Keyboard Viewport & Overscroll Hardening
+
+- **Canonical Modal Close Button (`dialog#modal > form[method="dialog"] > button.close`)**:
+  - Locked globally across Home, all Subpages, Desktop, Tablet, and Mobile (`<= 820px` / `pointer: coarse`):
+  - Exact square geometry: `width: 40px`, `height: 40px`, `min-width: 40px`, `min-height: 40px`, `max-width: 40px`, `max-height: 40px`, `aspect-ratio: 1 / 1`, `border-radius: 10px`, `padding: 0`, `box-sizing: border-box`.
+  - Surface: `rgba(255, 255, 255, 0.96)`, border `1px solid rgba(39, 39, 42, 0.16)`, shadow `0 2px 8px rgba(17, 34, 29, 0.10)`, icon `16px × 16px` (`#1f2937`).
+  - Excluded from coarse-pointer and subpage `min-height: 48px` button rules so it never elongates vertically into a rectangle.
+- **Mobile Virtual Keyboard Viewport Positioning (`hl-kb-open`)**:
+  - `<meta name="viewport">` includes `interactive-widget=resizes-content`.
+  - `syncMobileKeyboardViewport()` tracks `window.visualViewport` (`--hl-vvh`, `--hl-vv-top`) and toggles `hl-kb-open` on `<html>` / `<body>`.
+  - When open on mobile, `dialog#modal[open]` pins to `top: calc(var(--hl-vv-top, 0px) + 8px)` with `max-height: calc(var(--hl-vvh, 50dvh) - 16px)` and smoothly scrolls active inputs into view above the keyboard.
+- **Scenic Background Overscroll & Keyboard Bleed Protection**:
+  - `.hl-scenic-bg` extends beyond viewport edges (`top: -120px; left: -40px; right: -40px; bottom: -180px; min-height: calc(100lvh + 300px)`) with GPU compositing (`translateZ(0)`).
+  - `html.has-scenic-bg` and `body.has-scenic-bg` use deep pine fallback `#1a2c24` and `overscroll-behavior-y: none` so iOS Safari rubber-band scrolling and software keyboard transitions never expose a white band behind panels.
+- **Mobile Subpage Polish**:
+  - Households cards: full-width primary action (`Check In / Give Bags`) with clean side-by-side non-underlined `Edit` and `Details` buttons.
+  - Reports period buttons (`Today`, `This Week`, `This Month`, `This Year`) highlight the active period (`aria-pressed="true"`).
+  - Odd-count `.simple-kpi-strip` grids on mobile span the final card full-width (`grid-column: 1 / -1`).
+  - Concise non-truncating mobile placeholders on Households search and Receive Donation modal.
