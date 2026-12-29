@@ -1213,7 +1213,7 @@ const last=String(x.updated_at||x.created_at||"").slice(0,10)||"—";
 const searchKey=isAdmin?(x.ref+" "+x.name+" "+x.need+" "+(x.phone||"")):(x.ref+" "+x.name+" "+x.need);
 const phoneMeta=(isAdmin&&x.phone)?' · '+esc(x.phone):'';
 const bagsToday=Math.max(1,Number(x.bags_given_today||1));
-const usualBags=Number(x.household||1)>=4?2:1;
+const usualBags=Math.max(1,Number(x.household||1));
 const bagWord=bagsToday===1?"bag":"bags";
 const doneBadge=isDone?'<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#e6f4ec;color:#065f46;border:1px solid #9ad3b5;font-size:13px;font-weight:700">&#10003; Checked in &middot; '+bagsToday+' '+bagWord+'</span>':'';
 const adminActions=isAdmin?((intlOn?'<button type="button" class="secondary" data-qr-card="'+x.id+'">QR Card</button>':'')+'<button type="button" class="secondary" data-edit-hh="'+x.id+'">Edit</button><button type="button" class="secondary" data-open-workflow="'+x.id+'">Details</button>'):'';
@@ -1324,7 +1324,7 @@ if(!suggestMatches.length){suggestBox.hidden=true;suggestBox.innerHTML="";return
 const header='<div class="hl-suggest-head">Recommended Matches ('+suggestMatches.length+') &mdash; Click or press Enter</div>';
 const rowsHtml=suggestMatches.map((x,idx)=>{
 const isDone=Boolean(x.checked_in_today);
-const usualBags=Number(x.household||1)>=4?2:1;
+const usualBags=Math.max(1,Number(x.household||1));
 const actTxt=isDone?'+ Give More':(expressOn?'1-Tap ('+usualBags+' '+(usualBags===1?'bag':'bags')+')':'Check In');
 const badge=isDone?'<span class="hl-suggest-meta is-done">&#10003; Checked in</span>':'<span class="hl-suggest-meta">Family of '+Number(x.household||1)+'</span>';
 return '<button type="button" role="option" class="hl-suggest-row" data-suggest-idx="'+idx+'" aria-selected="'+(idx===0?'true':'false')+'"><span class="hl-suggest-main"><span class="hl-suggest-name">'+highlightMatch(x.name,q)+'</span>'+badge+'</span><span class="hl-suggest-pill'+(isDone?' is-done':'')+'">'+actTxt+'</span></button>';
@@ -1366,7 +1366,7 @@ content.querySelectorAll("[data-quick-give]").forEach(b=>b.onclick=()=>{const fo
 content.querySelectorAll("[data-express-give]").forEach(b=>b.onclick=async()=>{
 const found=r.find(x=>String(x.id)===String(b.dataset.expressGive));
 if(!found)return;
-const usualBags=Number(found.household||1)>=4?2:1;
+const usualBags=Math.max(1,Number(found.household||1));
 b.disabled=true;
 try{
 await api("/st-josephs/give-bags",{method:"POST",body:JSON.stringify({request_id:Number(found.id),household_name:found.name,household_size:Number(found.household||1),bag_quantity:usualBags,representative_name:""})});

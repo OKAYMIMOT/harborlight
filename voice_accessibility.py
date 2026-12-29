@@ -2634,11 +2634,15 @@ def _extract_household_size(text: str) -> Optional[int]:
         total = int(m_comp.group(1)) + int(m_comp.group(2))
         if 1 <= total <= 30:
             return total
-    # Explicit patterns: "4 people", "1 person", "household size 5", "size of 3", "family of 4", "4 of us", "3 in the family", "4 total", "party of 6"
+    # Explicit patterns: "4 people", "1 person", "household size 5", "household size to 5",
+    # "number of people in the household is 4", "change people to 6", "there are 5", "family of 4"
     m_size = re.search(
-        r"\b(\d{1,2})\s+(?:people|persons?|members?|in\s+the\s+(?:household|family)|of\s+us|total|personas)\b"
-        r"|\b(?:family|household|party|size)\s+(?:of|is)\s+(\d{1,2})\b"
-        r"|\b(?:household\s+size|family\s+size|size)\s*(?:is\s+|of\s+)?(\d{1,2})\b",
+        r"\b(\d{1,2})\s+(?:people|persons?|members?|individuals?|in\s+the\s+(?:household|family)|of\s+us|total|personas)\b"
+        r"|\b(?:family|household|party|size)\s+(?:of|is|to|at|has|with|=)\s*(\d{1,2})\b"
+        r"|\b(?:household\s+size|family\s+size|size)\s*(?:is|of|to|at|=|:)?\s*(\d{1,2})\b"
+        r"|\b(?:number\s+of\s+)?(?:people|persons?|members?|individuals?)(?:\s+in\s+(?:the\s+)?(?:household|family))?\s*(?:is|are|to|at|of|=|:)?\s*(\d{1,2})\b"
+        r"|\b(?:add|set|change|update|make|put)\s+(?:the\s+)?(?:household\s+size|family\s+size|number\s+of\s+people|people(?:\s+in\s+(?:the\s+)?(?:household|family))?|size)\s+(?:to|is|at|as)?\s*(\d{1,2})\b"
+        r"|\bthere\s+(?:are|is|'s)\s+(\d{1,2})(?:\s+(?:of\s+us|people|persons?|members?|in\s+(?:the\s+)?(?:household|family)))?\b",
         norm,
     )
     if m_size:
@@ -4352,17 +4356,22 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                         if direct_name:
                             fields["primary_contact"] = direct_name
                             field_status["primary_contact"] = "provided"
-                # Direct numeric or conversational answer for household_size when asked in hands-free mode
-                if "household_size" in missing_req and not fields.get("household_size"):
-                    sz_upd = _extract_household_size(corr)
-                    if sz_upd is not None:
-                        fields["household_size"] = sz_upd
-                        field_status["household_size"] = "provided"
-                    else:
-                        norm_corr = normalize_spoken_numbers_in_text(corr)
-                        m_only_num = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+)?(\d{1,2})\s*(?:people|persons?|members?|total|of\s+us)?\s*[.!?]*", norm_corr, re.I)
-                        if m_only_num:
-                            fields["household_size"] = int(m_only_num.group(1))
+                # Always allow adding OR updating household_size via spoken follow-up
+                sz_upd = _extract_household_size(corr)
+                if sz_upd is not None:
+                    fields["household_size"] = sz_upd
+                    field_status["household_size"] = "provided"
+                elif not z_upd:
+                    norm_corr = normalize_spoken_numbers_in_text(corr)
+                    m_only_num = re.fullmatch(
+                        r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+|make\s+it\s+|change\s+(?:it\s+)?to\s+|set\s+(?:it\s+)?to\s+|put\s+|add\s+)?(\d{1,2})\s*(?:people|persons?|members?|total|of\s+us|in\s+the\s+household)?\s*[.!?]*",
+                        norm_corr,
+                        re.I,
+                    )
+                    if m_only_num:
+                        val_n = int(m_only_num.group(1))
+                        if 1 <= val_n <= 30:
+                            fields["household_size"] = val_n
                             field_status["household_size"] = "provided"
                 if "county" in missing_req and not fields.get("county") and not z_upd:
                     c_clean = re.sub(r"^(?:it(?:'s|\s+is)|in|the\s+county\s+is|county\s+is)\s+", "", corr.strip(), flags=re.I)
@@ -4397,6 +4406,9 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                             if not fields.get("individuals_served"):
                                 fields["individuals_served"] = pick["household_size"]
                                 field_status["individuals_served"] = "verified_record"
+                            if not fields.get("bag_quantity"):
+                                fields["bag_quantity"] = int(fields.get("individuals_served") or pick["household_size"] or 1)
+                                field_status["bag_quantity"] = "verified_record"
                     if not fields.get("household_id"):
                         direct_hh = _extract_direct_name_answer(corr)
                         if direct_hh:
@@ -4412,16 +4424,31 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                                     if not fields.get("individuals_served"):
                                         fields["individuals_served"] = pick["household_size"]
                                         field_status["individuals_served"] = "verified_record"
-                # Direct numeric answers for missing people/bags in hands-free mode
+                # Direct numeric or explicit people/bags updates (works for both missing AND already-filled fields)
+                sz_ci = _extract_household_size(corr)
+                if sz_ci is not None and not re.search(r"\bbags?\b", corr, re.I):
+                    fields["individuals_served"] = sz_ci
+                    field_status["individuals_served"] = "provided"
                 norm_corr = normalize_spoken_numbers_in_text(corr)
-                m_bare = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|give\s+(?:them\s+)?|just\s+)?(\d{1,2})\s*(?:bags?|boxes?|people|persons|members)?\s*[.!?]*", norm_corr, re.I)
+                m_bare = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|give\s+(?:them\s+)?|just\s+|make\s+it\s+|change\s+(?:it\s+)?to\s+)?(\d{1,2})\s*(?:bags?|boxes?|people|persons|members)?\s*[.!?]*", norm_corr, re.I)
                 if m_bare:
-                    if "individuals_served" in missing_req and not fields.get("individuals_served"):
+                    if re.search(r"\b(people|persons?|members?)\b", norm_corr, re.I) or ("individuals_served" in missing_req and not fields.get("individuals_served")):
                         fields["individuals_served"] = int(m_bare.group(1))
                         field_status["individuals_served"] = "provided"
                     elif "bag_quantity" in missing_req and not fields.get("bag_quantity"):
                         fields["bag_quantity"] = int(m_bare.group(1))
                         field_status["bag_quantity"] = "provided"
+            elif workflow_id == "edit_household":
+                sz_ed = _extract_household_size(corr)
+                if sz_ed is not None:
+                    fields["household_size"] = sz_ed
+                    field_status["household_size"] = "provided"
+                else:
+                    norm_corr = normalize_spoken_numbers_in_text(corr)
+                    m_ed_num = re.fullmatch(r"\s*(?:make\s+it\s+|change\s+(?:it\s+)?to\s+|set\s+(?:it\s+)?to\s+|just\s+)?(\d{1,2})\s*(?:people|persons?|members?)?\s*[.!?]*", norm_corr, re.I)
+                    if m_ed_num and 1 <= int(m_ed_num.group(1)) <= 30:
+                        fields["household_size"] = int(m_ed_num.group(1))
+                        field_status["household_size"] = "provided"
             elif len(missing_req) == 1 and missing_req[0] in ("name", "title", "item_name", "vendor", "donor_name", "notes"):
                 target_f = missing_req[0]
                 if not fields.get(target_f):
@@ -4473,8 +4500,16 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                 if not hrow:
                     raise HTTPException(404, "Selected household was not found in your pantry.")
                 fields["household_name"] = hrow["primary_contact"]
-                fields["permanent_household_size"] = int(hrow["household_size"] or 1)
+                hh_sz = int(hrow["household_size"] or 1)
+                fields["permanent_household_size"] = hh_sz
                 field_status["household_id"] = "verified_record"
+                if workflow_id == "returning_checkin":
+                    if not fields.get("individuals_served"):
+                        fields["individuals_served"] = hh_sz
+                        field_status["individuals_served"] = "verified_record"
+                    if not fields.get("bag_quantity"):
+                        fields["bag_quantity"] = int(fields.get("individuals_served") or hh_sz)
+                        field_status["bag_quantity"] = "verified_record"
             elif k == "item_id" and v:
                 irow = c.execute("SELECT id, name, unit FROM inventory WHERE org_id=? AND id=?", (org_id, int(v))).fetchone()
                 if irow:

@@ -388,17 +388,27 @@
             const remindersHtml = (h.staff_reminders || []).length
               ? `<div class="sm-callout sm-callout--info">${esc(h.staff_reminders[0])}</div>`
               : "";
+            const defaultSize = Math.max(1, Number(h.usual_household_size || 1));
             bodySlot.innerHTML = `
-              <div class="sm-suggestion-reason">${esc(h.reason || "Pre-filled from past visits.")}</div>
+              <div class="sm-suggestion-reason">${esc(h.reason || "Pilot rule: 1 bag per person in household (adjustable).")}</div>
               ${remindersHtml}
               <div class="fields" style="margin-top:10px">
                 <label class="wide">Neighbor<input type="text" value="${esc(h.name)}" readonly></label>
-                <label>People in household<input id="sm-ci-size" type="number" min="1" value="${Number(h.usual_household_size || 1)}"></label>
-                <label>Household bags<input id="sm-ci-bags" type="number" min="1" max="50" value="1"></label>
+                <label>People in household<input id="sm-ci-size" type="number" min="1" value="${defaultSize}"></label>
+                <label>Household bags<input id="sm-ci-bags" type="number" min="1" max="50" value="${defaultSize}"></label>
                 <label class="wide">Bag type<input id="sm-ci-bag" type="text" value="${esc(h.suggested_bag_size || "Standard Household Bag")}"></label>
                 <label class="wide">Helper picking up (optional)<input id="sm-ci-helper" type="text" value="${esc(h.usual_helper || "")}" placeholder="Leave blank if neighbor is here in person"></label>
               </div>
             `;
+            const ciSizeEl = document.getElementById("sm-ci-size");
+            const ciBagsEl = document.getElementById("sm-ci-bags");
+            let ciBagsManual = false;
+            ciBagsEl?.addEventListener("input", () => { ciBagsManual = true; });
+            ciSizeEl?.addEventListener("input", () => {
+              if (!ciBagsManual && ciBagsEl) {
+                ciBagsEl.value = String(Math.max(1, Number(ciSizeEl.value || 1)));
+              }
+            });
             primarySlot.innerHTML = `<button type="button" id="sm-ci-confirm">Check in</button>`;
             document.getElementById("sm-ci-confirm")?.addEventListener("click", async () => {
               const btn = document.getElementById("sm-ci-confirm");
@@ -498,24 +508,34 @@
           question: "Household details & bags today",
           helpText: "Enter their 5-digit ZIP code, how many people are in the household, and how many household bags they are getting today.",
           render(bodySlot, primarySlot, flow) {
+            const initSize = Math.max(1, Number(flow.state.size || 1));
+            const initBags = flow.state.bags != null ? flow.state.bags : initSize;
             bodySlot.innerHTML = `
               <div class="fields">
                 <label class="wide">5-digit ZIP code<input id="sm-nn-zip" type="text" inputmode="numeric" maxlength="5" value="${esc(flow.state.zip)}" placeholder="92315" style="font-size:18px;min-height:52px"></label>
-                <label>People in household<input id="sm-nn-size" type="number" min="1" value="${flow.state.size}" style="font-size:18px;min-height:52px"></label>
-                <label>Household bags today<input id="sm-nn-bags" type="number" min="0" max="50" value="${flow.state.bags ?? 1}" style="font-size:18px;min-height:52px"></label>
-                <div class="wide muted" id="sm-nn-zip-info" aria-live="polite">County: San Bernardino (updates automatically from ZIP) · Set bags to 0 if registering only.</div>
+                <label>People in household<input id="sm-nn-size" type="number" min="1" value="${initSize}" style="font-size:18px;min-height:52px"></label>
+                <label>Household bags today<input id="sm-nn-bags" type="number" min="0" max="50" value="${initBags}" style="font-size:18px;min-height:52px"></label>
+                <div class="wide muted" id="sm-nn-zip-info" aria-live="polite">Pilot rule: 1 bag per person · County updates from ZIP · Set bags to 0 if registering only.</div>
               </div>
             `;
             primarySlot.innerHTML = `<button type="button" id="sm-nn-save">Save &amp; Check in</button>`;
             const zipEl = document.getElementById("sm-nn-zip");
+            const sizeEl = document.getElementById("sm-nn-size");
             const bagsEl = document.getElementById("sm-nn-bags");
             const saveBtnEl = document.getElementById("sm-nn-save");
             const infoEl = document.getElementById("sm-nn-zip-info");
+            let nnBagsManual = false;
             const syncSaveLabel = () => {
               const b = Math.max(0, Number(bagsEl?.value || 0));
               if (saveBtnEl) saveBtnEl.textContent = b === 0 ? "Save Neighbor" : "Save & Check in";
             };
-            bagsEl?.addEventListener("input", syncSaveLabel);
+            bagsEl?.addEventListener("input", () => { nnBagsManual = true; syncSaveLabel(); });
+            sizeEl?.addEventListener("input", () => {
+              if (!nnBagsManual && bagsEl) {
+                bagsEl.value = String(Math.max(1, Number(sizeEl.value || 1)));
+                syncSaveLabel();
+              }
+            });
             syncSaveLabel();
             zipEl?.focus();
             zipEl?.addEventListener("input", async () => {

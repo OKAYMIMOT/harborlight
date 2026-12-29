@@ -38,7 +38,7 @@ body.graphite-subpage:not(.is-home-view) .graphite-heading .subpage-back-row{mar
 #content a.home-return-link .hl-nav-chevron{display:block;flex:none}
 #content a.home-return-link:hover{color:#061a14!important}
 #content a.home-return-link::before,#content a.home-return-link::after{content:none!important;display:none!important}
-#content a.home-return-link:focus-visible{outline:3px solid #2563eb!important;outline-offset:3px!important}
+#content a.home-return-link:focus-visible{outline:none!important;text-decoration:underline!important;text-underline-offset:4px!important}
 body.graphite-subpage:not(.is-home-view) .graphite-heading .simple-page-title,body.graphite-subpage:not(.is-home-view) .graphite-heading h2{font-size:clamp(23px,4vw,28px)!important;color:#202729!important;font-weight:750;letter-spacing:-.025em;line-height:1.22;margin:0;overflow-wrap:anywhere}
 body.graphite-subpage:not(.is-home-view) .graphite-heading .simple-page-head{margin:0!important;display:block!important}
 body.graphite-subpage:not(.is-home-view) .graphite-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px;background:var(--hl-glass-card-bg);border:1px solid var(--hl-glass-card-border);box-shadow:var(--hl-glass-card-shadow);border-radius:14px;margin:0 0 16px}
@@ -57,7 +57,10 @@ body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.seconda
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary):hover{background:#e4efe9!important;border-color:#164236!important}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){min-height:48px;font-size:17px!important;border:1.5px solid #8ea398!important;background:rgba(255,255,255,.96);color:#11221d}
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) input::placeholder{color:#4d6159;opacity:1}
-body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :focus-visible{outline:3px solid #1f66a0!important;outline-offset:3px!important}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :focus,
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :focus-visible{outline:none!important}
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus,
+body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus-visible{outline:none!important;border-color:#613926!important;box-shadow:0 0 0 2px rgba(97,57,38,.14)!important}
 body.graphite-subpage:not(.is-home-view) :is(.panel,.simple-more,.card,.simple-kpi,.simple-row-card){background:var(--hl-glass-card-bg)!important;border:1px solid var(--hl-glass-card-border)!important;border-radius:14px!important;box-shadow:var(--hl-glass-card-shadow)!important}
 body.graphite-subpage:not(.is-home-view) .subpage-shell{padding:0!important;border:none!important;background:transparent!important;backdrop-filter:none!important}
 body.graphite-subpage:not(.is-home-view) .simple-card-list{display:flex;flex-direction:column;gap:0!important;border:1px solid var(--hl-glass-card-border);border-radius:14px;overflow:hidden;background:var(--hl-glass-card-bg);box-shadow:var(--hl-glass-card-shadow)}
@@ -88,8 +91,9 @@ dialog#modal::backdrop{background:rgba(17,34,29,.36)!important;backdrop-filter:b
 dialog#modal #modal-content{padding:0 18px 20px!important}
 dialog#modal #modal-content h2#modal-title{background:transparent!important;color:#11221d!important;border-bottom:1px solid rgba(22,66,54,.12)!important;border-radius:0!important;margin:0 -18px 16px!important;padding:16px 72px 16px 20px!important;min-height:68px!important;display:flex!important;align-items:center!important;font-size:22px!important;line-height:1.25}
 dialog#modal>form[method=dialog]{margin:0!important;padding:0!important;height:0!important}
-dialog#modal>form[method=dialog] .close{position:absolute!important;top:14px!important;right:14px!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;padding:0!important;margin:0!important;display:flex!important;align-items:center!important;justify-content:center!important;border-radius:10px!important;background:rgba(255,255,255,.92)!important;color:#11221d!important;border:1.5px solid rgba(22,66,54,.22)!important;z-index:5!important}
-dialog#modal>form[method=dialog] .close:hover{background:#e4efe9!important;border-color:#164236!important}
+dialog#modal>form[method=dialog] .close{position:absolute!important;top:14px!important;right:14px!important;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;max-width:36px!important;max-height:36px!important;aspect-ratio:1/1!important;padding:0!important;margin:0!important;display:grid!important;place-items:center!important;border-radius:10px!important;background:rgba(255,255,255,.94)!important;color:#27272a!important;border:1px solid rgba(39,39,42,.18)!important;box-shadow:0 1px 3px rgba(0,0,0,.06)!important;z-index:5!important}
+dialog#modal>form[method=dialog] .close:hover{background:#f4f4f5!important;border-color:rgba(39,39,42,.36)!important;color:#111113!important}
+dialog#modal>form[method=dialog] .close svg{width:16px!important;height:16px!important;display:block!important}
 dialog#modal :is(.panel,.card){background:rgba(244,248,245,.82)!important;border:1px solid rgba(22,66,54,.12)!important;border-radius:12px!important;box-shadow:none!important}
 dialog#modal :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){background:rgba(255,255,255,.96)!important;border:1.5px solid #8ea398!important;border-radius:10px!important;color:#11221d!important;min-height:48px;font-size:17px!important}
 dialog#modal form.fields{gap:14px!important}
@@ -957,4 +961,52 @@ body.graphite-subpage:not(.is-home-view)[data-view] #content .shift-card .shift-
 #content .simple-row-meta a {
   text-decoration:underline!important;
   text-underline-offset:3px!important;
+}
+
+/* Zero blue browser focus rings anywhere on the site; crisp subtle warm border on active inputs */
+*:focus, *:focus-visible {
+  outline:none!important;
+}
+:is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus,
+:is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus-visible {
+  outline:none!important;
+  border-color:#613926!important;
+  box-shadow:0 0 0 2px rgba(97,57,38,.14)!important;
+}
+
+/* Modern sleek, ultra-clean nearly-invisible scrollbars site-wide */
+* {
+  scrollbar-width:thin;
+  scrollbar-color:rgba(34,23,36,.14) transparent;
+}
+*:hover {
+  scrollbar-color:rgba(34,23,36,.28) transparent;
+}
+::-webkit-scrollbar {
+  width:6px;
+  height:6px;
+}
+::-webkit-scrollbar-button {
+  display:none;
+  width:0;
+  height:0;
+}
+::-webkit-scrollbar-track {
+  background:transparent;
+}
+::-webkit-scrollbar-thumb {
+  background:rgba(34,23,36,.12);
+  border-radius:999px;
+  border:1px solid transparent;
+  background-clip:content-box;
+  transition:background .2s ease;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background:rgba(34,23,36,.26);
+}
+::-webkit-scrollbar-thumb:hover {
+  background:rgba(34,23,36,.42);
+}
+::-webkit-scrollbar-corner {
+  background:transparent;
 }

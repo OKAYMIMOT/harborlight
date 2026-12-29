@@ -1564,7 +1564,7 @@
       this.adapter.start({
         lang: this.preferences.language || "en-US",
         pauseToleranceMs: Math.min(2000, this.preferences.pause_tolerance_ms || 2000),
-        noInstructionTimeoutMs: 2000,
+        noInstructionTimeoutMs: autoTriggered ? 3500 : 5500,
         vocabHints: this.config?.vocabulary_hints || [],
         currentView: (location.hash || "#home").replace(/^#/, "").split("/")[0] || "home",
         allowShortAnswer: true,
