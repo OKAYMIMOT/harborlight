@@ -1,11 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="17 10 70 74">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
   <title>Harborlight</title>
-  <defs>
-    <linearGradient id="brand" x1="-0.1034" y1="0.2562" x2="1.1034" y2="0.7438">
-      <stop stop-color="#1e181f"/>
-      <stop offset="56%" stop-color="#2c232a"/>
-      <stop offset="100%" stop-color="#3c2e28"/>
-    </linearGradient>
-  </defs>
-  <path d="M 25 77 C 35 62 39 47 36 36 L 32 25 L 45 16 L 58 25 L 54 36 C 51 47 55 62 65 77 Z M 36 36 L 54 36 M 66 27 L 79 22 M 66 36 L 79 41" fill="none" stroke="url(#brand)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect width="96" height="96" fill="#fff"/>
+  <g fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 28 78 C 37 61 40 47 37 36 L 33 25 L 46 16 L 59 25 L 55 36 C 52 47 55 61 64 78 Z"/>
+    <path d="M 37 36 L 55 36 M 64 25 L 77 20 M 64 34 L 77 39"/>
+  </g>
 </svg>
