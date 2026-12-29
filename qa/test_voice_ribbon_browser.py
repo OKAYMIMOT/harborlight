@@ -98,7 +98,7 @@ def main():
             page.locator("[data-va-confirm-btn]").wait_for()
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/draft')).length")==1
             assert page.evaluate("calls.filter(c=>c[0].endsWith('/confirm')).length")==0
-            assert page.locator("[data-va-mic-label]").inner_text()=="Try again"
+            assert page.locator("[data-va-mic-label]").inner_text()=="Harborlight Assistant"
             # Save exactly the edited, validated revision.
             page.locator("[data-va-edit-field='quantity']").fill("25")
             page.locator("[data-va-confirm-btn]").click()

@@ -1058,7 +1058,7 @@
       if (micBtn) {
         micBtn.setAttribute("aria-pressed", String(listening));
         micBtn.disabled = processing;
-        micBtn.setAttribute("aria-label", listening ? "Stop listening" : restart ? "Try again — discard unsaved draft" : "Harborlight Assistant");
+        micBtn.setAttribute("aria-label", listening ? "Stop listening" : "Harborlight Assistant");
       }
       if (labelEl) {
         labelEl.textContent = listening
@@ -1067,7 +1067,7 @@
             ? "Checking your details…"
             : saved
               ? (message || "Done!")
-              : restart ? "Try again" : "Harborlight Assistant";
+              : "Harborlight Assistant";
       }
       if (actionEl) {
         actionEl.textContent = listening ? "Tap to stop" : "";
@@ -2075,7 +2075,6 @@
               <line x1="9" y1="22" x2="15" y2="22"/>
             </svg>
             <svg class="hl-voice-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-            <svg class="hl-voice-restart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           </span>
           <span class="hl-voice-ribbon-copy">
             <span class="hl-voice-ribbon-title-row">

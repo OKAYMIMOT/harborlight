@@ -168,16 +168,11 @@ def parse_with_local_llm(
     if not avail or not model_name or not _is_loopback_url(DEFAULT_OLLAMA_URL):
         return None
 
-    core_wfs = [
-        "new_household", "returning_checkin", "manage_volunteer",
-        "inventory_count", "inventory_receive", "donation_record",
-        "inventory_distribute", "bag_preparation", "admin_expense",
-        "pantry_needs", "schedule_delivery", "create_shift", "add_donor",
-    ]
     if existing_workflow and existing_workflow in workflow_registry:
         target_wfs = [existing_workflow]
     else:
-        target_wfs = [w for w in core_wfs if w in workflow_registry]
+        # Include ALL finite workflows in WORKFLOW_REGISTRY so the local model knows the complete website
+        target_wfs = list(workflow_registry.keys())
 
     wf_lines = [
         f"{wid}({','.join(workflow_registry[wid].get('required_fields', []))})"
@@ -185,9 +180,20 @@ def parse_with_local_llm(
     ]
 
     system_prompt = (
-        "Local pantry voice JSON parser. Extract ONLY spoken facts; never guess. "
-        "ASR note: 'out'/'at'->'add', 'chicken'->'check in', 'in tech'->'intake'. "
-        "Return {\"workflow_id\":str,\"fields\":{}}. Workflows: " + "; ".join(wf_lines)
+        "You are the Harborlight Food Pantry local voice parser. "
+        "Predict the exact workflow_id and extract ONLY spoken facts; never invent missing values. "
+        "Website views: home, households, distribution, inventory, volunteers, reports, contacts, settings. "
+        "ASR & elder-speech normalization rules: "
+        "'out'/'at'->'add'; 'chicken'->'check in'; 'in tech'->'intake'; "
+        "in 5-digit ZIP codes convert spoken digits & homophones ('oh'/'zero'->0, 'won'->1, 'to'/'too'->2, 'tree'/'free'->3, 'for'/'fore'->4, 'ate'->8, 'niner'->9) into exact 5-digit strings like '92315' or '02134'; "
+        "for household_size: 'just me'/'only me'->1, 'me and my wife/husband'->2, '2 adults and 3 kids'->5, 'size 4'/'household size 4'/'four of us'->4. "
+        "Examples: "
+        "\"Register Jason Slaughter zip nine two three one five 4 people\" -> {\"workflow_id\":\"new_household\",\"fields\":{\"primary_contact\":\"Jason Slaughter\",\"zip_code\":\"92315\",\"household_size\":4}}; "
+        "\"Chicken Elena Martinez 2 bags\" -> {\"workflow_id\":\"returning_checkin\",\"fields\":{\"household_name\":\"Elena Martinez\",\"bag_quantity\":2}}; "
+        "\"Received 40 cans of beans from Stater Bros\" -> {\"workflow_id\":\"donation_record\",\"fields\":{\"quantity\":40,\"unit\":\"cans\",\"item_name\":\"beans\",\"donor_name\":\"Stater Bros\"}}; "
+        "\"Add volunteer Susan Brooks driver\" -> {\"workflow_id\":\"manage_volunteer\",\"fields\":{\"name\":\"Susan Brooks\",\"role\":\"Delivery Driver\"}}; "
+        "\"Spent 85 dollars at Stater Bros\" -> {\"workflow_id\":\"admin_expense\",\"fields\":{\"amount\":85,\"vendor\":\"Stater Bros\"}}. "
+        "Return strict JSON {\"workflow_id\":str,\"fields\":{}}. Allowed workflows: " + "; ".join(wf_lines)
     )
     user_msg = f"view={current_view or 'home'}"
     if existing_workflow:

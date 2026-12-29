@@ -1632,8 +1632,8 @@ def classify_intent_scored(
         bump("undo_checkin", 18.0)
 
     # --- Neighbor Proxy Authorization ---
-    if re.search(r"\b(authorize|authorization|proxy\s+permission|let\s+[a-z]+\s+pick\s+up\s+for|allow\s+[a-z]+\s+to\s+pick\s+up\s+for)\b", low):
-        bump("neighbor_authorization", 18.0)
+    if re.search(r"\b(authorize|authorization|proxy\s+permission|neighbor\s+helper|let\s+[a-z]+\s+pick\s+up\s+for|allow\s+[a-z]+\s+to\s+pick\s+up\s+for|to\s+pick\s+up\s+for)\b", low):
+        bump("neighbor_authorization", 19.5)
 
     # --- Edit Existing Household ---
     if re.search(
@@ -1655,12 +1655,12 @@ def classify_intent_scored(
         r"sign\s+up\s+(?:a\s+)?(?:new\s+)?(?:household|neighbor|family)|"
         r"first[\s-]?time\s+(?:neighbor|family|household|visitor)|nuevo\s+hogar)\b",
         low,
-    ) and not re.search(r"\bvolunteer\b", low):
+    ) and not re.search(r"\b(volunteer|neighbor\s+helper|pick\s+up\s+for)\b", low):
         bump("new_household", 17.5)
 
     # --- Returning Household Check-In ---
     if re.search(
-        r"\b(check\s*in|checking\s+in|sign\s+in|arrived(?:\s+for\s+pickup)?|just\s+walked\s+in|walked\s+in|"
+        r"\b(check\s*in|checking\s+in|chicken\s+[a-z]+|sign\s+in|arrived(?:\s+for\s+pickup)?|just\s+walked\s+in|walked\s+in|"
         r"just\s+got\s+here|is\s+here\s+for\s+(?:food|pickup|bags?)|here\s+for\s+food|stopped\s+by|"
         r"pickup\s+for|picking\s+up\s+for)\b",
         low,
@@ -1681,7 +1681,7 @@ def classify_intent_scored(
     ):
         bump("manage_shift", 17.0)
     if re.search(
-        r"\b(assign|put|add|schedule)\s+[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:to|on|onto|for)\s+(?:the\s+|today'?s\s+|tomorrow'?s\s+)?(?:[a-z]+\s+){0,3}shift\b",
+        r"\b(assign|put|add|schedule)\s+(?:volunteer\s+)?[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:to|on|onto|for)\s+(?:the\s+|today'?s\s+|tomorrow'?s\s+)?(?:[a-z]+\s+){0,4}shift\b",
         low,
     ) or re.search(
         r"\b(check\s*in|check\s*out|mark)\s+(?!my\b|me\b)[a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?\s+(?:for|on|of|off|checked\s+(?:in|out)|from)\s+(?:their\s+|his\s+|her\s+|the\s+)?(?:[a-z]+\s+){0,2}shift\b",
@@ -1741,7 +1741,9 @@ def classify_intent_scored(
     # --- Inventory: Threshold, Lot Write-Off, Relative Adjust, New Item, Add Donor, Count, Receive, Donation, Needs, Bag Prep, Distribute ---
     if re.search(r"\b(minimum|min\s+limit|threshold|reorder\s+(?:level|at|point)|low[\s-]?stock\s+(?:alert|limit|minimum|level))\b", low) and re.search(r"\d", low):
         bump("inventory_threshold", 18.5)
-    if re.search(r"\b(write[\s-]?off|throw\s+(?:out|away)|discard|spoil(?:ed|age)|remove\s+(?:the\s+)?(?:expired|damaged|quarantined)\s+(?:[a-z]+\s+){0,2}lot|remove\s+lot)\b", low):
+    if re.search(r"\b(write[\s-]?off|throw\s+(?:out|away)|discard|remove\s+(?:the\s+)?(?:expired|damaged|quarantined)\s+(?:[a-z]+\s+){0,2}lot|remove\s+lot)\b", low) or (
+        re.search(r"\bspoil(?:ed|age)\b", low) and not re.search(r"\b(subtract|deduct|remove|take|pull)\s+\d+", low)
+    ):
         bump("lot_writeoff", 18.0)
     if re.search(r"\b(add|create|new)\s+(?:a\s+)?(?:new\s+)?(?:food\s+|inventory\s+)?item\b", low):
         bump("add_inventory_item", 19.5)
@@ -2465,44 +2467,18 @@ _SPOKEN_ZIP_TOKENS: Dict[str, str] = {
 }
 
 
-def _extract_zip_code(text: str) -> Optional[str]:
-    """Extract a 5-digit (or ZIP+4) postal code from digits, spaced digits, or spoken number words.
-    Handles: '92314', '92314-1234', '9 2 3 1 4', '92 314', '923-14', 'zip code 92314',
-    'nine two three one four', 'ninety two three fourteen', 'oh two one three four'.
-    """
-    if not text:
-        return None
-    # Strip phone numbers first so we never mistake the first 5 digits of a phone for a ZIP
-    cleaned = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " ", text)
+_SPOKEN_ZIP_ASR_HOMOPHONES: Dict[str, str] = {
+    "to": "2", "too": "2",
+    "for": "4", "fore": "4",
+    "won": "1",
+    "tree": "3", "free": "3",
+    "ate": "8",
+    "niner": "9",
+}
 
-    # 1. Explicit ZIP/postal label with optional spaces/hyphens inside the digits
-    m_lbl = re.search(
-        r"\b(?:zip(?:\s+code)?|zipcode|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+|to\s+)?(\d[\d\s\-]{3,11}\d)\b",
-        cleaned,
-        re.I,
-    )
-    if m_lbl:
-        raw_z = m_lbl.group(1).strip()
-        digits = re.sub(r"[\s\-]", "", raw_z)
-        if len(digits) == 9 and "-" in raw_z:
-            return f"{digits[:5]}-{digits[5:]}"
-        if len(digits) == 5:
-            return digits
 
-    # 2. Direct 5-digit or ZIP+4 token anywhere in text
-    m_direct = re.search(r"\b(\d{5}(?:-\d{4})?)\b", cleaned)
-    if m_direct:
-        return m_direct.group(1)
-
-    # 3. Spaced/hyphenated 5 digits (e.g., "9 2 3 1 4", "92 314", "923 14", "923-14")
-    m_spaced = re.search(r"(?<!\d)(\d[\s\-]?\d[\s\-]?\d[\s\-]?\d[\s\-]?\d)(?!\d)", cleaned)
-    if m_spaced:
-        digits = re.sub(r"[\s\-]", "", m_spaced.group(1))
-        if len(digits) == 5:
-            return digits
-
-    # 4. Spoken number words (e.g., "nine two three one four", "ninety two three fourteen")
-    toks = re.findall(r"[a-z]+|\d+", cleaned.lower())
+def _extract_spoken_zip_from_tokens(toks: List[str], allow_homophones: bool = True) -> Optional[str]:
+    """Assemble a 5-digit ZIP code from a token stream containing digits, number words, and optional ASR homophones."""
     digit_buf: List[str] = []
     i = 0
     while i < len(toks):
@@ -2511,13 +2487,18 @@ def _extract_zip_code(text: str) -> Optional[str]:
             digit_buf.append(t)
         elif t in ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"):
             base = int(_SPOKEN_ZIP_TOKENS[t])
-            if i + 1 < len(toks) and toks[i + 1] in ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine"):
-                digit_buf.append(str(base + int(_SPOKEN_ZIP_TOKENS[toks[i + 1]])))
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            nxt_digit = _SPOKEN_ZIP_TOKENS.get(nxt) or (_SPOKEN_ZIP_ASR_HOMOPHONES.get(nxt) if allow_homophones else None)
+            if nxt_digit and len(nxt_digit) == 1 and nxt_digit != "0":
+                digit_buf.append(str(base + int(nxt_digit)))
                 i += 1
             else:
                 digit_buf.append(str(base))
         elif t in _SPOKEN_ZIP_TOKENS:
             digit_buf.append(_SPOKEN_ZIP_TOKENS[t])
+        elif allow_homophones and t in _SPOKEN_ZIP_ASR_HOMOPHONES and digit_buf:
+            # Only treat homophones ('to', 'for', 'won', 'ate', 'tree', 'free') as digits once a digit sequence has started
+            digit_buf.append(_SPOKEN_ZIP_ASR_HOMOPHONES[t])
         elif t == "hundred" and digit_buf:
             pass  # e.g. "three hundred fourteen" -> "3" + "14" = "314"
         else:
@@ -2532,6 +2513,97 @@ def _extract_zip_code(text: str) -> Optional[str]:
     joined = "".join(digit_buf)
     if len(joined) == 5:
         return joined
+    return None
+
+
+def _extract_zip_code(text: str) -> Optional[str]:
+    """Extract a 5-digit (or ZIP+4) postal code from digits, spaced/comma digits, or spoken number words.
+    Handles: '92314', '92314-1234', '92,315', '9 2 3 1 4', '92 314', '923-14', 'zip code 92314',
+    'nine two three one four', 'nine to three one for', 'ninety two three fourteen', 'oh two one three four'.
+    """
+    if not text:
+        return None
+    # Strip phone numbers first so we never mistake the first 5 digits of a phone for a ZIP
+    cleaned = re.sub(r"\b\+?1?[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", " ", text)
+
+    # 1. Explicit ZIP/postal label with optional spaces, commas, or hyphens inside the digits
+    m_lbl = re.search(
+        r"\b(?:zip(?:\s+code)?|zipcode|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+|to\s+)?(\d[\d\s,\-]{3,12}\d)\b",
+        cleaned,
+        re.I,
+    )
+    if m_lbl:
+        raw_z = m_lbl.group(1).strip()
+        digits = re.sub(r"[\s,\-]", "", raw_z)
+        if len(digits) == 9 and "-" in raw_z:
+            return f"{digits[:5]}-{digits[5:]}"
+        if len(digits) == 5:
+            return digits
+
+    # 2. Explicit ZIP/postal label followed by spoken digits / ASR homophones (e.g., "zip oh two one three four", "zip code 9 to 3 won for")
+    m_lbl_spoken = re.search(
+        r"\b(?:zip(?:\s+code)?|zipcode|postal(?:\s+code)?|c[oó]digo\s+postal)\s*(?:is\s+|to\s+)?([A-Za-z0-9\s,\-]{4,55})",
+        cleaned,
+        re.I,
+    )
+    if m_lbl_spoken:
+        # Stop at clause separators or household-size words so trailing numbers don't leak into ZIP
+        span = re.split(r"[,.;!?]|\b(?:people|persons?|members?|family|household|size|county|city)\b", m_lbl_spoken.group(1), maxsplit=1, flags=re.I)[0]
+        spoken_z = _extract_spoken_zip_from_tokens(re.findall(r"[a-z]+|\d+", span.lower()), allow_homophones=True)
+        if spoken_z:
+            return spoken_z
+
+    # 3. Direct 5-digit, comma-formatted 5-digit ('92,315'), or ZIP+4 token anywhere in text
+    m_direct = re.search(r"\b(\d{5}(?:-\d{4})?)\b", cleaned)
+    if m_direct:
+        return m_direct.group(1)
+    m_comma = re.search(r"\b(\d{2}),\s?(\d{3})\b", cleaned)
+    if m_comma:
+        return f"{m_comma.group(1)}{m_comma.group(2)}"
+
+    # 4. Spoken number words (with ASR homophones) — check BEFORE generic spaced digits so "oh two one three four, 3 people" preserves leading "0"!
+    for clause in re.split(r"[,.;!?]+", cleaned):
+        toks = re.findall(r"[a-z]+|\d+", clause.lower())
+        spoken_z = _extract_spoken_zip_from_tokens(toks, allow_homophones=True)
+        if spoken_z:
+            return spoken_z
+
+    # 5. Spaced/hyphenated 5 digits (e.g., "9 2 3 1 4", "92 314", "923 14", "923-14")
+    m_spaced = re.search(r"(?<!\d)(\d[\s,\-]?\d[\s,\-]?\d[\s,\-]?\d[\s,\-]?\d)(?!\d)", cleaned)
+    if m_spaced:
+        digits = re.sub(r"[\s,\-]", "", m_spaced.group(1))
+        if len(digits) == 5:
+            return digits
+    return None
+
+
+def _extract_household_size(text: str) -> Optional[int]:
+    """Extract household size from diverse natural/elder phrasings (digits, spoken words, 'just me', '2 adults and 3 kids')."""
+    if not text:
+        return None
+    norm = normalize_spoken_numbers_in_text(text).lower()
+    # Compound adults + kids/children ("2 adults and 3 kids", "1 adult and 2 children")
+    m_comp = re.search(r"\b(\d{1,2})\s+adults?\s+(?:and|&|\+)\s+(\d{1,2})\s+(?:kids?|children|child)\b", norm)
+    if m_comp:
+        total = int(m_comp.group(1)) + int(m_comp.group(2))
+        if 1 <= total <= 30:
+            return total
+    # Explicit patterns: "4 people", "1 person", "household size 5", "size of 3", "family of 4", "4 of us", "3 in the family", "4 total", "party of 6"
+    m_size = re.search(
+        r"\b(\d{1,2})\s+(?:people|persons?|members?|in\s+the\s+(?:household|family)|of\s+us|total|personas)\b"
+        r"|\b(?:family|household|party|size)\s+(?:of|is)\s+(\d{1,2})\b"
+        r"|\b(?:household\s+size|family\s+size|size)\s*(?:is\s+|of\s+)?(\d{1,2})\b",
+        norm,
+    )
+    if m_size:
+        val = int(next(g for g in m_size.groups() if g is not None))
+        if 1 <= val <= 30:
+            return val
+    # Natural solo / couple expressions
+    if re.search(r"\b(just\s+me|only\s+me|by\s+myself|live\s+alone|living\s+alone|single\s+person)\b", norm):
+        return 1
+    if re.search(r"\b(me\s+and\s+my\s+(?:husband|wife|spouse|partner|son|daughter|mom|dad|mother|father|sister|brother)|just\s+(?:the\s+)?(?:2|two)\s+of\s+us)\b", norm):
+        return 2
     return None
 
 
@@ -2686,8 +2758,8 @@ def _parse_workflow_fields(
             statuses["primary_contact"] = "missing"
             clarifications.append({"field": "primary_contact", "question": "What is the neighbor's full name?", "options": []})
 
-        # ZIP code (preserve leading zeros! supports digits, spaced digits, and spoken digit words)
-        z = _extract_zip_code(norm) or _extract_zip_code(text)
+        # ZIP code (preserve leading zeros! check raw text first so spoken 'oh' is never dropped)
+        z = _extract_zip_code(text) or _extract_zip_code(norm)
         if z:
             fields["zip_code"] = z
             statuses["zip_code"] = "provided"
@@ -2717,9 +2789,8 @@ def _parse_workflow_fields(
                 break
 
         # Household size (never default silently to 1!)
-        m_size = re.search(r"\b(\d{1,2})\s+(?:people|persons|members|in\s+the\s+household|personas)\b|(?:family|household)\s+of\s+(\d{1,2})\b", low)
-        if m_size:
-            sz = int(m_size.group(1) or m_size.group(2))
+        sz = _extract_household_size(text)
+        if sz is not None:
             fields["household_size"] = sz
             statuses["household_size"] = "provided"
         else:
@@ -4232,13 +4303,18 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                         if direct_name:
                             fields["primary_contact"] = direct_name
                             field_status["primary_contact"] = "provided"
-                # Direct numeric answer for household_size when asked in hands-free mode
+                # Direct numeric or conversational answer for household_size when asked in hands-free mode
                 if "household_size" in missing_req and not fields.get("household_size"):
-                    norm_corr = normalize_spoken_numbers_in_text(corr)
-                    m_only_num = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+)?(\d{1,2})\s*(?:people|persons|members|total|of\s+us)?\s*[.!?]*", norm_corr, re.I)
-                    if m_only_num:
-                        fields["household_size"] = int(m_only_num.group(1))
+                    sz_upd = _extract_household_size(corr)
+                    if sz_upd is not None:
+                        fields["household_size"] = sz_upd
                         field_status["household_size"] = "provided"
+                    else:
+                        norm_corr = normalize_spoken_numbers_in_text(corr)
+                        m_only_num = re.fullmatch(r"\s*(?:it(?:'s|\s+is)\s+|there\s+are\s+|just\s+)?(\d{1,2})\s*(?:people|persons?|members?|total|of\s+us)?\s*[.!?]*", norm_corr, re.I)
+                        if m_only_num:
+                            fields["household_size"] = int(m_only_num.group(1))
+                            field_status["household_size"] = "provided"
                 if "county" in missing_req and not fields.get("county") and not z_upd:
                     c_clean = re.sub(r"^(?:it(?:'s|\s+is)|in|the\s+county\s+is|county\s+is)\s+", "", corr.strip(), flags=re.I)
                     c_clean = re.sub(r"\s+county\s*[.!?]*$", "", c_clean, flags=re.I).strip(" .,!?")

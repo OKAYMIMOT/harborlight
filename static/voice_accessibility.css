@@ -846,7 +846,7 @@ html[data-va-reduced-motion="true"] *::after {
 #content .hl-voice-bar[data-state="processing"] .hl-voice-ribbon-sub {
   display:none!important;
 }
-#content .hl-voice-bar:not([data-state="listening"]):not([data-restart="true"]) .hl-voice-wave i {
+#content .hl-voice-bar:not([data-state="listening"]) .hl-voice-wave i {
   animation:hlIdleWaveBreath 2.8s cubic-bezier(.45,.05,.55,.95) var(--wave-delay,0s) infinite!important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -868,7 +868,6 @@ html[data-va-reduced-motion="true"] #content .hl-voice-bar .hl-voice-wave i { an
 }
 #content .hl-voice-orb svg {width:24px;height:24px}
 #content .hl-voice-orb .hl-voice-stop-icon,
-#content .hl-voice-orb .hl-voice-restart-icon,
 #content .hl-voice-ribbon .hl-voice-live-dot {display:none}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb {
   width:36px;
@@ -883,28 +882,11 @@ html[data-va-reduced-motion="true"] #content .hl-voice-bar .hl-voice-wave i { an
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb svg:not(.hl-voice-stop-icon) {display:none}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-orb .hl-voice-stop-icon {display:block}
 #content .hl-voice-bar[data-state="listening"] .hl-voice-ribbon .hl-voice-live-dot {display:inline-block;background:#fef3c7;animation:hlLiveDot 1.8s ease-in-out infinite}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="processing"]) .hl-voice-orb svg:not(.hl-voice-restart-icon) {display:none}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="processing"]) .hl-voice-orb .hl-voice-restart-icon {display:block;width:22px;height:22px}
 #content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) button.hl-voice-ribbon.bento-tile {
-  min-height:46px!important;
-  padding:8px 16px!important;
+  min-height:50px!important;
+  padding:10px 18px!important;
   gap:12px!important;
   background:linear-gradient(118deg,#1a1613 0%,#26201b 50%,#1b1714 100%)!important;
-}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) .hl-voice-orb {
-  width:24px!important;
-  height:24px!important;
-  border-radius:0!important;
-  background:transparent!important;
-  border:0!important;
-  color:#ffffff!important;
-}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) [data-va-mic-label] {
-  font-size:14.5px!important;
-  font-weight:600!important;
-}
-#content .hl-voice-bar[data-restart="true"]:not([data-state="listening"]) .hl-voice-wave {
-  display:none!important;
 }
 #content .hl-voice-wave i {
   background:rgba(255,255,255,.78)!important;
