@@ -70,6 +70,19 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
 
 
+### Plus Jakarta Sans, Linear Obsidian + Outlined Ghost Buttons, Layered Frosted Glass & Immersive Spotlight Harborlight Assistant (2026-12-28 Evening)
+- **Site-Wide Typography (`static/index.html`, `static/graphite.css`):**
+  - Switched globally to **`Plus Jakarta Sans`** (`400`/`500`/`600` calm weights, refined negative heading tracking, antialiased rendering) across every page, subpage, modal, and list.
+- **Linear Obsidian + Outlined Ghost Button System (`static/graphite.css`):**
+  - **Primary buttons & active tabs**: Sleek **Linear Obsidian** (`linear-gradient(180deg, #27272a 0%, #18181b 100%)`, subtle `inset 0 1px 0 rgba(255,255,255,.16)` specular rim, `9px` radius, `500` weight).
+  - **Secondary / Edit / Danger buttons**: **Style 4 Outlined Ghost** (`background: transparent`, `1.5px` precision borders — Obsidian `#27272a`, Terracotta `#9a3412`, Coral-Red `#b91c1c`).
+- **Layered Frosted Glass & Daily Overview Option C (`static/graphite.css`, `static/app.js`, `static/styles.css`):**
+  - Interior panels (`.panel`, `.subpage-shell`, `.simple-more`) use lighter frosted glass (`rgba(255,255,255,.54)` + `blur(14px) saturate(130%)`) cleanly separated from the outer glass pane behind them; individual cards sit at `rgba(255,255,255,.84)`.
+  - **Daily Overview** uses **Option C** soft pastel wash + `4px` Bento-matched left accent stripes with natural dark text colors and zero glow on the red `!` icon; top `#hl-pilot-banner` removed.
+  - **Home Bento** swapped **Distribution** (`#9d174d` Deep Berry) and **Reports & money** (`#822f12` Deep Terracotta); **`Show`** and **`Home`** use centered `17px` SVG chevron arrows.
+- **Immersive Warm-Amber Harborlight Assistant & Spotlight Focus Mode (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
+  - Fixed `76px` height across all pages/states, `30px` mic icon matching Home tiles, `"Tap to speak"` subtitle, zero hover flash, `"Try again"` removed, warm espresso standby (`#2f251d` → `#3e3024`), calm slow (`9.5s`/`12s`) listening glow (`#241b15` → `#32251b`), warm amber interior accents & smooth `1.3s` saved fade-back, direct subpage auto-navigation from `#home` (no Home dropdown), and darkened + blurred **Spotlight Focus Mode** (`rgba(10,8,6,.74)`, `blur(3.5px)` on background pane) until **Save** or **Cancel** dissolves the dim (`0.75s`).
+
 ### Dark Aurora Harborlight Assistant, Frosted Search Dropdown & Refined Palette (2026-12-28)
 - **Harborlight Assistant Dark Aurora Bar (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
   - Renamed from "Speak to Harborlight" to **`Harborlight Assistant`** with a welcoming contextual subtitle, anti-aliased `3px` breathing sound bars, and a clean borderless line-art **`Try again`** icon (`22px`, `stroke-width="1.9"`, replacing "Start over").
