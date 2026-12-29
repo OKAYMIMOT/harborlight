@@ -441,7 +441,7 @@ body.has-scenic-bg .auth-card{background:var(--hl-glass-shell-bg)!important;back
 body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.94)!important;border:1.5px solid rgba(39,39,42,.24)!important;border-radius:10px!important;color:#18181b!important;font-size:17px!important;min-height:48px!important}
 body.has-scenic-bg .auth-card label{color:#18181b!important;font-weight:650!important;font-size:16px!important}
 body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#3f3f46!important;font-size:15px!important}
-body.has-scenic-bg .auth-card button[type="submit"]{min-height:50px!important;border-radius:10px!important;font-size:17px!important;font-weight:650!important}
+body.has-scenic-bg .auth-card :is(button[type="submit"],#hl-pilot-login){min-height:50px!important;border-radius:10px!important;font-size:17px!important;font-weight:650!important}
 body.has-scenic-bg .auth-card #hl-demo-login{background:rgba(255,255,255,.92)!important;color:#27272a!important;border:1.5px solid rgba(39,39,42,.28)!important;border-radius:10px!important;min-height:50px!important;font-size:16px!important;font-weight:650!important}
 body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#f4f4f5!important;border-color:#27272a!important}
 
