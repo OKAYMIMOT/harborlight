@@ -70,18 +70,19 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
 
 
-### Finalized Harborlight Identity: Figtree, Deep Dark Beacon + Stripe Tactile Press, Beacon Line Tower Icon & 83px Assistant (2026-12-28 Late)
+### Finalized Harborlight Identity: Figtree, Velvet Plum & Amber + Subtle Muted Stripe Tactile Press, Modern Sleek Lighthouse Icon & Emerald Save Glow (2026-12-28 Final)
 - **Typography (`static/index.html`, `static/graphite.css`):**
   - Switched site-wide to **`Figtree`** (`400`/`500`/`600`/`700`) via `--hl-font-family` across every page, heading, modal, card, and button (including `1-Tap Check In` / `Express 1-Tap` parity).
-- **Unified Deep Dark Beacon + Stripe Tactile Press Button System (`static/graphite.css`, `static/voice_accessibility.css`):**
-  - **Harborlight Assistant Panel & All Primary Buttons / Active Tabs / Save**: Unified `--hl-beacon-panel-gradient` / `--hl-beacon-gradient` (`linear-gradient(112deg, #120e0b 0%, #201710 56%, #3a2714 100%)`, hover `#0d0a08 → #1a120c → #312010`) with a subtle `2px` bottom press ledge (`translateY(1px)` on `:active`).
+- **Unified Velvet Plum & Amber Assistant + Subtle Muted Stripe Tactile Press Button System (`static/graphite.css`, `static/voice_accessibility.css`):**
+  - **Harborlight Assistant Panel (`--hl-beacon-panel-gradient`):** `linear-gradient(112deg, #221724 0%, #382232 54%, #613926 100%)` with drifting **Warm Copper** aurora light (`rgba(234,122,60,.50)` / `rgba(251,191,116,.36)`), copper rim (`rgba(234,140,80,.40)`), and **Luminous Emerald Green Save Glow** (`#064e3b → #059669 → #10b981` + emerald/mint aurora waves) for 3.6s upon save/add/check-in before fading smoothly back.
+  - **All Linked Primary Buttons / Active Tabs / Save (`--hl-beacon-gradient` — Subtle Muted):** `linear-gradient(112deg, #1e181f 0%, #2c232a 56%, #3c2e28 100%)` (hover `#1a151b → #271f25 → #352823`) with a subtle `2px` bottom press ledge (`translateY(1px)` on `:active`).
   - **Secondary / Edit / Danger Buttons & Daily Overview `View ›`**: Crisp white **Stripe Tactile Press** (`1px` charcoal/terracotta/coral borders, `9px` radius, `inset 0 -2px 0` press ledge).
   - **Subpage & Daily Overview Cards**: Warm espresso (`#3b2a1c`) Left Accent Stripe on `.simple-row-card`, `.shift-card`, and `.home-shift-row`; Main Menu Bento Dashboard colors preserved unchanged.
-- **Minimalistic Beacon Line Tower Brand Icon & Charcoal Window Bar (`static/favicon.*`, `static/harborlight-logo-256.png`, `static/manifest.json`, `static/app.js`):**
-  - Replaced all SVGs, PNGs (`32/64/180/256/512`), and multi-size `favicon.ico` with the minimalistic **Beacon Line Tower** on `#18181b`.
+- **Modern Sleek Lighthouse Brand Icon & Charcoal Window Bar (`static/favicon.*`, `static/harborlight-logo-256.png`, `static/manifest.json`, `static/app.js`):**
+  - Replaced all SVGs, PNGs (`32/64/180/256/512`), and multi-size `favicon.ico` with the modern sleek minimalist **Lighthouse with glowing golden lantern & twin warm beams** on `#14151a`.
   - Window `theme-color` set to Charcoal Grey (`#222226`) across `index.html`, `manifest.json`, and `app.js`.
-- **83px (`+7px`) Harborlight Assistant, Aligned Mic Icon, Uniform Lighter Spotlight & Intelligent Early-Stop (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
-  - Assistant panel height set to `83px`, horizontal padding `17px` (`33px` icon centerline aligned with all Bento icons below), uniform lighter dark-blur Spotlight (`rgba(18,16,14,.56)` backdrop + `rgba(255,255,255,.14)` frosted pane veil + `opacity: .34` / `brightness(.58)` / `blur(3.5px)`), and workflow-aware early-stop on `"Speak to update"` (2s no-command timeout + instant completion once a direct command or final required slot like First+Last / First+Middle+Last name is heard).
+- **83px (`+7px`) Harborlight Assistant, Aligned Mic Icon, Uniform Lighter Spotlight & Intelligent Voice Flow (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
+  - Assistant panel height set to `83px`, horizontal padding `17px` (`33px` icon centerline aligned with all Bento icons below), uniform lighter dark-blur Spotlight (`rgba(18,16,14,.56)` backdrop + `rgba(255,255,255,.14)` frosted pane veil + `opacity: .34` / `brightness(.58)` / `blur(3.5px)`), 5.5s patient initial wait before speaking, tap-mic-to-update directly (removed redundant `Speak to update` button), and First+Last name immediate early-stop.
 
 ### Plus Jakarta Sans, Linear Obsidian + Outlined Ghost Buttons, Layered Frosted Glass & Immersive Spotlight Harborlight Assistant (2026-12-28 Evening)
 - **Site-Wide Typography (`static/index.html`, `static/graphite.css`):**

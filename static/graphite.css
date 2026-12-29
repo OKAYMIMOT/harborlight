@@ -296,13 +296,13 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearch{width:100%!importan
 body.graphite-subpage:not(.is-home-view) #content #reqSearch::placeholder{color:#4e5f55;opacity:1}
 
 
-/* Harborlight typography & unified Beacon Gradient tokens across every page, modal, list, and button. */
+/* Harborlight typography & unified Velvet Plum & Amber + Subtle Muted Beacon Gradient tokens across every page, modal, list, and button. */
 :root{
   --hl-font-family:"Figtree",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
-  --hl-beacon-panel-gradient:linear-gradient(112deg,#33251a 0%,#523820 52%,#825420 100%);
-  --hl-beacon-gradient:linear-gradient(112deg,#2b221a 0%,#3c2d1f 56%,#543a1f 100%);
-  --hl-beacon-gradient-hover:linear-gradient(112deg,#221a14 0%,#312418 56%,#463019 100%);
-  --hl-beacon-gradient-listening:linear-gradient(112deg,#291d14 0%,#452e1a 52%,#70471a 100%);
+  --hl-beacon-panel-gradient:linear-gradient(112deg,#221724 0%,#382232 54%,#613926 100%);
+  --hl-beacon-gradient:linear-gradient(112deg,#1e181f 0%,#2c232a 56%,#3c2e28 100%);
+  --hl-beacon-gradient-hover:linear-gradient(112deg,#1a151b 0%,#271f25 56%,#352823 100%);
+  --hl-beacon-gradient-listening:linear-gradient(112deg,#1e1420 0%,#311e2c 54%,#553221 100%);
 }
 html,body,dialog,#modal,#modal *,button,input,select,textarea,option,summary{font-family:var(--hl-font-family)!important}
 html,body{font-weight:400;letter-spacing:normal;-webkit-font-smoothing:antialiased}

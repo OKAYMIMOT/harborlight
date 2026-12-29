@@ -1257,9 +1257,11 @@
               : "Harborlight Assistant";
       }
       if (subEl) {
-        subEl.textContent = hasDraft && !listening && !processing && !saved
-          ? "Tap microphone to update"
-          : "Tap to speak";
+        subEl.textContent = saved
+          ? "Saved — tap to speak again"
+          : (hasDraft && !listening && !processing
+            ? "Tap microphone to update"
+            : "Tap to speak");
       }
       if (actionEl) {
         actionEl.textContent = listening ? "Tap to stop" : "";
@@ -1284,7 +1286,7 @@
       );
       this.showPanel(shouldExpand);
 
-      // Smoothly fade back to calm warm-espresso ribbon after "Done!" confirmation
+      // Smoothly hold emerald green saved glow for 3.6s before fading back to gold ribbon
       if (saved) {
         this._savedMessage = message || "Done!";
         this._autoCollapseTimer = setTimeout(() => {
@@ -1292,7 +1294,7 @@
             this._savedMessage = "";
             this.setState("ready", "");
           }
-        }, 2800);
+        }, 3600);
       }
     },
 

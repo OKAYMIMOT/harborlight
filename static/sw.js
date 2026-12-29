@@ -1,9 +1,11 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-v20261228final5";
+const CACHE_NAME = "harborlight-shell-v20261228velvet1";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css?v=20261228voiceFix22",
-  "/static/graphite.css?v=20261228final2",
+  "/static/graphite.css?v=20261228velvet1",
+  "/static/voice_accessibility.css?v=20261228velvet1",
+  "/static/voice_accessibility.js?v=20261228velvet1",
   "/static/i18n.js",
   "/static/offline_sync.js?v=20261228voiceOffline1",
   "/static/graphite.js?v=20261228phase4",
