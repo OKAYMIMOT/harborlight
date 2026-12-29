@@ -2097,9 +2097,10 @@ content.querySelectorAll("[data-shift-roster]").forEach(button=>button.onclick=(
 }
 
 if(view==="reports"){
-const [expRes,expSum]=await Promise.all([
+const [expRes,expSum,initReport]=await Promise.all([
 api("/st-josephs/expenses").catch(()=>({expenses:[]})),
-api("/st-josephs/expenses/summary").catch(()=>({total_spending:0,by_category:[]}))
+api("/st-josephs/expenses/summary").catch(()=>({total_spending:0,by_category:[]})),
+api("/reports/summary?period=week",{noCache:true}).catch(()=>null)
 ]);
 const expenses=expRes?.expenses||[];
 const pendingReceipts=expenses.filter(ex=>ex.review_status==="pending_receipt"||(!ex.receipt_ref&&ex.review_status!=="confirmed")).length;
@@ -2124,8 +2125,14 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("P
 '<button type="button" class="simple-tab'+(rTab==="money"?" is-active":"")+'" data-rtab="money">2. Receipts &amp; Expenses Library ('+expenses.length+')</button>'+
 '</div>'+
 '<div data-rpanel="report"'+(rTab!=="report"?" hidden":"")+'>'+
-'<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" class="secondary" data-period="week">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">Loading report…</p></section>'+
-'<div id="report-dynamic-area"><div class="ui-state state-loading">Calculating pantry totals…</div></div>'+
+'<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><button type="button" class="secondary" data-period="today">Today</button><button type="button" data-period="week" aria-pressed="true">This Week</button><button type="button" class="secondary" data-period="month">This Month</button><button type="button" class="secondary" data-period="year">This Year</button></div><p class="muted" id="report-period-label" style="margin:10px 0 0">'+(initReport?("Showing: "+esc(initReport.period_label)):"Loading report…")+'</p></section>'+
+'<div id="report-dynamic-area">'+(initReport?('<div class="simple-kpi-strip">'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Households served</div><div class="simple-kpi-num">'+initReport.metrics.households_served+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Individuals served</div><div class="simple-kpi-num">'+initReport.metrics.individuals_served+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Total visits</div><div class="simple-kpi-num">'+initReport.metrics.total_visits+'</div></div>'+
+'<div class="simple-kpi"><div class="simple-kpi-label">Total distributions</div><div class="simple-kpi-num">'+initReport.metrics.total_distributions+'</div></div>'+
+'</div>'+
+'<section class="panel" style="padding:18px 22px"><div class="actions" style="margin-top:0"><a class="btn" id="downloadBoardPdfBtn" href="/api/reports/board.pdf?period=week">Download PDF Report</a><button class="secondary" id="printBoardReportBtn">Print Report</button><a class="btn secondary" href="/api/export/requests">Export CSV</a><button type="button" class="secondary" id="rep-partner-btn">Partner / Feeding America Preview</button><button type="button" class="secondary" id="rep-expense-btn" style="display:none">Record Expense</button><button type="button" class="secondary" id="rep-contact-btn" style="display:none">Add Contact</button></div></section>'):'<div class="ui-state state-loading">Calculating pantry totals…</div>')+'</div>'+
 '<section class="panel" style="padding:18px 22px;margin-top:16px"><h3 style="margin:0 0 8px">Regional Grant &amp; Funder Packs (Zero-PII)</h3><p class="muted" style="margin:0 0 12px">Generate aggregate grant reports with age brackets and dietary accommodations for Feeding America, TEFAP, and regional funders.</p><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="grant-pack-template" aria-label="Regional grant report template" style="min-height:44px;max-width:300px"><option value="us_tefap">US TEFAP / Feeding America</option><option value="ca_foodbanks">Food Banks Canada (HungerCount)</option><option value="uk_trussell">UK Trussell Trust Impact Pack</option><option value="intl_ngo">International NGO / Global Pack</option></select><button type="button" id="generate-grant-pack-btn" style="min-height:44px">Generate Grant Pack</button></div><div id="grant-pack-output" style="margin-top:12px" aria-live="polite"></div></section>'+
 '<details class="simple-more"><summary class="hl-disclosure"><span class="hl-disclosure-title">Custom dates, weekly brief &amp; metric definitions</span><span class="hl-disclosure-action" aria-hidden="true"><span class="hl-disclosure-closed">Open</span><span class="hl-disclosure-open">Close</span><span class="hl-disclosure-chevron"></span></span></summary>'+
 '<div class="actions" style="margin-top:0;margin-bottom:14px"><input type="date" id="report-from" aria-label="Start date" style="max-width:180px"><input type="date" id="report-to" aria-label="End date" style="max-width:180px"><button type="button" class="secondary" id="apply-custom-period">Apply Custom Dates</button></div>'+
@@ -2207,10 +2214,11 @@ render();
 });
 
 let latestSummary=null;
-async function loadReportPeriod(period,startDate="",endDate=""){
+async function loadReportPeriod(period,startDate="",endDate="",preloadedData=null){
 content.querySelectorAll("[data-period]").forEach(b=>{const on=b.dataset.period===period;b.classList.toggle("secondary",!on);b.setAttribute("aria-pressed",on?"true":"false")});
 const qs="period="+encodeURIComponent(period)+(startDate&&endDate?"&start_date="+encodeURIComponent(startDate)+"&end_date="+encodeURIComponent(endDate):"");
-const data=await api("/reports/summary?"+qs,{noCache:true});
+const data=preloadedData||await api("/reports/summary?"+qs,{noCache:true});
+if(!data||!data.metrics)return;
 latestSummary=data;
 const m=data.metrics;
 $("#report-period-label").textContent="Showing: "+data.period_label;
@@ -2240,7 +2248,7 @@ const from=$("#report-from").value,to=$("#report-to").value;
 if(!from||!to){toast("Choose both a start date and an end date.");return}
 try{await loadReportPeriod("custom",from,to);toast("Updated custom report range")}catch(err){toast(err.message)}
 };
-await loadReportPeriod("week");
+await loadReportPeriod("week","","",initReport);
 $("#weeklyBriefButton").onclick=async()=>{
 const el=$("#weeklyBriefText");
 el.innerHTML='<div class="ui-state state-loading">Generating weekly operations snapshot…</div>';

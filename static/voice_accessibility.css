@@ -851,7 +851,8 @@ body.hl-voice-spotlight.graphite-subpage.has-scenic-bg:not(.is-home-view) main#c
   box-shadow:0 14px 36px rgba(10,8,6,.22)!important;
   transition:background .45s cubic-bezier(.4,0,.2,1),border-color .45s cubic-bezier(.4,0,.2,1)!important;
 }
-body.hl-voice-spotlight main#content > *:not(.hl-voice-bar) {
+body.hl-voice-spotlight main#content > *:not(.hl-voice-bar):not(:has(.hl-voice-bar)),
+body.hl-voice-spotlight main#content > :has(.hl-voice-bar) > *:not(.hl-voice-bar) {
   opacity:.34!important;
   filter:brightness(.58) blur(3.5px)!important;
   pointer-events:none!important;
@@ -864,6 +865,9 @@ main#content > *:not(.hl-voice-bar),
 body.hl-voice-spotlight #content .hl-voice-bar {
   position:relative;
   z-index:50;
+  opacity:1!important;
+  filter:none!important;
+  pointer-events:auto!important;
   border-radius:16px;
   box-shadow:0 24px 64px rgba(14,10,6,.48),0 0 0 1px rgba(251,191,36,.32);
 }

@@ -1528,6 +1528,8 @@ def _extract_item_qty_unit(segment: str, aliases: Dict[str, Dict[str, Dict[str, 
     if m_donor:
         body = body[:m_donor.start()] + " " + body[m_donor.end():]
     body = re.sub(r"\b(?:best\s*by|best\s*before|use\s*by|sell\s*by|expir(?:es|ation)?|packed\s*on)\b.*$", "", body, flags=re.I).strip()
+    body = re.sub(r"\s+(?:to|into|in|on|from)\s+(?:the\s+)?(?:inventory|stock|shelf|shelves|pantry|warehouse|storage)\b.*$", "", body, flags=re.I).strip()
+    body = re.sub(r"\s+(?:please|thank\s+you|thanks)\b[.,!?]*$", "", body, flags=re.I).strip()
     body = re.sub(r"^(?:i\s+|we\s+)?(?:counted|count|have|got\s+in|got|received|receive|logged|distributed|gave\s+out|give\s+out|handed\s+out|dropped\s+off|brought\s+in|stock\s+check|inventory\s+check|there\s+are|add|another|plus|cont[eé]|recib[ií]|tenemos)\s+", "", body, flags=re.I).strip()
 
     unit_pat = "|".join(sorted(_UNIT_CANONICAL.keys(), key=len, reverse=True))
@@ -4111,6 +4113,7 @@ def _serialize_draft(row: Any) -> Dict[str, Any]:
         "status": row["status"],
         "source_mode": row["source_mode"],
         "fields": fields,
+        "required_fields": list(wf.get("required_fields", [])),
         "field_status": json.loads(row["field_status_json"] or "{}"),
         "candidates": json.loads(row["candidates_json"] or "[]"),
         "warnings": json.loads(row["warnings_json"] or "[]"),
@@ -4321,6 +4324,9 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
             aliases = _load_org_aliases(c, org_id)
             new_f, new_s, new_cands, _, _ = _parse_workflow_fields(c, org_id, actor, workflow_id, corr, "en-US", aliases)
             has_explicit_name_intent = bool(re.search(r"\b(?:name|named|called|spelled|first\s+name|last\s+name|change\s+name)\b", corr, re.I))
+            has_explicit_item_intent = bool(re.search(r"\b(?:item|change\s+item|actually\s+it'?s|not\s+\w+\s+it'?s)\b", corr, re.I))
+            corr_date = parse_date_label(corr) if workflow_id in ("inventory_receive", "inventory_count", "donation_record", "inventory_adjust") else None
+            corr_is_date_only = bool(corr_date and (corr_date.get("date_value") or corr_date.get("date_precision") in ("unreadable", "missing") and corr_date.get("printed_date_text")))
             for k, v in new_f.items():
                 if k in allowed_fields and new_s.get(k) in ("provided", "verified_record") and v not in (None, "", []):
                     # Don't overwrite an already-captured volunteer role with the default role on a name-only follow-up
@@ -4329,8 +4335,19 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
                     # Don't accidentally overwrite an already-captured household name on a ZIP/size/county-only follow-up
                     if workflow_id == "new_household" and k == "primary_contact" and fields.get("primary_contact") and not has_explicit_name_intent:
                         continue
+                    # Don't accidentally overwrite an already-captured food item_name on a date/qty/unit/donor follow-up
+                    if workflow_id in ("inventory_receive", "inventory_count", "donation_record", "inventory_adjust") and k == "item_name" and fields.get("item_name") and (corr_is_date_only or not has_explicit_item_intent):
+                        continue
                     fields[k] = v
                     field_status[k] = new_s.get(k, "provided")
+            # Atomically sync date_value, date_precision, printed_date_text, and date_label_type on inventory/donation follow-ups
+            if corr_date and (corr_date.get("date_value") or corr_date.get("date_precision") == "unreadable"):
+                fields["date_value"] = corr_date["date_value"]
+                fields["date_precision"] = corr_date["date_precision"]
+                fields["printed_date_text"] = corr_date["printed_date_text"]
+                if corr_date.get("date_label_type") and corr_date["date_label_type"] != "unknown":
+                    fields["date_label_type"] = corr_date["date_label_type"]
+                field_status["date_value"] = "provided"
             if new_cands:
                 candidates = new_cands
 
@@ -4489,6 +4506,16 @@ def patch_voice_draft(draft_id: str, payload: VoiceDraftPatchRequest, request: R
         for k, v in payload.field_updates.items():
             if k not in allowed_fields:
                 raise HTTPException(400, f"Field '{k}' is not allowed for workflow '{workflow_id}'.")
+            if k == "date_value" and isinstance(v, str) and v.strip():
+                parsed_dv = parse_date_label(v.strip())
+                if parsed_dv.get("date_value"):
+                    fields["date_value"] = parsed_dv["date_value"]
+                    fields["date_precision"] = parsed_dv["date_precision"]
+                    fields["printed_date_text"] = parsed_dv["printed_date_text"]
+                    if parsed_dv.get("date_label_type") and parsed_dv["date_label_type"] != "unknown":
+                        fields["date_label_type"] = parsed_dv["date_label_type"]
+                    field_status["date_value"] = "provided"
+                    continue
             fields[k] = v
             field_status[k] = "provided"
             # Populate verified record details when user selects any candidate record

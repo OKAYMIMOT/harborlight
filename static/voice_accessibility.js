@@ -1678,20 +1678,23 @@
         individuals_served: "People served",
         bag_quantity: "Bags",
         item_name: "Item name",
+        date_value: "Expiration / Best-by date",
+        donor_or_vendor: "Donor or vendor",
         shift_date: "Shift date",
         start_time: "Start time",
         end_time: "End time",
         donor_name: "Donor name",
       };
       const CANDIDATE_ID_FIELDS = new Set(["household_id", "delivery_id", "shift_id", "person_id", "item_id", "expense_id", "lot_id", "assignment_id"]);
-      const HIDDEN_FIELDS = new Set(["guidance", "target_view", "operation", "update_permanent_size", "lots"]);
+      const HIDDEN_FIELDS = new Set(["guidance", "target_view", "operation", "update_permanent_size", "lots", "date_precision", "printed_date_text", "date_label_type", "source_type"]);
+      const requiredSet = new Set(Array.isArray(d.required_fields) ? d.required_fields : []);
 
       // Include missing required fields FIRST so the user always has an input box to type into!
       const orderedKeys = [];
       const seenKeys = new Set();
       const missingKeys = [
         ...clarifications.map(c => c.field).filter(Boolean),
-        ...Object.entries(fStatus).filter(([, st]) => st === "missing").map(([k]) => k),
+        ...Object.entries(fStatus).filter(([k, st]) => st === "missing" && (requiredSet.size === 0 || requiredSet.has(k))).map(([k]) => k),
       ];
       for (const mk of missingKeys) {
         if (seenKeys.has(mk) || mk.startsWith("_") || HIDDEN_FIELDS.has(mk)) continue;
@@ -1814,16 +1817,20 @@
           zip_code: "e.g., 92315",
           household_size: "Number of people",
           phone: "Optional phone number",
+          date_value: "Optional (e.g., 2027-10-15 or Oct 2027)",
+          donor_or_vendor: "Optional donor or vendor",
         };
         bodyHtml += `<div class="hl-voice-field-grid">`;
         for (const [k, val] of fieldEntries) {
-          const st = fStatus[k] || (val === "" || val === null || val === undefined ? "missing" : "provided");
-          const isMissing = st === "missing" || (val === "" && clarifications.some(c => c.field === k));
+          const isRequired = requiredSet.has(k) || clarifications.some(c => c.field === k);
+          const rawSt = fStatus[k] || (val === "" || val === null || val === undefined ? (isRequired ? "missing" : "optional") : "provided");
+          const st = (!isRequired && rawSt === "missing") ? "optional" : rawSt;
+          const isMissing = isRequired && (st === "missing" || val === "" || val === null || val === undefined);
           const isFullRow = FULL_ROW_FIELDS.has(k) || isMissing;
           const stLabel = { provided: "From speech", verified_record: "Verified record", missing: "Required", ambiguous: "Needs review" }[st] || st;
           const displayVal = Array.isArray(val) ? val.join(", ") : String(val ?? "");
           const niceLabel = FIELD_LABELS[k] || k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
-          const placeholder = PLACEHOLDERS[k] || (isMissing ? `Enter ${niceLabel.toLowerCase()}` : "");
+          const placeholder = PLACEHOLDERS[k] || (isMissing ? `Enter ${niceLabel.toLowerCase()}` : `Optional ${niceLabel.toLowerCase()}`);
           bodyHtml += `
             <div class="hl-voice-field${isMissing ? " is-missing" : ""}${isFullRow ? " is-full-row" : ""}">
               <label for="va-f-${esc(k)}">
@@ -1924,9 +1931,10 @@
               });
               if (epoch !== this.requestEpoch) return;
               this.activeDraft = updated;
+              const DERIVED_KEYS = new Set(["date_value", "date_precision", "printed_date_text", "date_label_type", "city", "county"]);
               const unchanged = Object.keys(expected).every(key =>
-                JSON.stringify(expected[key]) === JSON.stringify(updated.fields?.[key])
-              ) && Object.keys(updated.fields || {}).every(key => key in expected);
+                DERIVED_KEYS.has(key) || JSON.stringify(expected[key]) === JSON.stringify(updated.fields?.[key])
+              ) && Object.keys(updated.fields || {}).every(key => (key in expected) || DERIVED_KEYS.has(key));
               const reviewed = updated.ready_to_confirm && unchanged &&
                 !(updated.clarifications || []).length &&
                 JSON.stringify(updated.warnings || []) === previousWarnings;
