@@ -2,9 +2,9 @@
 const CACHE_NAME = "harborlight-shell-20261229lighthouse1";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css?v=20261229polish1",
-  "/static/graphite.css?v=20261229sixpillars1",
-  "/static/voice_accessibility.css?v=20261229voicefix1",
+  "/static/styles.css?v=20261229signin2",
+  "/static/graphite.css?v=20261229signin2",
+  "/static/voice_accessibility.css?v=20261229signin2",
   "/static/i18n.js?v=20261226b",
   "/static/offline_sync.js?v=20261229sixpillars1",
   "/static/scenic_backgrounds.js?v=20261229polish1",

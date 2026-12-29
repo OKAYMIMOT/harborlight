@@ -412,11 +412,11 @@ body #modal>form[method="dialog"]>button.close svg,
 /* Shift scheduling presets, inline volunteer attendance, and crisp bottom-right toast. */
 .shift-chip-row{display:flex;flex-wrap:wrap;gap:8px}
 :is(#content,#modal) button.shift-chip{min-height:48px!important;padding:8px 13px!important;font-size:15px!important;background:#fff!important;color:#34584b!important;border:1px solid #a6b5ad!important;border-radius:6px!important}
-:is(#content,#modal) button.shift-chip.is-selected{background:#34584b!important;color:#fff!important;border-color:#34584b!important}
+:is(#content,#modal) button.shift-chip.is-selected{background:var(--hl-beacon-gradient,#27272a)!important;color:#fffbeb!important;border-color:rgba(217,155,78,.34)!important}
 .shift-roster-inline{display:flex;flex-direction:column;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .shift-roster-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 0}
 .shift-roster-chip>span{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:16px;color:#202729}
-#toast{z-index:9999!important;background:#164236!important;color:#fff!important;font-size:16px!important;font-weight:600!important;border-radius:8px!important;box-shadow:0 12px 30px rgba(17,34,29,.28)!important}
+#toast{z-index:9999!important;background:var(--hl-beacon-gradient,#27272a)!important;color:#fffbeb!important;font-size:16px!important;font-weight:600!important;border-radius:8px!important;box-shadow:0 12px 30px rgba(24,18,12,.28)!important}
 
 /* Site-wide alignment consistency across every page, card row, form, and modal. */
 :is(#content,#modal) label[style*="inline-flex"],:is(#content,#modal) label:has(>input[type="checkbox"]),:is(#content,#modal) label:has(>input[type="radio"]){flex-direction:row!important;align-items:center!important;gap:8px}
@@ -438,12 +438,12 @@ body.graphite-subpage:not(.is-home-view) #modal-content .sm-flow h2#modal-title{
 body:has(#hl-login) .app-shell{display:none!important}
 body.has-scenic-bg .auth-backdrop{background:rgba(17,34,29,.08)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 body.has-scenic-bg .auth-card{background:var(--hl-glass-shell-bg)!important;backdrop-filter:var(--hl-glass-shell-blur)!important;-webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;border:1px solid var(--hl-glass-shell-border)!important;box-shadow:var(--hl-glass-shell-shadow)!important;border-radius:22px!important}
-body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.94)!important;border:1.5px solid #8ea398!important;border-radius:10px!important;color:#11221d!important;font-size:17px!important;min-height:48px!important}
-body.has-scenic-bg .auth-card label{color:#11221d!important;font-weight:650!important;font-size:16px!important}
-body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#2f433c!important;font-size:15px!important}
+body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.94)!important;border:1.5px solid rgba(39,39,42,.24)!important;border-radius:10px!important;color:#18181b!important;font-size:17px!important;min-height:48px!important}
+body.has-scenic-bg .auth-card label{color:#18181b!important;font-weight:650!important;font-size:16px!important}
+body.has-scenic-bg .auth-subtitle,body.has-scenic-bg .auth-footer-switch{color:#3f3f46!important;font-size:15px!important}
 body.has-scenic-bg .auth-card button[type="submit"]{min-height:50px!important;border-radius:10px!important;font-size:17px!important;font-weight:650!important}
-body.has-scenic-bg .auth-card #hl-demo-login{background:rgba(255,255,255,.92)!important;color:#164236!important;border:1.5px solid #8ea398!important;border-radius:10px!important;min-height:50px!important;font-size:16px!important;font-weight:650!important}
-body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#e4efe9!important;border-color:#164236!important}
+body.has-scenic-bg .auth-card #hl-demo-login{background:rgba(255,255,255,.92)!important;color:#27272a!important;border:1.5px solid rgba(39,39,42,.28)!important;border-radius:10px!important;min-height:50px!important;font-size:16px!important;font-weight:650!important}
+body.has-scenic-bg .auth-card #hl-demo-login:hover{background:#f4f4f5!important;border-color:#27272a!important}
 
 /* Accessibility: elder-friendly solid fallback when OS requests reduced transparency or higher contrast. */
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
@@ -506,25 +506,25 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-su
 body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-suggest-row:hover,
 body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-suggest-row[aria-selected="true"],
 #content #reqSearchSuggest button.hl-suggest-row:hover,
-#content #reqSearchSuggest button.hl-suggest-row[aria-selected="true"]{background:#eef7f2!important;color:#11221d!important;box-shadow:inset 3px 0 0 #164236!important}
+#content #reqSearchSuggest button.hl-suggest-row[aria-selected="true"]{background:#f4f4f5!important;color:#18181b!important;box-shadow:inset 3px 0 0 #27272a!important}
 #content #reqSearchSuggest .hl-suggest-main{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
-#content #reqSearchSuggest .hl-suggest-name{font-weight:700;color:#11221d!important;font-size:15.5px}
-#content #reqSearchSuggest .hl-suggest-mark{background:#d7efe3!important;color:#0f4c3a!important;font-weight:800;padding:0 3px;border-radius:4px}
-#content #reqSearchSuggest .hl-suggest-meta{font-size:13px;color:#526960!important;font-weight:500}
+#content #reqSearchSuggest .hl-suggest-name{font-weight:700;color:#18181b!important;font-size:15.5px}
+#content #reqSearchSuggest .hl-suggest-mark{background:#e4e4e7!important;color:#18181b!important;font-weight:800;padding:0 3px;border-radius:4px}
+#content #reqSearchSuggest .hl-suggest-meta{font-size:13px;color:#52525b!important;font-weight:500}
 #content #reqSearchSuggest .hl-suggest-meta.is-done{color:#166534!important;font-weight:700}
-#content #reqSearchSuggest .hl-suggest-pill{padding:6px 14px;border-radius:999px;background:#e8f3ed!important;color:#164236!important;border:1px solid rgba(22,66,54,.18)!important;font-size:13px;font-weight:700;white-space:nowrap;transition:background .12s ease,color .12s ease,border-color .12s ease}
+#content #reqSearchSuggest .hl-suggest-pill{padding:6px 14px;border-radius:999px;background:#f4f4f5!important;color:#27272a!important;border:1px solid rgba(39,39,42,.22)!important;font-size:13px;font-weight:700;white-space:nowrap;transition:background .12s ease,color .12s ease,border-color .12s ease}
 #content #reqSearchSuggest button.hl-suggest-row:hover .hl-suggest-pill,
-#content #reqSearchSuggest button.hl-suggest-row[aria-selected="true"] .hl-suggest-pill{background:#164236!important;color:#ffffff!important;border-color:#164236!important}
+#content #reqSearchSuggest button.hl-suggest-row[aria-selected="true"] .hl-suggest-pill{background:#27272a!important;color:#ffffff!important;border-color:#27272a!important}
 #content #reqSearchSuggest .hl-suggest-pill.is-done{background:#f1f5f4!important;color:#334155!important;border-color:rgba(51,65,85,.18)!important}
-/* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker) AND Voice matching records: crisp white + Pine left stripe. */
+/* Smart Workflow choice cards (e.g., Recent Donors & Neighbor Picker) AND Voice matching records: crisp white + Charcoal left stripe. */
 :is(#content,#modal) button.sm-choice-card,
 #content button.hl-voice-cand-btn{
  background:#ffffff!important;
- color:#11221d!important;
- border:1.5px solid #c5d3cc!important;
- border-left:4px solid #164236!important;
+ color:#18181b!important;
+ border:1.5px solid #d4d4d8!important;
+ border-left:4px solid #27272a!important;
  border-radius:12px!important;
- box-shadow:0 2px 8px rgba(17,34,29,.06)!important;
+ box-shadow:0 2px 8px rgba(24,24,27,.06)!important;
  padding:13px 15px!important;
  text-align:left!important;
  width:100%!important;
@@ -538,16 +538,16 @@ body.graphite-subpage:not(.is-home-view) #content #reqSearchSuggest button.hl-su
 :is(#content,#modal) button.sm-choice-card:hover,
 #content button.hl-voice-cand-btn:hover,
 #content button.hl-voice-cand-btn.is-selected{
- background:#f1f6f3!important;
- border-color:#164236!important;
- color:#11221d!important;
+ background:#f4f4f5!important;
+ border-color:#27272a!important;
+ color:#18181b!important;
 }
 :is(#content,#modal) button.sm-choice-card strong,
-#content button.hl-voice-cand-btn strong{color:#11221d!important;font-weight:650!important}
+#content button.hl-voice-cand-btn strong{color:#18181b!important;font-weight:650!important}
 :is(#content,#modal) button.sm-choice-card .muted,
-#content button.hl-voice-cand-btn .muted{color:#3d5149!important;font-weight:400!important}
+#content button.hl-voice-cand-btn .muted{color:#52525b!important;font-weight:400!important}
 :is(#content,#modal) button.sm-choice-card .sm-choice-cta,
-#content button.hl-voice-cand-btn span:last-child{color:#164236!important;font-weight:600!important;font-size:15px!important;white-space:nowrap}
+#content button.hl-voice-cand-btn span:last-child{color:#27272a!important;font-weight:600!important;font-size:15px!important;white-space:nowrap}
 #modal-content .sm-flow h2#modal-title{margin:0 -18px 16px!important;padding:6px 68px 14px 18px!important;min-height:0!important;background:transparent!important}
 /* Stripe Tactile Press secondary buttons site-wide */
 body.graphite-subpage:not(.is-home-view) :is(#content,#modal) :is(button.secondary,.btn.secondary,.bag-qty-btn:not(.is-selected),.shift-chip:not(.is-selected),.receipt-upload-btn),

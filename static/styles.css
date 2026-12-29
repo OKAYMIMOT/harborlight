@@ -3240,7 +3240,7 @@ button, .btn {
   background:none !important;
   border:none !important;
   box-shadow:none !important;
-  color:var(--pine,#153c32) !important;
+  color:#3f3f46 !important;
   font-weight:700;
   font-size:13.5px;
   padding:0 !important;
@@ -3250,12 +3250,13 @@ button, .btn {
   text-underline-offset:3px;
 }
 .auth-link-btn:hover{
-  opacity:.8;
+  color:#18181b !important;
+  opacity:1;
 }
 .auth-footer-switch{
   margin-top:6px;
   padding-top:14px;
-  border-top:1px solid rgba(21,60,50,.12);
+  border-top:1px solid rgba(39,39,42,.14);
   text-align:center;
   font-size:13.5px;
   color:var(--muted,#52605b);
