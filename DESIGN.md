@@ -70,6 +70,18 @@ Harborlight is built for non-technical food pantry directors and rotating commun
 - **Strict Scope Boundary**: Combined camera + voice (Section 11) is permanently excluded; receipt-photo camera capture remains independent.
 
 
+### Dark Aurora Harborlight Assistant, Frosted Search Dropdown & Refined Palette (2026-12-28)
+- **Harborlight Assistant Dark Aurora Bar (`static/voice_accessibility.css`, `static/voice_accessibility.js`):**
+  - Renamed from "Speak to Harborlight" to **`Harborlight Assistant`** with a welcoming contextual subtitle, anti-aliased `3px` breathing sound bars, and a clean borderless line-art **`Try again`** icon (`22px`, `stroke-width="1.9"`, replacing "Start over").
+  - Rendered on a dark obsidian/espresso surface (`#1a1613` → `#26201b`) with a permanently alive golden-amber aurora wave (`hlAuroraDriftA`/`hlAuroraDriftB`) that intensifies and speeds up when tapped to speak (`[data-state="listening"]`).
+  - Strict **2.5-second silence cutoff** and no post-task relistening; `.hl-voice-confirm-btn` (`Go There` / `Save`) carries a crisp `2px` white bottom edge shadow (`inset 0 -2px 0 rgba(255,255,255,.88)`), while primary `#164236` buttons site-wide carry a subtle `1px` white bottom edge shadow.
+- **Updated Home Bento Tile Palette & Daily Overview Badge (`static/graphite.css`, `static/app.js`):**
+  - **Receive donation**: Cobalt Blue (`#1d4ed8`); **Distribution**: Deep Berry (`#9d174d`); **Inventory**: Royal Purple (`#6d28d9`); **Volunteers**: Deep Teal (`#0f766e`); **Reports & money**: Deep Terracotta (`#822f12`).
+  - Daily Overview attention badge refined to **`Needs Attention (N)`** in muted coral-red (`#dc4c4c`, `font-weight: 500`).
+- **Frosted Recommended Matches & Tightened Delivery Cards (`static/graphite.css`, `static/app.js`):**
+  - `#reqSearchSuggest` (`.hl-suggest-row`) explicitly excluded from the global dark-green button rule, rendering frosted-white rows with soft sage hover and crisp pills.
+  - Distribution delivery stop cards tightened (`flex: 0 0 auto` on `.del-stop-card .simple-row-main`) with top-right status pills and single-row inline assign buttons + driver dropdown.
+
 ### Warm Espresso Voice Ribbon, 2 Wide Top + 3×2 Home Bento & Site-Wide Volunteer Design System (2026-12-27)
 - **Voice AI Assistant (4 Pillars + Semantic EOU & Speculative Pre-Nav):** The dashboard voice command is a single full-width **Warm Espresso (`#2c2520`)** **Speak to Harborlight** panel with warm amber accents (`#fcd34d` waveform, `rgba(245,158,11,0.22)` mic orb) inside the Bento grid and on all operational subpages (`#households`, `#distribution`, `#inventory`, `#volunteers`, `#reports`, `#contacts`), featuring:
   1. Near-field active-speaker isolation (`echoCancellation`/`noiseSuppression`/`autoGainControl`, 300–3400 Hz vocal-band SNR vs. adaptive ambient noise floor, `maxAlternatives=5` domain re-ranking, pure background chatter rejection).
