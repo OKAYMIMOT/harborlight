@@ -133,11 +133,32 @@ def main():
             page.wait_for_selector("#roster-assign-form", timeout=5000)
             reloaded_row = page.locator("[data-roster-row]", has_text=vol1_label).first
             assert "Completed" in reloaded_row.inner_text(), "Completed status did not persist after reload!"
+            page.locator('#modal button[data-close-modal], #modal button.close').first.click()
+            page.wait_for_selector("#modal:not([open])", state="attached", timeout=5000)
+
+            # 9. Cancel the shift and verify it shows Cancelled briefly, then disappears after 7 seconds (and stays hidden on reload)
+            page.locator(f'[data-edit-shift="{shift_id}"]').click()
+            page.wait_for_selector("#se-cancel-shift", timeout=5000)
+            page.locator("#se-cancel-shift").click()
+            page.wait_for_selector("#hl-cf-ok", timeout=5000)
+            page.locator("#hl-cf-ok").click()
+            page.wait_for_selector("#modal:not([open])", state="attached", timeout=5000)
+
+            cancelled_card = page.locator(f'[data-shift-card="{shift_id}"]')
+            cancelled_card.locator(".pill", has_text="Cancelled").wait_for(state="visible", timeout=5000)
+
+            # Wait for the 7-second auto-removal timer (+ fade transition)
+            cancelled_card.wait_for(state="detached", timeout=10000)
+
+            # Reload and confirm the cancelled shift stays hidden from Today's & Upcoming Shifts
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("#add-shift", timeout=10000)
+            assert page.locator(f'[data-shift-card="{shift_id}"]').count() == 0, "Cancelled shift reappeared after reload!"
 
             assert not console_errors, f"Console errors: {console_errors}"
             assert not page_errors, f"Page errors: {page_errors}"
             browser.close()
-            print("PASS: Volunteer shift assign -> check-in -> check-out -> cancel -> reload persistence verified!")
+            print("PASS: Volunteer shift assign -> check-in -> check-out -> cancel (7s auto-hide) -> reload persistence verified!")
     finally:
         proc.terminate()
         try:

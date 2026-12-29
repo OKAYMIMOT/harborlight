@@ -1870,7 +1870,40 @@ return sortRecommendedVols(jobTitle,list).map(v=>'<option value="'+esc(v.id)+'">
 const allVolunteers=p.filter(x=>String(x.role||"").toLowerCase()!=="client");
 const volCards=allVolunteers.map(x=>'<div class="simple-row-card"><div class="simple-row-main"><div class="simple-row-title">'+esc(x.name)+'</div><div class="simple-row-meta">'+esc(x.role)+(x.availability?' · '+esc(x.availability):'')+(x.phone?' · '+esc(x.phone):'')+'</div></div><div class="simple-row-actions">'+pill(x.status)+'<button type="button" class="secondary" data-edit-vol="'+x.id+'">Edit</button>'+(currentUserRole==="admin"?'<button type="button" class="danger" data-remove-vol="'+x.id+'" data-remove-vol-name="'+esc(x.name)+'">Remove</button>':'')+'</div></div>').join("")||'<div class="ui-state state-empty">No volunteers added yet. Tap <strong>+ Add Volunteer</strong>.</div>';
 
-const shiftCards=s.map(x=>{
+const _cancelledShiftUntil=window._hlCancelledShiftUntil||(window._hlCancelledShiftUntil=new Map());
+const _cancelledShiftTimers=window._hlCancelledShiftTimers||(window._hlCancelledShiftTimers=new Map());
+function scheduleCancelledShiftRemoval(shiftId){
+const key=String(shiftId);
+const until=_cancelledShiftUntil.get(key);
+if(!until)return;
+if(_cancelledShiftTimers.has(key)){clearTimeout(_cancelledShiftTimers.get(key));_cancelledShiftTimers.delete(key);}
+const remaining=Math.max(0,until-Date.now());
+const tid=setTimeout(()=>{
+_cancelledShiftTimers.delete(key);
+_cancelledShiftUntil.delete(key);
+const card=document.querySelector('[data-shift-card="'+key+'"]');
+if(card){
+card.style.transition="opacity 0.25s ease, transform 0.25s ease";
+card.style.opacity="0";
+card.style.transform="translateY(-4px)";
+setTimeout(()=>{
+const list=card.parentElement;
+card.remove();
+if(list&&!list.querySelector("[data-shift-card]")){
+list.innerHTML='<div class="ui-state state-empty">No shifts created yet. Tap <strong>+ Create Shift</strong> to set up a shift and assign volunteers.</div>';
+}
+},260);
+}
+},remaining);
+_cancelledShiftTimers.set(key,tid);
+}
+const nowShiftMs=Date.now();
+const visibleShifts=s.filter(x=>{
+if(String(x.status||"")!=="Cancelled")return true;
+const until=_cancelledShiftUntil.get(String(x.id));
+return !!(until&&nowShiftMs<until);
+});
+const shiftCards=visibleShifts.map(x=>{
 const asgns=Array.isArray(x.assignments)?x.assignments:[];
 const filled=Math.max(Number(x.assigned_count||0),asgns.length);
 const cap=Math.max(1,Number(x.capacity||1));
@@ -1903,6 +1936,7 @@ if(renderSeq!==_renderSeq||!authReady)return;content.innerHTML=subpageBackBar("C
 panel("Today's & Upcoming Shifts",'<div class="simple-card-list">'+shiftCards+'</div>')+
 panel("Volunteer Directory ("+allVolunteers.length+")",'<div class="simple-card-list">'+volCards+'</div>');
 bindLargeTextToggles(content);
+visibleShifts.forEach(x=>{if(String(x.status||"")==="Cancelled")scheduleCancelledShiftRemoval(x.id);});
 
 content.querySelectorAll("[data-inline-asgn]").forEach(btn=>btn.onclick=async()=>{
 btn.disabled=true;
@@ -1965,6 +1999,8 @@ if($("#se-cancel-shift"))$("#se-cancel-shift").onclick=async()=>{
 if(!(await hlConfirm("Cancel Shift","Cancel \""+existingShift.title+"\"?","Cancel Shift",true)))return;
 try{
 await api("/shifts/"+existingShift.id,{method:"PATCH",body:JSON.stringify({status:"Cancelled"})});
+_cancelledShiftUntil.set(String(existingShift.id),Date.now()+7000);
+scheduleCancelledShiftRemoval(existingShift.id);
 closeModal();toast("Shift cancelled.");apiCache.clear();render();
 }catch(err){toast(err.message)}
 };
