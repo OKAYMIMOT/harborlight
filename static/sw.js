@@ -1,13 +1,13 @@
 /* Harborlight Offline-First Service Worker (App Shell Cache Only — Never Caches Recipient PII) */
-const CACHE_NAME = "harborlight-shell-20261229safari7";
+const CACHE_NAME = "harborlight-shell-20261230safari8";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css?v=20261229safari7",
-  "/static/graphite.css?v=20261229safari7",
+  "/static/styles.css?v=20261230safari8",
+  "/static/graphite.css?v=20261230safari8",
   "/static/voice_accessibility.css?v=20261229signin2",
   "/static/i18n.js?v=20261226b",
   "/static/offline_sync.js?v=20261229fast1",
-  "/static/scenic_backgrounds.js?v=20261229safari7",
+  "/static/scenic_backgrounds.js?v=20261230safari8",
   "/static/graphite.js?v=20261228phase4",
   "/static/js/core_utils.js?v=20261228phase4",
   "/static/app.js?v=20261229safari7",

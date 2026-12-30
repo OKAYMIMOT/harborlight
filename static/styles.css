@@ -2381,11 +2381,10 @@ body.elderly-large-text textarea {
    ========================================================================== */
 .hl-scenic-bg {
   position: fixed;
-  top: -120px;
-  left: -40px;
-  right: -40px;
-  bottom: -180px;
-  min-height: calc(100lvh + 300px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100lvh;
   z-index: 0;
   pointer-events: none;
   overflow: visible;
@@ -2396,9 +2395,14 @@ body.elderly-large-text textarea {
 }
 
 html.has-scenic-bg,
-html:has(body.has-scenic-bg),
+html:has(body.has-scenic-bg) {
+  background-color: #3288de;
+  overscroll-behavior-y: none;
+}
+
 body.has-scenic-bg {
-  background-color: #3c94e4;
+  background-color: transparent;
+  background-image: none;
   overscroll-behavior-y: none;
 }
 
@@ -2408,8 +2412,8 @@ body.has-scenic-bg {
   background-size: cover;
   background-repeat: no-repeat;
   background-position: 50% 50%;
-  filter: blur(12px);
-  transform: scale(1.06);
+  filter: none;
+  transform: none;
   opacity: 0;
   transition: opacity 800ms ease-in-out;
   will-change: opacity;

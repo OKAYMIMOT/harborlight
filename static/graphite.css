@@ -1137,8 +1137,11 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
 /* Universal mobile, tablet & desktop full-bleed scenic background + frosted glass + native pull-to-refresh.
    - Images are pre-blurred (-soft.webp), eliminating CSS double-blur compositor glitches & sharp seams on iOS Safari.
    - Never put overflow-x:hidden/clip on html/body (breaks iOS Safari edge-to-edge safe-area background propagation).
-   - Extend .hl-scenic-bg well past all four viewport edges with NO height:100lvh cap and NO translateZ(0) clip,
-     so iOS 26 Safari's Liquid Glass bottom toolbar and top status bar always float over the scenic photo with zero cut-off bars. */
+   - Never oversize .hl-scenic-bg (+420px / negative offsets) or duplicate background-image onto <body>: on iOS Safari,
+     position:fixed layers are clipped between the top status bar and bottom Liquid Glass toolbar, so any second layer
+     with a different box height/offset creates a razor-sharp seam and mismatched blur around the middle of the screen.
+   - On mobile & touch viewports, hide .hl-scenic-bg completely so <html> paints ONE continuous pre-blurred scenic canvas
+     with 100% identical scale and blur behind the top status bar, the Sign-in/app panels, and the bottom Liquid Glass URL bar. */
 html, body, html.has-scenic-bg, body.has-scenic-bg {
   overscroll-behavior-y: auto !important;
   overscroll-behavior: auto !important;
@@ -1148,19 +1151,20 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
   overflow-x: clip;
 }
 html.has-scenic-bg,
-html:has(body.has-scenic-bg),
+html:has(body.has-scenic-bg) {
+  min-height: 100% !important;
+}
 body.has-scenic-bg {
   min-height: 100% !important;
+  background-color: transparent !important;
+  background-image: none !important;
 }
 .hl-scenic-bg {
   position: fixed !important;
-  top: -160px !important;
-  left: -24px !important;
-  right: -24px !important;
-  bottom: -260px !important;
-  width: auto !important;
-  height: auto !important;
-  min-height: calc(100lvh + 420px) !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
   z-index: 0 !important;
   background: transparent !important;
   overflow: visible !important;
@@ -1181,12 +1185,19 @@ body.has-scenic-bg {
   background-repeat: no-repeat !important;
 }
 @media (max-width: 900px), (hover: none) and (pointer: coarse) {
-  /* Ensure the iOS Safari WebView scroll canvas extends completely behind the bottom Liquid Glass address bar
-     on every screen (Sign-in, Home, and short subpages) so the photo never stops above or midway through the bar. */
+  /* Use a single continuous <html> root canvas on mobile/touch (no clipped fixed duplicate layer) so the pre-blurred
+     scenic background renders with identical scale and blur from top status bar through the bottom Liquid Glass toolbar. */
+  .hl-scenic-bg {
+    display: none !important;
+  }
   html.has-scenic-bg,
-  html:has(body.has-scenic-bg),
-  body.has-scenic-bg {
+  html:has(body.has-scenic-bg) {
     min-height: calc(100lvh + 100px) !important;
+  }
+  body.has-scenic-bg {
+    min-height: 100dvh !important;
+    background-color: transparent !important;
+    background-image: none !important;
   }
   body.has-scenic-bg .bento-home,
   body.has-scenic-bg .auth-card,

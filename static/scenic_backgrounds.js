@@ -15,7 +15,7 @@
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
       softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp",
-      edgeColor: "#3c94e4",
+      edgeColor: "#3288de",
       focalPosition: "50% 45%",
     },
     {
@@ -23,7 +23,7 @@
       label: "Forest Calm",
       assetUrl: "/static/backgrounds/02-forest-calm.webp",
       softUrl: "/static/backgrounds/02-forest-calm-soft.webp",
-      edgeColor: "#464c47",
+      edgeColor: "#78838b",
       focalPosition: "50% 50%",
     },
     {
@@ -31,7 +31,7 @@
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
       softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp",
-      edgeColor: "#d8af94",
+      edgeColor: "#c5b4b2",
       focalPosition: "50% 42%",
     },
     {
@@ -39,7 +39,7 @@
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
       softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp",
-      edgeColor: "#6aa7eb",
+      edgeColor: "#6aa8ed",
       focalPosition: "50% 45%",
     },
     {
@@ -47,7 +47,7 @@
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
       softUrl: "/static/backgrounds/05-nature-accent-soft.webp",
-      edgeColor: "#9db8d4",
+      edgeColor: "#8cb3e1",
       focalPosition: "50% 35%",
     },
   ];
@@ -74,16 +74,20 @@
   function applyRootCanvasStyle(scene) {
     if (!scene) return;
     const renderUrl = scene.softUrl || scene.assetUrl;
-    const edgeColor = scene.edgeColor || "#3c94e4";
+    const edgeColor = scene.edgeColor || "#3288de";
     const pos = scene.focalPosition || "50% 50%";
-    const targets = [document.documentElement, document.body];
-    for (const el of targets) {
-      if (!el) continue;
-      el.style.setProperty("background-color", edgeColor, "important");
-      el.style.setProperty("background-image", `url("${renderUrl}")`, "important");
-      el.style.setProperty("background-size", "cover", "important");
-      el.style.setProperty("background-position", pos, "important");
-      el.style.setProperty("background-repeat", "no-repeat", "important");
+    const root = document.documentElement;
+    if (root) {
+      root.style.setProperty("background-color", edgeColor, "important");
+      root.style.setProperty("background-image", `url("${renderUrl}")`, "important");
+      root.style.setProperty("background-size", "cover", "important");
+      root.style.setProperty("background-position", pos, "important");
+      root.style.setProperty("background-repeat", "no-repeat", "important");
+    }
+    if (document.body) {
+      // Keep <body> transparent so it never paints a second offset copy of the photo on top of <html>.
+      document.body.style.setProperty("background-color", "transparent", "important");
+      document.body.style.setProperty("background-image", "none", "important");
     }
     setThemeColorMeta(edgeColor);
   }
