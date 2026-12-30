@@ -1,5 +1,17 @@
 # Harborlight Operations Engineering Log
 
+## 2026-12-30 (Early Morning) — OKF Summary: iOS 26 Safari Full-Bleed Scenic Background Over Top Status Bar & Bottom Liquid Glass Toolbar (`e983a25`, `v=20261229safari7`)
+- **Oversized Full-Bleed Scenic Layer & Mobile Canvas Extension (`static/graphite.css`, `static/styles.css`)**:
+  - Removed the `top: 0; bottom: 0; height: 100lvh; transform: translateZ(0)` viewport clip on `.hl-scenic-bg` (which started below the iOS status bar and cut off mid-way through the floating iOS 26 Safari bottom address bar) and extended `.hl-scenic-bg` past all four edges (`top: -160px; left: -24px; right: -24px; bottom: -260px; min-height: calc(100lvh + 420px); overflow: visible; transform: none;`).
+  - Made `body.has-scenic-bg .auth-backdrop` fully transparent (`background: transparent`) and extended mobile/touch `html.has-scenic-bg` and `body.has-scenic-bg` to `min-height: calc(100lvh + 100px)` (while keeping `.auth-backdrop` centered in `100dvh`) so the Safari WebView canvas always extends completely behind the floating bottom toolbar on Sign-in, Home, and short subpages without adding scroll on desktop.
+- **Dynamic Per-Scene Root & Chrome Color Sync (`static/scenic_backgrounds.js`, `static/app.js`, `static/manifest.json`, `static/index.html`, `static/sw.js`)**:
+  - Removed the hardcoded `#222226` `meta[name="theme-color"]` override in `applyPantryBranding()` (`static/app.js`) and `static/manifest.json`, and updated `scenic_backgrounds.js` (`applyRootCanvasStyle` + `syncChromeColor`) to synchronously paint the active scene's top-sky `edgeColor` + `-soft.webp` image onto both `<html>` and `<body>` on first paint and replace `<meta name="theme-color">` on dynamic scene switches so Safari never locks onto a stale previous-scene bar color.
+  - Added `<meta name="apple-mobile-web-app-capable" content="yes">` / `<meta name="mobile-web-app-capable" content="yes">`, bumped cache-busters to `v=20261229safari7` / `harborlight-shell-20261229safari7`, updated `DESIGN.md`, and added `test_ios_safari_full_bleed_scenic_background_no_bars` in `qa/test_mobile_modal_polish.py`.
+- **Verification & Live Deploy**:
+  - Full pytest suite (`tests/` + `qa/`): `677 passed, 5 failed` (all scenic background and mobile Safari tests passed; 5 pre-existing/sandbox failures unrelated to CSS/JS).
+  - Real Playwright WebKit verification (`393×852` mobile touch Login + Sunrise dynamic switch + Home, `1366×900` desktop) passed all geometry and chrome-color assertions.
+  - Deployed via `CD - Build & Push to ECR` (run `52679114063`) and confirmed live on 4/4 checks at `https://harborlightpantry.com` (`commit_sha: e983a25`, `v=20261229safari7`, `harborlight-shell-20261229safari7`).
+
 ## 2026-12-29 (Evening) — OKF Summary: Instant Page Load, Expanded Natural Voice AI (33 Workflows, Predictive ZIP, Full County Lookup, Delivery Batch, Selective Hearing & iOS Mic Fix), Green List Buttons, HMAC Invite Links & Full-Bleed iOS/Tablet Scenic Backgrounds (`6c0bffc` → `0ce6467`, `v=20261229safari6`)
 - **Reports Preload & Voice Spotlight / Inventory Fixes (`6c0bffc` → `603491f`)**:
   - Preloaded `/reports/summary?period=week` during initial page fetch in `static/app.js` to eliminate the partial-render Reports glitch.
