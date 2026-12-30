@@ -1134,14 +1134,11 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
   box-shadow: inset 0 -2px 0 rgba(21, 128, 61, 0.22), 0 2px 5px rgba(21, 128, 61, 0.10) !important;
 }
 
-/* Universal mobile, tablet & desktop full-bleed scenic background + frosted glass + native pull-to-refresh.
-   - Images are pre-blurred (-soft.webp), eliminating CSS double-blur compositor glitches & sharp seams on iOS Safari.
-   - Never put overflow-x:hidden/clip on html/body (breaks iOS Safari edge-to-edge safe-area background propagation).
-   - Never oversize .hl-scenic-bg (+420px / negative offsets) or duplicate background-image onto <body>: on iOS Safari,
-     position:fixed layers are clipped between the top status bar and bottom Liquid Glass toolbar, so any second layer
-     with a different box height/offset creates a razor-sharp seam and mismatched blur around the middle of the screen.
-   - On mobile & touch viewports, hide .hl-scenic-bg completely so <html> paints ONE continuous pre-blurred scenic canvas
-     with 100% identical scale and blur behind the top status bar, the Sign-in/app panels, and the bottom Liquid Glass URL bar. */
+/* Universal mobile, tablet & desktop full-bleed scenic background + original crisp blur + native pull-to-refresh.
+   - Desktop uses the full-resolution scenic .webp on .hl-scenic-layer with the original silky blur(12px) scale(1.06).
+   - Mobile & touch hide .hl-scenic-bg so <html> alone paints ONE continuous edge-clamped high-res blur(8px) -soft.webp
+     canvas with transparent background-color (and no <meta name="theme-color"> solid top box), so the blurred photo
+     stretches seamlessly behind BOTH the top iOS Safari status bar and the bottom Liquid Glass URL bar. */
 html, body, html.has-scenic-bg, body.has-scenic-bg {
   overscroll-behavior-y: auto !important;
   overscroll-behavior: auto !important;
@@ -1153,6 +1150,7 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
 html.has-scenic-bg,
 html:has(body.has-scenic-bg) {
   min-height: 100% !important;
+  background-color: transparent !important;
 }
 body.has-scenic-bg {
   min-height: 100% !important;
@@ -1167,7 +1165,7 @@ body.has-scenic-bg {
   min-height: 100% !important;
   z-index: 0 !important;
   background: transparent !important;
-  overflow: visible !important;
+  overflow: hidden !important;
   transform: none !important;
   -webkit-transform: none !important;
 }
@@ -1176,23 +1174,24 @@ body.has-scenic-bg {
   inset: 0 !important;
   width: 100% !important;
   height: 100% !important;
-  filter: none !important;
-  -webkit-filter: none !important;
-  transform: none !important;
-  -webkit-transform: none !important;
+  filter: blur(12px) !important;
+  -webkit-filter: blur(12px) !important;
+  transform: scale(1.06) !important;
+  -webkit-transform: scale(1.06) !important;
   will-change: auto !important;
   background-size: cover !important;
   background-repeat: no-repeat !important;
 }
 @media (max-width: 900px), (hover: none) and (pointer: coarse) {
-  /* Use a single continuous <html> root canvas on mobile/touch (no clipped fixed duplicate layer) so the pre-blurred
-     scenic background renders with identical scale and blur from top status bar through the bottom Liquid Glass toolbar. */
+  /* Single continuous <html> root canvas on mobile/touch: hides duplicate clipped fixed layer and keeps root
+     background-color transparent so the high-res blur(8px) scenic photo flows seamlessly behind BOTH top & bottom bars. */
   .hl-scenic-bg {
     display: none !important;
   }
   html.has-scenic-bg,
   html:has(body.has-scenic-bg) {
     min-height: calc(100lvh + 100px) !important;
+    background-color: transparent !important;
   }
   body.has-scenic-bg {
     min-height: 100dvh !important;

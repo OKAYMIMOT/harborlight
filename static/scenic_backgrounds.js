@@ -14,7 +14,7 @@
       id: "big-bear-mountain-view",
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
-      softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp",
+      softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp?v=20261230safari9",
       edgeColor: "#3288de",
       focalPosition: "50% 45%",
     },
@@ -22,7 +22,7 @@
       id: "forest-calm",
       label: "Forest Calm",
       assetUrl: "/static/backgrounds/02-forest-calm.webp",
-      softUrl: "/static/backgrounds/02-forest-calm-soft.webp",
+      softUrl: "/static/backgrounds/02-forest-calm-soft.webp?v=20261230safari9",
       edgeColor: "#78838b",
       focalPosition: "50% 50%",
     },
@@ -30,7 +30,7 @@
       id: "sunrise-serenity",
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
-      softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp",
+      softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp?v=20261230safari9",
       edgeColor: "#c5b4b2",
       focalPosition: "50% 42%",
     },
@@ -38,7 +38,7 @@
       id: "winter-wonderland",
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
-      softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp",
+      softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp?v=20261230safari9",
       edgeColor: "#6aa8ed",
       focalPosition: "50% 45%",
     },
@@ -46,13 +46,20 @@
       id: "nature-accent",
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
-      softUrl: "/static/backgrounds/05-nature-accent-soft.webp",
+      softUrl: "/static/backgrounds/05-nature-accent-soft.webp?v=20261230safari9",
       edgeColor: "#8cb3e1",
       focalPosition: "50% 35%",
     },
   ];
 
   let lastThemeColor = "";
+
+  function clearThemeColorMeta() {
+    try {
+      lastThemeColor = "";
+      document.querySelectorAll('meta[name="theme-color"]').forEach((node) => node.remove());
+    } catch (_) {}
+  }
 
   function setThemeColorMeta(color) {
     try {
@@ -61,8 +68,6 @@
         return;
       }
       lastThemeColor = nextColor;
-      // Replace the meta node so iOS Safari immediately re-samples dynamic SPA scene changes
-      // instead of staying stuck on the initial page's bar color.
       document.querySelectorAll('meta[name="theme-color"]').forEach((node) => node.remove());
       const meta = document.createElement("meta");
       meta.name = "theme-color";
@@ -71,15 +76,26 @@
     } catch (_) {}
   }
 
+  function isMobileOrTouchViewport() {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    try {
+      return window.matchMedia("(max-width: 900px), (hover: none) and (pointer: coarse)").matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function applyRootCanvasStyle(scene) {
     if (!scene) return;
-    const renderUrl = scene.softUrl || scene.assetUrl;
-    const edgeColor = scene.edgeColor || "#3288de";
+    const rootUrl = scene.softUrl || scene.assetUrl;
     const pos = scene.focalPosition || "50% 50%";
     const root = document.documentElement;
     if (root) {
-      root.style.setProperty("background-color", edgeColor, "important");
-      root.style.setProperty("background-image", `url("${renderUrl}")`, "important");
+      // Keep <html> background-color transparent and remove <meta name="theme-color"> so iOS Safari
+      // lets the scenic background image stretch behind BOTH the top status bar and bottom URL bar
+      // instead of painting a solid colored box over the top status bar.
+      root.style.setProperty("background-color", "transparent", "important");
+      root.style.setProperty("background-image", `url("${rootUrl}")`, "important");
       root.style.setProperty("background-size", "cover", "important");
       root.style.setProperty("background-position", pos, "important");
       root.style.setProperty("background-repeat", "no-repeat", "important");
@@ -89,7 +105,7 @@
       document.body.style.setProperty("background-color", "transparent", "important");
       document.body.style.setProperty("background-image", "none", "important");
     }
-    setThemeColorMeta(edgeColor);
+    clearThemeColorMeta();
   }
 
   function syncChromeColor() {
@@ -295,15 +311,17 @@
       return;
     }
 
-    const renderUrl = scene.softUrl || scene.assetUrl;
+    const desktopUrl = scene.assetUrl;
+    const mobileUrl = scene.softUrl || scene.assetUrl;
+    const renderUrl = isMobileOrTouchViewport() ? mobileUrl : desktopUrl;
     if (failedUrls.has(renderUrl)) {
       // Avoid retry loops; retain current displayed image or plain fallback
       pendingSceneIndex = null;
       return;
     }
 
-    // Apply root canvas color + image synchronously on first paint so iOS Safari samples
-    // the active scene immediately instead of locking onto a stale fallback color.
+    // Apply root canvas image synchronously on first paint so iOS Safari renders
+    // the full-bleed scenic photo behind top and bottom bars immediately.
     if (displayedSceneId === null) {
       applyRootCanvasStyle(scene);
     }
@@ -326,7 +344,8 @@
         nextLayer.classList.toggle("no-transition", instant);
         prevLayer.classList.toggle("no-transition", instant);
 
-        nextLayer.style.backgroundImage = `url("${renderUrl}")`;
+        // Desktop layer uses full-res original assetUrl with CSS blur(12px) scale(1.06)
+        nextLayer.style.backgroundImage = `url("${desktopUrl}")`;
         nextLayer.style.backgroundPosition = scene.focalPosition || "50% 50%";
         nextLayer.dataset.sceneId = scene.id;
 

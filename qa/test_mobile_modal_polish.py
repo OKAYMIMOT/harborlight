@@ -42,7 +42,7 @@ def test_mobile_keyboard_viewport_and_scenic_overscroll_protection():
 
 
 def test_ios_safari_full_bleed_scenic_background_no_bars():
-    """Guard against iOS 26 Safari seams, mismatched middle-vs-bar blur, and solid dark bars."""
+    """Guard against iOS 26 Safari top/bottom solid bars, seams, and low-res blur regressions."""
     graphite = (ROOT / "static" / "graphite.css").read_text(encoding="utf-8")
     styles = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
     app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
@@ -50,30 +50,35 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     manifest = (ROOT / "static" / "manifest.json").read_text(encoding="utf-8")
 
-    # Never hardcode dark charcoal #222226 over dynamic scenic theme-color
+    # Never hardcode dark charcoal #222226 or solid theme-color bar over full-bleed scenic photo
     assert 'setAttribute("content","#222226")' not in app_js
     assert '"#222226"' not in manifest
+    assert 'name="theme-color"' not in index_html
 
     # Viewport covers safe areas and standalone status bar is translucent
     assert "viewport-fit=cover" in index_html
     assert 'name="apple-mobile-web-app-status-bar-style" content="black-translucent"' in index_html
 
-    # Never double-blur pre-blurred -soft.webp images in styles.css or graphite.css
-    assert "\n  filter: blur(12px);" not in styles
-    assert "filter: none !important;" in graphite
+    # Desktop preserves the original silky high-res blur(12px) scale(1.06) on .hl-scenic-layer
+    assert "filter: blur(12px);" in styles
+    assert "filter: blur(12px) !important;" in graphite
+    assert "transform: scale(1.06) !important;" in graphite
 
-    # Never oversize .hl-scenic-bg with negative top/bottom offsets (causes zoomed extra-blur + horizontal seams on iOS Safari)
+    # Never oversize .hl-scenic-bg with negative top/bottom offsets (causes seams on iOS Safari)
     assert "top: -160px !important;" not in graphite
     assert "bottom: -260px !important;" not in graphite
     assert "min-height: calc(100lvh + 420px) !important;" not in graphite
 
-    # Mobile/touch uses ONE continuous <html> scenic canvas (no clipped fixed duplicate layer, transparent <body>)
+    # Mobile/touch uses ONE continuous transparent-backed <html> scenic canvas (no clipped fixed duplicate layer)
     assert "display: none !important;" in graphite
     assert "min-height: calc(100lvh + 100px) !important;" in graphite
+    assert "background-color: transparent !important;" in graphite
     assert "body.has-scenic-bg .auth-backdrop{background:transparent!important;" in graphite
 
-    # Root canvas applies scenic image ONLY to <html> and keeps <body> transparent while syncing theme-color
+    # Root canvas clears theme-color and keeps html/body background-color transparent so top bar shows photo
     assert "applyRootCanvasStyle" in scenic_js
+    assert "clearThemeColorMeta" in scenic_js
     assert "syncChromeColor" in scenic_js
+    assert 'root.style.setProperty("background-color", "transparent", "important")' in scenic_js
     assert 'document.body.style.setProperty("background-color", "transparent", "important")' in scenic_js
     assert 'document.body.style.setProperty("background-image", "none", "important")' in scenic_js
