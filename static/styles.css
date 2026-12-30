@@ -2396,7 +2396,7 @@ body.elderly-large-text textarea {
 
 html.has-scenic-bg,
 html:has(body.has-scenic-bg) {
-  background-color: #1572d0;
+  background-color: #3080d6;
   overscroll-behavior-y: none;
 }
 

@@ -15,8 +15,9 @@
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
       softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp?v=20261230safari9",
-      edgeColor: "#1572d0",
+      edgeColor: "#3080d6",
       focalPosition: "50% 45%",
+      mobileFocalPosition: "56% 45%",
     },
     {
       id: "forest-calm",
@@ -25,30 +26,34 @@
       softUrl: "/static/backgrounds/02-forest-calm-soft.webp?v=20261230safari9",
       edgeColor: "#a6acad",
       focalPosition: "50% 50%",
+      mobileFocalPosition: "50% 50%",
     },
     {
       id: "sunrise-serenity",
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
       softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp?v=20261230safari9",
-      edgeColor: "#a6aabb",
+      edgeColor: "#cda69f",
       focalPosition: "50% 42%",
+      mobileFocalPosition: "24% 45%",
     },
     {
       id: "winter-wonderland",
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
       softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp?v=20261230safari9",
-      edgeColor: "#4196e7",
+      edgeColor: "#4094e5",
       focalPosition: "50% 45%",
+      mobileFocalPosition: "42% 48%",
     },
     {
       id: "nature-accent",
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
       softUrl: "/static/backgrounds/05-nature-accent-soft.webp?v=20261230safari9",
-      edgeColor: "#81addf",
+      edgeColor: "#7c7138",
       focalPosition: "50% 35%",
+      mobileFocalPosition: "12% 55%",
     },
   ];
 
@@ -88,8 +93,10 @@
   function applyRootCanvasStyle(scene) {
     if (!scene) return;
     const rootUrl = scene.softUrl || scene.assetUrl;
-    const edgeColor = scene.edgeColor || "#1572d0";
-    const pos = scene.focalPosition || "50% 50%";
+    const edgeColor = scene.edgeColor || "#3080d6";
+    const pos = (isMobileOrTouchViewport() && scene.mobileFocalPosition)
+      ? scene.mobileFocalPosition
+      : (scene.focalPosition || "50% 50%");
     const root = document.documentElement;
     if (root) {
       // Match Safari's top status bar color (<meta name="theme-color"> + html background-color)
