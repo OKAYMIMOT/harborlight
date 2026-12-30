@@ -111,24 +111,29 @@
     const edgeColor = scene.edgeColor || "#3080d6";
     const root = document.documentElement;
     if (root) {
-      // On mobile/touch, use a 2x-tall vertically mirrored tile with repeat-y so the infinite
-      // root canvas seamlessly extends ABOVE y=0 (top status bar / pull-to-refresh) AND BELOW
-      // y=100% (collapsed Safari bottom bar / overscroll) with zero solid color bar anywhere.
+      // On mobile/touch, layer matching top (28px) and bottom (48px) edge feathers over the
+      // 2x-tall vertically mirrored tile with repeat-y so both the top status bar and the
+      // bottom Safari bar (expanded or collapsed on scroll) blend seamlessly with zero hard cut.
       root.style.setProperty("background-color", edgeColor, "important");
-      root.style.setProperty(
-        "background-image",
-        `linear-gradient(to bottom, ${edgeColor} 0px, rgba(0, 0, 0, 0) 28px), url("${rootUrl}")`,
-        "important"
-      );
       if (isMob && scene.mobileTileUrl) {
         const wide = isWideLandscapeViewport();
         const pos = wide ? "50% 0%" : (scene.mobileFocalPosition || "50% 0%");
-        const size = wide ? "100% 28px, 100% auto" : "100% 28px, auto 200%";
+        const size = wide ? "100% 28px, 100% 48px, 100% auto" : "100% 28px, 100% 48px, auto 200%";
+        root.style.setProperty(
+          "background-image",
+          `linear-gradient(to bottom, ${edgeColor} 0px, rgba(0, 0, 0, 0) 28px), linear-gradient(to top, ${edgeColor} 0px, rgba(0, 0, 0, 0) 48px), url("${rootUrl}")`,
+          "important"
+        );
         root.style.setProperty("background-size", size, "important");
-        root.style.setProperty("background-position", `0 0, ${pos}`, "important");
-        root.style.setProperty("background-repeat", "no-repeat, repeat-y", "important");
+        root.style.setProperty("background-position", `0 0, 0 100%, ${pos}`, "important");
+        root.style.setProperty("background-repeat", "no-repeat, no-repeat, repeat-y", "important");
       } else {
         const pos = scene.focalPosition || "50% 50%";
+        root.style.setProperty(
+          "background-image",
+          `linear-gradient(to bottom, ${edgeColor} 0px, rgba(0, 0, 0, 0) 28px), url("${rootUrl}")`,
+          "important"
+        );
         root.style.setProperty("background-size", "100% 28px, cover", "important");
         root.style.setProperty("background-position", `0 0, ${pos}`, "important");
         root.style.setProperty("background-repeat", "no-repeat, no-repeat", "important");

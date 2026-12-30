@@ -69,20 +69,22 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     assert "bottom: -260px !important;" not in graphite
     assert "min-height: calc(100lvh + 420px) !important;" not in graphite
 
-    # Mobile/touch uses ONE continuous <html> scenic canvas with mirrored repeat-y extending infinitely above & below viewport
+    # Mobile/touch uses ONE continuous <html> scenic canvas with full-bleed +100px coverage and native pull-to-refresh
     assert "display: none !important;" in graphite
-    assert "min-height: 100lvh !important;" in graphite
+    assert "min-height: calc(100lvh + 100px) !important;" in graphite
+    assert "overscroll-behavior-y: none !important;" not in graphite
     assert "background-color: transparent !important;" in graphite
     assert "body.has-scenic-bg .auth-backdrop{background:transparent!important;" in graphite
 
-    # Root canvas uses vertically mirrored mobileTileUrl with repeat-y so top & bottom bars never expose solid fallback color
+    # Root canvas uses vertically mirrored mobileTileUrl with matching top & bottom edge feathers + repeat-y
     assert "applyRootCanvasStyle" in scenic_js
     assert "mobileTileUrl" in scenic_js
     assert "mobileFocalPosition" in scenic_js
-    assert '"no-repeat, repeat-y"' in scenic_js
+    assert '"no-repeat, no-repeat, repeat-y"' in scenic_js
     assert "setThemeColorMeta" in scenic_js
     assert "syncChromeColor" in scenic_js
     assert "linear-gradient(to bottom," in scenic_js
+    assert "linear-gradient(to top," in scenic_js
     assert 'root.style.setProperty("background-color", edgeColor, "important")' in scenic_js
     assert 'document.body.style.setProperty("background-color", "transparent", "important")' in scenic_js
     assert 'document.body.style.setProperty("background-image", "none", "important")' in scenic_js
