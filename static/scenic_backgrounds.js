@@ -176,6 +176,10 @@
     const layerB = getLayer("b");
     document.documentElement.classList.remove("has-scenic-bg");
     document.body.classList.remove("has-scenic-bg");
+    document.documentElement.style.backgroundImage = "";
+    document.documentElement.style.backgroundSize = "";
+    document.documentElement.style.backgroundPosition = "";
+    document.documentElement.style.backgroundRepeat = "";
     if (container) container.dataset.mode = "plain";
     if (layerA) {
       layerA.classList.remove("is-visible");
@@ -266,6 +270,10 @@
         pendingSceneIndex = null;
         container.dataset.mode = readPref().mode;
         container.dataset.sceneId = scene.id;
+        document.documentElement.style.backgroundImage = `url("${scene.assetUrl}")`;
+        document.documentElement.style.backgroundSize = "cover";
+        document.documentElement.style.backgroundPosition = scene.focalPosition || "50% 50%";
+        document.documentElement.style.backgroundRepeat = "no-repeat";
         document.documentElement.classList.add("has-scenic-bg");
         document.body.classList.add("has-scenic-bg");
       })

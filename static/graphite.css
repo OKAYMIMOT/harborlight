@@ -1140,10 +1140,13 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
   overscroll-behavior: auto !important;
 }
 html.has-scenic-bg,
-html:has(body.has-scenic-bg),
+html:has(body.has-scenic-bg) {
+  background-color: transparent !important;
+  min-height: 100% !important;
+}
 body.has-scenic-bg {
   background-color: transparent !important;
-  background: transparent !important;
+  background-image: none !important;
 }
 @media (max-width: 900px), (hover: none) and (pointer: coarse) {
   .hl-scenic-bg {
