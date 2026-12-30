@@ -14,33 +14,55 @@
       id: "big-bear-mountain-view",
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
+      softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp",
+      edgeColor: "#3c94e4",
       focalPosition: "50% 45%",
     },
     {
       id: "forest-calm",
       label: "Forest Calm",
       assetUrl: "/static/backgrounds/02-forest-calm.webp",
+      softUrl: "/static/backgrounds/02-forest-calm-soft.webp",
+      edgeColor: "#464c47",
       focalPosition: "50% 50%",
     },
     {
       id: "sunrise-serenity",
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
+      softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp",
+      edgeColor: "#d8af94",
       focalPosition: "50% 42%",
     },
     {
       id: "winter-wonderland",
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
+      softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp",
+      edgeColor: "#6aa7eb",
       focalPosition: "50% 45%",
     },
     {
       id: "nature-accent",
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
+      softUrl: "/static/backgrounds/05-nature-accent-soft.webp",
+      edgeColor: "#90a0aa",
       focalPosition: "50% 35%",
     },
   ];
+
+  function setThemeColorMeta(color) {
+    try {
+      let meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta) {
+        meta = document.createElement("meta");
+        meta.name = "theme-color";
+        document.head.appendChild(meta);
+      }
+      meta.content = color || "#f6f7f4";
+    } catch (_) {}
+  }
 
   const VALID_MODES = new Set(["auto", "fixed", "plain"]);
   const SCENE_BY_ID = new Map(SCENES.map((s, idx) => [s.id, { scene: s, index: idx }]));
@@ -180,6 +202,10 @@
     document.documentElement.style.backgroundSize = "";
     document.documentElement.style.backgroundPosition = "";
     document.documentElement.style.backgroundRepeat = "";
+    document.documentElement.style.backgroundColor = "";
+    document.body.style.backgroundImage = "";
+    document.body.style.backgroundColor = "";
+    setThemeColorMeta("#f6f7f4");
     if (container) container.dataset.mode = "plain";
     if (layerA) {
       layerA.classList.remove("is-visible");
@@ -230,14 +256,15 @@
       return;
     }
 
-    if (failedUrls.has(scene.assetUrl)) {
+    const renderUrl = scene.softUrl || scene.assetUrl;
+    if (failedUrls.has(renderUrl)) {
       // Avoid retry loops; retain current displayed image or plain fallback
       pendingSceneIndex = null;
       return;
     }
 
     const seq = ++loadSeq;
-    decodeImage(scene.assetUrl)
+    decodeImage(renderUrl)
       .then(() => {
         if (!mounted || seq !== loadSeq) return; // ignore stale callback
         if (!forceImmediate && displayedSceneId !== null && isWorkflowBusy()) {
@@ -254,7 +281,7 @@
         nextLayer.classList.toggle("no-transition", instant);
         prevLayer.classList.toggle("no-transition", instant);
 
-        nextLayer.style.backgroundImage = `url("${scene.assetUrl}")`;
+        nextLayer.style.backgroundImage = `url("${renderUrl}")`;
         nextLayer.style.backgroundPosition = scene.focalPosition || "50% 50%";
         nextLayer.dataset.sceneId = scene.id;
 
@@ -270,16 +297,21 @@
         pendingSceneIndex = null;
         container.dataset.mode = readPref().mode;
         container.dataset.sceneId = scene.id;
-        document.documentElement.style.backgroundImage = `url("${scene.assetUrl}")`;
+        const edgeColor = scene.edgeColor || "#3c94e4";
+        document.documentElement.style.backgroundColor = edgeColor;
+        document.documentElement.style.backgroundImage = `url("${renderUrl}")`;
         document.documentElement.style.backgroundSize = "cover";
         document.documentElement.style.backgroundPosition = scene.focalPosition || "50% 50%";
         document.documentElement.style.backgroundRepeat = "no-repeat";
+        document.body.style.backgroundColor = "transparent";
+        document.body.style.backgroundImage = "none";
+        setThemeColorMeta(edgeColor);
         document.documentElement.classList.add("has-scenic-bg");
         document.body.classList.add("has-scenic-bg");
       })
       .catch(() => {
         if (!mounted || seq !== loadSeq) return;
-        failedUrls.add(scene.assetUrl);
+        failedUrls.add(renderUrl);
         pendingSceneIndex = null;
         // Retain current image if one is already shown; otherwise stay on plain fallback
         if (!displayedSceneId) {
