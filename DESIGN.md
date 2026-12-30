@@ -148,9 +148,10 @@ Harborlight is built for non-technical food pantry directors and rotating commun
   - `<meta name="viewport">` includes `interactive-widget=resizes-content`.
   - `syncMobileKeyboardViewport()` tracks `window.visualViewport` (`--hl-vvh`, `--hl-vv-top`) and toggles `hl-kb-open` on `<html>` / `<body>`.
   - When open on mobile, `dialog#modal[open]` pins to `top: calc(var(--hl-vv-top, 0px) + 8px)` with `max-height: calc(var(--hl-vvh, 50dvh) - 16px)` and smoothly scrolls active inputs into view above the keyboard.
-- **Scenic Background Overscroll & Keyboard Bleed Protection**:
-  - `.hl-scenic-bg` extends beyond viewport edges (`top: -120px; left: -40px; right: -40px; bottom: -180px; min-height: calc(100lvh + 300px)`) with GPU compositing (`translateZ(0)`).
-  - `html.has-scenic-bg` and `body.has-scenic-bg` use deep pine fallback `#1a2c24` and `overscroll-behavior-y: none` so iOS Safari rubber-band scrolling and software keyboard transitions never expose a white band behind panels.
+- **Scenic Background Full-Bleed iOS 26 Safari Liquid Glass & Overscroll Protection**:
+  - `.hl-scenic-bg` extends well past all four viewport edges (`top: -160px; left: -24px; right: -24px; bottom: -260px; min-height: calc(100lvh + 420px); overflow: visible; transform: none;`) with no `height: 100lvh` cap or `translateZ(0)` clipping layer so iOS 26 Safari's floating Liquid Glass bottom toolbar and top status bar always float seamlessly over the pre-blurred (`-soft.webp`) scenic background with zero mid-bar cutoffs.
+  - On mobile/touch viewports (`<= 900px` or coarse pointer), `html.has-scenic-bg` and `body.has-scenic-bg` extend to `min-height: calc(100lvh + 100px)` while `.auth-backdrop` remains transparent (`background: transparent`) and centered in `100dvh`, guaranteeing edge-to-edge full-bleed coverage across Sign-in, Home, and all subpages.
+  - `scenic_backgrounds.js` synchronizes both `html` and `body` background color/image to the active scene's top-sky `edgeColor` on first paint and replaces `<meta name="theme-color">` on dynamic scene switches (and `app.js` no longer overwrites `theme-color` with `#222226`), eliminating stale dark gray Safari bars.
 - **Mobile Subpage Polish**:
   - Households cards: full-width primary action (`Check In / Give Bags`) with clean side-by-side non-underlined `Edit` and `Details` buttons.
   - Reports period buttons (`Today`, `This Week`, `This Month`, `This Year`) highlight the active period (`aria-pressed="true"`).

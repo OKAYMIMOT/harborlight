@@ -83,8 +83,12 @@ function applyPantryBranding(orgNameOrObj,orgSlug){
   if(/^#[0-9a-fA-F]{6}$/.test(color)){
     document.documentElement.style.setProperty("--pine",color);
     document.documentElement.style.setProperty("--accent",currentBranding.accent_color||color);
-    const metaTheme=document.querySelector('meta[name="theme-color"]');
-    if(metaTheme)metaTheme.setAttribute("content","#222226");
+    if(window.HarborlightBackgrounds?.syncChromeColor){
+      window.HarborlightBackgrounds.syncChromeColor();
+    }else if(!document.body.classList.contains("has-scenic-bg")){
+      const metaTheme=document.querySelector('meta[name="theme-color"]');
+      if(metaTheme)metaTheme.setAttribute("content","#f6f7f4");
+    }
   }
   window.HarborlightI18n?.applyLocale?.(currentBranding);
   const sideBottom=document.querySelector(".sidebar-bottom");

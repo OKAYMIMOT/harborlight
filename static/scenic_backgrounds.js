@@ -47,21 +47,53 @@
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
       softUrl: "/static/backgrounds/05-nature-accent-soft.webp",
-      edgeColor: "#90a0aa",
+      edgeColor: "#9db8d4",
       focalPosition: "50% 35%",
     },
   ];
 
+  let lastThemeColor = "";
+
   function setThemeColorMeta(color) {
     try {
-      let meta = document.querySelector('meta[name="theme-color"]');
-      if (!meta) {
-        meta = document.createElement("meta");
-        meta.name = "theme-color";
-        document.head.appendChild(meta);
+      const nextColor = color || "#f6f7f4";
+      if (lastThemeColor === nextColor && document.querySelector('meta[name="theme-color"]')) {
+        return;
       }
-      meta.content = color || "#f6f7f4";
+      lastThemeColor = nextColor;
+      // Replace the meta node so iOS Safari immediately re-samples dynamic SPA scene changes
+      // instead of staying stuck on the initial page's bar color.
+      document.querySelectorAll('meta[name="theme-color"]').forEach((node) => node.remove());
+      const meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.content = nextColor;
+      document.head.appendChild(meta);
     } catch (_) {}
+  }
+
+  function applyRootCanvasStyle(scene) {
+    if (!scene) return;
+    const renderUrl = scene.softUrl || scene.assetUrl;
+    const edgeColor = scene.edgeColor || "#3c94e4";
+    const pos = scene.focalPosition || "50% 50%";
+    const targets = [document.documentElement, document.body];
+    for (const el of targets) {
+      if (!el) continue;
+      el.style.setProperty("background-color", edgeColor, "important");
+      el.style.setProperty("background-image", `url("${renderUrl}")`, "important");
+      el.style.setProperty("background-size", "cover", "important");
+      el.style.setProperty("background-position", pos, "important");
+      el.style.setProperty("background-repeat", "no-repeat", "important");
+    }
+    setThemeColorMeta(edgeColor);
+  }
+
+  function syncChromeColor() {
+    if (displayedSceneId && SCENE_BY_ID.has(displayedSceneId)) {
+      applyRootCanvasStyle(SCENE_BY_ID.get(displayedSceneId).scene);
+    } else if (!document.body.classList.contains("has-scenic-bg")) {
+      setThemeColorMeta("#f6f7f4");
+    }
   }
 
   const VALID_MODES = new Set(["auto", "fixed", "plain"]);
@@ -204,6 +236,9 @@
     document.documentElement.style.backgroundRepeat = "";
     document.documentElement.style.backgroundColor = "";
     document.body.style.backgroundImage = "";
+    document.body.style.backgroundSize = "";
+    document.body.style.backgroundPosition = "";
+    document.body.style.backgroundRepeat = "";
     document.body.style.backgroundColor = "";
     setThemeColorMeta("#f6f7f4");
     if (container) container.dataset.mode = "plain";
@@ -263,6 +298,12 @@
       return;
     }
 
+    // Apply root canvas color + image synchronously on first paint so iOS Safari samples
+    // the active scene immediately instead of locking onto a stale fallback color.
+    if (displayedSceneId === null) {
+      applyRootCanvasStyle(scene);
+    }
+
     const seq = ++loadSeq;
     decodeImage(renderUrl)
       .then(() => {
@@ -297,15 +338,7 @@
         pendingSceneIndex = null;
         container.dataset.mode = readPref().mode;
         container.dataset.sceneId = scene.id;
-        const edgeColor = scene.edgeColor || "#3c94e4";
-        document.documentElement.style.setProperty("background-color", edgeColor, "important");
-        document.documentElement.style.setProperty("background-image", `url("${renderUrl}")`, "important");
-        document.documentElement.style.setProperty("background-size", "cover", "important");
-        document.documentElement.style.setProperty("background-position", scene.focalPosition || "50% 50%", "important");
-        document.documentElement.style.setProperty("background-repeat", "no-repeat", "important");
-        document.body.style.setProperty("background-color", "transparent", "important");
-        document.body.style.setProperty("background-image", "none", "important");
-        setThemeColorMeta(edgeColor);
+        applyRootCanvasStyle(scene);
         document.documentElement.classList.add("has-scenic-bg");
         document.body.classList.add("has-scenic-bg");
       })
@@ -501,5 +534,6 @@
     readPref,
     computeTargetIndex,
     isWorkflowBusy,
+    syncChromeColor,
   };
 })();

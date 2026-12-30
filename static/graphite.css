@@ -436,7 +436,7 @@ body.graphite-subpage:not(.is-home-view) #modal-content .sm-flow h2#modal-title{
 
 /* Sign-in, registration & recovery screens: exact same opaque frosted glass panel as the Homepage (.bento-home). */
 body:has(#hl-login) .app-shell,body:has(#hl-login) .skip-link,body:has(.auth-backdrop) .skip-link{display:none!important}
-body.has-scenic-bg .auth-backdrop{background:rgba(17,34,29,.08)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.has-scenic-bg .auth-backdrop{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 body.has-scenic-bg .auth-card{background:var(--hl-glass-shell-bg)!important;backdrop-filter:var(--hl-glass-shell-blur)!important;-webkit-backdrop-filter:var(--hl-glass-shell-blur)!important;border:1px solid var(--hl-glass-shell-border)!important;box-shadow:var(--hl-glass-shell-shadow)!important;border-radius:22px!important}
 body.has-scenic-bg .auth-card :is(input,select){background:rgba(255,255,255,.94)!important;border:1.5px solid rgba(39,39,42,.24)!important;border-radius:10px!important;color:#18181b!important;font-size:17px!important;min-height:48px!important}
 body.has-scenic-bg .auth-card label{color:#18181b!important;font-weight:650!important;font-size:16px!important}
@@ -1136,7 +1136,9 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
 
 /* Universal mobile, tablet & desktop full-bleed scenic background + frosted glass + native pull-to-refresh.
    - Images are pre-blurred (-soft.webp), eliminating CSS double-blur compositor glitches & sharp seams on iOS Safari.
-   - Never put overflow-x:hidden/clip on html/body (breaks iOS Safari edge-to-edge safe-area background propagation). */
+   - Never put overflow-x:hidden/clip on html/body (breaks iOS Safari edge-to-edge safe-area background propagation).
+   - Extend .hl-scenic-bg well past all four viewport edges with NO height:100lvh cap and NO translateZ(0) clip,
+     so iOS 26 Safari's Liquid Glass bottom toolbar and top status bar always float over the scenic photo with zero cut-off bars. */
 html, body, html.has-scenic-bg, body.has-scenic-bg {
   overscroll-behavior-y: auto !important;
   overscroll-behavior: auto !important;
@@ -1146,28 +1148,30 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
   overflow-x: clip;
 }
 html.has-scenic-bg,
-html:has(body.has-scenic-bg) {
-  min-height: 100lvh !important;
-}
+html:has(body.has-scenic-bg),
 body.has-scenic-bg {
-  background-color: transparent !important;
-  background-image: none !important;
-  min-height: 100lvh !important;
+  min-height: 100% !important;
 }
 .hl-scenic-bg {
   position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  width: 100vw !important;
-  height: 100lvh !important;
-  min-height: 100lvh !important;
+  top: -160px !important;
+  left: -24px !important;
+  right: -24px !important;
+  bottom: -260px !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: calc(100lvh + 420px) !important;
+  z-index: 0 !important;
   background: transparent !important;
-  transform: translateZ(0) !important;
-  -webkit-transform: translateZ(0) !important;
+  overflow: visible !important;
+  transform: none !important;
+  -webkit-transform: none !important;
 }
 .hl-scenic-layer {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
   filter: none !important;
   -webkit-filter: none !important;
   transform: none !important;
@@ -1177,6 +1181,13 @@ body.has-scenic-bg {
   background-repeat: no-repeat !important;
 }
 @media (max-width: 900px), (hover: none) and (pointer: coarse) {
+  /* Ensure the iOS Safari WebView scroll canvas extends completely behind the bottom Liquid Glass address bar
+     on every screen (Sign-in, Home, and short subpages) so the photo never stops above or midway through the bar. */
+  html.has-scenic-bg,
+  html:has(body.has-scenic-bg),
+  body.has-scenic-bg {
+    min-height: calc(100lvh + 100px) !important;
+  }
   body.has-scenic-bg .bento-home,
   body.has-scenic-bg .auth-card,
   body.has-scenic-bg.is-home-view #content > .home-today-details,
@@ -1189,7 +1200,7 @@ body.has-scenic-bg {
   #content.is-home-view {
     display: block !important;
     min-height: 100dvh !important;
-    padding: max(14px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom)) !important;
+    padding: max(14px, env(safe-area-inset-top)) 14px max(92px, calc(env(safe-area-inset-bottom) + 64px)) !important;
   }
   .auth-backdrop {
     position: relative !important;

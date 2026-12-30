@@ -2388,17 +2388,18 @@ body.elderly-large-text textarea {
   min-height: calc(100lvh + 300px);
   z-index: 0;
   pointer-events: none;
-  overflow: hidden;
+  overflow: visible;
   user-select: none;
-  background: #1a2c24;
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
+  background: transparent;
+  transform: none;
+  -webkit-transform: none;
 }
 
 html.has-scenic-bg,
 html:has(body.has-scenic-bg),
 body.has-scenic-bg {
   background-color: #3c94e4;
+  overscroll-behavior-y: none;
 }
 
 .hl-scenic-layer {
