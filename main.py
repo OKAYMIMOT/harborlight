@@ -1220,6 +1220,7 @@ def auth_me(request:Request):
     b=_org_branding(active_org_id)
     return {"authenticated":True,"user_id":u["user_id"],"email":u["email"],"role":u["role"],"sj_role":sj_role,"csrf_token":u["csrf"],
         "org_id":b["org_id"],"org_name":b["org_name"],"org_slug":b["org_slug"],"branding":b,"build":build,"safeguards":safeguards,
+        "demo_login_enabled":_demo_preview_enabled(),"pilot_login_enabled":_pilot_showcase_enabled(),
         "mfa_enabled":bool(u["mfa_enabled"]),"mfa_enrollment_required":enrollment_required}
 @app.post("/api/auth/logout")
 def auth_logout(request:Request):
