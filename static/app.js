@@ -2447,7 +2447,8 @@ const box=$("#inviteLinkBox");
 try{
 const inv=await api("/admin/invites",{method:"POST",body:JSON.stringify({email:fd.email,sj_role:fd.sj_role})});
 const fullUrl=location.origin+inv.invite_path;
-if(box)box.innerHTML='<div class="privacy-shield-banner" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>Invite ready for <strong>'+esc(inv.email)+'</strong>: <code id="generatedInviteUrl">'+esc(fullUrl)+'</code></span><button type="button" class="secondary" id="copyGeneratedInviteBtn" style="min-height:34px;padding:4px 10px;font-size:12.5px">Copy Link</button></div>';
+if(box)box.innerHTML='<div class="privacy-shield-banner" style="display:flex;flex-direction:column;gap:8px;max-width:100%;overflow:hidden"><div style="font-size:14px">Invite ready for <strong>'+esc(inv.email)+'</strong></div><div style="display:flex;gap:8px;align-items:center;width:100%;min-width:0"><input id="generatedInviteUrl" type="text" readonly value="'+esc(fullUrl)+'" style="flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;padding:8px 10px;min-height:40px;border-radius:8px;border:1px solid rgba(39,39,42,.22);background:#fff;color:#18181b;text-overflow:ellipsis"><button type="button" class="secondary" id="copyGeneratedInviteBtn" style="flex:none;min-height:40px;padding:6px 14px;font-size:13.5px;white-space:nowrap">Copy Link</button></div></div>';
+if($("#generatedInviteUrl"))$("#generatedInviteUrl").onclick=function(){this.select()};
 if($("#copyGeneratedInviteBtn"))$("#copyGeneratedInviteBtn").onclick=()=>navigator.clipboard?.writeText(fullUrl).then(()=>toast("Invite link copied!")).catch(()=>toast(fullUrl));
 e.target.reset();toast("One-time invite link generated!");
 }catch(err){if(box)box.innerHTML='<div class="ui-state state-error">'+esc(err.message)+'</div>';toast(err.message)}
