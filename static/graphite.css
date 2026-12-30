@@ -1189,7 +1189,11 @@ body.has-scenic-bg {
   }
   html.has-scenic-bg,
   html:has(body.has-scenic-bg) {
-    min-height: 100lvh !important;
+    min-height: calc(100lvh + 100px) !important;
+  }
+  html.has-scenic-bg:has(#hl-login):not(.hl-kb-open),
+  body.has-scenic-bg:has(#hl-login):not(.hl-kb-open) {
+    overscroll-behavior-y: none !important;
   }
   body.has-scenic-bg {
     min-height: 100dvh !important;

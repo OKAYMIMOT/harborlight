@@ -69,10 +69,9 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     assert "bottom: -260px !important;" not in graphite
     assert "min-height: calc(100lvh + 420px) !important;" not in graphite
 
-    # Mobile/touch uses ONE continuous <html> scenic canvas (no clipped fixed duplicate layer, transparent <body>, no extra +100px bottom scroll bar)
+    # Mobile/touch uses ONE continuous <html> scenic canvas extending behind bottom Liquid Glass URL bar
     assert "display: none !important;" in graphite
-    assert "min-height: 100lvh !important;" in graphite
-    assert "min-height: calc(100lvh + 100px) !important;" not in graphite
+    assert "min-height: calc(100lvh + 100px) !important;" in graphite
     assert "background-color: transparent !important;" in graphite
     assert "body.has-scenic-bg .auth-backdrop{background:transparent!important;" in graphite
 
