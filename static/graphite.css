@@ -1150,7 +1150,6 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
 html.has-scenic-bg,
 html:has(body.has-scenic-bg) {
   min-height: 100% !important;
-  background-color: transparent !important;
 }
 body.has-scenic-bg {
   min-height: 100% !important;
@@ -1191,7 +1190,6 @@ body.has-scenic-bg {
   html.has-scenic-bg,
   html:has(body.has-scenic-bg) {
     min-height: calc(100lvh + 100px) !important;
-    background-color: transparent !important;
   }
   body.has-scenic-bg {
     min-height: 100dvh !important;

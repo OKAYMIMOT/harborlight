@@ -15,7 +15,7 @@
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
       softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp?v=20261230safari9",
-      edgeColor: "#3288de",
+      edgeColor: "#1572d0",
       focalPosition: "50% 45%",
     },
     {
@@ -23,7 +23,7 @@
       label: "Forest Calm",
       assetUrl: "/static/backgrounds/02-forest-calm.webp",
       softUrl: "/static/backgrounds/02-forest-calm-soft.webp?v=20261230safari9",
-      edgeColor: "#78838b",
+      edgeColor: "#a6acad",
       focalPosition: "50% 50%",
     },
     {
@@ -31,7 +31,7 @@
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
       softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp?v=20261230safari9",
-      edgeColor: "#c5b4b2",
+      edgeColor: "#a6aabb",
       focalPosition: "50% 42%",
     },
     {
@@ -39,7 +39,7 @@
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
       softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp?v=20261230safari9",
-      edgeColor: "#6aa8ed",
+      edgeColor: "#4196e7",
       focalPosition: "50% 45%",
     },
     {
@@ -47,7 +47,7 @@
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
       softUrl: "/static/backgrounds/05-nature-accent-soft.webp?v=20261230safari9",
-      edgeColor: "#8cb3e1",
+      edgeColor: "#81addf",
       focalPosition: "50% 35%",
     },
   ];
@@ -88,24 +88,29 @@
   function applyRootCanvasStyle(scene) {
     if (!scene) return;
     const rootUrl = scene.softUrl || scene.assetUrl;
+    const edgeColor = scene.edgeColor || "#1572d0";
     const pos = scene.focalPosition || "50% 50%";
     const root = document.documentElement;
     if (root) {
-      // Keep <html> background-color transparent and remove <meta name="theme-color"> so iOS Safari
-      // lets the scenic background image stretch behind BOTH the top status bar and bottom URL bar
-      // instead of painting a solid colored box over the top status bar.
-      root.style.setProperty("background-color", "transparent", "important");
-      root.style.setProperty("background-image", `url("${rootUrl}")`, "important");
-      root.style.setProperty("background-size", "cover", "important");
-      root.style.setProperty("background-position", pos, "important");
-      root.style.setProperty("background-repeat", "no-repeat", "important");
+      // Match Safari's top status bar color (<meta name="theme-color"> + html background-color)
+      // to the exact top-edge sky color of the active scene and apply a 28px top-edge feather
+      // so the status bar melts invisibly into the scenic sky with zero white bar and zero seam.
+      root.style.setProperty("background-color", edgeColor, "important");
+      root.style.setProperty(
+        "background-image",
+        `linear-gradient(to bottom, ${edgeColor} 0px, rgba(0, 0, 0, 0) 28px), url("${rootUrl}")`,
+        "important"
+      );
+      root.style.setProperty("background-size", "100% 28px, cover", "important");
+      root.style.setProperty("background-position", `0 0, ${pos}`, "important");
+      root.style.setProperty("background-repeat", "no-repeat, no-repeat", "important");
     }
     if (document.body) {
       // Keep <body> transparent so it never paints a second offset copy of the photo on top of <html>.
       document.body.style.setProperty("background-color", "transparent", "important");
       document.body.style.setProperty("background-image", "none", "important");
     }
-    clearThemeColorMeta();
+    setThemeColorMeta(edgeColor);
   }
 
   function syncChromeColor() {

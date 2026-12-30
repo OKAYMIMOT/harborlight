@@ -50,10 +50,10 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     manifest = (ROOT / "static" / "manifest.json").read_text(encoding="utf-8")
 
-    # Never hardcode dark charcoal #222226 or solid theme-color bar over full-bleed scenic photo
+    # Never hardcode dark charcoal #222226 over dynamic scenic theme-color
     assert 'setAttribute("content","#222226")' not in app_js
     assert '"#222226"' not in manifest
-    assert 'name="theme-color"' not in index_html
+    assert 'name="theme-color"' in index_html
 
     # Viewport covers safe areas and standalone status bar is translucent
     assert "viewport-fit=cover" in index_html
@@ -69,16 +69,17 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     assert "bottom: -260px !important;" not in graphite
     assert "min-height: calc(100lvh + 420px) !important;" not in graphite
 
-    # Mobile/touch uses ONE continuous transparent-backed <html> scenic canvas (no clipped fixed duplicate layer)
+    # Mobile/touch uses ONE continuous <html> scenic canvas (no clipped fixed duplicate layer, transparent <body>)
     assert "display: none !important;" in graphite
     assert "min-height: calc(100lvh + 100px) !important;" in graphite
     assert "background-color: transparent !important;" in graphite
     assert "body.has-scenic-bg .auth-backdrop{background:transparent!important;" in graphite
 
-    # Root canvas clears theme-color and keeps html/body background-color transparent so top bar shows photo
+    # Root canvas syncs exact per-scene sky edgeColor + 28px top feather to <html> and keeps <body> transparent
     assert "applyRootCanvasStyle" in scenic_js
-    assert "clearThemeColorMeta" in scenic_js
+    assert "setThemeColorMeta" in scenic_js
     assert "syncChromeColor" in scenic_js
-    assert 'root.style.setProperty("background-color", "transparent", "important")' in scenic_js
+    assert "linear-gradient(to bottom," in scenic_js
+    assert 'root.style.setProperty("background-color", edgeColor, "important")' in scenic_js
     assert 'document.body.style.setProperty("background-color", "transparent", "important")' in scenic_js
     assert 'document.body.style.setProperty("background-image", "none", "important")' in scenic_js
