@@ -1134,10 +1134,16 @@ html body.graphite-subpage:not(.is-home-view) #content :is(.simple-row-card, .sh
   box-shadow: inset 0 -2px 0 rgba(21, 128, 61, 0.22), 0 2px 5px rgba(21, 128, 61, 0.10) !important;
 }
 
-/* Mobile & tablet universal layout + Safari edge-to-edge background + native pull-to-refresh */
+/* Mobile & tablet universal layout + Safari edge-to-edge background + frosted glass + native pull-to-refresh */
 html, body, html.has-scenic-bg, body.has-scenic-bg {
   overscroll-behavior-y: auto !important;
   overscroll-behavior: auto !important;
+}
+html.has-scenic-bg,
+html:has(body.has-scenic-bg),
+body.has-scenic-bg {
+  background-color: transparent !important;
+  background: transparent !important;
 }
 @media (max-width: 900px), (hover: none) and (pointer: coarse) {
   .hl-scenic-bg {
@@ -1151,6 +1157,7 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
     min-height: calc(100lvh + 180px) !important;
     transform: none !important;
     -webkit-transform: none !important;
+    background: transparent !important;
   }
   .hl-scenic-layer {
     filter: blur(8px) !important;
@@ -1161,17 +1168,11 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
   }
   body.has-scenic-bg .bento-home,
   body.has-scenic-bg .auth-card,
-  body.has-scenic-bg .bento-tile,
   body.has-scenic-bg.is-home-view #content > .home-today-details,
   body.graphite-subpage.has-scenic-bg:not(.is-home-view) main#content {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-  body.has-scenic-bg .bento-home,
-  body.has-scenic-bg .auth-card,
-  body.has-scenic-bg.is-home-view #content > .home-today-details,
-  body.graphite-subpage.has-scenic-bg:not(.is-home-view) main#content {
-    background: rgba(248, 250, 252, 0.94) !important;
+    background: var(--hl-glass-shell-bg) !important;
+    backdrop-filter: var(--hl-glass-shell-blur) !important;
+    -webkit-backdrop-filter: var(--hl-glass-shell-blur) !important;
   }
   body.is-home-view main#content,
   #content.is-home-view {
@@ -1182,14 +1183,17 @@ html, body, html.has-scenic-bg, body.has-scenic-bg {
   .auth-backdrop {
     position: relative !important;
     inset: auto !important;
-    display: block !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
     min-height: 100dvh !important;
-    padding: max(20px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom)) !important;
+    padding: max(20px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom)) !important;
     overflow-y: visible !important;
     overscroll-behavior: auto !important;
   }
   .auth-card {
-    margin: 0 auto !important;
+    margin: auto !important;
+    width: 100% !important;
     max-width: 440px !important;
   }
 }
