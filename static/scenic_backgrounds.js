@@ -15,45 +15,50 @@
       label: "Big Bear Mountain View",
       assetUrl: "/static/backgrounds/01-big-bear-mountain-view.webp",
       softUrl: "/static/backgrounds/01-big-bear-mountain-view-soft.webp?v=20261230safari9",
+      mobileTileUrl: "/static/backgrounds/01-big-bear-mountain-view-mobile.webp?v=20261230safari13",
       edgeColor: "#3080d6",
       focalPosition: "50% 45%",
-      mobileFocalPosition: "56% 45%",
+      mobileFocalPosition: "56% 0%",
     },
     {
       id: "forest-calm",
       label: "Forest Calm",
       assetUrl: "/static/backgrounds/02-forest-calm.webp",
       softUrl: "/static/backgrounds/02-forest-calm-soft.webp?v=20261230safari9",
+      mobileTileUrl: "/static/backgrounds/02-forest-calm-mobile.webp?v=20261230safari13",
       edgeColor: "#a6acad",
       focalPosition: "50% 50%",
-      mobileFocalPosition: "50% 50%",
+      mobileFocalPosition: "50% 0%",
     },
     {
       id: "sunrise-serenity",
       label: "Sunrise Serenity",
       assetUrl: "/static/backgrounds/03-sunrise-serenity.webp",
       softUrl: "/static/backgrounds/03-sunrise-serenity-soft.webp?v=20261230safari9",
+      mobileTileUrl: "/static/backgrounds/03-sunrise-serenity-mobile.webp?v=20261230safari13",
       edgeColor: "#cda69f",
       focalPosition: "50% 42%",
-      mobileFocalPosition: "24% 45%",
+      mobileFocalPosition: "24% 0%",
     },
     {
       id: "winter-wonderland",
       label: "Winter Wonderland",
       assetUrl: "/static/backgrounds/04-winter-wonderland.webp",
       softUrl: "/static/backgrounds/04-winter-wonderland-soft.webp?v=20261230safari9",
+      mobileTileUrl: "/static/backgrounds/04-winter-wonderland-mobile.webp?v=20261230safari13",
       edgeColor: "#4094e5",
       focalPosition: "50% 45%",
-      mobileFocalPosition: "42% 48%",
+      mobileFocalPosition: "42% 0%",
     },
     {
       id: "nature-accent",
       label: "Nature Accent",
       assetUrl: "/static/backgrounds/05-nature-accent.webp",
       softUrl: "/static/backgrounds/05-nature-accent-soft.webp?v=20261230safari9",
+      mobileTileUrl: "/static/backgrounds/05-nature-accent-mobile.webp?v=20261230safari13",
       edgeColor: "#7c7138",
       focalPosition: "50% 35%",
-      mobileFocalPosition: "12% 55%",
+      mobileFocalPosition: "12% 0%",
     },
   ];
 
@@ -90,27 +95,44 @@
     }
   }
 
+  function isWideLandscapeViewport() {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    try {
+      return window.matchMedia("(min-aspect-ratio: 16/9)").matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function applyRootCanvasStyle(scene) {
     if (!scene) return;
-    const rootUrl = scene.softUrl || scene.assetUrl;
+    const isMob = isMobileOrTouchViewport();
+    const rootUrl = (isMob && scene.mobileTileUrl) ? scene.mobileTileUrl : (scene.softUrl || scene.assetUrl);
     const edgeColor = scene.edgeColor || "#3080d6";
-    const pos = (isMobileOrTouchViewport() && scene.mobileFocalPosition)
-      ? scene.mobileFocalPosition
-      : (scene.focalPosition || "50% 50%");
     const root = document.documentElement;
     if (root) {
-      // Match Safari's top status bar color (<meta name="theme-color"> + html background-color)
-      // to the exact top-edge sky color of the active scene and apply a 28px top-edge feather
-      // so the status bar melts invisibly into the scenic sky with zero white bar and zero seam.
+      // On mobile/touch, use a 2x-tall vertically mirrored tile with repeat-y so the infinite
+      // root canvas seamlessly extends ABOVE y=0 (top status bar / pull-to-refresh) AND BELOW
+      // y=100% (collapsed Safari bottom bar / overscroll) with zero solid color bar anywhere.
       root.style.setProperty("background-color", edgeColor, "important");
       root.style.setProperty(
         "background-image",
         `linear-gradient(to bottom, ${edgeColor} 0px, rgba(0, 0, 0, 0) 28px), url("${rootUrl}")`,
         "important"
       );
-      root.style.setProperty("background-size", "100% 28px, cover", "important");
-      root.style.setProperty("background-position", `0 0, ${pos}`, "important");
-      root.style.setProperty("background-repeat", "no-repeat, no-repeat", "important");
+      if (isMob && scene.mobileTileUrl) {
+        const wide = isWideLandscapeViewport();
+        const pos = wide ? "50% 0%" : (scene.mobileFocalPosition || "50% 0%");
+        const size = wide ? "100% 28px, 100% auto" : "100% 28px, auto 200%";
+        root.style.setProperty("background-size", size, "important");
+        root.style.setProperty("background-position", `0 0, ${pos}`, "important");
+        root.style.setProperty("background-repeat", "no-repeat, repeat-y", "important");
+      } else {
+        const pos = scene.focalPosition || "50% 50%";
+        root.style.setProperty("background-size", "100% 28px, cover", "important");
+        root.style.setProperty("background-position", `0 0, ${pos}`, "important");
+        root.style.setProperty("background-repeat", "no-repeat, no-repeat", "important");
+      }
     }
     if (document.body) {
       // Keep <body> transparent so it never paints a second offset copy of the photo on top of <html>.
@@ -324,7 +346,7 @@
     }
 
     const desktopUrl = scene.assetUrl;
-    const mobileUrl = scene.softUrl || scene.assetUrl;
+    const mobileUrl = scene.mobileTileUrl || scene.softUrl || scene.assetUrl;
     const renderUrl = isMobileOrTouchViewport() ? mobileUrl : desktopUrl;
     if (failedUrls.has(renderUrl)) {
       // Avoid retry loops; retain current displayed image or plain fallback
@@ -453,6 +475,12 @@
     setTimeout(flushPendingIfSafe, 150);
   }
 
+  function onViewportChange() {
+    if (displayedSceneId && SCENE_BY_ID.has(displayedSceneId)) {
+      applyRootCanvasStyle(SCENE_BY_ID.get(displayedSceneId).scene);
+    }
+  }
+
   function bindListeners() {
     if (listenersBound) return;
     listenersBound = true;
@@ -462,6 +490,8 @@
     document.addEventListener("reset", onDocumentFormDone, true);
     document.addEventListener("focusout", onDocumentFocusOut, true);
     window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("resize", onViewportChange, { passive: true });
+    window.addEventListener("orientationchange", onViewportChange, { passive: true });
 
     const modal = document.getElementById("modal");
     if (modal && typeof MutationObserver !== "undefined") {
@@ -483,6 +513,8 @@
     document.removeEventListener("reset", onDocumentFormDone, true);
     document.removeEventListener("focusout", onDocumentFocusOut, true);
     window.removeEventListener("hashchange", onHashChange);
+    window.removeEventListener("resize", onViewportChange);
+    window.removeEventListener("orientationchange", onViewportChange);
     if (modalObserver) {
       modalObserver.disconnect();
       modalObserver = null;

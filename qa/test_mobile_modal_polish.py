@@ -69,15 +69,17 @@ def test_ios_safari_full_bleed_scenic_background_no_bars():
     assert "bottom: -260px !important;" not in graphite
     assert "min-height: calc(100lvh + 420px) !important;" not in graphite
 
-    # Mobile/touch uses ONE continuous <html> scenic canvas extending behind bottom Liquid Glass URL bar
+    # Mobile/touch uses ONE continuous <html> scenic canvas with mirrored repeat-y extending infinitely above & below viewport
     assert "display: none !important;" in graphite
-    assert "min-height: calc(100lvh + 100px) !important;" in graphite
+    assert "min-height: 100lvh !important;" in graphite
     assert "background-color: transparent !important;" in graphite
     assert "body.has-scenic-bg .auth-backdrop{background:transparent!important;" in graphite
 
-    # Root canvas syncs exact per-scene sky edgeColor + 28px top feather + mobileFocalPosition to <html> and keeps <body> transparent
+    # Root canvas uses vertically mirrored mobileTileUrl with repeat-y so top & bottom bars never expose solid fallback color
     assert "applyRootCanvasStyle" in scenic_js
+    assert "mobileTileUrl" in scenic_js
     assert "mobileFocalPosition" in scenic_js
+    assert '"no-repeat, repeat-y"' in scenic_js
     assert "setThemeColorMeta" in scenic_js
     assert "syncChromeColor" in scenic_js
     assert "linear-gradient(to bottom," in scenic_js
